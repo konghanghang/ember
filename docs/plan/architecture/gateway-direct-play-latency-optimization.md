@@ -22,7 +22,7 @@
 
 本方案按投入产出比分为三个阶段推进：
 
-1. **阶段一（部署与传输层，零代码改动）**：通过近源出口代理与宿主机 DNS 缓存降低单次外部 RTT 与冷建连抖动，目标将跨区冷启动耗时从 `8~17s` 压降至 `2~4s`。
+1. **阶段一（115 专用出口代理与 DNS 优化）**：在管理后台设置中心新增 `P115_PROXY_URL`（仅作用于 115 专用连接池、加密存储、运行期热生效），配合宿主机 DNS 缓存降低单次外部 RTT 与冷建连抖动，目标将跨区冷启动耗时从 `8~17s` 压降至 `2~4s`，且不误伤 Emby 源站与内网流量。
 2. **阶段二（代码层冗余往返裁剪，低风险高确定性）**：将单次冷转存的外部 115 串行请求从 `14` 次压缩至 `9~10` 次，消除固定轮询空等，在跨区网络下再额外节省 `1.5~2.5s`。
 3. **阶段三（异步只读预热，按需启用）**：利用 `PlaybackInfo` 到视频流请求之间的窗口异步预热源目录与 `preID`（及连接池），在不提前消耗转存配额的前提下，进一步压缩用户点击播放后的同步等待。
 
@@ -65,7 +65,9 @@
 - **保持不变**：
   - 播放接口协议、状态码（`302` 直链 / 回退 Emby）、播放租约、并发限制、转存配额记账、失败回退策略全部保持不变。
   - 缓存命中时的拖拽与续播仍走现有缓存路径（`5~10ms`）。
+  - Emby 源站反代与回退流量、容器健康检查与数据库/Redis 连接均不受 `P115_PROXY_URL` 影响。
 - **变化**：
+  - 管理员可在管理后台设置中心（`媒体集成` 分组）配置或清空 `P115_PROXY_URL`（115 出口代理地址），保存后 `ember-api` 与 `ember-gateway` 运行期热生效，无需重启容器。
   - 新片首次起播等待时间显著缩短。
   - 阶段三（可选）引入默认保守的只读预热机制，不影响未播放时的转存配额。
 
@@ -73,27 +75,45 @@
 
 > 本次不涉及数据模型变更，无需 SQL migration。
 
-仅涉及进程内短期缓存与可选运行期/环境变量配置（出口代理环境变量、预热开关与并发上限）。
+- 阶段一复用现有 `settings` 表与 `ConfigService` 短缓存机制，新增配置键 `P115_PROXY_URL`：
+  - 分组：`ConfigGroupMedia`（`媒体集成`）
+  - 类型：`ConfigValueSecret`（`Sensitive: true`，`is_encrypted=true` 加密存储，支持含账密的代理 URL 且不向前端/日志回显明文凭证）
+  - 默认值：空字符串（留空表示 115 流量直连，不回退系统 `HTTPS_PROXY` 或仅按显式约定处理）
+  - 校验规则：允许留空（清空恢复直连）；非空时仅允许绝对 URL，协议限定 `http`、`https`、`socks5`、`socks5h`，必须包含合法主机名与端口，禁止换行/控制字符/空白与非空路径片段冲突。
+- 阶段二/三仅涉及进程内短期缓存与可选预热开关/并发上限配置。
 
 ### 3. 接口与边界
 
-- 对外 HTTP API、Emby 兼容路由、Internal API 与 Bot 命令均无契约变更。
+- 对外 Emby 兼容路由、Internal API 与 Bot 命令均无契约变更。
+- 管理后台设置中心接口复用现有 `/api/v1/admin/configs` 与 `PUT /api/v1/admin/configs/:key`（支持清空 `P115_PROXY_URL` 恢复直连），不新增独立 CRUD 接口。
+- 前端实现约束（阶段一）：
+  - 前端实现必须遵守 Ember 风格；设计与交互基线以 `docs/reference/web-design-guide.md` 为准。
+  - 复用 `SettingsView.vue` 既有配置中心表单渲染与脱敏输入交互；若 `ConfigValueSecret` 尚不支持留空清空恢复直连，仅补充最小可逆交互（不新增额外页面或解释性大段文案）。
 - 内部接口边界调整：
-  - `p115.CookieHTTPAdapter` 内部维护进程内轻量缓存：
+  - `config.ConfigService`（阶段一）：
+    - 新增 `P115ProxyURLKey = "P115_PROXY_URL"` 及运行期短缓存读取方法 `P115ProxyURL(ctx)`，供 `ember-api` 与 `ember-gateway` 复用同一配置源。
+  - `p115` 传输层（阶段一）：
+    - `cookie_transport.go` 支持注入运行期代理 URL 解析器（`func(*http.Request) (*url.URL, error)`），仅作用于 115 专用 `http.Transport`，完全隔离 `playbackgateway/transport.go`（Emby 连接池）。
+    - 当运行期检测到 `P115_PROXY_URL` 值发生变化（新增、切换或清空）时，主动调用 `CloseIdleConnections()` 释放旧空闲连接，确保后续请求立即切到新出口或直连。
+  - `p115.CookieHTTPAdapter` 内部维护进程内轻量缓存（阶段二）：
     - `UploadInfo` 缓存：Key 为 `(accountID, cookieFingerprint)`，TTL `15~30m`，遇鉴权拒绝或上传协议错误时主动失效并允许单次刷新。
     - 源 `DownloadURL` 短期缓存（或 `HashFileRange` 支持复用同一转存任务内的签名下载链接）：Key 为 `(accountID, pickCode, userAgent)`，过期时间严格遵守 URL 自带 `t` 过期时间减去安全余量（如 `30s`），且仅限同进程源站 Range 读取复用；遇 `403` / 过期错误时失效并回退重签一次。
-  - `directplay.Service` 锁机制边界：
+  - `directplay.Service` 锁机制边界（阶段二）：
     - 单文件锁 `Acquire` 返回是否经历等待或锁代际（generation）变化；仅在发生锁等待或同一 `(playbackAccountID, sha1, size, targetParentID)` 在锁前查询后有过写完成记录时，才在 `resolveUnderLock` 中执行二次 `searchTarget`。
   - `PlaybackGateway` → `directplay.Service`（阶段三）：
     - 新增非阻塞只读预热入口（例如 `WarmSourceReadOnly`），由 `PlaybackInfo` 在 `proofAccepted=true` 且路径命中 115 映射前缀后异步投递。
 
 ### 4. 关键流程
 
-#### 阶段一：部署与网络出口优化（先于代码改动执行）
+#### 阶段一：管理后台 115 专用出口代理与宿主机 DNS 优化
 
-1. **近源出口代理**：利用 `cookie_transport.go` 既有的 `http.ProxyFromEnvironment`，为播放网关进程配置指向低延迟出口节点的 `HTTPS_PROXY` / `HTTP_PROXY`（同时通过 `NO_PROXY` 排除 Emby 源站、PostgreSQL、Redis 等内网地址，避免本地流量绕行）。
-2. **宿主机 DNS 缓存**：检查宿主机 DNS 解析链路，启用本地缓存（或固定低延迟递归 DNS），消除单次解析超过 1 秒的抖动。
-3. **验证基准**：对比开启代理前后 `[P115]` 日志中的 `dnsMs`、`connectMs`、`tlsMs`、`firstByteMs` 与 `directPlayMs`。
+1. **后台配置与加密存储**：管理员在管理后台「设置中心 → 媒体集成」填写 `P115_PROXY_URL`（如 `http://...` 或 `socks5h://...`）并保存；后端校验合法性后加密写入 `settings` 表并失效本地缓存；清空保存即恢复直连。
+2. **115 连接池热切换**：
+   - `ember-api` 与 `ember-gateway` 启动装配期将 `ConfigService.P115ProxyURL` 绑定到 `p115` 专用连接池；
+   - 每次 115 请求按短缓存读取当前代理 URL；若配置与上次生效值不同，立即触发 `CloseIdleConnections()` 并记录脱敏变更日志（仅含 `scheme` 与 `host:port`，绝不输出用户名、密码或查询参数）；
+   - Emby 转发连接池保持直连，不受 `P115_PROXY_URL` 影响。
+3. **宿主机 DNS 缓存**：检查宿主机 DNS 解析链路，启用本地缓存（或固定低延迟递归 DNS），消除直连场景下单次解析超过 1 秒的抖动（启用 HTTP / `socks5h` 代理时，115 域名解析由代理出口侧完成）。
+4. **验证基准**：对比开启代理前后 `[P115]` 日志中的 `dnsMs`、`connectMs`、`tlsMs`、`firstByteMs` 与 `directPlayMs`，并确认 Emby 列表与回退延迟无劣化。
 
 #### 阶段二：代码层冗余往返裁剪（4 项独立可拆提交）
 
@@ -122,7 +142,8 @@
 
 ### 5. 失败路径与边界条件
 
-- **代理配置误伤内网流量**：必须明确配置 `NO_PROXY` 覆盖内网 Emby、DB、Redis 网段，否则会导致正常接口和回退流量延迟升高。
+- **代理配置误伤内网流量与敏感信息泄露**：`P115_PROXY_URL` 仅绑定到 `p115` 专用连接池，绝不修改全局 `http.DefaultTransport` 或 Emby 转发连接池；代理账密加密存库，日志与错误消息严禁输出原始代理 URL 或账密。
+- **代理不可达或运行期读取配置异常**：若代理节点不可达，115 请求按现有 `ErrProviderUnavailable` / 回退 Emby 策略失败关闭，不静默绕过管理员配置的代理；若数据库短缓存过期后临时读取 `settings` 失败，按 fail-closed 或沿用既有 `ConfigService` 语义处理，避免错误泄露凭证。
 - **`UploadInfo` 缓存陈旧**：若账号 Cookie 更新或服务端 `userkey` 轮换，缓存必须通过 Cookie 指纹自动隔离，并在遇到 `ErrCredentialRejected` / 协议错误时清除缓存。
 - **源 `DownloadURL` 提前失效**：`challenge` 复用源链接遇 CDN `403` 或过期时，只允许自动刷新 1 次，避免死循环；刷新后仍失败则按原 `challenge_failed` 路径回退 Emby。
 - **跳过二次 `targetSearch` 的并发正确性**：仅在单机单 Gateway 实例且无锁等待、无代际变更时才可跳过（符合当前单副本部署假设）；一旦发生锁等待或进程内存在同目标完成记录，必须重新查询目标。
@@ -132,17 +153,21 @@
 ## 影响范围
 
 - **API（`services/api`）**：
-  - `internal/integrations/p115/cookie_http_adapter.go`（`UploadInfo` 缓存、源 `DownloadURL` 复用、`FindTargetFile` 渐进退避）
-  - `internal/services/directplay/service.go` 及锁模块（无竞争跳过二次 `targetSearch`、阶段三只读预热入口）
+  - `internal/config/config.go` 及测试（阶段一：新增 `P115_PROXY_URL` 配置定义、校验、短缓存读取）
+  - `internal/integrations/p115/cookie_transport.go` 及测试（阶段一：115 专用连接池运行期代理切换与空闲连接清理）
+  - `internal/app/`、`internal/playbackgateway/runtime.go`（阶段一：启动装配期将 `P115ProxyURL` 绑定至 `p115` 传输层）
+  - `internal/integrations/p115/cookie_http_adapter.go`（阶段二：`UploadInfo` 缓存、源 `DownloadURL` 复用、`FindTargetFile` 渐进退避）
+  - `internal/services/directplay/service.go` 及锁模块（阶段二：无竞争跳过二次 `targetSearch`；阶段三：只读预热入口）
   - `internal/playbackgateway/playback_info.go`（阶段三：异步投递只读预热）
-  - 对应单元测试文件（`cookie_*_test.go`、`service_test.go`、`playback_info_test.go`）
-- **Web**：无
+  - 对应单元测试文件（`config/*_test.go`、`cookie_*_test.go`、`service_test.go`、`playback_info_test.go`）
+- **Web（`services/web`）**：
+  - 阶段一：`views/admin/SettingsView.vue` 及对应测试（复用设置中心 `媒体集成` 分组渲染 `P115_PROXY_URL`，确认加密项支持清空恢复直连）
 - **Bot**：无
 - **配置/部署**：
-  - 阶段一：`docker-compose.yml` / 部署环境变量补充可选 `HTTPS_PROXY`、`NO_PROXY` 说明；宿主机 DNS 缓存配置。
+  - 阶段一：宿主机 DNS 缓存检查（如走直连）；`P115_PROXY_URL` 通过管理后台设置中心下发，无需修改 `docker-compose.yml`。
   - 阶段三（若实施）：新增预热开关与并发上限配置项（默认关闭或保守开启）。
 - **文档**：
-  - 若新增环境变量或调整 115 数据面缓存策略，同步更新 `docs/system-architecture.md` 与部署参考文档。
+  - 同步更新 `docs/system-architecture.md` 与 `docs/reference/configuration-reference.md`（新增 `P115_PROXY_URL` 配置说明与 115 数据面缓存策略）。
 
 ## 当前进度
 
@@ -154,8 +179,8 @@
     - `CookieHTTPAdapter.FindTargetFile` 渐进退避轮询（`150ms → 300ms → 500ms`，后续封顶 `500ms`，保留总超时与取消语义）。
     - `directplay.Service` 无锁竞争且无本地代际变更时跳过锁内二次 `targetSearch`，发生锁等待或同目标写入代际变化时保留二次回查。
 - **剩余项**：
-  - 阶段一：部署层近源出口代理与宿主机 DNS 缓存配置及前后基线对比。
-  - 阶段二真实运行态日志耗时对比验收。
+  - 阶段一：管理后台设置中心 `P115_PROXY_URL` 配置项、`p115` 专用连接池运行期热切换、管理后台前端验证与宿主机 DNS 缓存检查。
+  - 阶段一/二真实运行态日志耗时对比验收。
   - 阶段三（可选）：`PlaybackInfo` 异步只读预热及限流保护单测（视阶段一/二线上收益决定）。
 - **归档条件**：
   - 已采纳阶段的代码改动、单元测试、文档同步与上线后只读日志耗时对比均完成，且不再有待开发子项时，移入 `docs/archive/plan/architecture/`。
@@ -166,17 +191,23 @@
 
 在 `services/api` 目录下执行：
 
-- `go test ./internal/integrations/p115/... ./internal/services/directplay/... ./internal/playbackgateway/...`
+- `go test ./internal/config/... ./internal/integrations/p115/... ./internal/services/directplay/... ./internal/playbackgateway/...`
 - `go test ./...`
 - `go vet ./...`
 - `go build ./...`
 
+在 `services/web` 目录下执行（阶段一涉及设置中心前端交互时）：
+
+- `npm run test`
+- `npm run build`
+
 核心新增/更新测试用例覆盖：
-1. `UploadInfo` 缓存命中、Cookie 变更自动失效、鉴权失败失效重拉。
-2. `HashFileRange` 连续读取同一源文件的 `preID` 与 `challenge` 时仅调用 1 次 `GetDownloadURL`，以及 CDN 返回 `403`/过期时的单次重签回退。
-3. 无锁竞争跳过二次 `targetSearch`；存在并发锁等待或同目标写入后仍执行二次 `targetSearch` 且不重复转存。
-4. `FindTargetFile` 渐进退避间隔序列、总超时上限与上下文取消行为。
-5. （阶段三）`PlaybackInfo` 异步只读预热不触发转存、不扣配额、并发去重及冷却期跳过。
+1. （阶段一）`P115_PROXY_URL` 合法/非法 URL 校验（含 `http`/`https`/`socks5`/`socks5h` 与留空直连）、加密存储脱敏、115 连接池热切换与 `CloseIdleConnections` 触发，以及 Emby 连接池不受影响的隔离验证。
+2. （阶段二）`UploadInfo` 缓存命中、Cookie 变更自动失效、鉴权失败失效重拉。
+3. （阶段二）`HashFileRange` 连续读取同一源文件的 `preID` 与 `challenge` 时仅调用 1 次 `GetDownloadURL`，以及 CDN 返回 `403`/过期时的单次重签回退。
+4. （阶段二）无锁竞争跳过二次 `targetSearch`；存在并发锁等待或同目标写入后仍执行二次 `targetSearch` 且不重复转存。
+5. （阶段二）`FindTargetFile` 渐进退避间隔序列、总超时上限与上下文取消行为。
+6. （阶段三）`PlaybackInfo` 异步只读预热不触发转存、不扣配额、并发去重及冷却期跳过。
 
 ### 上线后观测验证（只读日志对比）
 
