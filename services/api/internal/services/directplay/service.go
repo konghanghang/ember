@@ -172,6 +172,18 @@ type taskLock interface {
 	Release() error
 }
 
+type waitAwareTaskLock interface {
+	Waited() bool
+}
+
+// taskLockWaited 判断本次加锁是否经历过等待；未实现该接口的锁默认保守视为等待过。
+func taskLockWaited(lock taskLock) bool {
+	if aware, ok := lock.(waitAwareTaskLock); ok {
+		return aware.Waited()
+	}
+	return true
+}
+
 type transferQuotaContext struct {
 	UserID           string
 	HourlyLimit      int
@@ -188,6 +200,7 @@ type Service struct {
 	sourceReadBudget       time.Duration // Test seam for the source-directory budget only.
 	sourceReadTimeout      func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	sessionRequests        requestGate
+	targetGenerations      targetGenerationTracker
 	downloadCache          *downloadURLCache
 	mediaCache             *mediaResolutionCache
 	preIDCache             *preIDCache
@@ -723,6 +736,13 @@ func (service *Service) resolveWithAccounts(
 		}
 	}()
 	query := p115integration.FileQuery{SHA1: sha1Value, Size: sourceFile.Size, ParentID: playback.TargetParentID}
+	targetGenKey := targetGenerationKey{
+		playbackAccountID: playback.Credential.AccountID,
+		sha1:              sha1Value,
+		size:              sourceFile.Size,
+		targetParentID:    playback.TargetParentID,
+	}
+	genBefore := service.targetGenerations.generation(targetGenKey)
 
 	target, found, err := service.searchTarget(ctx, playback, query)
 	if err != nil {
@@ -757,8 +777,9 @@ func (service *Service) resolveWithAccounts(
 		}
 	}()
 
+	recheckTarget := taskLockWaited(lock) || service.targetGenerations.generation(targetGenKey) != genBefore
 	failureKey := sourceFailureBackoffKey(source, playback, *sourceFile, request)
-	lockedTarget, taskID, preexisting, err := service.resolveUnderLock(ctx, source, playback, *sourceFile, query, quota, request.AuthorizeTransfer, failureKey)
+	lockedTarget, taskID, preexisting, err := service.resolveUnderLock(ctx, source, playback, *sourceFile, query, quota, request.AuthorizeTransfer, failureKey, recheckTarget, targetGenKey)
 	if err != nil {
 		return RedirectCandidate{}, err
 	}
@@ -810,9 +831,10 @@ func (service *Service) loadAccounts(ctx context.Context) (p115account.ActiveAcc
 	return source, playback, nil
 }
 
-// resolveUnderLock repeats target lookup under the content lock and owns the
-// complete task lifecycle only when the target is still absent and current
-// playback intent permits creation. Reuse never needs transfer permission.
+// resolveUnderLock repeats target lookup under the content lock when lock
+// contention or concurrent target writes occurred, and owns the complete task
+// lifecycle only when the target is still absent and current playback intent
+// permits creation. Reuse never needs transfer permission.
 func (service *Service) resolveUnderLock(
 	ctx context.Context,
 	source, playback p115account.ActiveAccountCredential,
@@ -821,13 +843,20 @@ func (service *Service) resolveUnderLock(
 	quota *transferQuotaContext,
 	authorizeTransfer func() TransferAuthorization,
 	failureKey string,
+	recheckTarget bool,
+	targetGenKey targetGenerationKey,
 ) (p115integration.File, string, bool, error) {
-	target, found, err := service.searchTarget(ctx, playback, query)
-	if err != nil {
-		return p115integration.File{}, "", false, err
-	}
-	if found {
-		return *target, "", true, nil
+	var target *p115integration.File
+	if recheckTarget {
+		var found bool
+		var err error
+		target, found, err = service.searchTarget(ctx, playback, query)
+		if err != nil {
+			return p115integration.File{}, "", false, err
+		}
+		if found {
+			return *target, "", true, nil
+		}
 	}
 	// Recheck after both the lock wait and target lookup, before consuming quota
 	// or beginning any task, preID read or retained Provider write.
@@ -985,6 +1014,7 @@ func (service *Service) resolveUnderLock(
 	if !validTargetFile(target, query) {
 		return service.failTask(verifyCtx, task.ID, "target_invalid", "target verification invalid", ErrTargetUnavailable)
 	}
+	service.targetGenerations.bump(targetGenKey)
 	if quota != nil {
 		// After Provider success, preserve pending on bookkeeping failure so its
 		// original five-minute TTL remains the only automatic release path.

@@ -55,16 +55,22 @@ func (locker *postgresTaskLocker) Acquire(ctx context.Context, playbackAccountID
 			locker.slots = make(chan struct{}, maxOpen-1)
 		}
 	})
-	releaseKey, err := locker.gate.acquire(ctx, strconv.FormatInt(int64(key), 10))
+	releaseKey, gateWaited, err := locker.gate.acquireWithWait(ctx, strconv.FormatInt(int64(key), 10))
 	if err != nil {
 		return nil, err
 	}
+	waited := gateWaited
 	if locker.slots != nil {
 		select {
 		case locker.slots <- struct{}{}:
-		case <-ctx.Done():
-			releaseKey()
-			return nil, ctx.Err()
+		default:
+			waited = true
+			select {
+			case locker.slots <- struct{}{}:
+			case <-ctx.Done():
+				releaseKey()
+				return nil, ctx.Err()
+			}
 		}
 	}
 	release := func() {
@@ -102,8 +108,9 @@ func (locker *postgresTaskLocker) Acquire(ctx context.Context, playbackAccountID
 		}
 		if acquired {
 			held = true
-			return &postgresTaskLock{conn: conn, namespace: directPlayLockNamespace, key: key, release: release}, nil
+			return &postgresTaskLock{conn: conn, namespace: directPlayLockNamespace, key: key, waited: waited, release: release}, nil
 		}
+		waited = true
 		_ = conn.Close()
 		timer := time.NewTimer(locker.pollInterval)
 		select {
@@ -119,7 +126,13 @@ type postgresTaskLock struct {
 	conn      *sql.Conn
 	namespace int32
 	key       int32
+	waited    bool
 	release   func()
+}
+
+// Waited 报告本次获取内容锁期间是否经历过本地队列、连接槽位或 PostgreSQL advisory lock 等待。
+func (lock *postgresTaskLock) Waited() bool {
+	return lock != nil && lock.waited
 }
 
 // Release unlocks on the same physical connection using an independent

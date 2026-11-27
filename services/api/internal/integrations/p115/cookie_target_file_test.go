@@ -51,8 +51,39 @@ func TestCookieHTTPAdapterFindTargetFilePollsUntilExactCandidateIsVisible(t *tes
 	if calls.Load() != 2 {
 		t.Fatalf("target search calls = %d, want 2", calls.Load())
 	}
-	if !reflect.DeepEqual(clock.waits, []time.Duration{targetVisibilityPollInterval}) {
+	if !reflect.DeepEqual(clock.waits, []time.Duration{defaultTargetVisibilityPollBackoff[0]}) {
 		t.Fatalf("target waits = %v", clock.waits)
+	}
+}
+
+func TestCookieHTTPAdapterFindTargetFileUsesProgressiveBackoffSequence(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		_, _ = w.Write([]byte(`{"state":true,"count":0,"data":[]}`))
+	}))
+	defer server.Close()
+
+	adapter := newTestTargetFileAdapter(t, server)
+	clock := newTargetFakeClock()
+	clock.bind(adapter)
+	adapter.targetVisibilityTimeout = 1200 * time.Millisecond
+
+	file, err := adapter.FindTargetFile(context.Background(), fixtureCredential(), fixtureTargetFileQuery())
+	if file != nil || !errors.Is(err, ErrTargetFileNotVisible) {
+		t.Fatalf("FindTargetFile() file=%+v error=%v, want ErrTargetFileNotVisible", file, err)
+	}
+	wantWaits := []time.Duration{
+		150 * time.Millisecond,
+		300 * time.Millisecond,
+		500 * time.Millisecond,
+		250 * time.Millisecond,
+	}
+	if !reflect.DeepEqual(clock.waits, wantWaits) {
+		t.Fatalf("progressive backoff waits = %v, want %v", clock.waits, wantWaits)
+	}
+	if calls.Load() != 5 {
+		t.Fatalf("progressive backoff calls = %d, want 5", calls.Load())
 	}
 }
 

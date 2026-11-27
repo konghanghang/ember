@@ -43,6 +43,12 @@ const (
 	maxSourceRangeBytes          = 1024 * 1024
 )
 
+var defaultTargetVisibilityPollBackoff = []time.Duration{
+	150 * time.Millisecond,
+	300 * time.Millisecond,
+	500 * time.Millisecond,
+}
+
 // CookieHTTPAdapter implements the Cookie/Web data-plane operations whose
 // request and response contracts are fixed by fake HTTP tests.
 type CookieHTTPAdapter struct {
@@ -62,10 +68,13 @@ type CookieHTTPAdapter struct {
 	now                     func() time.Time
 	wait                    func(context.Context, time.Duration) error
 	targetPollInterval      time.Duration
+	targetPollBackoff       []time.Duration
 	targetVisibilityTimeout time.Duration
 	sourceResolvePageSize   int
 	sourceResolveMaxEntries int
 	sourceFlights           sourceDirectoryFlights
+	uploadInfoCache         uploadInfoCache
+	sourceDownloadCache     sourceDownloadURLCache
 	sourceReadTimeout       func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 	limiter                 *accountRateLimiter
 }
@@ -129,6 +138,7 @@ func newCookieHTTPAdapter(client httpDoer, uploadInfoEndpoint, shaSearchEndpoint
 		now:                     time.Now,
 		wait:                    waitForCookieTargetPoll,
 		targetPollInterval:      targetVisibilityPollInterval,
+		targetPollBackoff:       defaultTargetVisibilityPollBackoff,
 		targetVisibilityTimeout: targetVisibilityTimeout,
 		sourceResolvePageSize:   sourceResolvePageSize,
 		sourceResolveMaxEntries: sourceResolveMaxEntries,
@@ -405,7 +415,7 @@ func (a *CookieHTTPAdapter) FindTargetFile(ctx context.Context, credential Crede
 	}
 
 	deadline := a.now().Add(a.targetVisibilityTimeout)
-	for {
+	for attempt := 0; ; attempt++ {
 		file, err := a.findTargetFileOnce(ctx, credential, FileQuery{
 			SHA1:     expectedSHA1,
 			Size:     query.Size,
@@ -418,7 +428,7 @@ func (a *CookieHTTPAdapter) FindTargetFile(ctx context.Context, credential Crede
 		if remaining <= 0 {
 			return nil, ErrTargetFileNotVisible
 		}
-		waitDuration := a.targetPollInterval
+		waitDuration := a.nextTargetPollInterval(attempt)
 		if remaining < waitDuration {
 			waitDuration = remaining
 		}
@@ -426,6 +436,22 @@ func (a *CookieHTTPAdapter) FindTargetFile(ctx context.Context, credential Crede
 			return nil, err
 		}
 	}
+}
+
+// nextTargetPollInterval 返回第 attempt 次未命中后的轮询等待间隔。
+// 若外部或测试显式覆盖了非默认固定间隔 targetPollInterval，则沿用该固定值；
+// 否则按渐进退避序列等待，超出后封顶在最后一个值。
+func (a *CookieHTTPAdapter) nextTargetPollInterval(attempt int) time.Duration {
+	if a.targetPollInterval > 0 && a.targetPollInterval != targetVisibilityPollInterval {
+		return a.targetPollInterval
+	}
+	if len(a.targetPollBackoff) > 0 {
+		if attempt < len(a.targetPollBackoff) {
+			return a.targetPollBackoff[attempt]
+		}
+		return a.targetPollBackoff[len(a.targetPollBackoff)-1]
+	}
+	return a.targetPollInterval
 }
 
 // findTargetFileOnce performs one first-page target search and fails closed on multiple exact matches.
@@ -482,15 +508,60 @@ func (a *CookieHTTPAdapter) findTargetFileOnce(ctx context.Context, credential C
 
 // InitRapidUpload builds the encrypted Cookie upload request and maps the
 // provider's direct status response into Ember-owned state semantics.
-func (a *CookieHTTPAdapter) InitRapidUpload(ctx context.Context, credential Credential, request RapidUploadRequest) (uploadResult RapidUploadResult, resultErr error) {
+// UploadInfo 按凭证指纹在进程内缓存并在鉴权/协议异常时失效并允许单次刷新重试。
+func (a *CookieHTTPAdapter) InitRapidUpload(ctx context.Context, credential Credential, request RapidUploadRequest) (RapidUploadResult, error) {
 	normalized, err := normalizeRapidUploadRequest(request)
 	if err != nil {
 		return RapidUploadResult{}, err
 	}
-	uploadInfo, err := a.GetUploadInfo(ctx, credential)
+	if _, err := validateCookieHTTPCredential(credential); err != nil {
+		return RapidUploadResult{}, err
+	}
+	cacheKey := uploadInfoCacheKey(credential)
+	uploadInfo, fromCache, err := a.uploadInfoCache.getOrFetch(ctx, cacheKey, a.now, func(fetchCtx context.Context) (UploadInfo, error) {
+		return a.GetUploadInfo(fetchCtx, credential)
+	})
 	if err != nil {
 		return RapidUploadResult{}, err
 	}
+	result, err := a.initRapidUploadOnce(ctx, credential, normalized, uploadInfo)
+	if err != nil {
+		if shouldInvalidateUploadInfoError(err) {
+			a.uploadInfoCache.invalidate(cacheKey)
+			if fromCache {
+				refreshed, refreshErr := a.GetUploadInfo(ctx, credential)
+				if refreshErr != nil {
+					return RapidUploadResult{}, refreshErr
+				}
+				a.uploadInfoCache.put(cacheKey, refreshed, a.now())
+				retryResult, retryErr := a.initRapidUploadOnce(ctx, credential, normalized, refreshed)
+				if retryErr != nil {
+					if shouldInvalidateUploadInfoError(retryErr) {
+						a.uploadInfoCache.invalidate(cacheKey)
+					}
+					return RapidUploadResult{}, retryErr
+				}
+				if retryResult.Status == RapidUploadProviderRejected {
+					a.uploadInfoCache.invalidate(cacheKey)
+				}
+				return retryResult, nil
+			}
+		}
+		return RapidUploadResult{}, err
+	}
+	if result.Status == RapidUploadProviderRejected {
+		a.uploadInfoCache.invalidate(cacheKey)
+	}
+	return result, nil
+}
+
+// shouldInvalidateUploadInfoError 判断秒传失败是否可能由缓存的旧 UploadInfo 引起。
+func shouldInvalidateUploadInfoError(err error) bool {
+	return errors.Is(err, ErrCredentialRejected) || errors.Is(err, ErrProviderProtocol)
+}
+
+// initRapidUploadOnce 使用已获取的 UploadInfo 发送单次加密秒传请求并记录观测指标。
+func (a *CookieHTTPAdapter) initRapidUploadOnce(ctx context.Context, credential Credential, normalized normalizedRapidUploadRequest, uploadInfo UploadInfo) (uploadResult RapidUploadResult, resultErr error) {
 	// Upload-info owns its own trace; only the actual upload request and
 	// response belong to this observation, avoiding nested HTTP timings.
 	ctx, observation := observeOperation(ctx, "rapid_upload")
@@ -670,6 +741,8 @@ func (a *CookieHTTPAdapter) GetDownloadURL(ctx context.Context, credential Crede
 
 // HashFileRange gives signed-URL preparation and the bounded CDN read separate
 // deadlines; only SHA1 and byte count leave the provider boundary.
+// 同一源文件的连续 Range 读取（如 preID 与 challenge）在安全余量内复用源下载链接，
+// 命中缓存但遇 CDN 401/403/410 时自动失效并重签一次。
 func (a *CookieHTTPAdapter) HashFileRange(
 	ctx context.Context,
 	credential Credential,
@@ -691,43 +764,109 @@ func (a *CookieHTTPAdapter) HashFileRange(
 	}
 	started := time.Now()
 	var downloadDuration, rangeDuration time.Duration
+	sourceDownloadCacheHit := false
 	defer func() {
-		logging.Debugf("[P115] code=source_range_completed sourceDownloadMs=%d rangeReadMs=%d durationMs=%d success=%t",
-			downloadDuration.Milliseconds(), rangeDuration.Milliseconds(), time.Since(started).Milliseconds(), resultErr == nil)
+		logging.Debugf("[P115] code=source_range_completed sourceDownloadMs=%d rangeReadMs=%d durationMs=%d success=%t sourceDownloadCacheHit=%t",
+			downloadDuration.Milliseconds(), rangeDuration.Milliseconds(), time.Since(started).Milliseconds(), resultErr == nil, sourceDownloadCacheHit)
 	}()
+
 	phaseLimit := sourceRangePhaseTimeout
+	pickCode := strings.TrimSpace(request.File.PickCode)
+	cacheKey := sourceDownloadURLCacheKey(credential, pickCode, rangeUserAgent)
+	download, fromCache := a.sourceDownloadCache.get(cacheKey, a.now())
+	sourceDownloadCacheHit = fromCache
+	if !fromCache {
+		var err error
+		download, err = a.fetchSourceDownloadURL(ctx, credential, pickCode, rangeUserAgent, phaseLimit, &downloadDuration)
+		if err != nil {
+			return FileRangeHash{}, err
+		}
+		a.sourceDownloadCache.put(cacheKey, download, a.now())
+	}
+
+	var statusCode int
+	result, statusCode, resultErr = a.executeSourceRangeRead(ctx, credential, request, download, rangeUserAgent, expectedBytes, phaseLimit, &rangeDuration)
+	if resultErr == nil {
+		return result, nil
+	}
+	if isSourceDownloadRetryStatus(statusCode) || errors.Is(resultErr, ErrDownloadURLExpired) {
+		a.sourceDownloadCache.invalidate(cacheKey)
+		if fromCache {
+			refreshed, refreshErr := a.fetchSourceDownloadURL(ctx, credential, pickCode, rangeUserAgent, phaseLimit, &downloadDuration)
+			if refreshErr != nil {
+				resultErr = refreshErr
+				return FileRangeHash{}, resultErr
+			}
+			a.sourceDownloadCache.put(cacheKey, refreshed, a.now())
+			result, statusCode, resultErr = a.executeSourceRangeRead(ctx, credential, request, refreshed, rangeUserAgent, expectedBytes, phaseLimit, &rangeDuration)
+			if resultErr != nil {
+				if isSourceDownloadRetryStatus(statusCode) {
+					a.sourceDownloadCache.invalidate(cacheKey)
+				}
+				return FileRangeHash{}, resultErr
+			}
+			return result, nil
+		}
+	}
+	return FileRangeHash{}, resultErr
+}
+
+// fetchSourceDownloadURL 在独立阶段超时预算内获取源文件签名下载链接并累加耗时。
+func (a *CookieHTTPAdapter) fetchSourceDownloadURL(
+	ctx context.Context,
+	credential Credential,
+	pickCode, userAgent string,
+	phaseLimit time.Duration,
+	downloadDuration *time.Duration,
+) (DownloadURLResult, error) {
 	downloadCtx, cancelDownload := a.sourcePhaseContext(ctx, phaseLimit)
+	defer cancelDownload()
 	downloadStarted := time.Now()
 	download, err := a.GetDownloadURL(downloadCtx, credential, DownloadURLRequest{
-		PickCode:  request.File.PickCode,
-		UserAgent: rangeUserAgent,
+		PickCode:  pickCode,
+		UserAgent: userAgent,
 	})
-	downloadDuration = time.Since(downloadStarted)
+	*downloadDuration += time.Since(downloadStarted)
 	err = sourceRangeStageResult(ctx, downloadCtx, err)
-	cancelDownload()
 	if err != nil {
-		return FileRangeHash{}, err
+		return DownloadURLResult{}, err
 	}
+	return download, nil
+}
+
+// executeSourceRangeRead 在独立阶段超时预算内执行单次 CDN Range 读取并累加耗时。
+func (a *CookieHTTPAdapter) executeSourceRangeRead(
+	ctx context.Context,
+	credential Credential,
+	request FileRangeRequest,
+	download DownloadURLResult,
+	userAgent string,
+	expectedBytes int64,
+	phaseLimit time.Duration,
+	rangeDuration *time.Duration,
+) (FileRangeHash, int, error) {
 	rangeCtx, cancelRange := a.sourcePhaseContext(ctx, phaseLimit)
 	defer cancelRange()
 	rangeStarted := time.Now()
-	result, resultErr = a.readFileRange(rangeCtx, credential, request, download, rangeUserAgent, expectedBytes)
-	rangeDuration = time.Since(rangeStarted)
-	resultErr = sourceRangeStageResult(ctx, rangeCtx, resultErr)
-	if resultErr != nil {
-		return FileRangeHash{}, resultErr
-	}
-	return result, nil
+	result, statusCode, err := a.readFileRange(rangeCtx, credential, request, download, userAgent, expectedBytes)
+	*rangeDuration += time.Since(rangeStarted)
+	err = sourceRangeStageResult(ctx, rangeCtx, err)
+	return result, statusCode, err
+}
+
+// isSourceDownloadRetryStatus 判断 CDN 响应状态码是否表明缓存签名链接已失效。
+func isSourceDownloadRetryStatus(statusCode int) bool {
+	return statusCode == http.StatusForbidden || statusCode == http.StatusUnauthorized || statusCode == http.StatusGone
 }
 
 // readFileRange observes only the CDN request and validates exact status,
 // encoding, range and length before hashing, including cancellation during body reads.
-func (a *CookieHTTPAdapter) readFileRange(ctx context.Context, credential Credential, request FileRangeRequest, download DownloadURLResult, userAgent string, expectedBytes int64) (result FileRangeHash, resultErr error) {
+func (a *CookieHTTPAdapter) readFileRange(ctx context.Context, credential Credential, request FileRangeRequest, download DownloadURLResult, userAgent string, expectedBytes int64) (result FileRangeHash, statusCode int, resultErr error) {
 	ctx, observation := observeOperation(ctx, "source_range")
 	defer func() { resultErr = observation.finish(resultErr) }()
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, download.URL, nil)
 	if err != nil {
-		return FileRangeHash{}, protocolError("range request build failed")
+		return FileRangeHash{}, 0, protocolError("range request build failed")
 	}
 	httpRequest.Header.Set("Accept", "*/*")
 	httpRequest.Header.Set("Accept-Encoding", "identity")
@@ -738,41 +877,42 @@ func (a *CookieHTTPAdapter) readFileRange(ctx context.Context, credential Creden
 	case DownloadHeadersSameUserAgentAndCookie:
 		httpRequest.Header.Set("Cookie", credential.Cookie)
 	default:
-		return FileRangeHash{}, ErrDownloadURLIncompatible
+		return FileRangeHash{}, 0, ErrDownloadURLIncompatible
 	}
 
 	response, err := observation.do(a.client, httpRequest)
 	if err != nil {
 		if ctx.Err() != nil {
-			return FileRangeHash{}, ctx.Err()
+			return FileRangeHash{}, 0, ctx.Err()
 		}
-		return FileRangeHash{}, err
+		return FileRangeHash{}, 0, err
 	}
 	defer closeResponseBody(response.Body)
+	statusCode = response.StatusCode
 	if response.StatusCode != http.StatusPartialContent {
 		if response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices {
-			return FileRangeHash{}, protocolError("range response status invalid")
+			return FileRangeHash{}, statusCode, protocolError("range response status invalid")
 		}
-		return FileRangeHash{}, fmt.Errorf("%w: %v", ErrProviderUnavailable, upstream.SafeUpstreamHTTPError("p115", response.StatusCode))
+		return FileRangeHash{}, statusCode, fmt.Errorf("%w: %v", ErrProviderUnavailable, upstream.SafeUpstreamHTTPError("p115", response.StatusCode))
 	}
 	if encoding := strings.TrimSpace(response.Header.Get("Content-Encoding")); encoding != "" && !strings.EqualFold(encoding, "identity") {
-		return FileRangeHash{}, protocolError("range response encoding invalid")
+		return FileRangeHash{}, statusCode, protocolError("range response encoding invalid")
 	}
 	if err := validateRangeResponseHeaders(response, request.Range, request.File.Size, expectedBytes); err != nil {
-		return FileRangeHash{}, err
+		return FileRangeHash{}, statusCode, err
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, expectedBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return FileRangeHash{}, ctx.Err()
+			return FileRangeHash{}, statusCode, ctx.Err()
 		}
-		return FileRangeHash{}, protocolError("range response read failed")
+		return FileRangeHash{}, statusCode, protocolError("range response read failed")
 	}
 	if int64(len(body)) != expectedBytes {
-		return FileRangeHash{}, protocolError("range response length invalid")
+		return FileRangeHash{}, statusCode, protocolError("range response length invalid")
 	}
 	hash := sha1.Sum(body)
-	return FileRangeHash{SHA1: strings.ToUpper(hex.EncodeToString(hash[:])), BytesRead: expectedBytes}, nil
+	return FileRangeHash{SHA1: strings.ToUpper(hex.EncodeToString(hash[:])), BytesRead: expectedBytes}, statusCode, nil
 }
 
 // DeleteFile serializes destructive requests by normalized Provider UID and

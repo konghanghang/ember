@@ -1,8 +1,8 @@
 # Gateway 115 直链冷启动耗时优化方案
 
-> 状态：待开发
+> 状态：进行中（阶段二本地实现与单元测试完成；阶段一部署与阶段三待推进）
 > 负责人：Ember
-> 更新时间：2026-11-26
+> 更新时间：2026-11-27
 
 ## 背景
 
@@ -148,10 +148,15 @@
 
 - **已完成项**：
   - 完成跨区冷启动耗时基线拆解与代码路径核对，形成三阶段优化方案并落位 `docs/plan/architecture/`。
+  - 阶段二本地实现与单元测试完成：
+    - `CookieHTTPAdapter.InitRapidUpload` 进程内 `UploadInfo` 缓存与单飞合并（TTL `20m`，按凭证指纹隔离，遇鉴权/协议异常自动失效并单次刷新重试）。
+    - `CookieHTTPAdapter.HashFileRange` 源 `DownloadURL` 短期复用（严格遵守 `ExpiresAt - 30s` 安全余量与 `5m` 上限，遇 CDN `401/403/410` 自动失效并单次重签回退）。
+    - `CookieHTTPAdapter.FindTargetFile` 渐进退避轮询（`150ms → 300ms → 500ms`，后续封顶 `500ms`，保留总超时与取消语义）。
+    - `directplay.Service` 无锁竞争且无本地代际变更时跳过锁内二次 `targetSearch`，发生锁等待或同目标写入代际变化时保留二次回查。
 - **剩余项**：
   - 阶段一：部署层近源出口代理与宿主机 DNS 缓存配置及前后基线对比。
-  - 阶段二：`GetUploadInfo` 缓存、`challenge` 复用源 `DownloadURL`、无竞争跳过二次 `targetSearch`、`FindTargetFile` 渐进退避及对应单测。
-  - 阶段三（可选）：`PlaybackInfo` 异步只读预热及限流保护单测。
+  - 阶段二真实运行态日志耗时对比验收。
+  - 阶段三（可选）：`PlaybackInfo` 异步只读预热及限流保护单测（视阶段一/二线上收益决定）。
 - **归档条件**：
   - 已采纳阶段的代码改动、单元测试、文档同步与上线后只读日志耗时对比均完成，且不再有待开发子项时，移入 `docs/archive/plan/architecture/`。
 

@@ -101,6 +101,9 @@ func TestPlaybackIntentAllowsReuseBeforeAndInsideContentLock(t *testing.T) {
 				provider.searchResults = [][]p115.File{{}, {provider.targetFile}}
 			}
 			service := newRoutedDirectPlayForTest(t, &fakeRoutedAccountRuntime{}, provider, p115quota.NewMemoryLeaseStore())
+			if underLock {
+				service.locker = &fakeTaskLocker{waited: true}
+			}
 			request := routedMediaPathRequest(http.MethodGet, "reuse")
 			request.AuthorizeTransfer = func() TransferAuthorization {
 				t.Error("existing target checked transfer intent")
@@ -141,6 +144,9 @@ func TestSenPlayerReuseWithoutTransfer(t *testing.T) {
 			}
 			leases := p115quota.NewMemoryLeaseStore()
 			service := newRoutedDirectPlayForTest(t, &fakeRoutedAccountRuntime{}, provider, leases)
+			if test.underLock {
+				service.locker = &fakeTaskLocker{waited: true}
+			}
 			request := routedMediaPathRequest(http.MethodGet, "session-1")
 			request.ClientUserAgent = "SenPlayer/6.0.4"
 			checks := 0
@@ -285,6 +291,7 @@ func (locker *intentWaitingLocker) Acquire(ctx context.Context, accountID, sha1 
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-locker.resume:
+		locker.fakeTaskLocker.waited = true
 		return locker.fakeTaskLocker.Acquire(ctx, accountID, sha1, size)
 	}
 }

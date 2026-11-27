@@ -223,7 +223,7 @@ func TestServiceResolveRunsOneChallengeAndPersistsSucceededTask(t *testing.T) {
 		t.Fatalf("Resolve() result = %+v", result)
 	}
 	timingFields := strings.Join(result.Timing.LogFields(), " ")
-	for _, expected := range []string{"targetSearchCalls=2", "lockWaitCalls=1", "preIDCalls=1", "rapidUploadCalls=2", "challengeCalls=1", "targetVerifyCalls=1", "downloadURLCalls=1"} {
+	for _, expected := range []string{"targetSearchCalls=1", "lockWaitCalls=1", "preIDCalls=1", "rapidUploadCalls=2", "challengeCalls=1", "targetVerifyCalls=1", "downloadURLCalls=1"} {
 		if !strings.Contains(timingFields, expected) {
 			t.Fatalf("challenge timing=%s missing %s", timingFields, expected)
 		}
@@ -725,20 +725,29 @@ func (store *fakeTaskStore) TouchSucceeded(_ context.Context, _ string, _ string
 type fakeTaskLocker struct {
 	acquireCount int
 	releaseCount int
+	waited       bool
 }
 
 func (locker *fakeTaskLocker) Acquire(_ context.Context, _ string, _ string, _ int64) (taskLock, error) {
 	locker.acquireCount++
-	return fakeTaskLock{release: func() { locker.releaseCount++ }}, nil
+	return fakeTaskLock{
+		waited:  locker.waited,
+		release: func() { locker.releaseCount++ },
+	}, nil
 }
 
 type fakeTaskLock struct {
+	waited  bool
 	release func()
 }
 
 func (lock fakeTaskLock) Release() error {
 	lock.release()
 	return nil
+}
+
+func (lock fakeTaskLock) Waited() bool {
+	return lock.waited
 }
 
 // fixtureResolveRequest represents an explicitly authorized playback request.

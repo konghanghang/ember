@@ -19,8 +19,14 @@ type requestGateEntry struct {
 
 // acquire returns a release function only after this caller owns the key.
 func (gate *requestGate) acquire(ctx context.Context, key string) (func(), error) {
+	release, _, err := gate.acquireWithWait(ctx, key)
+	return release, err
+}
+
+// acquireWithWait 在 acquire 的基础上额外报告本次获取是否经历了并发等待。
+func (gate *requestGate) acquireWithWait(ctx context.Context, key string) (func(), bool, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	gate.mu.Lock()
 	if gate.entries == nil {
@@ -34,19 +40,25 @@ func (gate *requestGate) acquire(ctx context.Context, key string) (func(), error
 	}
 	entry.refs++
 	gate.mu.Unlock()
+	waited := false
 	select {
-	case <-ctx.Done():
-		gate.forget(key, entry)
-		return nil, ctx.Err()
 	case <-entry.permit:
+	default:
+		waited = true
+		select {
+		case <-ctx.Done():
+			gate.forget(key, entry)
+			return nil, false, ctx.Err()
+		case <-entry.permit:
+		}
 	}
 	var once sync.Once
 	release := func() { once.Do(func() { entry.permit <- struct{}{}; gate.forget(key, entry) }) }
 	if err := ctx.Err(); err != nil {
 		release()
-		return nil, err
+		return nil, false, err
 	}
-	return release, nil
+	return release, waited, nil
 }
 
 // forget drops idle keys after both owners and canceled waiters leave.
