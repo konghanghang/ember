@@ -449,6 +449,60 @@ describe('SettingsView', () => {
     wrapper.unmount()
   })
 
+  it('允许清空可留空的敏感配置项以恢复直连', async () => {
+    const configuredProxy = {
+      data: [
+        createConfigItem({
+          key: 'P115_PROXY_URL',
+          group: 'media',
+          groupLabel: '媒体集成',
+          label: '115 出口代理地址',
+          type: 'secret',
+          sensitive: true,
+          allowEmpty: true,
+          source: 'database',
+          hasValue: true,
+          maskedValue: '••••7890',
+          value: undefined,
+        }),
+      ],
+    }
+    const clearedProxy = {
+      data: [
+        createConfigItem({
+          key: 'P115_PROXY_URL',
+          group: 'media',
+          groupLabel: '媒体集成',
+          label: '115 出口代理地址',
+          type: 'secret',
+          sensitive: true,
+          allowEmpty: true,
+          source: 'database',
+          hasValue: false,
+          maskedValue: undefined,
+          value: undefined,
+        }),
+      ],
+    }
+    vi.mocked(getConfigs)
+      .mockResolvedValueOnce(configuredProxy)
+      .mockResolvedValueOnce(clearedProxy)
+    vi.mocked(updateConfig).mockResolvedValue(clearedProxy.data[0])
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const clearButton = findButton(wrapper, '清空')
+    expect(clearButton.exists()).toBe(true)
+    await clearButton.trigger('click')
+    await flushPromises()
+
+    expect(updateConfig).toHaveBeenCalledWith('P115_PROXY_URL', { value: '' })
+    expect(ElMessage.success).toHaveBeenCalledWith('115 出口代理地址已清空')
+    expect(wrapper.findAll('button').some(btn => btn.text().trim() === '清空')).toBe(false)
+    wrapper.unmount()
+  })
+
   it('多行配置项会渲染为 textarea 并按字符串保存', async () => {
     vi.mocked(getConfigs)
       .mockResolvedValueOnce({

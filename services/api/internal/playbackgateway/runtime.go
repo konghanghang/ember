@@ -59,6 +59,7 @@ type RuntimeSettings interface {
 	LogLevel(context.Context) (string, error)
 	P115TransferTriggerMode(context.Context) (string, error)
 	P115CompatibilityTransferLimits(context.Context) (configpkg.CompatibilityTransferLimits, error)
+	P115ProxyURL(context.Context) (string, error)
 }
 
 // ProductionDependencies are process-owned objects that remain injectable for
@@ -151,6 +152,7 @@ func NewProductionRuntime(
 	directPlayService := dependencies.DirectPlayService
 	playbackSessionService := dependencies.PlaybackSessionService
 	if directPlayService == nil {
+		p115integration.SetCookieProxyProvider(dependencies.Settings.P115ProxyURL)
 		directPlayService, playbackSessionService, dependencyCloser, err = newProductionDirectPlayService(
 			dependencies.Database, config.encryptionKey, identity.ID, config.redisURL, config.businessTimezone,
 		)

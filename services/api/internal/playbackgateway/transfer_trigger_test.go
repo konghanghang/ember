@@ -155,6 +155,13 @@ func (settings fakeRuntimeSettings) P115TransferTriggerMode(ctx context.Context)
 	return config.TransferTriggerModeStrict, nil
 }
 
+func (settings fakeRuntimeSettings) P115ProxyURL(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	return settings[config.P115ProxyURLKey], nil
+}
+
 // TestRuntimeBindsTransferTriggerPolicy proves production wiring consumes the
 // administrator policy rather than silently using the strict nil dependency.
 func TestRuntimeBindsTransferTriggerPolicy(t *testing.T) {

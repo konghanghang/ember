@@ -62,6 +62,7 @@ const configs = ref<AdminConfigItem[]>([])
 const draftValues = ref<Record<string, any>>({})
 const savingGroups = ref<Record<string, boolean>>({})
 const testingGroups = ref<Record<string, boolean>>({})
+const clearingItems = ref<Record<string, boolean>>({})
 const groupTabRefs = ref<Partial<Record<ConfigGroupKey, HTMLButtonElement | null>>>({})
 const apiKeyConfigured = ref(false)
 const apiKeyMutating = ref(false)
@@ -188,6 +189,20 @@ const handleResetGroup = (group: ConfigGroupSection) => {
   }
 
   ElMessage.success(`${group.label}已恢复到当前生效值`)
+}
+
+/** 清空允许留空的敏感配置项，恢复默认直连行为。 */
+const handleClearSensitiveItem = async (item: AdminConfigItem) => {
+  clearingItems.value[item.key] = true
+  try {
+    await updateConfig(item.key, { value: '' })
+    ElMessage.success(`${item.label}已清空`)
+    await fetchConfigs()
+  } catch {
+    // 请求层已经展示服务端错误，页面只接住异常并恢复按钮状态。
+  } finally {
+    clearingItems.value[item.key] = false
+  }
 }
 
 const handleTestGroup = async (group: ConfigGroupSection) => {
@@ -829,14 +844,27 @@ onMounted(async () => {
                     controls-position="right"
                   />
 
-                  <el-input
+                  <div
                     v-else-if="item.editable && item.sensitive"
-                    v-model="draftValues[item.key]"
-                    show-password
-                    :placeholder="item.hasValue ? (item.maskedValue ? `${item.maskedValue}（输入新值以覆盖）` : '已设置，输入新值以覆盖') : '请输入配置值'"
-                    clearable
-                    class="input-ember"
-                  />
+                    class="flex items-center gap-2"
+                  >
+                    <el-input
+                      v-model="draftValues[item.key]"
+                      show-password
+                      :placeholder="item.hasValue ? (item.maskedValue ? `${item.maskedValue}（输入新值以覆盖）` : '已设置，输入新值以覆盖') : (item.placeholder || '请输入配置值')"
+                      clearable
+                      class="input-ember"
+                    />
+                    <button
+                      v-if="item.allowEmpty && item.hasValue"
+                      type="button"
+                      @click="handleClearSensitiveItem(item)"
+                      :disabled="clearingItems[item.key]"
+                      class="shrink-0 cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {{ clearingItems[item.key] ? '清空中...' : '清空' }}
+                    </button>
+                  </div>
 
                   <el-input
                     v-else-if="item.editable && item.multiline"

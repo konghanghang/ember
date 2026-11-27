@@ -1,8 +1,13 @@
 package p115
 
 import (
+	"context"
+	"fmt"
+	"log"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
@@ -16,10 +21,112 @@ const (
 	cookieTransportTLSHandshakeTimeout = 5 * time.Second
 )
 
+// ProxyURLProvider 读取当前 115 专用出口代理地址；返回空字符串表示直连。
+type ProxyURLProvider func(ctx context.Context) (string, error)
+
 var (
 	cookieTransportOnce sync.Once
 	cookieTransport     *http.Transport
+	cookieProxyState    = &dynamicCookieProxy{}
 )
+
+// dynamicCookieProxy 为 115 专用连接池提供运行期代理热切换与空闲连接清理，
+// 不修改全局 http.DefaultTransport 或 Emby 转发连接池。
+type dynamicCookieProxy struct {
+	mu          sync.Mutex
+	provider    ProxyURLProvider
+	initialized bool
+	lastRaw     string
+	transport   *http.Transport
+}
+
+// SetCookieProxyProvider 绑定或替换 115 专用连接池的运行期代理提供者，
+// 并清理已有空闲连接以使新配置立即生效。传入 nil 时回退到进程环境变量代理。
+func SetCookieProxyProvider(provider ProxyURLProvider) {
+	transport := sharedCookieTransport()
+	cookieProxyState.setProvider(provider, transport)
+}
+
+func (p *dynamicCookieProxy) setProvider(provider ProxyURLProvider, transport *http.Transport) {
+	p.mu.Lock()
+	p.provider = provider
+	p.initialized = false
+	p.lastRaw = ""
+	if transport != nil {
+		p.transport = transport
+	}
+	targetTransport := p.transport
+	p.mu.Unlock()
+	if targetTransport != nil {
+		targetTransport.CloseIdleConnections()
+	}
+}
+
+func (p *dynamicCookieProxy) bindTransport(transport *http.Transport) {
+	p.mu.Lock()
+	p.transport = transport
+	p.mu.Unlock()
+}
+
+// proxyForRequest 解析本次 115 请求应使用的代理地址；
+// 仅在配置变更时清理旧空闲连接并输出脱敏日志（不含账密）。
+func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error) {
+	p.mu.Lock()
+	provider := p.provider
+	p.mu.Unlock()
+	if provider == nil {
+		return http.ProxyFromEnvironment(req)
+	}
+
+	ctx := context.Background()
+	if req != nil {
+		ctx = req.Context()
+	}
+	raw, err := provider(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: proxy config unavailable", ErrProviderUnavailable)
+	}
+	raw = strings.TrimSpace(raw)
+	var parsed *url.URL
+	if raw != "" {
+		parsed, err = url.Parse(raw)
+		if err != nil || !parsed.IsAbs() || parsed.Host == "" {
+			return nil, fmt.Errorf("%w: proxy url invalid", ErrProviderUnavailable)
+		}
+	}
+
+	var toClose *http.Transport
+	changed := false
+	p.mu.Lock()
+	if !p.initialized {
+		p.initialized = true
+		p.lastRaw = raw
+		if raw != "" {
+			changed = true
+		}
+	} else if p.lastRaw != raw {
+		p.lastRaw = raw
+		toClose = p.transport
+		changed = true
+	}
+	p.mu.Unlock()
+
+	if toClose != nil {
+		toClose.CloseIdleConnections()
+	}
+	if changed {
+		log.Printf("[P115] level=info code=proxy_config_updated enabled=%t target=%q", parsed != nil, redactProxyURL(parsed))
+	}
+	return parsed, nil
+}
+
+// redactProxyURL 仅保留代理协议与主机端口，绝不暴露用户名、密码或查询参数。
+func redactProxyURL(parsed *url.URL) string {
+	if parsed == nil {
+		return "direct"
+	}
+	return strings.ToLower(parsed.Scheme) + "://" + parsed.Host
+}
 
 // sharedCookieTransport returns one process-wide 115 connection pool. The
 // Cookie provider, adapter and validator all talk to the same few 115 hosts;
@@ -27,7 +134,7 @@ var (
 // concurrent playback starts would otherwise keep re-dialing TLS.
 func sharedCookieTransport() *http.Transport {
 	cookieTransportOnce.Do(func() {
-		cookieTransport = newCookieTransport()
+		cookieTransport = newCookieTransportWithProxy(cookieProxyState)
 	})
 	return cookieTransport
 }
@@ -35,11 +142,16 @@ func sharedCookieTransport() *http.Transport {
 // newCookieTransport clones the standard transport to keep proxy and HTTP/2
 // behavior, and bounds only connection setup, never a response body read.
 func newCookieTransport() *http.Transport {
+	return newCookieTransportWithProxy(&dynamicCookieProxy{})
+}
+
+func newCookieTransportWithProxy(proxyState *dynamicCookieProxy) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		base = &http.Transport{Proxy: http.ProxyFromEnvironment}
 	}
 	transport := base.Clone()
+	transport.Proxy = proxyState.proxyForRequest
 	transport.MaxIdleConns = cookieTransportMaxIdleConns
 	transport.MaxIdleConnsPerHost = cookieTransportMaxIdleConnsPerHost
 	transport.IdleConnTimeout = cookieTransportIdleConnTimeout
@@ -52,5 +164,6 @@ func newCookieTransport() *http.Transport {
 	if transport.TLSClientConfig != nil {
 		transport.TLSClientConfig.InsecureSkipVerify = false
 	}
+	proxyState.bindTransport(transport)
 	return transport
 }

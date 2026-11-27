@@ -41,6 +41,7 @@ type appHandlers struct {
 }
 
 func newAppHandlers() (*appHandlers, error) {
+	p115integration.SetCookieProxyProvider(configpkg.NewConfigService().P115ProxyURL)
 	return newAppHandlersWithP115Validator(p115integration.NewCookieProvider())
 }
 

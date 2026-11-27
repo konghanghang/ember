@@ -1,7 +1,11 @@
 package p115
 
 import (
+	"context"
+	"errors"
 	"net/http"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -26,5 +30,51 @@ func TestCookieHTTPClientsShareBoundedTransport(t *testing.T) {
 	}
 	if first.Timeout != cookieHTTPClientTimeout || first.CheckRedirect == nil {
 		t.Fatalf("client timeout=%s redirectPolicy=%t", first.Timeout, first.CheckRedirect != nil)
+	}
+}
+
+func TestDynamicCookieProxySwitchesAndFailsClosed(t *testing.T) {
+	proxyState := &dynamicCookieProxy{}
+	transport := newCookieTransportWithProxy(proxyState)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://webapi.115.com/files/search", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequestWithContext() error = %v", err)
+	}
+
+	current := "socks5h://user:top-secret@127.0.0.1:1080"
+	var providerErr error
+	proxyState.setProvider(func(context.Context) (string, error) {
+		if providerErr != nil {
+			return "", providerErr
+		}
+		return current, nil
+	}, transport)
+
+	got, err := transport.Proxy(req)
+	if err != nil || got == nil || got.String() != current {
+		t.Fatalf("Proxy(configured) = %v, %v; want %s", got, err, current)
+	}
+
+	// 清空配置后立即切换为直连。
+	current = ""
+	got, err = transport.Proxy(req)
+	if err != nil || got != nil {
+		t.Fatalf("Proxy(cleared) = %v, %v; want nil, nil", got, err)
+	}
+
+	// 配置读取失败时 fail-closed，不静默绕过代理且不泄露敏感信息。
+	providerErr = errors.New("db unavailable: top-secret")
+	got, err = transport.Proxy(req)
+	if !errors.Is(err, ErrProviderUnavailable) || got != nil {
+		t.Fatalf("Proxy(error) = %v, %v; want ErrProviderUnavailable", got, err)
+	}
+	if strings.Contains(err.Error(), "top-secret") {
+		t.Fatalf("Proxy(error) leaked secret: %v", err)
+	}
+
+	// 脱敏输出只保留协议与主机端口。
+	parsed, _ := url.Parse("http://user:top-secret@proxy.example.com:7890")
+	if redacted := redactProxyURL(parsed); redacted != "http://proxy.example.com:7890" {
+		t.Fatalf("redactProxyURL() = %q", redacted)
 	}
 }
