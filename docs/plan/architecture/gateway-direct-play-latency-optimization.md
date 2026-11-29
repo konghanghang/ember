@@ -93,7 +93,7 @@
   - `config.ConfigService`（阶段一）：
     - 新增 `P115ProxyURLKey = "P115_PROXY_URL"` 及运行期短缓存读取方法 `P115ProxyURL(ctx)`，供 `ember-api` 与 `ember-gateway` 复用同一配置源。
   - `p115` 传输层（阶段一）：
-    - `cookie_transport.go` 支持注入运行期代理 URL 解析器（`func(*http.Request) (*url.URL, error)`），仅作用于 115 专用 `http.Transport`，完全隔离 `playbackgateway/transport.go`（Emby 连接池）。
+    - `cookie_transport.go` 通过 `SetCookieProxyProvider(ProxyURLProvider)` 注入运行期代理地址读取器，`ProxyURLProvider` 签名为 `func(ctx context.Context) (string, error)`（返回空字符串表示直连），由 115 专用 `http.Transport.Proxy` 在每次请求时调用；仅作用于 115 专用连接池，完全隔离 `playbackgateway/transport.go`（Emby 连接池）。未绑定读取器时 115 请求直连，不读取 `HTTP(S)_PROXY` 环境变量。
     - 当运行期检测到 `P115_PROXY_URL` 值发生变化（新增、切换或清空）时，主动调用 `CloseIdleConnections()` 释放旧空闲连接，确保后续请求立即切到新出口或直连。
   - `p115.CookieHTTPAdapter` 内部维护进程内轻量缓存（阶段二）：
     - `UploadInfo` 缓存：Key 为 `(accountID, cookieFingerprint)`，TTL `15~30m`，遇鉴权拒绝或上传协议错误时主动失效；仅在秒传请求尚未发出（载荷/请求构建失败）或 `ErrCredentialRejected` 时允许单次刷新重试，请求已发出后的响应阶段协议错误只失效、不重发写入。
@@ -143,7 +143,7 @@
 ### 5. 失败路径与边界条件
 
 - **代理配置误伤内网流量与敏感信息泄露**：`P115_PROXY_URL` 仅绑定到 `p115` 专用连接池，绝不修改全局 `http.DefaultTransport` 或 Emby 转发连接池；代理账密加密存库，日志与错误消息严禁输出原始代理 URL 或账密。
-- **代理不可达或运行期读取配置异常**：若代理节点不可达，115 请求按现有 `ErrProviderUnavailable` / 回退 Emby 策略失败关闭，不静默绕过管理员配置的代理；若数据库短缓存过期后临时读取 `settings` 失败，按 fail-closed 或沿用既有 `ConfigService` 语义处理，避免错误泄露凭证。
+- **代理不可达或运行期读取配置异常**：fail-closed 范围为 `P115_PROXY_URL` 读取失败（含数据库读取失败、解密失败）与持久值不是合法代理 URL 两类；此时本次 115 请求直接失败并回退 Emby，不静默直连、不绕过管理员配置的代理，错误只含固定原因码、不含原始 URL 或账密。该类故障使用独立哨兵 `ErrProxyConfigUnavailable`（同时满足 `ErrProviderUnavailable` 以复用回退映射），属于本地配置故障，不回写 115 账号运行期健康。代理节点本身不可达属于网络故障，按现有 `ErrProviderUnavailable` 处理并回退 Emby。未配置或配置为空时直连，不属于 fail-closed 范围。
 - **`UploadInfo` 缓存陈旧**：若账号 Cookie 更新或服务端 `userkey` 轮换，缓存必须通过 Cookie 指纹自动隔离，并在遇到 `ErrCredentialRejected` / 协议错误 / 秒传业务拒绝时清除缓存；为避免重复写入，响应阶段协议错误不重发秒传请求。
 - **源 `DownloadURL` 提前失效**：`challenge` 复用源链接遇 CDN `403` 或过期时，只允许自动刷新 1 次，避免死循环；刷新后仍失败则按原 `challenge_failed` 路径回退 Emby。
 - **跳过二次 `targetSearch` 的并发正确性**：Gateway 只支持单副本部署，这是跳过锁内二次 `targetSearch` 的前提（代际记录只在进程内，多副本时其他进程刚完成的转存无法被感知）；在此前提下，仅在无锁等待、无代际变更时才可跳过，一旦发生锁等待或进程内存在同目标完成记录，必须重新查询目标。部署约束见 `docs/runbooks/deployment.md`。
@@ -205,8 +205,8 @@
 - `npm run build`
 
 核心新增/更新测试用例覆盖：
-1. （阶段一）`P115_PROXY_URL` 合法/非法 URL 校验（含 `http`/`https`/`socks5`/`socks5h` 与留空直连）、加密存储脱敏、115 连接池热切换与 `CloseIdleConnections` 触发，以及 Emby 连接池不受影响的隔离验证。
-2. （阶段二）`UploadInfo` 缓存命中、Cookie 变更自动失效、鉴权失败失效重拉。
+1. （阶段一，已覆盖）`P115_PROXY_URL` 合法/非法 URL 校验与错误不泄露（`config/p115_proxy_url_test.go`）；加密存储读取、空值直连与 5 秒缓存（同文件）；配置切换时 `CloseIdleConnections` 触发与脱敏日志、未绑定/空配置不读环境变量代理、代理配置故障哨兵穿透观测层（`p115/cookie_transport_test.go`）；代理配置故障不回写账号健康（`directplay/file_failure_test.go`）；Gateway 装配期绑定代理读取器、Emby 连接池与全局默认连接池不受 115 代理影响（`playbackgateway/p115_proxy_binding_test.go`）；设置中心「清空」二次确认与取消（`SettingsView.spec.ts`）。
+2. （阶段二，已覆盖）`UploadInfo` 缓存命中、Cookie 变更与 TTL 过期重拉、响应阶段协议错误只失效不重发、重试条件判定、单飞并发合并、单个调用方取消不影响共享拉取、全部等待方离开后取消且不写缓存（`p115/cookie_upload_info_cache_test.go`）。`ErrCredentialRejected` 重试仅有判定函数单测，秒传端点目前没有可触发该错误的 fake 响应路径。
 3. （阶段二）`HashFileRange` 连续读取同一源文件的 `preID` 与 `challenge` 时仅调用 1 次 `GetDownloadURL`，以及 CDN 返回 `403`/过期时的单次重签回退。
 4. （阶段二）无锁竞争跳过二次 `targetSearch`；存在并发锁等待或同目标写入后仍执行二次 `targetSearch` 且不重复转存。
 5. （阶段二）`FindTargetFile` 渐进退避间隔序列、总超时上限与上下文取消行为。
