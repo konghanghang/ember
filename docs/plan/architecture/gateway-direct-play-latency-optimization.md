@@ -96,7 +96,7 @@
     - `cookie_transport.go` 支持注入运行期代理 URL 解析器（`func(*http.Request) (*url.URL, error)`），仅作用于 115 专用 `http.Transport`，完全隔离 `playbackgateway/transport.go`（Emby 连接池）。
     - 当运行期检测到 `P115_PROXY_URL` 值发生变化（新增、切换或清空）时，主动调用 `CloseIdleConnections()` 释放旧空闲连接，确保后续请求立即切到新出口或直连。
   - `p115.CookieHTTPAdapter` 内部维护进程内轻量缓存（阶段二）：
-    - `UploadInfo` 缓存：Key 为 `(accountID, cookieFingerprint)`，TTL `15~30m`，遇鉴权拒绝或上传协议错误时主动失效并允许单次刷新。
+    - `UploadInfo` 缓存：Key 为 `(accountID, cookieFingerprint)`，TTL `15~30m`，遇鉴权拒绝或上传协议错误时主动失效；仅在秒传请求尚未发出（载荷/请求构建失败）或 `ErrCredentialRejected` 时允许单次刷新重试，请求已发出后的响应阶段协议错误只失效、不重发写入。
     - 源 `DownloadURL` 短期缓存（或 `HashFileRange` 支持复用同一转存任务内的签名下载链接）：Key 为 `(accountID, pickCode, userAgent)`，过期时间严格遵守 URL 自带 `t` 过期时间减去安全余量（如 `30s`），且仅限同进程源站 Range 读取复用；遇 `403` / 过期错误时失效并回退重签一次。
   - `directplay.Service` 锁机制边界（阶段二）：
     - 单文件锁 `Acquire` 返回是否经历等待或锁代际（generation）变化；仅在发生锁等待或同一 `(playbackAccountID, sha1, size, targetParentID)` 在锁前查询后有过写完成记录时，才在 `resolveUnderLock` 中执行二次 `searchTarget`。
@@ -144,7 +144,7 @@
 
 - **代理配置误伤内网流量与敏感信息泄露**：`P115_PROXY_URL` 仅绑定到 `p115` 专用连接池，绝不修改全局 `http.DefaultTransport` 或 Emby 转发连接池；代理账密加密存库，日志与错误消息严禁输出原始代理 URL 或账密。
 - **代理不可达或运行期读取配置异常**：若代理节点不可达，115 请求按现有 `ErrProviderUnavailable` / 回退 Emby 策略失败关闭，不静默绕过管理员配置的代理；若数据库短缓存过期后临时读取 `settings` 失败，按 fail-closed 或沿用既有 `ConfigService` 语义处理，避免错误泄露凭证。
-- **`UploadInfo` 缓存陈旧**：若账号 Cookie 更新或服务端 `userkey` 轮换，缓存必须通过 Cookie 指纹自动隔离，并在遇到 `ErrCredentialRejected` / 协议错误时清除缓存。
+- **`UploadInfo` 缓存陈旧**：若账号 Cookie 更新或服务端 `userkey` 轮换，缓存必须通过 Cookie 指纹自动隔离，并在遇到 `ErrCredentialRejected` / 协议错误 / 秒传业务拒绝时清除缓存；为避免重复写入，响应阶段协议错误不重发秒传请求。
 - **源 `DownloadURL` 提前失效**：`challenge` 复用源链接遇 CDN `403` 或过期时，只允许自动刷新 1 次，避免死循环；刷新后仍失败则按原 `challenge_failed` 路径回退 Emby。
 - **跳过二次 `targetSearch` 的并发正确性**：仅在单机单 Gateway 实例且无锁等待、无代际变更时才可跳过（符合当前单副本部署假设）；一旦发生锁等待或进程内存在同目标完成记录，必须重新查询目标。
 - **只读预热触发 115 限流/风控**：预热任务须使用独立受限并发池；当账号处于限流冷却或风控冷却期时直接跳过预热，绝不抢占真实起播请求。
@@ -178,7 +178,7 @@
     - `p115` 专用连接池实现运行期代理热切换与 `CloseIdleConnections()` 空闲连接清理，日志仅输出脱敏协议与主机端口；`ember-api` 与 `ember-gateway` 均已装配绑定，完全隔离 Emby 转发连接池。
     - 管理后台 `SettingsView.vue` 支持可留空敏感项一键「清空」恢复直连，并补齐前端单元测试。
   - 阶段二本地实现与单元测试完成：
-    - `CookieHTTPAdapter.InitRapidUpload` 进程内 `UploadInfo` 缓存与单飞合并（TTL `20m`，按凭证指纹隔离，遇鉴权/协议异常自动失效并单次刷新重试）。
+    - `CookieHTTPAdapter.InitRapidUpload` 进程内 `UploadInfo` 缓存与单飞合并（TTL `20m`，按凭证指纹隔离，共享拉取保留调用方 trace 且不受单个调用方取消影响；遇鉴权/协议异常自动失效，仅请求未发出或鉴权拒绝时单次刷新重试）。
     - `CookieHTTPAdapter.HashFileRange` 源 `DownloadURL` 短期复用（严格遵守 `ExpiresAt - 30s` 安全余量与 `5m` 上限，遇 CDN `401/403/410` 自动失效并单次重签回退）。
     - `CookieHTTPAdapter.FindTargetFile` 渐进退避轮询（`150ms → 300ms → 500ms`，后续封顶 `500ms`，保留总超时与取消语义）。
     - `directplay.Service` 无锁竞争且无本地代际变更时跳过锁内二次 `targetSearch`，发生锁等待或同目标写入代际变化时保留二次回查。

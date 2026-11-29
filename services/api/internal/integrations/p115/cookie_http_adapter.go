@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -504,7 +505,8 @@ func (a *CookieHTTPAdapter) findTargetFileOnce(ctx context.Context, credential C
 
 // InitRapidUpload builds the encrypted Cookie upload request and maps the
 // provider's direct status response into Ember-owned state semantics.
-// UploadInfo 按凭证指纹在进程内缓存并在鉴权/协议异常时失效并允许单次刷新重试。
+// UploadInfo 按凭证指纹在进程内缓存；鉴权/协议异常时失效缓存，
+// 仅在请求未发出或被鉴权拒绝时用刷新后的 UploadInfo 重试一次，避免重复提交已发出的秒传写入。
 func (a *CookieHTTPAdapter) InitRapidUpload(ctx context.Context, credential Credential, request RapidUploadRequest) (RapidUploadResult, error) {
 	normalized, err := normalizeRapidUploadRequest(request)
 	if err != nil {
@@ -520,28 +522,30 @@ func (a *CookieHTTPAdapter) InitRapidUpload(ctx context.Context, credential Cred
 	if err != nil {
 		return RapidUploadResult{}, err
 	}
+	result, err := a.initRapidUploadWithCache(ctx, credential, normalized, uploadInfo, cacheKey)
+	if err == nil || !fromCache || !shouldRetryRapidUploadWithRefresh(err) {
+		return result, err
+	}
+	refreshed, err := a.GetUploadInfo(ctx, credential)
+	if err != nil {
+		return RapidUploadResult{}, err
+	}
+	a.uploadInfoCache.put(cacheKey, refreshed, a.now())
+	return a.initRapidUploadWithCache(ctx, credential, normalized, refreshed, cacheKey)
+}
+
+// initRapidUploadWithCache 发送一次秒传请求，并在结果表明 UploadInfo 可能陈旧时失效缓存。
+func (a *CookieHTTPAdapter) initRapidUploadWithCache(
+	ctx context.Context,
+	credential Credential,
+	normalized normalizedRapidUploadRequest,
+	uploadInfo UploadInfo,
+	cacheKey [sha256.Size]byte,
+) (RapidUploadResult, error) {
 	result, err := a.initRapidUploadOnce(ctx, credential, normalized, uploadInfo)
 	if err != nil {
 		if shouldInvalidateUploadInfoError(err) {
 			a.uploadInfoCache.invalidate(cacheKey)
-			if fromCache {
-				refreshed, refreshErr := a.GetUploadInfo(ctx, credential)
-				if refreshErr != nil {
-					return RapidUploadResult{}, refreshErr
-				}
-				a.uploadInfoCache.put(cacheKey, refreshed, a.now())
-				retryResult, retryErr := a.initRapidUploadOnce(ctx, credential, normalized, refreshed)
-				if retryErr != nil {
-					if shouldInvalidateUploadInfoError(retryErr) {
-						a.uploadInfoCache.invalidate(cacheKey)
-					}
-					return RapidUploadResult{}, retryErr
-				}
-				if retryResult.Status == RapidUploadProviderRejected {
-					a.uploadInfoCache.invalidate(cacheKey)
-				}
-				return retryResult, nil
-			}
 		}
 		return RapidUploadResult{}, err
 	}
@@ -554,6 +558,19 @@ func (a *CookieHTTPAdapter) InitRapidUpload(ctx context.Context, credential Cred
 // shouldInvalidateUploadInfoError 判断秒传失败是否可能由缓存的旧 UploadInfo 引起。
 func shouldInvalidateUploadInfoError(err error) bool {
 	return errors.Is(err, ErrCredentialRejected) || errors.Is(err, ErrProviderProtocol)
+}
+
+// shouldRetryRapidUploadWithRefresh 只允许请求未发出（载荷/请求构建失败）或被鉴权拒绝时重试；
+// 请求已发出后的响应阶段协议错误可能对应 115 已保留文件，重发会造成重复写入。
+func shouldRetryRapidUploadWithRefresh(err error) bool {
+	if errors.Is(err, ErrCredentialRejected) {
+		return true
+	}
+	var protocolErr *RapidUploadProtocolError
+	if !errors.As(err, &protocolErr) {
+		return false
+	}
+	return protocolErr.Phase == RapidUploadPhasePayloadBuild || protocolErr.Phase == RapidUploadPhaseRequestBuild
 }
 
 // initRapidUploadOnce 使用已获取的 UploadInfo 发送单次加密秒传请求并记录观测指标。

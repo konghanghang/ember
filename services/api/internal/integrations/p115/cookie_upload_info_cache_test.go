@@ -3,6 +3,7 @@ package p115
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -60,31 +61,21 @@ func TestCookieHTTPAdapterInitRapidUploadCachesUploadInfoAcrossCalls(t *testing.
 	}
 }
 
-func TestCookieHTTPAdapterInitRapidUploadInvalidatesAndRefreshesOnceOnCachedFailure(t *testing.T) {
+// TestCookieHTTPAdapterInitRapidUploadDoesNotResendAfterResponsePhaseError 锁定请求已发出后的
+// 响应阶段协议错误只失效 UploadInfo 缓存、不重发秒传写入；下一次调用重新拉取 UploadInfo。
+func TestCookieHTTPAdapterInitRapidUploadDoesNotResendAfterResponsePhaseError(t *testing.T) {
 	var uploadInfoCalls, uploadInitCalls atomic.Int32
 	adapter, err := newCookieHTTPAdapter(httpDoerFunc(func(request *http.Request) (*http.Response, error) {
 		switch request.URL.Path {
 		case "/app/uploadinfo":
-			call := uploadInfoCalls.Add(1)
-			if call == 1 {
-				return jsonHTTPResponse(http.StatusOK, `{"state":true,"user_id":12345,"userkey":"stale-user-key"}`), nil
-			}
-			return jsonHTTPResponse(http.StatusOK, `{"state":true,"user_id":12345,"userkey":"fresh-user-key"}`), nil
+			uploadInfoCalls.Add(1)
+			return jsonHTTPResponse(http.StatusOK, `{"state":true,"user_id":12345,"userkey":"fixture-user-key"}`), nil
 		case "/4.0/initupload.php":
-			call := uploadInitCalls.Add(1)
-			switch call {
-			case 1:
-				// 首次调用填充缓存。
-				return binaryHTTPResponse(http.StatusOK, encryptedUploadResponse(t, `{"status":2,"statuscode":0}`)), nil
-			case 2:
-				// 第二次命中缓存但遇协议错误，应触发失效并单次刷新重试。
+			if uploadInitCalls.Add(1) == 2 {
+				// 命中缓存的第二次调用遇到响应解密失败，此时 115 可能已经处理了写入。
 				return binaryHTTPResponse(http.StatusOK, []byte("not-encrypted")), nil
-			case 3:
-				return binaryHTTPResponse(http.StatusOK, encryptedUploadResponse(t, `{"status":2,"statuscode":0}`)), nil
-			default:
-				// 第三次对外调用：先命中缓存失败，刷新一次后依然失败，不再继续重试。
-				return binaryHTTPResponse(http.StatusOK, []byte("still-invalid")), nil
 			}
+			return binaryHTTPResponse(http.StatusOK, encryptedUploadResponse(t, `{"status":2,"statuscode":0}`)), nil
 		default:
 			t.Fatalf("unexpected request path: %s", request.URL.Path)
 			return nil, nil
@@ -98,20 +89,44 @@ func TestCookieHTTPAdapterInitRapidUploadInvalidatesAndRefreshesOnceOnCachedFail
 	if _, err := adapter.InitRapidUpload(context.Background(), fixtureCredential(), fixtureRapidUploadRequest()); err != nil {
 		t.Fatalf("seed InitRapidUpload() error = %v", err)
 	}
-	result, err := adapter.InitRapidUpload(context.Background(), fixtureCredential(), fixtureRapidUploadRequest())
-	if err != nil || result.Status != RapidUploadReused {
-		t.Fatalf("refresh retry InitRapidUpload() = %+v, %v", result, err)
+	_, err = adapter.InitRapidUpload(context.Background(), fixtureCredential(), fixtureRapidUploadRequest())
+	var protocolErr *RapidUploadProtocolError
+	if !errors.As(err, &protocolErr) || protocolErr.Phase != RapidUploadPhaseResponseDecrypt {
+		t.Fatalf("response-phase InitRapidUpload() error = %v, want response_decrypt protocol error", err)
 	}
-	if uploadInfoCalls.Load() != 2 || uploadInitCalls.Load() != 3 {
-		t.Fatalf("after single refresh calls uploadInfo=%d uploadInit=%d, want 2 and 3", uploadInfoCalls.Load(), uploadInitCalls.Load())
+	if uploadInfoCalls.Load() != 1 || uploadInitCalls.Load() != 2 {
+		t.Fatalf("response-phase error must not resend: uploadInfo=%d uploadInit=%d, want 1 and 2", uploadInfoCalls.Load(), uploadInitCalls.Load())
 	}
 
-	_, err = adapter.InitRapidUpload(context.Background(), fixtureCredential(), fixtureRapidUploadRequest())
-	if !errors.Is(err, ErrProviderProtocol) {
-		t.Fatalf("persistent failure error = %v, want ErrProviderProtocol", err)
+	result, err := adapter.InitRapidUpload(context.Background(), fixtureCredential(), fixtureRapidUploadRequest())
+	if err != nil || result.Status != RapidUploadReused {
+		t.Fatalf("after invalidation InitRapidUpload() = %+v, %v", result, err)
 	}
-	if uploadInfoCalls.Load() != 3 || uploadInitCalls.Load() != 5 {
-		t.Fatalf("persistent failure must stop after one refresh: uploadInfo=%d uploadInit=%d, want 3 and 5", uploadInfoCalls.Load(), uploadInitCalls.Load())
+	if uploadInfoCalls.Load() != 2 || uploadInitCalls.Load() != 3 {
+		t.Fatalf("invalidated cache must refetch once: uploadInfo=%d uploadInit=%d, want 2 and 3", uploadInfoCalls.Load(), uploadInitCalls.Load())
+	}
+}
+
+// TestShouldRetryRapidUploadWithRefresh 锁定只有请求未发出或鉴权拒绝时允许刷新重试。
+func TestShouldRetryRapidUploadWithRefresh(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"credential rejected", fmt.Errorf("wrapped: %w", ErrCredentialRejected), true},
+		{"payload build", rapidUploadProtocolError(RapidUploadPhasePayloadBuild, nil, nil), true},
+		{"request build", rapidUploadProtocolError(RapidUploadPhaseRequestBuild, nil, nil), true},
+		{"response read", rapidUploadProtocolError(RapidUploadPhaseResponseRead, nil, nil), false},
+		{"response too large", rapidUploadProtocolError(RapidUploadPhaseResponseTooLarge, nil, nil), false},
+		{"response decrypt", rapidUploadProtocolError(RapidUploadPhaseResponseDecrypt, nil, nil), false},
+		{"response map", rapidUploadProtocolError(RapidUploadPhaseResponseMap, nil, nil), false},
+		{"generic protocol", protocolError("upload status missing"), false},
+		{"provider unavailable", ErrProviderUnavailable, false},
+	} {
+		if got := shouldRetryRapidUploadWithRefresh(test.err); got != test.want {
+			t.Fatalf("%s: shouldRetryRapidUploadWithRefresh() = %t, want %t", test.name, got, test.want)
+		}
 	}
 }
 
