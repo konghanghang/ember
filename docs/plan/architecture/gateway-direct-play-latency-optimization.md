@@ -1,35 +1,31 @@
 # Gateway 115 直链冷启动耗时优化方案
 
-> 状态：进行中（阶段一、阶段二已上线；阶段三本地实现与单元测试完成，待上线验收）
+> 状态：进行中（阶段一、二及阶段三基础实现已部署；Infuse 显式起播意图预热入口待补，真实预热收益待验收）
 > 负责人：Ember
 > 更新时间：2026-11-29
 
 ## 背景
 
-在跨区域部署场景（播放网关所在区域与 115 服务端之间基础单向 RTT 约 `200~230 ms`）下，命中 115 映射路径但尚未在目标播放账号中存在的新片首次播放，冷启动耗时通常在 `7.8s ~ 17.5s` 之间，存在以下真实问题：
+跨区域部署中，115 多步请求的串行往返、冷连接和源片段读取可能放大新片首次准备耗时。本方案启动时确认了以下瓶颈；下面的冗余调用描述属于实施前基线，当前实现见“当前事实”。
 
-- **跨区域网络与冷建连抖动放大严重**：单次冷转存需串行执行约 `14` 次 115 外部 HTTP 请求，非复用连接在 DNS 解析、TCP 建连与 TLS 握手阶段易出现秒级抖动（实测单次建连可达 `3~4s`）。
+- **跨区域网络与冷建连抖动**：冷转存涉及多个串行 115 请求，DNS、TCP 与 TLS 的开销会叠加到同步准备阶段。
 - **协议与编排链路存在确定的冗余往返**：
   - `InitRapidUpload` 每次调用均无条件请求 `GetUploadInfo`（首传与 challenge 重试各打 1 次）。
   - `challenge` 阶段的 `HashFileRange` 未复用 `preID` 阶段刚签发的源下载链接，重复调用 `GetDownloadURL`。
   - `directplay.Service` 在锁前与锁后无条件执行两次 `searchTarget`，在无并发竞争时多出 1 次完整外部往返。
   - `FindTargetFile` 首次未命中后固定等待 `500ms` 再轮询，直接增加半秒固定延迟。
-- **用户起播前的浏览窗口未利用**：客户端发送 `PlaybackInfo` 与实际发起视频流请求之间通常存在 `3~9s` 窗口，当前未做只读预热，导致所有冷查询与 `preID` 读取集中在点击播放后的同步阻塞路径上。
+- **起播前窗口未利用**：实施前未提供只读预热，源解析与 preID 读取均在同步路径执行。客户端 PlaybackInfo 可能早于或晚于视频 GET，协议不保证固定的提前窗口。
 
-阶段一、二上线后的实测（单次冷转存 `directPlayMs≈16.4s`，代理刚启用、连接池全冷）进一步表明，主要瓶颈是**冷连接**而非调用次数：
+阶段一、二部署后的只读日志确认，冷连接与 CDN Range 读取仍可能占据较大准备开销，减少调用次数不能消除这些等待。排查时应分别对照 `connectionReused`、`dnsMs/connectMs/tlsMs/firstByteMs` 和 `sourceDownloadMs/rangeReadMs`；各字段可能包含嵌套阶段，不能直接相加后宣称节省时间。
 
-- 本次 4 个新建连接（`source_parent`、`download_url`、`source_range`、`rapid_upload`）各自付出网关到出口代理的 TCP、SOCKS 与 TLS 握手往返（`connectMs≈257ms`，`download_url` / CDN 的 `tlsMs` 达 `910ms` / `1389ms`），与同类热连接请求相比合计多出约 `7.2s`。
-- preID 一步即占 `7.09s`（取源链接 `3.10s` + CDN Range `3.99s`），同阶段热连接下的 challenge 读取只需 `1.45s`。
-- 115 连接池空闲超时为 `90s`，新片首播与上一次播放间隔通常超过该值，冷连接在日常使用中同样普遍。
-
-如果不做优化，跨区域部署实例的新片首播等待时间过长，容易触发播放器超时或显著影响观看体验（同文件缓存命中后的拖拽/二次播放已在 `5~10ms` 级别，无需重复优化）。
+实例的逐次播放时间、条目、线路和耗时明细保存在 Git 忽略的私有运维记录中；公开计划仅维护通用结论，不用不同文件或不同缓存条件的样本证明固定性能收益。
 
 ## 目标
 
 本方案按投入产出比分为三个阶段推进：
 
-1. **阶段一（115 专用出口代理与 DNS 优化）**：在管理后台设置中心新增 `P115_PROXY_URL`（仅作用于 115 专用连接池、加密存储、运行期热生效），配合宿主机 DNS 缓存降低单次外部 RTT 与冷建连抖动，目标将跨区冷启动耗时从 `8~17s` 压降至 `2~4s`，且不误伤 Emby 源站与内网流量。
-2. **阶段二（代码层冗余往返裁剪，低风险高确定性）**：将单次冷转存的外部 115 串行请求从 `14` 次压缩至 `9~10` 次，消除固定轮询空等，在跨区网络下再额外节省 `1.5~2.5s`。
+1. **阶段一（115 专用出口代理与 DNS 优化）**：在管理后台设置中心新增 `P115_PROXY_URL`（仅作用于 115 专用连接池、加密存储、运行期热生效），降低外部 RTT 与冷建连抖动，且不误伤 Emby 源站与内网流量；收益依实际线路验证，不承诺固定起播时延。
+2. **阶段二（代码层冗余往返裁剪）**：减少 UploadInfo、源取链和无竞争目标查重的重复请求，缩短首次可见性轮询间隔；以实际调用计数和同条件耗时验证收益。
 3. **阶段三（异步只读预热 + 连接池保活）**：利用 `PlaybackInfo` 到视频流请求之间的窗口异步执行源文件解析与 `preID` 读取，顺带建好 115 接口与 CDN 连接；同时将 115 专用连接池空闲超时由 `90s` 延长到 `5m`，在不提前消耗转存配额的前提下压缩用户点击播放后的同步等待。
 
 ## 非目标
@@ -54,13 +50,12 @@
   - 115 Cookie 适配器：`services/api/internal/integrations/p115/cookie_http_adapter.go`
   - 直链与转存编排：`services/api/internal/services/directplay/service.go`
   - `PlaybackInfo` 观测入口：`services/api/internal/playbackgateway/playback_info.go`
-- 当前行为：
-  - `cookie_transport.go` 已启用 HTTP Keep-Alive（`MaxIdleConns=64`、`MaxIdleConnsPerHost=16`、`IdleConnTimeout=90s`），且默认挂载 `Proxy: http.ProxyFromEnvironment`。
-  - `CookieHTTPAdapter.InitRapidUpload` 每次执行均先调用 `GetUploadInfo`。
-  - `CookieHTTPAdapter.HashFileRange` 每次执行均先调用 `GetDownloadURL`，再执行 `readFileRange`。
-  - `CookieHTTPAdapter.FindTargetFile` 轮询间隔固定为 `targetVisibilityPollInterval = 500ms`（总超时 `10s`）。
-  - `directplay.Service` 锁前执行一次 `searchTarget`，进入 `resolveUnderLock` 后无论是否发生锁等待或并发写入，均再次执行 `searchTarget`。
-  - `PlaybackGateway` 在 `PlaybackInfo` 响应解析阶段已记录 `playback_info_proof_recorded`（包含 `mediaPath`、大小与 `proofAccepted`），但未触发任何异步预热。
+- 当前行为（业务基线 `34b07f72`，已包含于 `v2.5.0`）：
+  - 115 专用连接池启用 HTTP Keep-Alive（`MaxIdleConns=64`、`MaxIdleConnsPerHost=16`、`IdleConnTimeout=5m`），代理只读取后台 `P115_PROXY_URL`，不读取环境变量代理。
+  - `InitRapidUpload` 复用 UploadInfo 缓存与并发合并；`HashFileRange` 短期复用源签名链接，保留过期失效与单次重签边界。
+  - `FindTargetFile` 使用 `150ms → 300ms → 500ms` 退避，保持总预算；单 Gateway 下仅在锁等待或目标代际变化时做锁内二次查重。
+  - Gateway 在客户端 PlaybackInfo 成功发布普通播放凭证后投递预热；`WarmSource` 的源账号只读、缓存共享、并发和后台让路机制已实现。
+  - 对显式起播但 `SupportsDirectPlay=false` 的本地源，现有逻辑可以保留匹配起播意图，却因未写入普通播放凭证而提前返回，未投递预热。后续按需 GET 取得有效 proof 后才进入正式播放；该缺口列入阶段三补项，尚未实现。
 - 现有限制：
   - 115 协议层多步强依赖串行状态，单次 RTT 过高时，任何多余往返都会线性放大首播延迟。
 
@@ -74,8 +69,8 @@
   - Emby 源站反代与回退流量、容器健康检查与数据库/Redis 连接均不受 `P115_PROXY_URL` 影响。
 - **变化**：
   - 管理员可在管理后台设置中心（`媒体集成` 分组）配置或清空 `P115_PROXY_URL`（115 出口代理地址），保存后 `ember-api` 与 `ember-gateway` 运行期热生效，无需重启容器。
-  - 新片首次起播等待时间显著缩短。
-  - 阶段三引入只读预热：客户端获取 `PlaybackInfo` 后，网关在后台对源账号做源文件解析与 `preID` 读取，不访问播放账号、不转存、不扣配额；预热结果只体现为后续起播更快。
+  - 通过减少重复请求和有条件的提前读取，降低首次准备的同步工作量；真实首帧与时延收益须独立验证。
+  - 阶段三引入只读预热：合格客户端 PlaybackInfo 后，网关在后台对源账号做源解析与 preID 读取，不访问播放账号、不转存、不扣配额；能否减少后续等待取决于触发时序、缓存匹配和后台准入。
   - 115 专用连接池空闲连接保留时间由 `90s` 延长到 `5m`。
 
 ### 2. 数据与模型
@@ -159,6 +154,28 @@
 5. **日志**：每次执行结束输出一条 `[DirectPlay] code=source_warm_finished result=<warmed|cached|skipped|failed> reason=<...> sourceResolveMs=<n> preIDMs=<n> durationMs=<n>`，不输出 Cookie、签名 URL 或源文件哈希。
 6. **连接池保活**：115 专用连接池空闲超时由 `90s` 延长到 `5m`，使间隔数分钟内的连续起播继续复用热连接。代理节点或 115 端是否会提前关闭空闲连接**未证实**，以上线后 `connectionReused` 观测为准；提前关闭的空闲连接由 Go `http.Transport` 读循环发现并剔除。
 
+#### 阶段三补项：Infuse 显式起播意图预热（待实施）
+
+**事实与缺口**：已观察到客户端 JSON POST 含合法 `IsPlayback=true`，Emby 成功响应的本地源因 `SupportsDirectPlay=false` 被记为 `direct_play_unsupported`，现有意图桥接保留该起播意图。当前预热依赖普通 proof 写入，因此这条分支没有 `playback_source_warm_requested` 或 `source_warm_finished`。客户端能力字段不一致的外部原因仍未证实，不通过修改 Emby 响应解决。
+
+**拟改边界**：
+
+- 成功发布本次客户端观察后，预热候选可同时来自正常接受的 proof 和现有逻辑已验证、保留的显式起播意图；没有普通 proof 时，意图分支仍可投递只读预热。发布被较新响应取代时不投递。
+- 新分支复用现有起播字段唯一性、身份、条目、选定媒体源和本地路径校验；不从任意响应 Path 提取候选，不扩大 ISO、远程媒体或 HLS 路由支持。正常 proof 的预热行为保持。
+- 两类候选统一按路径去重、单次最多两个；复用 `WarmSource` 的映射、active 源账号、全局并发、独立预算、实际缓存截止和逐次让路，不新增配置、额外 Emby 补查或常驻任务。
+- 预热不创建普通播放凭证，不伪造或延长起播许可。`SupportsDirectPlay=false` 的响应仍不具备直链资格；实际转存继续要求后续独立有效 proof、锁内准入、配额和租约校验。
+- 已在正式起播中的源读取继续按现有共享和让路规则处理；晚到预热不能抢占正式请求，也不被统计为已提前完成读取。
+
+**验证与收口**：
+
+- mock 完整客户端 POST → 意图保留 → 预热投递链路：新分支确实被调用，普通 proof 仍为空，原响应字节与状态保持；后续独立 proof 才能进入现有播放准入。
+- 覆盖新分支无明确起播、重复/非法字段、身份或选源错配、远程/不支持媒体、上游失败、响应过大/无法解码、旧发布失效时不预热；回归正常 proof、两类候选跨集合去重和总量上限。
+- 分别覆盖 POST 先于视频 GET，以及视频 GET 已开始后 POST 才返回两种时序；复验共享读取、等待者取消、后台忙时让路和失败不发布缓存。
+- 获得部署与真实验证授权后，对照预热投递/完成和正式请求的 `preIDCache=hit|miss`、`preIDWait`、实际 Provider 调用计数及 `directPlayMs`；匹配文件身份与缓存条件后再比较，不仅凭时间相邻关联并发日志。
+- `preIDWait` 表示等待共享读取，不能当作全部等待已消除；没有提前窗口时不承诺缩短首次同步耗时。若持续观察到视频 GET 先到，后续评估聚焦冷连接、CDN 读取与目标复核，不扩大为无条件详情预取。
+
+实施主记录仅维护于本计划；[客户端兼容主计划](./gateway-client-compatibility.md#infuse-显式起播意图预热回归待实施)承接跨客户端回归。实现和验证完成后再同步架构与现行参考合同，不将本节拟改行为写成已上线功能。
+
 ### 5. 失败路径与边界条件
 
 - **代理配置误伤内网流量与敏感信息泄露**：`P115_PROXY_URL` 仅绑定到 `p115` 专用连接池，绝不修改全局 `http.DefaultTransport` 或 Emby 转发连接池；代理账密加密存库，日志与错误消息严禁输出原始代理 URL 或账密。
@@ -205,7 +222,7 @@
     - `CookieHTTPAdapter.HashFileRange` 源 `DownloadURL` 短期复用（严格遵守 `ExpiresAt - 30s` 安全余量与 `5m` 上限，遇 CDN `401/403/410` 自动失效并单次重签回退）。
     - `CookieHTTPAdapter.FindTargetFile` 渐进退避轮询（`150ms → 300ms → 500ms`，后续封顶 `500ms`，保留总超时与取消语义）。
     - `directplay.Service` 无锁竞争且无本地代际变更时跳过锁内二次 `targetSearch`，发生锁等待或同目标写入代际变化时保留二次回查。
-  - 阶段三本地实现与单元测试完成：
+  - 阶段三基础实现、单元测试与部署完成；以下不包含显式起播意图预热补项：
     - `directplay.Service.WarmSource` 只读预热（并发 `2` 满额丢弃、去重截止对齐 preID 缓存过期 / 失败 `1m`、独立预算 `20s`、源账号数据面非空闲时让路），与起播共用 `preIDCache` 单飞，不回写健康。
     - `p115.CookieHTTPAdapter.DataPlaneIdle`：按 UID 推算令牌桶是否已满且无排队，不消耗令牌。
     - `p115.WithBackgroundDataPlane` / `ErrDataPlaneBusy`：后台请求逐次原子取现成令牌、忙时立即让路；源目录共享单飞在有正式请求时按普通优先级执行，最后一个正式请求离开时放弃该次读取并让剩余预热让路，让路失败时正式请求重读一次。
@@ -214,8 +231,9 @@
     - Gateway 在 `PlaybackInfo` 凭证写入后投递预热（最多 `2` 个路径），未实现预热接口时不受影响。
     - 115 专用连接池空闲超时 `90s → 5m`。
 - **剩余项**：
-  - 阶段一/二上线后的真实运行态日志已完成一次冷转存拆解（见背景），确认冷连接为主要瓶颈；出口代理节点线路（网关到节点 `≈257ms`）是否优于直连仍待部署侧对比。
-  - 阶段三上线后对比 `source_warm_finished` 与首播 `directPlayMs` / `preIDCache=hit` / `connectionReused`，确认预热窗口是否足以覆盖 preID 读取。
+  - 阶段一/二已有实际调用裁剪和连接复用日志；代理线路是否优于直连仍需同条件对比，不把某次首次转存耗时当作普遍性能基准。
+  - 阶段三基础实现虽已部署，本轮 Infuse 显式起播分支未触发预热；完成“阶段三补项”的实现、mock/race 回归和文档同步前，不标记该缺口关闭。本次仅记录方案，不实施代码。
+  - 补项部署后再比较预热投递/完成、正式请求缓存命中、共享等待与连接复用，区分提前预热、晚到共享和未触发三种结果，确认真实收益。
 - **归档条件**：
   - 已采纳阶段的代码改动、单元测试、文档同步与上线后只读日志耗时对比均完成，且不再有待开发子项时，移入 `docs/archive/plan/architecture/`。
 
