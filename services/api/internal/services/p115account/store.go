@@ -173,6 +173,22 @@ func (s *gormAccountStore) AcquireRuntimeByRole(
 	return &account, nil
 }
 
+// GetActiveRuntimeByRole 以普通读取返回唯一 active 的系统账号，不加行锁也不修改冷却状态。
+func (s *gormAccountStore) GetActiveRuntimeByRole(ctx context.Context, role models.P115AccountRole) (*models.P115Account, error) {
+	var account models.P115Account
+	err := s.database(ctx).
+		Where("owner_user_id IS NULL AND role = ? AND status = ? AND enabled = ?",
+			role, models.P115AccountStatusActive, true).
+		First(&account).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrAccountUnavailable
+	}
+	if err != nil {
+		return nil, safeP115AccountStoreError("get_active_runtime_by_role", err)
+	}
+	return &account, nil
+}
+
 // leaseRuntimeProbe runs under the account row lock: active rows pass,
 // unexpired cooldown rejects, and an expired cooldown is leased to exactly one
 // caller by moving cooldown_until forward with an updated_at CAS.

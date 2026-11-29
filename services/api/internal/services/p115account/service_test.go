@@ -224,6 +224,10 @@ func (s *fakeAccountStore) AcquireRuntimeByRole(_ context.Context, role models.P
 	return s.GetActiveByRole(context.Background(), role)
 }
 
+func (s *fakeAccountStore) GetActiveRuntimeByRole(ctx context.Context, role models.P115AccountRole) (*models.P115Account, error) {
+	return s.GetActiveByRole(ctx, role)
+}
+
 func (s *fakeAccountStore) List(_ context.Context) ([]models.P115Account, error) {
 	if s.getErr != nil {
 		return nil, s.getErr

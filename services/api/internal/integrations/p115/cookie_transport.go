@@ -16,7 +16,7 @@ import (
 const (
 	cookieTransportMaxIdleConns        = 64
 	cookieTransportMaxIdleConnsPerHost = 16
-	cookieTransportIdleConnTimeout     = 90 * time.Second
+	cookieTransportIdleConnTimeout     = 5 * time.Minute
 	cookieTransportDialTimeout         = 5 * time.Second
 	cookieTransportKeepAlive           = 30 * time.Second
 	cookieTransportTLSHandshakeTimeout = 5 * time.Second

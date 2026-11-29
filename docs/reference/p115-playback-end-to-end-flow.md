@@ -639,7 +639,9 @@ Debug 请求摘要记录有界 method/Host/原始 request path、query key、rou
 
 源 preID 的稳定 URL 主机政策拒绝可进入独立的 `10s/1024` 条失败退避；当前身份、源解析、账号、租约、目标双查与起播许可继续检查，已有目标和较新的成功 preID 优先。命中仅省略后续配额预占、任务写入及失败源读取，不触发秒传；取消、超时、临时故障和持久化失败不建立共享拒绝。隔离和失效合同见[Cookie 合同 9.3](./p115-cookie-playback-contract.md#93-稳定源取链失败的短期退避ember-内部合同)。
 
-115 Cookie Provider、Adapter 和账号验证共享进程内唯一的 115 连接池（每主机 16 个空闲连接，保留标准代理与 TLS 校验，不改全局 Transport）；错误响应和提前返回按 64 KiB 上限排空 body 后关闭以复用连接，超过上限（如 Range 被回成整文件 200）直接关闭。
+115 Cookie Provider、Adapter 和账号验证共享进程内唯一的 115 连接池（每主机 16 个空闲连接、空闲超时 `5m`，保留 TLS 校验，不改全局 Transport）；错误响应和提前返回按 64 KiB 上限排空 body 后关闭以复用连接，超过上限（如 Range 被回成整文件 200）直接关闭。
+
+`PlaybackInfo` 写入播放凭证后，Gateway 对最多 2 个已接受路径投递非阻塞只读预热：只读取 active 源账号，执行源文件解析和 preID 读取，写入与起播共用的 `preIDCache`（起播时记 `preIDCache=hit`，预热仍在读取时记 `preIDWait`）。预热不涉及播放账号、目标查重、秒传、配额、任务、租约与账号健康；并发 2 满额丢弃；源账号共享的数据面令牌桶未补满或有人排队时让路（`reason=data_plane_busy`），不挤占真实起播；同路径成功后 10 分钟 / 失败后 1 分钟内不重复。结果见 `[DirectPlay] code=source_warm_finished result=warmed|cached|skipped|failed reason=...`。
 
 Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端条件头、强制重验、Range 和不可缓存图片继续透传，内部 PlaybackInfo / 视频 / 字幕不使用图片缓存。HTTP 新鲜度、304、HEAD、内存上限及取消边界见[播放代理合同 2.3](./emby-playback-proxy-contract.md#23-上游连接池与图片缓存)。两项缓存均不增加起播许可或 115 文件。
 

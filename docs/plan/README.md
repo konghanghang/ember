@@ -42,7 +42,7 @@
 - [Gateway 客户端兼容与转存策略](./architecture/gateway-client-compatibility.md)（本地与远端 CI 已通过，e78d8f80 已部署 hz 并完成四容器健康及稳定性检查；承接起播许可和 SenPlayer 分项验收，真实客户端与性能收益仍待验证；转存策略保持默认严格）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
 - [Gateway 只读路径优化](./architecture/gateway-read-path-optimization.md)（失败退避、专用连接池和图片缓存本地实现 / 验证完成；待部署与真实收益验收）
-- [Gateway 115 直链冷启动耗时优化](./architecture/gateway-direct-play-latency-optimization.md)（阶段一后台 `P115_PROXY_URL` 专用代理与阶段二 4 项冗余往返裁剪本地实现与单测完成；待上线验收，阶段三可选预热待推进）
+- [Gateway 115 直链冷启动耗时优化](./architecture/gateway-direct-play-latency-optimization.md)（阶段一后台 `P115_PROXY_URL` 专用代理与阶段二 4 项冗余往返裁剪已上线；阶段三 `PlaybackInfo` 只读预热与 115 连接池空闲超时 `5m` 本地实现完成，待上线验收）
 - [Telegram 通知静音规则](./bot-telegram/notification-mute-rules.md)（待开发；已有结果通知不等于静音治理）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）

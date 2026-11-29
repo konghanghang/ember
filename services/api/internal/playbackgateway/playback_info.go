@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/konghang/ember/backend/internal/services/directplay"
 	"github.com/konghang/ember/backend/internal/services/embytoken"
 )
 
@@ -16,7 +17,13 @@ const (
 	defaultPlaybackInfoRequestMaxSize  = int64(1 << 20)
 	defaultPlaybackInfoResponseMaxSize = int64(2 << 20)
 	maxPlaybackInfoMediaSources        = 64
+	maxPlaybackInfoWarmSources         = 2
 )
+
+// directPlaySourceWarmer 是 DirectPlay 可选的只读预热能力；未实现时 PlaybackInfo 行为不变。
+type directPlaySourceWarmer interface {
+	WarmSource(directplay.SourceWarmRequest) bool
+}
 
 type playbackInfoRequestPayload struct {
 	UserID string `json:"UserId"`
@@ -192,6 +199,7 @@ func (gateway *Gateway) observePlaybackInfoResponse(response *http.Response, rou
 	}
 	gateway.logger.Printf("[PlaybackGateway] code=playback_info_proof_recorded mappingId=%s itemId=%s count=%d",
 		routeContext.principal.MappingID, routeContext.playbackInfoItemID, written)
+	gateway.warmPlaybackSources(proofs)
 	for _, proof := range proofs {
 		if proof.transferIntent {
 			gateway.debugf("[PlaybackGateway] level=debug code=playback_transfer_intent_recorded message=\"客户端明确起播，授予短期新增转存许可\" itemRef=%s sessionRef=%s reasonCode=client_playback_requested ttlSeconds=%d",
@@ -200,6 +208,31 @@ func (gateway *Gateway) observePlaybackInfoResponse(response *http.Response, rou
 		}
 	}
 	return nil
+}
+
+// warmPlaybackSources 对已写入凭证的前若干个本地媒体路径投递非阻塞只读预热，
+// 让 PlaybackInfo 到视频请求之间的窗口提前完成源文件解析与 preID 读取；投递结果不影响响应。
+func (gateway *Gateway) warmPlaybackSources(proofs []PlaybackProof) {
+	warmer, ok := gateway.directPlayService.(directPlaySourceWarmer)
+	if !ok {
+		return
+	}
+	seen := make(map[string]struct{}, maxPlaybackInfoWarmSources)
+	for _, proof := range proofs {
+		if len(seen) >= maxPlaybackInfoWarmSources {
+			return
+		}
+		if proof.IsRemote || !strings.HasPrefix(proof.Path, "/") {
+			continue
+		}
+		if _, duplicate := seen[proof.Path]; duplicate {
+			continue
+		}
+		seen[proof.Path] = struct{}{}
+		accepted := warmer.WarmSource(directplay.SourceWarmRequest{Path: proof.Path})
+		gateway.debugf("[PlaybackGateway] level=debug code=playback_source_warm_requested itemId=%s mediaSourceId=%s accepted=%t",
+			proof.ItemID, proof.MediaSourceID, accepted)
+	}
 }
 
 // logPlaybackInfoMediaSourceObservations records each observed Emby path and

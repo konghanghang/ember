@@ -205,6 +205,8 @@ type Service struct {
 	mediaCache             *mediaResolutionCache
 	preIDCache             *preIDCache
 	sourceFailures         *sourceFailureBackoff
+	sourceWarms            sourceWarmer
+	sourceWarmFinished     func(sourceWarmOutcome) // Test seam observing background warm completion only.
 	leaseHeartbeatInterval time.Duration
 	resolveTimeout         time.Duration
 	accounts               accountRuntime

@@ -209,3 +209,56 @@ func TestServiceReportRuntimeHealthRejectsInvalidOrStaleUpdate(t *testing.T) {
 		t.Fatalf("ReportRuntimeHealth(stale) error = %v, want ErrRuntimeStateChanged", err)
 	}
 }
+
+func TestServicePeekActiveCredentialByRoleReadsActiveWithoutProbe(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	providerUserID := "provider-source"
+	embyPathPrefix := "/mnt/cloudNAS/115lifetime"
+	sourceRootID := "0"
+	store := &runtimeHealthStore{fakeAccountStore: fakeAccountStore{accounts: map[string]*models.P115Account{
+		"source": {
+			ID: "source", Role: models.P115AccountRoleSource, ProviderUserID: &providerUserID,
+			CookieCiphertext: stringPointer("encrypted:source-cookie"), AppType: stringPointer("web"), UserAgent: stringPointer("fixture-agent"), Status: models.P115AccountStatusActive, Enabled: true,
+			EmbyPathPrefix: &embyPathPrefix, SourceRootID: &sourceRootID, UpdatedAt: now.Add(-time.Hour),
+		},
+	}}}
+	service := newServiceWithDependencies(store, fakeCredentialCipher{})
+	service.now = func() time.Time { return now }
+
+	account, err := service.PeekActiveCredentialByRole(context.Background(), models.P115AccountRoleSource)
+	if err != nil {
+		t.Fatalf("PeekActiveCredentialByRole() error = %v", err)
+	}
+	if account.Credential.AccountID != "source" || account.Credential.Cookie != "source-cookie" ||
+		account.EmbyPathPrefix != embyPathPrefix || account.SourceRootID != sourceRootID {
+		t.Fatalf("PeekActiveCredentialByRole() = %+v", account)
+	}
+	if !store.acquireNow.IsZero() {
+		t.Fatalf("PeekActiveCredentialByRole() must not lease a runtime probe, acquireNow=%s", store.acquireNow)
+	}
+}
+
+func TestServicePeekActiveCredentialByRoleSkipsCoolingAccount(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	providerUserID := "provider-source"
+	embyPathPrefix := "/mnt/cloudNAS/115lifetime"
+	sourceRootID := "0"
+	expiredCooldown := now.Add(-time.Minute)
+	store := &runtimeHealthStore{fakeAccountStore: fakeAccountStore{accounts: map[string]*models.P115Account{
+		"source": {
+			ID: "source", Role: models.P115AccountRoleSource, ProviderUserID: &providerUserID,
+			CookieCiphertext: stringPointer("encrypted:source-cookie"), AppType: stringPointer("web"), UserAgent: stringPointer("fixture-agent"),
+			Status: models.P115AccountStatusCoolingDown, CooldownUntil: &expiredCooldown, Enabled: true,
+			EmbyPathPrefix: &embyPathPrefix, SourceRootID: &sourceRootID,
+		},
+	}}}
+	service := newServiceWithDependencies(store, fakeCredentialCipher{})
+	service.now = func() time.Time { return now }
+
+	if _, err := service.PeekActiveCredentialByRole(context.Background(), models.P115AccountRoleSource); !errors.Is(err, ErrAccountUnavailable) {
+		t.Fatalf("PeekActiveCredentialByRole(cooling) error = %v, want ErrAccountUnavailable", err)
+	}
+	if !store.acquireNow.IsZero() || store.mutationCalls != 0 {
+		t.Fatalf("cooling peek leased probe acquireNow=%s mutations=%d", store.acquireNow, store.mutationCalls)
+	}
+}

@@ -220,6 +220,40 @@ func (a *CookieHTTPAdapter) waitDataPlane(ctx context.Context, credential Creden
 	return a.limiter.Wait(ctx, providerUserID)
 }
 
+// DataPlaneIdle 报告该凭证所属 UID 近期没有数据面请求（令牌桶已满且无人排队），
+// 供只读预热在源账号繁忙时让路；查询不消耗令牌，未启用限流时视为空闲。
+func (a *CookieHTTPAdapter) DataPlaneIdle(credential Credential) bool {
+	if a == nil || a.limiter == nil {
+		return true
+	}
+	providerUserID, err := validateCookieHTTPCredential(credential)
+	if err != nil {
+		return false
+	}
+	return a.limiter.idle(providerUserID)
+}
+
+// idle 按当前时间推算令牌数但不回写桶状态，避免绕过 grant 与定时器的既有记账。
+func (limiter *accountRateLimiter) idle(accountKey string) bool {
+	if limiter == nil || limiter.config.RPS <= 0 || !isFiniteRate(limiter.config.RPS) || strings.TrimSpace(accountKey) == "" {
+		return true
+	}
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	bucket := limiter.buckets[accountKey]
+	if bucket == nil {
+		return true
+	}
+	if bucket.waiters.Len() > 0 {
+		return false
+	}
+	tokens := bucket.tokens
+	if now := limiter.currentTime(); now.After(bucket.last) {
+		tokens += now.Sub(bucket.last).Seconds() * limiter.config.RPS
+	}
+	return tokens >= float64(limiter.config.Burst)
+}
+
 // Wait takes one token when it is actually available, or joins a FIFO queue.
 // Tokens are never pre-assigned to a future wake time. Local queue overflow
 // is ErrDataPlaneQueueLimited, including a real MaxWait deadline after

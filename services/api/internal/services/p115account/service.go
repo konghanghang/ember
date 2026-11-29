@@ -44,6 +44,7 @@ type accountStore interface {
 	GetPersonalPlanPolicy(ctx context.Context, ownerUserID string) (PersonalPlanPolicy, error)
 	GetEnabledSourceLocation(ctx context.Context) (*models.P115Account, error)
 	AcquireRuntimeByRole(ctx context.Context, role models.P115AccountRole, now, probeUntil time.Time) (*models.P115Account, error)
+	GetActiveRuntimeByRole(ctx context.Context, role models.P115AccountRole) (*models.P115Account, error)
 	AcquirePlaybackRoute(ctx context.Context, route PlaybackRoute, now, probeUntil time.Time) (*models.P115Account, error)
 	ReplaceCredential(ctx context.Context, id string, replacement credentialReplacement) (*models.P115Account, error)
 	ReplacePersonalCredential(ctx context.Context, ownerUserID string, replacement credentialReplacement) (*models.P115Account, error)
@@ -331,6 +332,24 @@ func (s *Service) LoadActiveCredentialByRole(ctx context.Context, role models.P1
 	if err != nil {
 		return ActiveAccountCredential{}, err
 	}
+	return s.activeCredentialFromAccount(role, account)
+}
+
+// PeekActiveCredentialByRole 仅普通读取当前 active 的系统账号，供只读预热使用；
+// 不进入事务、不租用冷却期半开探测，账号非 active 时返回 ErrAccountUnavailable。
+func (s *Service) PeekActiveCredentialByRole(ctx context.Context, role models.P115AccountRole) (ActiveAccountCredential, error) {
+	if role != models.P115AccountRoleSource && role != models.P115AccountRolePlayback {
+		return ActiveAccountCredential{}, ErrInvalidRole
+	}
+	account, err := s.store.GetActiveRuntimeByRole(ctx, role)
+	if err != nil {
+		return ActiveAccountCredential{}, err
+	}
+	return s.activeCredentialFromAccount(role, account)
+}
+
+// activeCredentialFromAccount 校验角色专属配置并解密 Cookie，生成直链运行期所需的账号快照。
+func (s *Service) activeCredentialFromAccount(role models.P115AccountRole, account *models.P115Account) (ActiveAccountCredential, error) {
 	if account.ProviderUserID == nil || strings.TrimSpace(*account.ProviderUserID) == "" {
 		return ActiveAccountCredential{}, ErrAccountUnavailable
 	}

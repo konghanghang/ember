@@ -94,3 +94,34 @@ func TestAcquirePlaybackRouteActiveAccountSkipsRowLock(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestGetActiveRuntimeByRoleOnlyReadsActiveWithoutLock keeps the warm-up read
+// to one plain query filtered by active status: no transaction, lock or update.
+func TestGetActiveRuntimeByRoleOnlyReadsActiveWithoutLock(t *testing.T) {
+	store, mock := newAcquireStoreForTest(t)
+	mock.ExpectQuery(`SELECT .*FROM "p115_accounts" WHERE .*status = \$\d+ .*LIMIT \$\d+$`).
+		WithArgs(models.P115AccountRoleSource, models.P115AccountStatusActive, true, 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "role", "status", "enabled"}).AddRow("source-1", "source", "active", true))
+
+	account, err := store.GetActiveRuntimeByRole(context.Background(), models.P115AccountRoleSource)
+	if err != nil || account == nil || account.ID != "source-1" {
+		t.Fatalf("GetActiveRuntimeByRole() account=%+v error=%v", account, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGetActiveRuntimeByRoleMissingActiveIsUnavailable maps a cooling or absent
+// account to ErrAccountUnavailable instead of falling back to the probe path.
+func TestGetActiveRuntimeByRoleMissingActiveIsUnavailable(t *testing.T) {
+	store, mock := newAcquireStoreForTest(t)
+	mock.ExpectQuery(plainAccountSelect).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	if _, err := store.GetActiveRuntimeByRole(context.Background(), models.P115AccountRoleSource); err != ErrAccountUnavailable {
+		t.Fatalf("GetActiveRuntimeByRole(missing) error = %v, want ErrAccountUnavailable", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

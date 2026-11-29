@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // TestCookieHTTPClientsShareBoundedTransport keeps every Cookie client on one
@@ -29,6 +30,10 @@ func TestCookieHTTPClientsShareBoundedTransport(t *testing.T) {
 	}
 	if transport.TLSClientConfig != nil && transport.TLSClientConfig.InsecureSkipVerify {
 		t.Fatal("cookie transport must verify TLS")
+	}
+	// 跨区部署下冷建连需多次远程往返，空闲连接需跨越数分钟的起播间隔。
+	if transport.IdleConnTimeout != 5*time.Minute {
+		t.Fatalf("transport idleConnTimeout=%s, want 5m", transport.IdleConnTimeout)
 	}
 	if first.Timeout != cookieHTTPClientTimeout || first.CheckRedirect == nil {
 		t.Fatalf("client timeout=%s redirectPolicy=%t", first.Timeout, first.CheckRedirect != nil)

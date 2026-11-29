@@ -1,8 +1,8 @@
 # Gateway 115 直链冷启动耗时优化方案
 
-> 状态：进行中（阶段一、阶段二本地实现与单元测试完成；待上线验收，阶段三可选待推进）
+> 状态：进行中（阶段一、阶段二已上线；阶段三本地实现与单元测试完成，待上线验收）
 > 负责人：Ember
-> 更新时间：2026-11-27
+> 更新时间：2026-11-29
 
 ## 背景
 
@@ -16,6 +16,12 @@
   - `FindTargetFile` 首次未命中后固定等待 `500ms` 再轮询，直接增加半秒固定延迟。
 - **用户起播前的浏览窗口未利用**：客户端发送 `PlaybackInfo` 与实际发起视频流请求之间通常存在 `3~9s` 窗口，当前未做只读预热，导致所有冷查询与 `preID` 读取集中在点击播放后的同步阻塞路径上。
 
+阶段一、二上线后的实测（单次冷转存 `directPlayMs≈16.4s`，代理刚启用、连接池全冷）进一步表明，主要瓶颈是**冷连接**而非调用次数：
+
+- 本次 4 个新建连接（`source_parent`、`download_url`、`source_range`、`rapid_upload`）各自付出网关到出口代理的 TCP、SOCKS 与 TLS 握手往返（`connectMs≈257ms`，`download_url` / CDN 的 `tlsMs` 达 `910ms` / `1389ms`），与同类热连接请求相比合计多出约 `7.2s`。
+- preID 一步即占 `7.09s`（取源链接 `3.10s` + CDN Range `3.99s`），同阶段热连接下的 challenge 读取只需 `1.45s`。
+- 115 连接池空闲超时为 `90s`，新片首播与上一次播放间隔通常超过该值，冷连接在日常使用中同样普遍。
+
 如果不做优化，跨区域部署实例的新片首播等待时间过长，容易触发播放器超时或显著影响观看体验（同文件缓存命中后的拖拽/二次播放已在 `5~10ms` 级别，无需重复优化）。
 
 ## 目标
@@ -24,7 +30,7 @@
 
 1. **阶段一（115 专用出口代理与 DNS 优化）**：在管理后台设置中心新增 `P115_PROXY_URL`（仅作用于 115 专用连接池、加密存储、运行期热生效），配合宿主机 DNS 缓存降低单次外部 RTT 与冷建连抖动，目标将跨区冷启动耗时从 `8~17s` 压降至 `2~4s`，且不误伤 Emby 源站与内网流量。
 2. **阶段二（代码层冗余往返裁剪，低风险高确定性）**：将单次冷转存的外部 115 串行请求从 `14` 次压缩至 `9~10` 次，消除固定轮询空等，在跨区网络下再额外节省 `1.5~2.5s`。
-3. **阶段三（异步只读预热，按需启用）**：利用 `PlaybackInfo` 到视频流请求之间的窗口异步预热源目录与 `preID`（及连接池），在不提前消耗转存配额的前提下，进一步压缩用户点击播放后的同步等待。
+3. **阶段三（异步只读预热 + 连接池保活）**：利用 `PlaybackInfo` 到视频流请求之间的窗口异步执行源文件解析与 `preID` 读取，顺带建好 115 接口与 CDN 连接；同时将 115 专用连接池空闲超时由 `90s` 延长到 `5m`，在不提前消耗转存配额的前提下压缩用户点击播放后的同步等待。
 
 ## 非目标
 
@@ -69,7 +75,8 @@
 - **变化**：
   - 管理员可在管理后台设置中心（`媒体集成` 分组）配置或清空 `P115_PROXY_URL`（115 出口代理地址），保存后 `ember-api` 与 `ember-gateway` 运行期热生效，无需重启容器。
   - 新片首次起播等待时间显著缩短。
-  - 阶段三（可选）引入默认保守的只读预热机制，不影响未播放时的转存配额。
+  - 阶段三引入只读预热：客户端获取 `PlaybackInfo` 后，网关在后台对源账号做源文件解析与 `preID` 读取，不访问播放账号、不转存、不扣配额；预热结果只体现为后续起播更快。
+  - 115 专用连接池空闲连接保留时间由 `90s` 延长到 `5m`。
 
 ### 2. 数据与模型
 
@@ -80,7 +87,7 @@
   - 类型：`ConfigValueSecret`（`Sensitive: true`，`is_encrypted=true` 加密存储，支持含账密的代理 URL 且不向前端/日志回显明文凭证）
   - 默认值：空字符串（留空表示 115 流量直连；115 连接池不读取 `HTTP(S)_PROXY` 环境变量，此前依赖环境变量代理的部署须改为后台配置，升级说明见 `docs/reference/configuration-reference.md`）
   - 校验规则：允许留空（清空恢复直连）；非空时仅允许绝对 URL，协议限定 `http`、`https`、`socks5`、`socks5h`，必须包含合法主机名与端口，禁止换行/控制字符/空白与非空路径片段冲突。
-- 阶段二/三仅涉及进程内短期缓存与可选预热开关/并发上限配置。
+- 阶段二/三仅涉及进程内短期缓存与固定常量（预热并发上限、去重窗口、预算、连接池空闲超时），不新增配置项。
 
 ### 3. 接口与边界
 
@@ -101,7 +108,9 @@
   - `directplay.Service` 锁机制边界（阶段二）：
     - 单文件锁 `Acquire` 返回是否经历等待或锁代际（generation）变化；仅在发生锁等待或同一 `(playbackAccountID, sha1, size, targetParentID)` 在锁前查询后有过写完成记录时，才在 `resolveUnderLock` 中执行二次 `searchTarget`。
   - `PlaybackGateway` → `directplay.Service`（阶段三）：
-    - 新增非阻塞只读预热入口（例如 `WarmSourceReadOnly`），由 `PlaybackInfo` 在 `proofAccepted=true` 且路径命中 115 映射前缀后异步投递。
+    - `directplay.Service` 新增非阻塞只读预热入口 `WarmSource(SourceWarmRequest{Path})`，返回是否已受理；Gateway 通过可选接口断言调用，未实现该接口的 `DirectPlayService` 不受影响。
+    - `p115account.Service` 新增 `PeekActiveCredentialByRole`：仅普通读取 `active` 账号，不进入事务、不租用冷却期半开探测；非 `active` 时返回 `ErrAccountUnavailable`。
+  - `p115` 传输层（阶段三）：`cookieTransportIdleConnTimeout` 由 `90s` 调整为 `5m`，TCP Keep-Alive（`30s`）不变。
 
 ### 4. 关键流程
 
@@ -129,16 +138,25 @@
 4. **`FindTargetFile` 渐进退避轮询**（预计省 `~350ms`）：
    - 将 `targetVisibilityPollInterval` 由固定 `500ms` 调整为渐进退避序列（例如 `150ms → 300ms → 500ms`，后续封顶 `500ms`），总超时仍保持 `10s` 与上下文取消语义不变。
 
-#### 阶段三：基于 `PlaybackInfo` 的异步只读预热（可选，视阶段一/二收益决定）
+#### 阶段三：基于 `PlaybackInfo` 的异步只读预热与连接池保活
 
-1. 在 `PlaybackInfo` 处理完成且满足以下全部条件时，向有界异步队列投递只读预热任务：
-   - 预热开关开启；
-   - `proofAccepted == true` 且 `mediaPath` 命中已配置的 115 映射前缀；
-   - 未命中已有 `preIDCache` / `mediaResolutionCache`。
-2. 预热任务只执行只读操作：`sourceResolve`（填充目录/文件元数据缓存）与 `preID` 读取（填充 `preIDCache`），顺带预热到 115 域名与 CDN 的 Keep-Alive 连接。
-3. 严格约束：
-   - 严禁在预热路径调用 `InitRapidUpload`、占用转存配额或写入转存任务表。
-   - 必须有单飞去重（同文件不重复预热）、全局并发上限（如 `2~4`）和较短超时，避免列表批量预拉 `PlaybackInfo` 时挤占真实播放的 115 限流配额（`limiter`）。
+1. **触发**：Gateway 在 `PlaybackInfo` 响应成功写入播放凭证（`proofAccepted=true`）后，对本次响应最多前 `2` 个已接受的 MediaSource 路径调用 `WarmSource`；调用不阻塞、不改变响应字节与状态码。
+2. **受理与去重**（均为进程内固定常量）：
+   - 全局并发上限 `2`，满额时直接丢弃（不排队），记 Debug 日志 `reason=busy`；
+   - 同一路径正在预热或在去重窗口内已预热时丢弃：成功后窗口 `10m`（与 `preIDCache` TTL 一致），失败后窗口 `1m`；
+   - 预热使用脱离客户端请求的独立预算 `20s`。
+3. **执行步骤（全部只读，仅源账号）**：
+   1. `LoadEnabledSourceLocation` + 路径映射；未命中 115 映射前缀时跳过（`reason=path_not_mapped`）。
+   2. `PeekActiveCredentialByRole(source)`；源账号非 `active`（冷却、限流、风控、凭证失效）时跳过（`reason=account_not_active`），不租用半开探测。
+   3. 源账号由所有用户共享 Adapter 的按 UID 数据面令牌桶（默认 `2 rps / burst 4 / MaxWait 2s`），一次预热约消耗 `3` 个令牌（`source_parent`、`source_list`、`download_url`）。仅当该 UID 令牌桶已补满且无人排队（`CookieHTTPAdapter.DataPlaneIdle`，只推算不消耗令牌）时执行，否则跳过（`reason=data_plane_busy`），避免预热挤占真实起播导致 `ErrDataPlaneQueueLimited` 回退。
+   4. `ResolveFileByPath`（沿用源目录读取预算与共享读取单飞），校验源文件身份。
+   5. `sourcePreID`：与真实起播共用 `preIDCache` 与单飞；命中缓存则不再读取，未命中时读取源文件前 `128KB` 并写入缓存，同时填充 Adapter 的源 `DownloadURL` 短期复用缓存。
+4. **严格约束**：
+   - 不加载或路由播放账号、不查目标、不调用 `GetUploadInfo` / `InitRapidUpload`、不预占或提交转存配额、不写转存任务表、不创建或续租播放租约。
+   - 预热成功与失败均**不回写** 115 账号运行期健康，也不写入源失败退避；真实起播仍按原链路独立判断。
+   - 预热无法判断目标是否已存在（目标属于按用户路由的播放账号），因此已转存影片也会被预热；由并发上限与去重窗口约束额外请求量（每个文件每 `10m` 最多约 `4` 次源账号只读请求）。
+5. **日志**：每次执行结束输出一条 `[DirectPlay] code=source_warm_finished result=<warmed|cached|skipped|failed> reason=<...> sourceResolveMs=<n> preIDMs=<n> durationMs=<n>`，不输出 Cookie、签名 URL 或源文件哈希。
+6. **连接池保活**：115 专用连接池空闲超时由 `90s` 延长到 `5m`，使间隔数分钟内的连续起播继续复用热连接。代理节点或 115 端是否会提前关闭空闲连接**未证实**，以上线后 `connectionReused` 观测为准；提前关闭的空闲连接由 Go `http.Transport` 读循环发现并剔除。
 
 ### 5. 失败路径与边界条件
 
@@ -147,7 +165,9 @@
 - **`UploadInfo` 缓存陈旧**：若账号 Cookie 更新或服务端 `userkey` 轮换，缓存必须通过 Cookie 指纹自动隔离，并在遇到 `ErrCredentialRejected` / 协议错误 / 秒传业务拒绝时清除缓存；为避免重复写入，响应阶段协议错误不重发秒传请求。
 - **源 `DownloadURL` 提前失效**：`challenge` 复用源链接遇 CDN `403` 或过期时，只允许自动刷新 1 次，避免死循环；刷新后仍失败则按原 `challenge_failed` 路径回退 Emby。
 - **跳过二次 `targetSearch` 的并发正确性**：Gateway 只支持单副本部署，这是跳过锁内二次 `targetSearch` 的前提（代际记录只在进程内，多副本时其他进程刚完成的转存无法被感知）；在此前提下，仅在无锁等待、无代际变更时才可跳过，一旦发生锁等待或进程内存在同目标完成记录，必须重新查询目标。部署约束见 `docs/runbooks/deployment.md`。
-- **只读预热触发 115 限流/风控**：预热任务须使用独立受限并发池；当账号处于限流冷却或风控冷却期时直接跳过预热，绝不抢占真实起播请求。
+- **只读预热触发 115 限流/风控**：预热使用固定并发上限 `2`、满额丢弃与路径去重窗口，且仅在源账号数据面令牌桶空闲时执行；源账号非 `active`（含限流冷却与风控冷却）时直接跳过，不租用半开探测，不回写账号健康，绝不阻塞真实起播请求。
+- **预热与起播并发**：预热与起播共用 `preIDCache` 单飞，起播时若预热仍在读取则等待其结果（记 `preIDWait`）；预热失败不写缓存，起播按原路径重新读取。
+- **延长空闲超时的副作用**：空闲连接若被中间设备静默丢弃，复用时可能在请求阶段失败；TCP Keep-Alive `30s` 维持 NAT 映射并探测死连接，失败仍按原有 `provider_unavailable` 回退 Emby。
 - **兼容性约束**：不改变现有单测中对外暴露的诊断日志字段与失败分类；新增缓存命中/跳过信息仅补充字段，不删除已有字段。
 
 ## 影响范围
@@ -157,15 +177,17 @@
   - `internal/integrations/p115/cookie_transport.go` 及测试（阶段一：115 专用连接池运行期代理切换与空闲连接清理）
   - `internal/app/`、`internal/playbackgateway/runtime.go`（阶段一：启动装配期将 `P115ProxyURL` 绑定至 `p115` 传输层）
   - `internal/integrations/p115/cookie_http_adapter.go`（阶段二：`UploadInfo` 缓存、源 `DownloadURL` 复用、`FindTargetFile` 渐进退避）
-  - `internal/services/directplay/service.go` 及锁模块（阶段二：无竞争跳过二次 `targetSearch`；阶段三：只读预热入口）
+  - `internal/services/directplay/service.go` 及锁模块（阶段二：无竞争跳过二次 `targetSearch`）；`internal/services/directplay/source_warm.go`（阶段三：只读预热入口）
+  - `internal/services/p115account/service.go`、`store.go`（阶段三：`PeekActiveCredentialByRole` / `GetActiveRuntimeByRole`）
   - `internal/playbackgateway/playback_info.go`（阶段三：异步投递只读预热）
-  - 对应单元测试文件（`config/*_test.go`、`cookie_*_test.go`、`service_test.go`、`playback_info_test.go`）
+  - `internal/integrations/p115/cookie_transport.go`（阶段三：空闲超时 `5m`）；`account_limiter.go`（阶段三：`DataPlaneIdle` 只读空闲检查）
+  - 对应单元测试文件（`config/*_test.go`、`cookie_*_test.go`、`service_test.go`、`directplay/source_warm_test.go`、`playbackgateway/playback_source_warm_test.go`、`p115account/runtime_health_test.go`、`p115account/store_acquire_test.go`）
 - **Web（`services/web`）**：
   - 阶段一：`views/admin/SettingsView.vue` 及对应测试（复用设置中心 `媒体集成` 分组渲染 `P115_PROXY_URL`，确认加密项支持清空恢复直连）
 - **Bot**：无
 - **配置/部署**：
   - 阶段一：宿主机 DNS 缓存检查（如走直连）；`P115_PROXY_URL` 通过管理后台设置中心下发，无需修改 `docker-compose.yml`。
-  - 阶段三（若实施）：新增预热开关与并发上限配置项（默认关闭或保守开启）。
+  - 阶段三：不新增配置项、环境变量或 migration；预热参数为代码常量，随镜像发布生效。
 - **文档**：
   - 同步更新 `docs/system-architecture.md` 与 `docs/reference/configuration-reference.md`（新增 `P115_PROXY_URL` 配置说明与 115 数据面缓存策略）。
 
@@ -182,9 +204,15 @@
     - `CookieHTTPAdapter.HashFileRange` 源 `DownloadURL` 短期复用（严格遵守 `ExpiresAt - 30s` 安全余量与 `5m` 上限，遇 CDN `401/403/410` 自动失效并单次重签回退）。
     - `CookieHTTPAdapter.FindTargetFile` 渐进退避轮询（`150ms → 300ms → 500ms`，后续封顶 `500ms`，保留总超时与取消语义）。
     - `directplay.Service` 无锁竞争且无本地代际变更时跳过锁内二次 `targetSearch`，发生锁等待或同目标写入代际变化时保留二次回查。
+  - 阶段三本地实现与单元测试完成：
+    - `directplay.Service.WarmSource` 只读预热（并发 `2` 满额丢弃、成功 `10m` / 失败 `1m` 路径去重、独立预算 `20s`、源账号数据面非空闲时让路），与起播共用 `preIDCache` 单飞，不回写健康。
+    - `p115.CookieHTTPAdapter.DataPlaneIdle`：按 UID 推算令牌桶是否已满且无排队，不消耗令牌。
+    - `p115account.Service.PeekActiveCredentialByRole` 与 `GetActiveRuntimeByRole` 只读加载 active 账号，不租用半开探测。
+    - Gateway 在 `PlaybackInfo` 凭证写入后投递预热（最多 `2` 个路径），未实现预热接口时不受影响。
+    - 115 专用连接池空闲超时 `90s → 5m`。
 - **剩余项**：
-  - 阶段一宿主机 DNS 缓存核对，以及阶段一/二上线后的真实运行态日志耗时对比验收。
-  - 阶段三（可选）：`PlaybackInfo` 异步只读预热及限流保护单测（视阶段一/二线上收益决定）。
+  - 阶段一/二上线后的真实运行态日志已完成一次冷转存拆解（见背景），确认冷连接为主要瓶颈；出口代理节点线路（网关到节点 `≈257ms`）是否优于直连仍待部署侧对比。
+  - 阶段三上线后对比 `source_warm_finished` 与首播 `directPlayMs` / `preIDCache=hit` / `connectionReused`，确认预热窗口是否足以覆盖 preID 读取。
 - **归档条件**：
   - 已采纳阶段的代码改动、单元测试、文档同步与上线后只读日志耗时对比均完成，且不再有待开发子项时，移入 `docs/archive/plan/architecture/`。
 
@@ -210,7 +238,7 @@
 3. （阶段二）`HashFileRange` 连续读取同一源文件的 `preID` 与 `challenge` 时仅调用 1 次 `GetDownloadURL`，以及 CDN 返回 `403`/过期时的单次重签回退。
 4. （阶段二）无锁竞争跳过二次 `targetSearch`；存在并发锁等待或同目标写入后仍执行二次 `targetSearch` 且不重复转存。
 5. （阶段二）`FindTargetFile` 渐进退避间隔序列、总超时上限与上下文取消行为。
-6. （阶段三）`PlaybackInfo` 异步只读预热不触发转存、不扣配额、并发去重及冷却期跳过。
+6. （阶段三）`WarmSource` 只调用源账号只读接口并填充 `preIDCache`、不触发转存/不扣配额/不回写健康；并发满额丢弃、路径去重窗口、源账号非 `active`、数据面繁忙与未映射路径跳过（`directplay/source_warm_test.go`）；令牌桶空闲判定不消耗令牌（`p115/account_limiter_test.go`）；`PeekActiveCredentialByRole` 非 `active` 不探测（`p115account`）；Gateway 在 `PlaybackInfo` 凭证写入后投递预热、未实现预热接口时不受影响（`playbackgateway`）；115 连接池空闲超时常量（`p115/cookie_transport_test.go`）。
 
 ### 上线后观测验证（只读日志对比）
 
@@ -221,6 +249,7 @@
 - `targetSearchCalls`（无并发时从 `2` 降至 `1`）
 - `targetVerifyMs`（确认首次未命中后的等待耗时下降）
 - `dnsMs` / `connectMs` / `tlsMs`（确认代理与 DNS 优化生效）
+- `source_warm_finished` 的 `result` 分布，以及预热后首播的 `preIDCache=hit` 与 `connectionReused=true` 比例（确认阶段三生效）
 
 ## 落地后文档处理
 

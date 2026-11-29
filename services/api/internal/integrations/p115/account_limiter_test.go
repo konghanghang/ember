@@ -929,3 +929,36 @@ func assertUniqueGrantSpacing(t *testing.T, grants []time.Time, minGap time.Dura
 		}
 	}
 }
+
+// TestAccountRateLimiterIdleRequiresFullBucketWithoutWaiters 锁定只读预热的让路条件：
+// 只有该 UID 令牌桶已补满且无人排队时才视为空闲，查询本身不消耗令牌。
+func TestAccountRateLimiterIdleRequiresFullBucketWithoutWaiters(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	limiter := newAccountRateLimiter(DataPlaneLimitConfig{RPS: 2, Burst: 4, MaxWait: time.Second})
+	limiter.now = func() time.Time { return now }
+	if !limiter.idle("uid-1") {
+		t.Fatal("unused account must be idle")
+	}
+	if err := limiter.Wait(context.Background(), "uid-1"); err != nil {
+		t.Fatalf("Wait() error = %v", err)
+	}
+	if limiter.idle("uid-1") {
+		t.Fatal("account with a consumed token must not be idle")
+	}
+	if !limiter.idle("uid-2") {
+		t.Fatal("other account must stay idle")
+	}
+	now = now.Add(400 * time.Millisecond)
+	if limiter.idle("uid-1") {
+		t.Fatal("partially refilled bucket must not be idle")
+	}
+	now = now.Add(200 * time.Millisecond)
+	if !limiter.idle("uid-1") {
+		t.Fatal("refilled bucket must be idle")
+	}
+	for i := 0; i < 4; i++ {
+		if err := limiter.Wait(context.Background(), "uid-1"); err != nil {
+			t.Fatalf("idle() consumed a token: Wait(%d) error = %v", i, err)
+		}
+	}
+}
