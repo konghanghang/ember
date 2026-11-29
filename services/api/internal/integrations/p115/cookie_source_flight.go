@@ -26,7 +26,9 @@ type sourceDirectoryFlight struct {
 	done     chan struct{}
 	cancel   context.CancelFunc
 	waiters  int
-	regulars int // Regular-priority waiters; zero means only background warm-ups remain.
+	regulars int           // Regular-priority waiters; zero means only background warm-ups remain.
+	yielded  bool          // Abandoned after its last regular waiter left; remaining warm-ups yield.
+	yield    chan struct{} // Closed on abandonment so remaining warm-ups return without awaiting run.
 	joined   int
 	entries  []sourceListEntry // Immutable after done closes; callers return individual File copies.
 	err      error
@@ -63,8 +65,10 @@ func (group *sourceDirectoryFlights) do(ctx context.Context, key [sha256.Size]by
 
 // doOnce shares only unfinished reads. Each waiter owns its cancellation; the last
 // departing waiter removes and cancels the call so later requests can retry.
-// The flight queues normally while any regular waiter remains and returns to
-// background yielding once only warm-up waiters are left.
+// A regular joiner makes the flight queue normally. When the last regular
+// waiter leaves before completion, the flight is canceled and removed so any
+// request already waiting in the FIFO leaves the queue; remaining warm-ups get
+// ErrDataPlaneBusy and later regular callers start a new flight.
 func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Size]byte, resolve func(context.Context) ([]sourceListEntry, error)) ([]sourceListEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -83,7 +87,7 @@ func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Siz
 		priority := &dataPlanePriority{}
 		priority.background.Store(background)
 		sharedCtx, cancel := context.WithTimeout(context.WithValue(context.Background(), dataPlanePriorityKey{}, priority), budget)
-		call = &sourceDirectoryFlight{done: make(chan struct{}), cancel: cancel, priority: priority}
+		call = &sourceDirectoryFlight{done: make(chan struct{}), yield: make(chan struct{}), cancel: cancel, priority: priority}
 		group.calls[key] = call
 		go group.run(sharedCtx, key, call, resolve)
 	}
@@ -100,9 +104,15 @@ func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Siz
 		call.waiters--
 		if !background {
 			call.regulars--
-			if call.regulars == 0 && call.waiters > 0 {
-				call.priority.background.Store(true)
+		}
+		if !background && call.regulars == 0 && call.waiters > 0 && !call.finished() {
+			call.yielded = true
+			close(call.yield)
+			if group.calls[key] == call {
+				delete(group.calls, key)
 			}
+			call.cancel()
+			return
 		}
 		if call.waiters == 0 {
 			if group.calls[key] == call {
@@ -114,11 +124,23 @@ func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Siz
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-call.yield:
+		return nil, ErrDataPlaneBusy
 	case <-call.done:
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return call.entries, call.err
+	}
+}
+
+// finished 报告共享读取是否已发布结果；调用方须持有 group.mu。
+func (call *sourceDirectoryFlight) finished() bool {
+	select {
+	case <-call.done:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -140,6 +162,9 @@ func (group *sourceDirectoryFlights) run(ctx context.Context, key [sha256.Size]b
 		entries = nil
 	}
 	group.mu.Lock()
+	if call.yielded {
+		entries, err = nil, ErrDataPlaneBusy
+	}
 	call.entries, call.err = entries, err
 	if group.calls[key] == call {
 		delete(group.calls, key)

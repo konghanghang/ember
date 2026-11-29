@@ -440,18 +440,25 @@ func TestSourceDirectoryFlightRegularJoinerRetriesBackgroundYield(t *testing.T) 
 	}
 }
 
-// TestSourceDirectoryFlightRestoresBackgroundAfterRegularLeaves 锁定正式请求加入后又取消时，
-// 只剩预热的共享读取恢复后台优先级，后续列表请求重新按让路规则准入。
-func TestSourceDirectoryFlightRestoresBackgroundAfterRegularLeaves(t *testing.T) {
-	started, release := make(chan struct{}, 1), make(chan struct{})
-	var listBackground atomic.Bool
+// TestSourceDirectoryFlightYieldsWhenLastRegularLeavesBeforeQueueing 锁定正式请求在下一次目录请求入队前取消时，
+// 共享读取被放弃，剩余预热以 ErrDataPlaneBusy 让路结束，后续正式请求新建读取且不受影响。
+func TestSourceDirectoryFlightYieldsWhenLastRegularLeavesBeforeQueueing(t *testing.T) {
+	started, release := make(chan struct{}, 2), make(chan struct{})
+	var lists atomic.Int32
 	adapter := newDeleteTestAdapter(t, httpDoerFunc(func(request *http.Request) (*http.Response, error) {
 		if request.URL.Path == "/files/get_path_id" {
 			started <- struct{}{}
-			<-release
+			select {
+			case <-release:
+			case <-request.Context().Done():
+				return nil, request.Context().Err()
+			}
 			return sourceFlightResponse(`{"state":true,"id":300}`), nil
 		}
-		listBackground.Store(BackgroundDataPlane(request.Context()))
+		if err := request.Context().Err(); err != nil {
+			return nil, err
+		}
+		lists.Add(1)
 		return sourceFlightResponse(fmt.Sprintf(`{"state":true,"cid":300,"count":1,"offset":0,"data":[
 			{"fid":789,"cid":300,"n":"01.mkv","pc":"%s","sha":"%s","s":1024}]}`, fixtureDownloadPickCode, fixtureSHA1)), nil
 	}))
@@ -473,12 +480,93 @@ func TestSourceDirectoryFlightRestoresBackgroundAfterRegularLeaves(t *testing.T)
 	if err := <-regular; !errors.Is(err, context.Canceled) {
 		t.Fatalf("regular error = %v, want canceled", err)
 	}
-	waitSourceFlightWaiters(t, &adapter.sourceFlights, 1)
-	close(release)
-	if err := <-warm; err != nil {
-		t.Fatalf("warm error = %v", err)
+	if err := <-warm; !errors.Is(err, ErrDataPlaneBusy) {
+		t.Fatalf("warm error = %v, want background yield", err)
 	}
-	if !listBackground.Load() {
-		t.Fatal("list request kept regular priority after the only regular joiner left")
+	close(release)
+	if _, err := adapter.ResolveFileByPath(context.Background(), fixtureCredential(), query); err != nil {
+		t.Fatalf("later regular request error = %v", err)
+	}
+	if lists.Load() != 1 {
+		t.Fatalf("list calls = %d, want only the later regular flight", lists.Load())
+	}
+}
+
+// TestSourceDirectoryFlightReleasesQueuedRequestWhenLastRegularLeaves 锁定正式请求取消时共享读取的下一次
+// 目录请求已进入普通 FIFO 的时序：放弃共享读取使该等待者出队，令牌不被预热占用。
+func TestSourceDirectoryFlightReleasesQueuedRequestWhenLastRegularLeaves(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	limiter := newAccountRateLimiter(DataPlaneLimitConfig{RPS: 1, Burst: 2, MaxWait: 2 * time.Second})
+	limiter.now = func() time.Time { return now }
+	limiter.afterFunc = func(time.Duration, func()) func() { return func() {} }
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	var lists atomic.Int32
+	adapter := newDeleteTestAdapter(t, httpDoerFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/files/get_path_id" {
+			started <- struct{}{}
+			<-release
+			return sourceFlightResponse(`{"state":true,"id":300}`), nil
+		}
+		lists.Add(1)
+		return sourceFlightResponse(`{"state":true,"cid":300,"count":0,"offset":0,"data":[]}`), nil
+	}))
+	adapter.limiter = limiter
+	uid, _ := validateCookieHTTPCredential(fixtureCredential())
+	query := FilePathQuery{RootID: "100", RelativePath: "Season/01.mkv"}
+	warm := make(chan error, 1)
+	go func() {
+		_, err := adapter.ResolveFileByPath(WithBackgroundDataPlane(context.Background()), fixtureCredential(), query)
+		warm <- err
+	}()
+	<-started
+	regularCtx, cancelRegular := context.WithCancel(context.Background())
+	regular := make(chan error, 1)
+	go func() {
+		_, err := adapter.ResolveFileByPath(regularCtx, fixtureCredential(), query)
+		regular <- err
+	}()
+	waitSourceFlightWaiters(t, &adapter.sourceFlights, 2)
+	// 取走剩余令牌，使共享读取的下一次目录请求以普通优先级进入 FIFO。
+	if err := limiter.Wait(context.Background(), uid); err != nil {
+		t.Fatalf("drain token error = %v", err)
+	}
+	close(release)
+	waitLimiterWaiters(t, limiter, uid, 1)
+
+	cancelRegular()
+	if err := <-regular; !errors.Is(err, context.Canceled) {
+		t.Fatalf("regular error = %v, want canceled", err)
+	}
+	if err := <-warm; !errors.Is(err, ErrDataPlaneBusy) {
+		t.Fatalf("warm error = %v, want background yield", err)
+	}
+	waitLimiterWaiters(t, limiter, uid, 0)
+	now = now.Add(time.Second)
+	if !limiter.tryTake(uid) {
+		t.Fatal("refilled token was not returned to the bucket after the shared read was abandoned")
+	}
+	if lists.Load() != 0 {
+		t.Fatalf("abandoned shared read still issued %d list requests", lists.Load())
+	}
+}
+
+// waitLimiterWaiters 等待指定 UID 的 FIFO 等待者数量达到预期。
+func waitLimiterWaiters(t *testing.T, limiter *accountRateLimiter, uid string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		limiter.mu.Lock()
+		got := 0
+		if bucket := limiter.buckets[uid]; bucket != nil {
+			got = bucket.waiters.Len()
+		}
+		limiter.mu.Unlock()
+		if got == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("limiter waiters = %d, want %d", got, want)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
