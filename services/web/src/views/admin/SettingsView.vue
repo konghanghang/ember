@@ -191,8 +191,22 @@ const handleResetGroup = (group: ConfigGroupSection) => {
   ElMessage.success(`${group.label}已恢复到当前生效值`)
 }
 
-/** 清空允许留空的敏感配置项，恢复默认直连行为。 */
+/** 二次确认后清空允许留空的敏感配置项，恢复默认直连行为；取消确认时不发请求。 */
 const handleClearSensitiveItem = async (item: AdminConfigItem) => {
+  try {
+    await ElMessageBox.confirm(
+      '清空后将立即生效，已保存的值无法恢复。',
+      `清空${item.label}`,
+      {
+        confirmButtonText: '清空',
+        cancelButtonText: '取消',
+        type: 'warning',
+      }
+    )
+  } catch {
+    return
+  }
+
   clearingItems.value[item.key] = true
   try {
     await updateConfig(item.key, { value: '' })

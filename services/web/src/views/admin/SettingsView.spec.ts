@@ -13,7 +13,7 @@ import {
   testConfigGroup,
   updateConfig,
 } from '@/api/admin'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 vi.mock('@/api/admin', () => ({
   getConfigs: vi.fn(),
@@ -29,6 +29,9 @@ vi.mock('element-plus', () => ({
     info: vi.fn(),
     success: vi.fn(),
     warning: vi.fn(),
+  },
+  ElMessageBox: {
+    confirm: vi.fn(),
   },
 }))
 
@@ -179,6 +182,8 @@ describe('SettingsView', () => {
     vi.clearAllMocks()
     vi.mocked(getConfigs).mockReset()
     vi.mocked(updateConfig).mockReset()
+    vi.mocked(ElMessageBox.confirm).mockReset()
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as never)
     vi.mocked(getExternalApiKeyStatus).mockResolvedValue({ data: { configured: false } } as never)
     vi.mocked(runCronJob).mockResolvedValue({ message: '任务执行成功' } as never)
   })
@@ -497,9 +502,47 @@ describe('SettingsView', () => {
     await clearButton.trigger('click')
     await flushPromises()
 
+    expect(ElMessageBox.confirm).toHaveBeenCalledOnce()
+    expect(vi.mocked(ElMessageBox.confirm).mock.calls[0]?.[1]).toBe('清空115 出口代理地址')
     expect(updateConfig).toHaveBeenCalledWith('P115_PROXY_URL', { value: '' })
     expect(ElMessage.success).toHaveBeenCalledWith('115 出口代理地址已清空')
     expect(wrapper.findAll('button').some(btn => btn.text().trim() === '清空')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('取消二次确认时不清空敏感配置项', async () => {
+    vi.mocked(getConfigs).mockResolvedValue({
+      data: [
+        createConfigItem({
+          key: 'P115_PROXY_URL',
+          group: 'media',
+          groupLabel: '媒体集成',
+          label: '115 出口代理地址',
+          type: 'secret',
+          sensitive: true,
+          allowEmpty: true,
+          source: 'database',
+          hasValue: true,
+          maskedValue: '••••7890',
+          value: undefined,
+        }),
+      ],
+    })
+    vi.mocked(ElMessageBox.confirm).mockRejectedValue('cancel' as never)
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const clearButton = findButton(wrapper, '清空')
+    expect(clearButton.exists()).toBe(true)
+    await clearButton.trigger('click')
+    await flushPromises()
+
+    expect(ElMessageBox.confirm).toHaveBeenCalledOnce()
+    expect(updateConfig).not.toHaveBeenCalled()
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(findButton(wrapper, '清空').exists()).toBe(true)
+    expect(getConfigs).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 
