@@ -439,19 +439,15 @@ func (a *CookieHTTPAdapter) FindTargetFile(ctx context.Context, credential Crede
 }
 
 // nextTargetPollInterval 返回第 attempt 次未命中后的轮询等待间隔。
-// 若外部或测试显式覆盖了非默认固定间隔 targetPollInterval，则沿用该固定值；
-// 否则按渐进退避序列等待，超出后封顶在最后一个值。
+// 配置了退避序列时按序列等待并封顶在最后一个值；序列为空时使用固定间隔 targetPollInterval。
 func (a *CookieHTTPAdapter) nextTargetPollInterval(attempt int) time.Duration {
-	if a.targetPollInterval > 0 && a.targetPollInterval != targetVisibilityPollInterval {
+	if len(a.targetPollBackoff) == 0 {
 		return a.targetPollInterval
 	}
-	if len(a.targetPollBackoff) > 0 {
-		if attempt < len(a.targetPollBackoff) {
-			return a.targetPollBackoff[attempt]
-		}
-		return a.targetPollBackoff[len(a.targetPollBackoff)-1]
+	if attempt < len(a.targetPollBackoff) {
+		return a.targetPollBackoff[attempt]
 	}
-	return a.targetPollInterval
+	return a.targetPollBackoff[len(a.targetPollBackoff)-1]
 }
 
 // findTargetFileOnce performs one first-page target search and fails closed on multiple exact matches.

@@ -99,6 +99,7 @@ func TestCookieHTTPAdapterFindTargetFileLocksFinalPollAndTimeout(t *testing.T) {
 	clock := newTargetFakeClock()
 	clock.bind(adapter)
 	adapter.targetPollInterval = 400 * time.Millisecond
+	adapter.targetPollBackoff = nil
 	adapter.targetVisibilityTimeout = time.Second
 	file, err := adapter.FindTargetFile(context.Background(), fixtureCredential(), fixtureTargetFileQuery())
 	if file != nil || !errors.Is(err, ErrTargetFileNotVisible) {
