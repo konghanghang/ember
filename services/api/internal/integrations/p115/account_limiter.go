@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -206,9 +207,31 @@ func (limiter *accountRateLimiter) scheduleAfter(delay time.Duration, fn func())
 	return realAfterFunc(delay, fn)
 }
 
+type dataPlanePriorityKey struct{}
+
+// dataPlanePriority 标记一次数据面读取是否仅服务后台预热；共享读取被正式请求加入后降为普通优先级。
+type dataPlanePriority struct {
+	background atomic.Bool
+}
+
+// WithBackgroundDataPlane 将后续 115 数据面请求标记为后台预热：每次请求只取现成令牌，
+// 令牌不足或已有正式请求排队时立即返回 ErrDataPlaneBusy，不进入普通等待队列。
+func WithBackgroundDataPlane(ctx context.Context) context.Context {
+	priority := &dataPlanePriority{}
+	priority.background.Store(true)
+	return context.WithValue(ctx, dataPlanePriorityKey{}, priority)
+}
+
+// BackgroundDataPlane 报告 ctx 当前是否仍按后台预热优先级访问数据面。
+func BackgroundDataPlane(ctx context.Context) bool {
+	priority, _ := ctx.Value(dataPlanePriorityKey{}).(*dataPlanePriority)
+	return priority != nil && priority.background.Load()
+}
+
 // waitDataPlane paces Cookie/Web API calls for one Provider UID. Missing or
 // disabled limiters do not invent a quota. Context cancellation and local
 // MaxWait overflow stay request-scoped and are not 429 health events.
+// Background warm-up requests never queue: they take an immediate token or yield.
 func (a *CookieHTTPAdapter) waitDataPlane(ctx context.Context, credential Credential) error {
 	if a == nil || a.limiter == nil {
 		return nil
@@ -217,7 +240,35 @@ func (a *CookieHTTPAdapter) waitDataPlane(ctx context.Context, credential Creden
 	if err != nil {
 		return err
 	}
+	if BackgroundDataPlane(ctx) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !a.limiter.tryTake(providerUserID) {
+			return ErrDataPlaneBusy
+		}
+		return nil
+	}
 	return a.limiter.Wait(ctx, providerUserID)
+}
+
+// tryTake 仅在无人排队且有现成令牌时原子取走一个令牌，供后台请求使用；不创建等待者。
+func (limiter *accountRateLimiter) tryTake(accountKey string) bool {
+	if limiter == nil || limiter.config.RPS <= 0 || !isFiniteRate(limiter.config.RPS) || strings.TrimSpace(accountKey) == "" {
+		return true
+	}
+	limiter.mu.Lock()
+	defer limiter.mu.Unlock()
+	bucket := limiter.bucketLocked(accountKey)
+	limiter.refillLocked(bucket, limiter.currentTime())
+	limiter.grantReadyLocked(bucket)
+	if bucket.waiters.Len() > 0 || bucket.tokens < 1 {
+		limiter.armTimerLocked(accountKey, bucket)
+		return false
+	}
+	limiter.takeTokenLocked(bucket)
+	limiter.armTimerLocked(accountKey, bucket)
+	return true
 }
 
 // DataPlaneIdle 报告该凭证所属 UID 近期没有数据面请求（令牌桶已满且无人排队），

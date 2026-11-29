@@ -1,6 +1,9 @@
 package p115
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // DownloadURLPolicyReason identifies which non-secret URL boundary rejected a
 // Provider download target.
@@ -94,7 +97,9 @@ var (
 	// risk-control code exists. Bare HTTP 403 must not produce it.
 	ErrProviderRiskControl = errors.New("p115 provider risk control")
 	// ErrDataPlaneQueueLimited is a local MaxWait reject and is not upstream 429.
-	ErrDataPlaneQueueLimited   = errors.New("p115 data-plane queue limited")
+	ErrDataPlaneQueueLimited = errors.New("p115 data-plane queue limited")
+	// ErrDataPlaneBusy 表示后台预热请求在本地令牌不足或有人排队时主动让路；它属于本地限流，不是 115 故障。
+	ErrDataPlaneBusy           = fmt.Errorf("%w: background request yielded", ErrDataPlaneQueueLimited)
 	ErrProviderProtocol        = errors.New("p115 provider protocol error")
 	ErrSourceDirectoryTimeout  = errors.New("p115 source directory resolve budget exceeded")
 	ErrSourceRangeTimeout      = errors.New("p115 source range read budget exceeded")

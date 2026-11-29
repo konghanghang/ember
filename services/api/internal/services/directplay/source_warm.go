@@ -2,6 +2,7 @@ package directplay
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"sync"
@@ -36,21 +37,38 @@ type sourceWarmDataPlane interface {
 	DataPlaneIdle(credential p115integration.Credential) bool
 }
 
-// sourceWarmOutcome 是一次预热的固定结果标签与耗时，只用于日志。
+// sourceWarmOutcome 是一次预热的固定结果标签与耗时，只用于日志与去重。
 type sourceWarmOutcome struct {
 	result        string
 	reason        string
 	failureFields []string
 	sourceResolve time.Duration
 	preID         time.Duration
+	preIDExpires  time.Time
 }
 
-// retryWindow 决定同一路径再次受理前的去重窗口：已完成或确定无需预热的路径用长窗口，其余失败用短窗口。
-func (outcome sourceWarmOutcome) retryWindow() time.Duration {
-	if outcome.result == "warmed" || outcome.result == "cached" || outcome.reason == "path_not_mapped" {
-		return sourceWarmSuccessWindow
+// dedupDeadline 决定同一路径再次受理的时间：预热或命中的 preID 以缓存条目实际过期时间为准，
+// 未映射路径用长窗口，其余跳过与失败用短窗口。
+func (outcome sourceWarmOutcome) dedupDeadline(now time.Time) time.Time {
+	switch {
+	case !outcome.preIDExpires.IsZero():
+		return outcome.preIDExpires
+	case outcome.reason == "path_not_mapped":
+		return now.Add(sourceWarmSuccessWindow)
+	default:
+		return now.Add(sourceWarmFailureWindow)
 	}
-	return sourceWarmFailureWindow
+}
+
+// providerFailureOutcome 将预热中的 Provider 失败归类；后台让路属于本地限流，按跳过处理。
+func providerFailureOutcome(outcome sourceWarmOutcome, reason string, err error) sourceWarmOutcome {
+	if errors.Is(err, p115integration.ErrDataPlaneBusy) {
+		outcome.result, outcome.reason = "skipped", "data_plane_busy"
+		return outcome
+	}
+	outcome.result, outcome.reason = "failed", reason
+	outcome.failureFields = p115integration.InspectFailureDetail(err).LogFields()
+	return outcome
 }
 
 // sourceWarmer 约束预热的全局并发与按路径去重；零值可用，不持有任何凭证、URL 或哈希。
@@ -86,13 +104,13 @@ func (warmer *sourceWarmer) admit(path string, now time.Time) string {
 	return ""
 }
 
-// finish 释放并发名额并记录去重窗口；超过容量时先清理过期项，仍超限则随机淘汰。
-func (warmer *sourceWarmer) finish(path string, window time.Duration, now time.Time) {
+// finish 释放并发名额并记录去重截止时间；超过容量时先清理过期项，仍超限则随机淘汰。
+func (warmer *sourceWarmer) finish(path string, until, now time.Time) {
 	warmer.mu.Lock()
 	defer warmer.mu.Unlock()
 	delete(warmer.inflight, path)
 	warmer.running--
-	warmer.recent[path] = now.Add(window)
+	warmer.recent[path] = until
 	if len(warmer.recent) <= sourceWarmRecentCapacity {
 		return
 	}
@@ -130,12 +148,14 @@ func (service *Service) WarmSource(request SourceWarmRequest) bool {
 }
 
 // runSourceWarm 以脱离客户端请求的独立预算执行一次预热，并输出唯一的结束日志。
+// 每次数据面请求都按后台优先级准入，源账号繁忙时立即让路而不排在正式起播之前。
 func (service *Service) runSourceWarm(peeker sourceWarmAccountPeeker, path string) {
-	ctx, cancel := context.WithTimeout(context.Background(), sourceWarmBudget)
+	ctx, cancel := context.WithTimeout(p115integration.WithBackgroundDataPlane(context.Background()), sourceWarmBudget)
 	defer cancel()
 	started := time.Now()
 	outcome := service.warmSourcePath(ctx, peeker, path)
-	service.sourceWarms.finish(path, outcome.retryWindow(), service.now())
+	now := service.now()
+	service.sourceWarms.finish(path, outcome.dedupDeadline(now), now)
 	fields := ""
 	if len(outcome.failureFields) > 0 {
 		fields = " " + strings.Join(outcome.failureFields, " ")
@@ -178,9 +198,7 @@ func (service *Service) warmSourcePath(ctx context.Context, peeker sourceWarmAcc
 	cancelRead()
 	outcome.sourceResolve = time.Since(resolveStarted)
 	if err != nil {
-		outcome.result, outcome.reason = "failed", "source_resolve_failed"
-		outcome.failureFields = p115integration.InspectFailureDetail(err).LogFields()
-		return outcome
+		return providerFailureOutcome(outcome, "source_resolve_failed", err)
 	}
 	if _, err := validateSourceFile(file); err != nil {
 		outcome.result, outcome.reason = "failed", "source_invalid"
@@ -191,18 +209,17 @@ func (service *Service) warmSourcePath(ctx context.Context, peeker sourceWarmAcc
 		outcome.result, outcome.reason = "skipped", "cache_unavailable"
 		return outcome
 	}
-	if _, found := service.preIDCache.get(key, service.now()); found {
-		outcome.result, outcome.reason = "cached", "none"
+	if expiresAt, found := service.preIDCache.expiry(key, service.now()); found {
+		outcome.result, outcome.reason, outcome.preIDExpires = "cached", "none", expiresAt
 		return outcome
 	}
 	preIDStarted := time.Now()
 	_, err = service.sourcePreID(ctx, source, *file)
 	outcome.preID = time.Since(preIDStarted)
 	if err != nil {
-		outcome.result, outcome.reason = "failed", "preid_failed"
-		outcome.failureFields = p115integration.InspectFailureDetail(err).LogFields()
-		return outcome
+		return providerFailureOutcome(outcome, "preid_failed", err)
 	}
 	outcome.result, outcome.reason = "warmed", "none"
+	outcome.preIDExpires, _ = service.preIDCache.expiry(key, service.now())
 	return outcome
 }

@@ -1,13 +1,17 @@
 package directplay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	p115 "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // TestGatewayDiagnosticContractTimingProducer exports actual formatter output
@@ -88,6 +92,59 @@ func TestGatewayDiagnosticContractTimingProducer(t *testing.T) {
 		packet.Cases = append(packet.Cases, timingCase{Name: name, Fields: timing.LogFields()})
 	}
 	encoded, err := json.Marshal(packet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("GATEWAY_DIAGNOSTIC_CONTRACT %s", encoded)
+}
+
+// TestGatewayDiagnosticContractWarmProducer 导出只读预热的真实结束与丢弃日志，
+// 供跨语言合同核对采集过滤保留固定结果、原因与耗时。
+func TestGatewayDiagnosticContractWarmProducer(t *testing.T) {
+	var output bytes.Buffer
+	previousOutput, previousFlags := log.Writer(), log.Flags()
+	log.SetOutput(&output)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	})
+	previousLevel := "info"
+	if logging.DebugEnabled() {
+		previousLevel = "debug"
+	}
+	if err := logging.ApplyLevel("debug"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = logging.ApplyLevel(previousLevel) })
+
+	fixture := newWarmFixture(t)
+	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+		t.Fatal("WarmSource() rejected")
+	}
+	fixture.await(t)
+	if fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+		t.Fatal("duplicate WarmSource() accepted")
+	}
+	fixture.service.provider = &backgroundRecordingProvider{preIDProvider: fixture.provider, yield: true}
+	if !fixture.service.WarmSource(SourceWarmRequest{Path: "/mnt/cloudNAS/115lifetime/Media/busy.mkv"}) {
+		t.Fatal("busy WarmSource() rejected")
+	}
+	fixture.await(t)
+
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
+		if strings.Contains(line, "code=source_warm_") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 3 || strings.Contains(output.String(), "contract-private") || strings.Contains(output.String(), warmFixturePath) {
+		t.Fatalf("warm diagnostic lines=%d", len(lines))
+	}
+	encoded, err := json.Marshal(struct {
+		Kind  string   `json:"kind"`
+		Lines []string `json:"lines"`
+	}{Kind: "warm", Lines: lines})
 	if err != nil {
 		t.Fatal(err)
 	}

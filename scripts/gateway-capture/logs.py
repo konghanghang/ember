@@ -23,6 +23,7 @@ _CODES.update({"transfer_policy_unavailable", "playback_info_revalidation_starte
 _CODES.update({"request_completed", "authentication_request_shape", "authentication_upstream_response",
                "application_header_parse_failed", "playback_fallback", "playback_rejected", "playback_canceled"})
 _CODES.update({"image_cache_result", "source_failure_backoff", "emby_transport_ready"})
+_CODES.update({"source_warm_finished", "source_warm_dropped", "playback_source_warm_requested"})
 _NUMERIC = {"itemId", "statusCode", "upstreamStatus", "rangeStart", "rangeEnd", "rangeLength",
             "positionTicks", "proofCount", "accountReservedStreams", "accountActiveStreams",
             "accountOccupiedStreams", "userReservedStreams", "userActiveStreams", "userOccupiedStreams",
@@ -45,7 +46,7 @@ _FIELD_STATES = {"isPlayback", "enableDirectPlay", "enableDirectStream", "enable
 _STATE_VALUES = {"missing", "null", "true", "false", "zero", "positive", "empty", "present", "invalid"}
 _TRANSFER_TRIGGERS = {"explicit_playback", "session_playback", "compatible_request", "existing_target", "policy_denied"}
 _BOOL = {"found", "isPaused", "positionPresent", "proofAccepted", "intentGranted", "IsPlayback",
-         "success", "connectionReused", "shared"}
+         "success", "connectionReused", "shared", "accepted"}
 
 # These fixed labels mirror request_log.go and routing.go, not client-supplied
 # names. Keep this module standalone: it is also sent to the remote log filter.
@@ -138,12 +139,22 @@ _READ_PATH_ENUMS = {
     "source_failure_backoff": {"outcome": {"stored", "hit"},
                                "reasonCode": {"download_host_not_allowed"}},
     "emby_transport_ready": {"ownership": {"runtime"}},
+    # 预热原因与 directplay/source_warm.go 的固定标签一一对应。
+    "source_warm_finished": {"result": {"warmed", "cached", "skipped", "failed"},
+                             "reason": {"none", "source_unavailable", "path_not_mapped", "account_not_active",
+                                        "source_changed", "data_plane_busy", "source_resolve_failed",
+                                        "source_invalid", "cache_unavailable", "preid_failed"}},
+    "source_warm_dropped": {"reason": {"in_flight", "recent", "busy"}},
 }
 _POOL_FIELDS = {"maxIdleConns", "maxIdleConnsPerHost", "dialTimeoutMs", "tlsHandshakeTimeoutMs"}
 _STRICT_FIELDS = {
     "image_cache_result": _COMMON_FIELDS | {"outcome"},
     "source_failure_backoff": _COMMON_FIELDS | {"outcome", "reasonCode"},
     "emby_transport_ready": _COMMON_FIELDS | {"ownership"} | _POOL_FIELDS,
+    "source_warm_finished": _COMMON_FIELDS | {"result", "reason", "sourceResolveMs", "preIDMs", "durationMs",
+                                              "providerStage", "providerReason", "providerHTTPStatus"},
+    "source_warm_dropped": _COMMON_FIELDS | {"reason"},
+    "playback_source_warm_requested": _COMMON_FIELDS | {"itemId", "accepted"},
     "request_completed": _COMMON_FIELDS | _COUNTS | {"method", "pathTruncated", "queryKeysTruncated", "route",
         "pathMode", "statusCode", "outcome", "durationMs", "xEmbyTokenState", "xMediaBrowserTokenState",
         "applicationScheme", "embeddedTokenState", "apiKeyQueryPresent", "queryTokenState", "userAgentFamily",

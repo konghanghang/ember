@@ -86,6 +86,8 @@ python3 -B scripts/gateway-capture/gateway_capture.py logs \
 
 只读优化诊断使用独立字段白名单：`image_cache_result` 仅接纳内部 requestId 与 `hit|filled|bypass|error`；`source_failure_backoff` 仅接纳 `stored|hit` 与固定 `download_host_not_allowed`，丢弃原始源账号 / 文件标识；`emby_transport_ready` 只保留 runtime 所有权及有界连接池 / 超时参数。图片缓存结果不证明上游本轮被调用或客户端显示成功，退避命中不代表新增转存。原始路径、Host、Header、凭据和图片字节继续丢弃。
 
+只读预热诊断同样按 code 限定字段：`source_warm_finished` 仅保留 `result=warmed|cached|skipped|failed`、固定 `reason`（`none`、`source_unavailable`、`path_not_mapped`、`account_not_active`、`source_changed`、`data_plane_busy`、`source_resolve_failed`、`source_invalid`、`cache_unavailable`、`preid_failed`）、`sourceResolveMs` / `preIDMs` / `durationMs` 与失败时的 `providerStage` / `providerReason` / `providerHTTPStatus`；Debug `source_warm_dropped` 仅保留 `reason=in_flight|recent|busy`；Debug `playback_source_warm_requested` 仅保留 `itemId` 与 `accepted`。预热成功只说明源 preID 与连接已就绪，不代表随后起播命中或成功，需与同片 `direct_play_redirect` 的 `preIDCache` 对照。
+
 下载域名拒绝使用一个受限 hostname 特例：仅在 `code=direct_play_fallback` 且 `providerReason=download_host_not_allowed` 时保留 `providerRejectedHost`。该值必须是最多 253 字符的小写 ASCII hostname，仅含字母、数字、点和连字符，禁止 IP literal；不接纳 URL、端口、userinfo、路径、query 或签名。远端日志过滤与离线 JSON 读取执行相同检查，其他字段仍保持原有长度及内容限制；该字段用于定位拒绝目标，不证明域名可信或已完成播放。
 
 首次转存归因仅保留 `transferTrigger=explicit_playback|session_playback|compatible_request|existing_target|policy_denied` 五种固定值，未知值丢弃。`playback_activity_observed` 仅表示已接受事件匹配授权媒体，不等于建立 Redis 租约或客户端完成播放；`playback_event_received.contentType` 仅保留固定类别。兼容子限额拒绝使用 `compatibility_quota_exceeded`。白名单同时接纳 `transfer_policy_unavailable`、`playback_info_revalidation_started`、`playback_info_revalidated` 和 `playback_info_revalidation_failed`，用于区分策略拒绝、已有目标复用和固定会话重新核验；继续丢弃原始错误类型/消息、凭据和 URL。

@@ -22,7 +22,7 @@ log "producing Gateway diagnostics with fake dependencies only"
 # Keep toolchain/module download notices out of the JSON event stream.
 env EMBER_INTEGRATION_DATABASE_URL="" \
   go -C "${API_DIR}" test -json \
-  -run '^(TestGatewayDiagnosticContractTimingProducer|TestGatewayDiagnosticContractLogProducer)$' \
+  -run '^(TestGatewayDiagnosticContractTimingProducer|TestGatewayDiagnosticContractLogProducer|TestGatewayDiagnosticContractWarmProducer|TestGatewayDiagnosticContractWarmRequestProducer)$' \
   -count=1 -timeout=120s ./internal/services/directplay ./internal/playbackgateway \
   2> "${RESULT_DIR}/go-stderr.log" | tee "${RESULT_DIR}/go-test.jsonl"
 

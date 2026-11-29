@@ -114,6 +114,35 @@ class DiagnosticLogTests(unittest.TestCase):
         row = logs.filter_line(log_line("request_completed", outcome="filled"))
         self.assertNotIn("outcome", row)
 
+    def test_source_warm_logs_keep_only_fixed_warm_fields(self):
+        """预热日志只保留固定结果、原因、耗时与受理标记，丢弃路径、账号和未知取值。"""
+        fixtures = [
+            ("source_warm_finished", {"result": "warmed", "reason": "none", "sourceResolveMs": "812",
+                                      "preIDMs": "2400", "durationMs": "3215"}),
+            ("source_warm_finished", {"result": "skipped", "reason": "data_plane_busy", "sourceResolveMs": "0",
+                                      "preIDMs": "0", "durationMs": "1"}),
+            ("source_warm_finished", {"result": "failed", "reason": "preid_failed", "sourceResolveMs": "500",
+                                      "preIDMs": "3000", "durationMs": "3501", "providerStage": "source_range",
+                                      "providerReason": "provider_unavailable", "providerHTTPStatus": "502"}),
+            ("source_warm_dropped", {"reason": "recent"}),
+            ("source_warm_dropped", {"reason": "busy"}),
+            ("playback_source_warm_requested", {"level": "debug", "itemId": "12345", "accepted": "true"}),
+        ]
+        for code, fields in fixtures:
+            with self.subTest(code=code, fields=fields):
+                row = logs.filter_line(log_line(code, **fields, mediaPath="/mnt/" + SECRET,
+                    sourceAccountId=SECRET, mediaSourceId=SECRET, Cookie=SECRET, URL=SECRET, message=SECRET))
+                self.assertIsNotNone(row)
+                for key, expected in fields.items():
+                    self.assertEqual(row[key], expected)
+                self.assertNotIn(SECRET, json.dumps(row))
+                self.assertNotIn("mediaSourceId", row)
+        row = logs.filter_line(log_line("source_warm_finished", result="exploded", reason="free_text_reason"))
+        self.assertNotIn("result", row)
+        self.assertNotIn("reason", row)
+        row = logs.filter_line(log_line("source_warm_dropped", reason="none"))
+        self.assertNotIn("reason", row)
+
     def test_request_completion_keeps_fixed_shape_and_drops_raw_metadata(self):
         row = logs.filter_line(log_line(
             "request_completed", requestId="0123456789abcdef-1", method="GET", route="item_image",

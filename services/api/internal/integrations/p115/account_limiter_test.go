@@ -962,3 +962,70 @@ func TestAccountRateLimiterIdleRequiresFullBucketWithoutWaiters(t *testing.T) {
 		}
 	}
 }
+
+// TestBackgroundDataPlaneYieldsWithoutQueueing 复现 RPS=1/Burst=1/MaxWait=2s 下两次预热请求后
+// 正式请求被拒的场景：后台请求只取现成令牌，忙时立即返回 ErrDataPlaneBusy 而不排队。
+func TestBackgroundDataPlaneYieldsWithoutQueueing(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	limiter := newAccountRateLimiter(DataPlaneLimitConfig{RPS: 1, Burst: 1, MaxWait: 2 * time.Second})
+	limiter.now = func() time.Time { return now }
+	limiter.afterFunc = func(time.Duration, func()) func() { return func() {} }
+	adapter := &CookieHTTPAdapter{limiter: limiter}
+	background := WithBackgroundDataPlane(context.Background())
+	if !BackgroundDataPlane(background) || BackgroundDataPlane(context.Background()) {
+		t.Fatal("background marker not observable")
+	}
+	uid, err := validateCookieHTTPCredential(fixtureCredential())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := adapter.waitDataPlane(background, fixtureCredential()); err != nil {
+		t.Fatalf("first background request error = %v", err)
+	}
+	err = adapter.waitDataPlane(background, fixtureCredential())
+	if !errors.Is(err, ErrDataPlaneBusy) || !errors.Is(err, ErrDataPlaneQueueLimited) || errors.Is(err, ErrProviderRateLimited) {
+		t.Fatalf("second background request error = %v, want local busy yield", err)
+	}
+	waiter, err := limiter.enqueue(uid)
+	if err != nil || waiter == nil {
+		t.Fatalf("regular request after background yield waiter=%v err=%v, want queued within MaxWait", waiter != nil, err)
+	}
+	defer limiter.leaveQueue(uid, waiter)
+	if err := adapter.waitDataPlane(background, fixtureCredential()); !errors.Is(err, ErrDataPlaneBusy) {
+		t.Fatalf("background request behind a regular waiter error = %v", err)
+	}
+	limiter.mu.Lock()
+	waiters := limiter.buckets[uid].waiters.Len()
+	limiter.mu.Unlock()
+	if waiters != 1 {
+		t.Fatalf("queue length = %d, want only the regular waiter", waiters)
+	}
+}
+
+// TestBackgroundDataPlaneYieldsAfterRegularArrives 锁定预热开始后正式请求到达时，
+// 预热后续请求让出剩余令牌，不排在正式请求之前。
+func TestBackgroundDataPlaneYieldsAfterRegularArrives(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0).UTC()
+	limiter := newAccountRateLimiter(DataPlaneLimitConfig{RPS: 2, Burst: 2, MaxWait: 2 * time.Second})
+	limiter.now = func() time.Time { return now }
+	limiter.afterFunc = func(time.Duration, func()) func() { return func() {} }
+	adapter := &CookieHTTPAdapter{limiter: limiter}
+	background := WithBackgroundDataPlane(context.Background())
+	uid, _ := validateCookieHTTPCredential(fixtureCredential())
+
+	if err := adapter.waitDataPlane(background, fixtureCredential()); err != nil {
+		t.Fatalf("warm first request error = %v", err)
+	}
+	if err := adapter.waitDataPlane(context.Background(), fixtureCredential()); err != nil {
+		t.Fatalf("regular request error = %v", err)
+	}
+	if err := adapter.waitDataPlane(background, fixtureCredential()); !errors.Is(err, ErrDataPlaneBusy) {
+		t.Fatalf("warm follow-up error = %v, want yield", err)
+	}
+	waiter, err := limiter.enqueue(uid)
+	if err != nil || waiter == nil {
+		t.Fatalf("regular follow-up waiter=%v err=%v", waiter != nil, err)
+	}
+	limiter.leaveQueue(uid, waiter)
+}

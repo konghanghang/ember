@@ -230,8 +230,8 @@ func (gateway *Gateway) warmPlaybackSources(proofs []PlaybackProof) {
 		}
 		seen[proof.Path] = struct{}{}
 		accepted := warmer.WarmSource(directplay.SourceWarmRequest{Path: proof.Path})
-		gateway.debugf("[PlaybackGateway] level=debug code=playback_source_warm_requested itemId=%s mediaSourceId=%s accepted=%t",
-			proof.ItemID, proof.MediaSourceID, accepted)
+		gateway.debugf("[PlaybackGateway] level=debug code=playback_source_warm_requested itemId=%s accepted=%t",
+			proof.ItemID, accepted)
 	}
 }
 

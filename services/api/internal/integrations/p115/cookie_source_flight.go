@@ -23,12 +23,13 @@ type sourceReadTiming struct {
 }
 
 type sourceDirectoryFlight struct {
-	done    chan struct{}
-	cancel  context.CancelFunc
-	waiters int
-	joined  int
-	entries []sourceListEntry // Immutable after done closes; callers return individual File copies.
-	err     error
+	done     chan struct{}
+	cancel   context.CancelFunc
+	waiters  int
+	joined   int
+	entries  []sourceListEntry // Immutable after done closes; callers return individual File copies.
+	err      error
+	priority *dataPlanePriority
 }
 
 type sourceDirectoryFlights struct {
@@ -49,12 +50,24 @@ func sourceDirectoryKey(credential Credential, rootID, parentPath string) [sha25
 	return key
 }
 
-// do shares only unfinished reads. Each waiter owns its cancellation; the last
-// departing waiter removes and cancels the call so later requests can retry.
+// do shares only unfinished reads. A regular caller that receives a background
+// warm-up yield retries once with its own priority instead of failing playback.
 func (group *sourceDirectoryFlights) do(ctx context.Context, key [sha256.Size]byte, resolve func(context.Context) ([]sourceListEntry, error)) ([]sourceListEntry, error) {
+	entries, err := group.doOnce(ctx, key, resolve)
+	if errors.Is(err, ErrDataPlaneBusy) && !BackgroundDataPlane(ctx) {
+		return group.doOnce(ctx, key, resolve)
+	}
+	return entries, err
+}
+
+// doOnce shares only unfinished reads. Each waiter owns its cancellation; the last
+// departing waiter removes and cancels the call so later requests can retry.
+// A regular joiner downgrades a background flight so its remaining requests queue normally.
+func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Size]byte, resolve func(context.Context) ([]sourceListEntry, error)) ([]sourceListEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	background := BackgroundDataPlane(ctx)
 	group.mu.Lock()
 	call := group.calls[key]
 	if call == nil {
@@ -65,10 +78,14 @@ func (group *sourceDirectoryFlights) do(ctx context.Context, key [sha256.Size]by
 		if budget <= 0 {
 			budget = SourceDirectoryResolveTimeout
 		}
-		sharedCtx, cancel := context.WithTimeout(context.Background(), budget)
-		call = &sourceDirectoryFlight{done: make(chan struct{}), cancel: cancel}
+		priority := &dataPlanePriority{}
+		priority.background.Store(background)
+		sharedCtx, cancel := context.WithTimeout(context.WithValue(context.Background(), dataPlanePriorityKey{}, priority), budget)
+		call = &sourceDirectoryFlight{done: make(chan struct{}), cancel: cancel, priority: priority}
 		group.calls[key] = call
 		go group.run(sharedCtx, key, call, resolve)
+	} else if !background {
+		call.priority.background.Store(false)
 	}
 	call.waiters++
 	call.joined++

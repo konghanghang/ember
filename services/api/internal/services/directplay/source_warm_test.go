@@ -332,7 +332,7 @@ func TestSourceWarmerBoundsRecentEntries(t *testing.T) {
 		if reason := warmer.admit(path, now); reason != "" {
 			t.Fatalf("admit(%d) = %s", i, reason)
 		}
-		warmer.finish(path, sourceWarmSuccessWindow, now)
+		warmer.finish(path, now.Add(sourceWarmSuccessWindow), now)
 	}
 	if len(warmer.recent) > sourceWarmRecentCapacity || warmer.running != 0 {
 		t.Fatalf("recent=%d running=%d", len(warmer.recent), warmer.running)
@@ -380,3 +380,75 @@ func TestWarmSourceYieldsWhenSourceDataPlaneBusy(t *testing.T) {
 
 // 生产 Provider 必须实现数据面空闲检查，否则预热会在源账号繁忙时继续消耗令牌。
 var _ sourceWarmDataPlane = (*p115.CookieProvider)(nil)
+
+// backgroundRecordingProvider 记录预热请求是否带后台数据面优先级，并可模拟后台让路。
+type backgroundRecordingProvider struct {
+	*preIDProvider
+	mu         sync.Mutex
+	background []bool
+	yield      bool
+}
+
+// ResolveFileByPath 记录调用方优先级；yield 时按后台让路返回 ErrDataPlaneBusy。
+func (provider *backgroundRecordingProvider) ResolveFileByPath(ctx context.Context, credential p115.Credential, query p115.FilePathQuery) (*p115.File, error) {
+	provider.mu.Lock()
+	provider.background = append(provider.background, p115.BackgroundDataPlane(ctx))
+	yield := provider.yield
+	provider.mu.Unlock()
+	if yield && p115.BackgroundDataPlane(ctx) {
+		return nil, p115.ErrDataPlaneBusy
+	}
+	return provider.preIDProvider.ResolveFileByPath(ctx, credential, query)
+}
+
+// TestWarmSourceUsesBackgroundDataPlaneAndYields 锁定预热的每次数据面请求都带后台优先级，
+// 让路时记为 data_plane_busy 并只用短去重窗口，正式起播仍按普通优先级执行。
+func TestWarmSourceUsesBackgroundDataPlaneAndYields(t *testing.T) {
+	fixture := newWarmFixture(t)
+	provider := &backgroundRecordingProvider{preIDProvider: fixture.provider, yield: true}
+	fixture.service.provider = provider
+
+	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+		t.Fatal("WarmSource() rejected")
+	}
+	if outcome := fixture.await(t); outcome.result != "skipped" || outcome.reason != "data_plane_busy" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	if _, err := fixture.service.ResolveMediaPath(context.Background(), preIDRequest("user-1")); err != nil {
+		t.Fatalf("ResolveMediaPath() error = %v", err)
+	}
+	provider.mu.Lock()
+	background := append([]bool(nil), provider.background...)
+	provider.mu.Unlock()
+	if len(background) != 2 || !background[0] || background[1] {
+		t.Fatalf("background priorities = %v, want warm=true playback=false", background)
+	}
+	fixture.advance(sourceWarmFailureWindow + time.Second)
+	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+		t.Fatal("WarmSource() rejected after the failure window")
+	}
+	fixture.await(t)
+}
+
+// TestWarmSourceDedupDoesNotOutliveCachedPreID 锁定命中缓存时去重截止不晚于该 preID 的实际过期时间，
+// 缓存过期后预热可重新受理。
+func TestWarmSourceDedupDoesNotOutliveCachedPreID(t *testing.T) {
+	fixture := newWarmFixture(t)
+	if _, err := fixture.service.ResolveMediaPath(context.Background(), preIDRequest("user-1")); err != nil {
+		t.Fatalf("ResolveMediaPath() error = %v", err)
+	}
+	fixture.advance(9 * time.Minute)
+	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+		t.Fatal("WarmSource() rejected")
+	}
+	if outcome := fixture.await(t); outcome.result != "cached" {
+		t.Fatalf("outcome = %+v", outcome)
+	}
+	fixture.advance(preIDCacheTTL - 9*time.Minute)
+	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+		t.Fatal("WarmSource() still deduplicated after the cached preID expired")
+	}
+	if outcome := fixture.await(t); outcome.result != "warmed" {
+		t.Fatalf("rewarm outcome = %+v", outcome)
+	}
+}

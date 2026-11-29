@@ -68,11 +68,25 @@ def gateway_packet():
     ]}
 
 
+def warm_packets():
+    """提供预热完成、让路、丢弃与投递四类日志样本。"""
+    return {
+        "warm": {"kind": "warm", "lines": [
+            "[DirectPlay] code=source_warm_finished result=warmed reason=none sourceResolveMs=0 preIDMs=0 durationMs=0",
+            "[DirectPlay] code=source_warm_dropped reason=recent",
+            "[DirectPlay] code=source_warm_finished result=skipped reason=data_plane_busy sourceResolveMs=0 preIDMs=0 durationMs=0",
+        ]},
+        "warm_request": {"kind": "warm_request", "lines": [
+            "[PlaybackGateway] level=debug code=playback_source_warm_requested itemId=12345 accepted=true",
+        ]},
+    }
+
+
 def producer_events():
     """Model successful go test -json events, including each test and package pass."""
     events = []
     for (package, test), kind in contract.PRODUCERS.items():
-        packet = timing_packet() if kind == "timing" else gateway_packet()
+        packet = {"timing": timing_packet, "gateway": gateway_packet}.get(kind, lambda: warm_packets()[kind])()
         common = {"Package": package, "Test": test}
         events += [dict(common, Action="run"),
                    dict(common, Action="output", Output="    diagnostic_contract_test.go:1: " + contract.MARKER + " " + json.dumps(packet) + "\n"),
@@ -94,6 +108,21 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(result["status"], "passed")
         self.assertEqual((result["timingCases"], result["gatewayCases"]), (3, 4))
         self.assertGreaterEqual(result["sessionConflictCases"], 5)
+        self.assertEqual(result["warmLogLines"], 4)
+
+    def test_warm_logs_must_survive_filter(self):
+        """预热日志被过滤器丢弃、字段被改写或缺少结果类别时合同失败。"""
+        contract.validate_warm(warm_packets())
+        for mutate in (
+            lambda packets: packets["warm"]["lines"].__setitem__(0, packets["warm"]["lines"][0].replace("none", "free_text")),
+            lambda packets: packets["warm"]["lines"].__setitem__(0, packets["warm"]["lines"][0].replace("source_warm_finished", "source_warm_unknown")),
+            lambda packets: packets["warm"]["lines"].pop(2),
+            lambda packets: packets["warm_request"]["lines"].__setitem__(0, packets["warm_request"]["lines"][0].replace("accepted=true", "accepted=maybe")),
+        ):
+            packets = warm_packets()
+            mutate(packets)
+            with self.subTest(packets=packets), self.assertRaises(contract.ContractError):
+                contract.validate_warm(packets)
 
     def test_incomplete_failed_or_duplicate_producers_are_rejected(self):
         """Neither empty output, cached skips nor a printed marker proves a pass."""
@@ -246,7 +275,7 @@ class ContractRunnerTests(unittest.TestCase):
         return result, commands
 
     def test_success_uses_exact_producers_and_default_python(self):
-        """Only the two offline producers run; no inherited integration DSN survives."""
+        """Only the four offline producers run; no inherited integration DSN survives."""
         result, commands = self.run_runner()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual([item["name"] for item in commands], ["go", "python3"])
@@ -256,7 +285,8 @@ class ContractRunnerTests(unittest.TestCase):
         self.assertIn("-timeout=120s", arguments)
         self.assertEqual(set(arguments[-2:]), {"./internal/services/directplay", "./internal/playbackgateway"})
         self.assertEqual(arguments[arguments.index("-run") + 1],
-                         "^(TestGatewayDiagnosticContractTimingProducer|TestGatewayDiagnosticContractLogProducer)$")
+                         "^(TestGatewayDiagnosticContractTimingProducer|TestGatewayDiagnosticContractLogProducer"
+                         "|TestGatewayDiagnosticContractWarmProducer|TestGatewayDiagnosticContractWarmRequestProducer)$")
         self.assertEqual(commands[0]["database"], "")
         self.assertEqual(commands[1]["bytecode"], "1")
         self.assertIn(str(self.suite / "go-test.jsonl"), commands[1]["args"])

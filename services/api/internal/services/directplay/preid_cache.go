@@ -82,6 +82,21 @@ func (cache *preIDCache) get(key string, now time.Time) (p115.FileRangeHash, boo
 	return entry.result, true
 }
 
+// expiry 返回有效条目的固定过期时间，供预热去重对齐缓存生命周期；不改变 LRU 顺序。
+func (cache *preIDCache) expiry(key string, now time.Time) (time.Time, bool) {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	element := cache.entries[key]
+	if element == nil {
+		return time.Time{}, false
+	}
+	entry := element.Value.(cachedPreID)
+	if now.Before(entry.createdAt) || !now.Before(entry.expiresAt) {
+		return time.Time{}, false
+	}
+	return entry.expiresAt, true
+}
+
 // put publishes a successful hash independently of later target upload results.
 // Validation and the cancellation check guard every publication, including tests.
 func (cache *preIDCache) put(ctx context.Context, key string, result p115.FileRangeHash, byteRange p115.ByteRange, now time.Time) {

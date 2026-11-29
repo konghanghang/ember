@@ -13,6 +13,14 @@ MARKER = "GATEWAY_DIAGNOSTIC_CONTRACT"
 PRODUCERS = {
     ("github.com/konghang/ember/backend/internal/services/directplay", "TestGatewayDiagnosticContractTimingProducer"): "timing",
     ("github.com/konghang/ember/backend/internal/playbackgateway", "TestGatewayDiagnosticContractLogProducer"): "gateway",
+    ("github.com/konghang/ember/backend/internal/services/directplay", "TestGatewayDiagnosticContractWarmProducer"): "warm",
+    ("github.com/konghang/ember/backend/internal/playbackgateway", "TestGatewayDiagnosticContractWarmRequestProducer"): "warm_request",
+}
+# 预热日志必须保留的固定字段，任何一项被过滤器丢弃或改写都使合同失败。
+WARM_FIELDS = {
+    "source_warm_finished": ("result", "reason", "sourceResolveMs", "preIDMs", "durationMs"),
+    "source_warm_dropped": ("reason",),
+    "playback_source_warm_requested": ("level", "itemId", "accepted"),
 }
 # Synthetic Docker framing only; no business dates or clock-based correlation.
 STAMP = "2000-01-01T00:00:00Z"
@@ -236,13 +244,41 @@ def validate_gateway(packet):
     return len(conflicts)
 
 
+def validate_warm(packets):
+    """预热日志须经真实过滤器保留固定字段，且覆盖完成、让路与丢弃三类结果。"""
+    observed = []
+    for kind in ("warm", "warm_request"):
+        packet = packets[kind]
+        lines = packet.get("lines") if isinstance(packet, dict) else None
+        require(isinstance(lines, list) and 0 < len(lines) <= 20, "invalid warm log fixture")
+        for line in lines:
+            require(isinstance(line, str) and "\n" not in line, "invalid warm log line")
+            values = dict(token.split("=", 1) for token in line.split() if "=" in token)
+            code = values.get("code")
+            require(code in WARM_FIELDS, "unexpected warm log code")
+            row = logs.filter_line(STAMP + " " + line)
+            require(row is not None, "warm log was dropped: " + code)
+            for key in WARM_FIELDS[code]:
+                require(row.get(key) == values.get(key), "warm field lost or changed: " + code + "." + key)
+            require(not PRIVATE_FIELDS.intersection(row), "private warm field survived filtering")
+            require(logs.filter_record(row) == row, "warm JSON/log filters disagree")
+            observed.append((code, row.get("result"), row.get("reason")))
+    require(("source_warm_finished", "warmed", "none") in observed
+            and ("source_warm_finished", "skipped", "data_plane_busy") in observed
+            and ("source_warm_dropped", None, "recent") in observed
+            and any(code == "playback_source_warm_requested" for code, _, _ in observed),
+            "warm outcome coverage changed")
+    return len(observed)
+
+
 def check_contract(lines):
     """Validate producer success before passing its real output to capture modules."""
     packets = read_producers(lines)
     fields = validate_timing(packets["timing"])
     conflicts = validate_gateway(packets["gateway"])
+    warm = validate_warm(packets)
     return {"status": "passed", "timingCases": 3, "timingFields": fields,
-            "gatewayCases": 4, "sessionConflictCases": conflicts}
+            "gatewayCases": 4, "sessionConflictCases": conflicts, "warmLogLines": warm}
 
 
 def main(arguments):

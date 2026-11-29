@@ -107,3 +107,35 @@ func TestGatewayDiagnosticContractLogProducer(t *testing.T) {
 	}
 	t.Logf("GATEWAY_DIAGNOSTIC_CONTRACT %s", encoded)
 }
+
+// TestGatewayDiagnosticContractWarmRequestProducer 导出 PlaybackInfo 投递预热的真实 Debug 日志，
+// 供跨语言合同核对采集过滤保留固定字段并丢弃路径。
+func TestGatewayDiagnosticContractWarmRequestProducer(t *testing.T) {
+	var output bytes.Buffer
+	service := &warmRecordingDirectPlay{accept: true}
+	gateway := newTransferIntentGateway(t, service, http.StatusOK,
+		`{"MediaSources":[{"Id":"source-1","ItemId":"12345","Path":"/mnt/media/contract-private-path.mkv","Container":"mkv","SupportsDirectPlay":true}],"PlaySessionId":"session-1"}`)
+	gateway.logger = log.New(&output, "", 0)
+	gateway.debugEnabled = func() bool { return true }
+	request := httptest.NewRequest(http.MethodPost, "/Items/12345/PlaybackInfo", strings.NewReader(`{"IsPlayback":true}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set(accessTokenHeader, fixtureAccessToken)
+	gateway.ServeHTTP(httptest.NewRecorder(), request)
+	var lines []string
+	for _, line := range strings.Split(strings.TrimSpace(output.String()), "\n") {
+		if strings.Contains(line, "code=playback_source_warm_requested") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 1 || len(service.snapshot()) != 1 {
+		t.Fatalf("warm request lines=%d dispatched=%d", len(lines), len(service.snapshot()))
+	}
+	encoded, err := json.Marshal(struct {
+		Kind  string   `json:"kind"`
+		Lines []string `json:"lines"`
+	}{Kind: "warm_request", Lines: lines})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("GATEWAY_DIAGNOSTIC_CONTRACT %s", encoded)
+}

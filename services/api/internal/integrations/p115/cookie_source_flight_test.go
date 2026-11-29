@@ -350,3 +350,92 @@ func TestSourceDirectoryKeyIsolation(t *testing.T) {
 		t.Fatal("key fields are not length-delimited")
 	}
 }
+
+// TestSourceDirectoryFlightUpgradesBackgroundForRegularJoiner 锁定预热发起的共享目录读取在正式请求加入后
+// 降为普通优先级，后续翻页与列表请求不再按后台让路。
+func TestSourceDirectoryFlightUpgradesBackgroundForRegularJoiner(t *testing.T) {
+	for _, joinRegular := range []bool{false, true} {
+		t.Run(fmt.Sprintf("regular=%t", joinRegular), func(t *testing.T) {
+			started, release := make(chan struct{}, 1), make(chan struct{})
+			var listBackground atomic.Bool
+			adapter := newDeleteTestAdapter(t, httpDoerFunc(func(request *http.Request) (*http.Response, error) {
+				if request.URL.Path == "/files/get_path_id" {
+					started <- struct{}{}
+					<-release
+					return sourceFlightResponse(`{"state":true,"id":300}`), nil
+				}
+				listBackground.Store(BackgroundDataPlane(request.Context()))
+				return sourceFlightResponse(fmt.Sprintf(`{"state":true,"cid":300,"count":1,"offset":0,"data":[
+					{"fid":789,"cid":300,"n":"01.mkv","pc":"%s","sha":"%s","s":1024}]}`, fixtureDownloadPickCode, fixtureSHA1)), nil
+			}))
+			query := FilePathQuery{RootID: "100", RelativePath: "Season/01.mkv"}
+			results := make(chan error, 2)
+			go func() {
+				_, err := adapter.ResolveFileByPath(WithBackgroundDataPlane(context.Background()), fixtureCredential(), query)
+				results <- err
+			}()
+			<-started
+			if joinRegular {
+				go func() {
+					_, err := adapter.ResolveFileByPath(context.Background(), fixtureCredential(), query)
+					results <- err
+				}()
+				waitSourceFlightWaiters(t, &adapter.sourceFlights, 2)
+			}
+			close(release)
+			for range map[bool]int{false: 1, true: 2}[joinRegular] {
+				if err := <-results; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if listBackground.Load() == joinRegular {
+				t.Fatalf("list request background=%t with regular joiner=%t", listBackground.Load(), joinRegular)
+			}
+		})
+	}
+}
+
+// TestSourceDirectoryFlightRegularJoinerRetriesBackgroundYield 锁定正式请求加入时预热已因限流让路失败，
+// 正式请求以自身优先级重读一次，而不是把后台让路错误当作起播失败。
+func TestSourceDirectoryFlightRegularJoinerRetriesBackgroundYield(t *testing.T) {
+	var group sourceDirectoryFlights
+	key := sourceDirectoryKey(fixtureCredential(), "100", "Season")
+	entered, release := make(chan struct{}), make(chan struct{})
+	var resolves atomic.Int32
+	background := make(chan error, 1)
+	go func() {
+		_, err := group.do(WithBackgroundDataPlane(context.Background()), key, func(context.Context) ([]sourceListEntry, error) {
+			resolves.Add(1)
+			close(entered)
+			<-release
+			return nil, ErrDataPlaneBusy
+		})
+		background <- err
+	}()
+	<-entered
+	regular := make(chan error, 1)
+	go func() {
+		entries, err := group.do(context.Background(), key, func(ctx context.Context) ([]sourceListEntry, error) {
+			resolves.Add(1)
+			if BackgroundDataPlane(ctx) {
+				return nil, errors.New("retry kept background priority")
+			}
+			return []sourceListEntry{{File: File{Name: "01.mkv"}}}, nil
+		})
+		if err == nil && len(entries) != 1 {
+			err = errors.New("missing retried entries")
+		}
+		regular <- err
+	}()
+	waitSourceFlightWaiters(t, &group, 2)
+	close(release)
+	if err := <-regular; err != nil {
+		t.Fatalf("regular joiner error = %v", err)
+	}
+	if err := <-background; !errors.Is(err, ErrDataPlaneBusy) {
+		t.Fatalf("background error = %v", err)
+	}
+	if resolves.Load() != 2 {
+		t.Fatalf("resolve calls = %d, want original plus one regular retry", resolves.Load())
+	}
+}
