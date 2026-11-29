@@ -22,7 +22,7 @@ OpenAPI 获批后的正式授权、Token 生命周期和官方端点合同见 [1
 | `emby-toolkit` 小号播放行为 | `emby-toolkit` `v10.8.63`、提交 `7e64564884c9949390e5894b4be71038808e4e2a` | 只用于理解账号选择与失败语义，不复制 AGPL 代码 |
 | 上游许可证 | 固定提交根 `LICENSE` / `pyproject.toml` 和模块 `pyproject.toml` 写 MIT，但模块 `LICENSE` / `LICENSE_zh` 与源码 `__license__` 写 GPLv3 | 按 GPLv3 保守边界处理：不复制、翻译或运行时依赖上游源码，只使用临时黑盒执行得到的兼容向量；这不是对上游最终许可的法律认定 |
 | 115 Cookie/Web API 稳定性 | 非官方接口 | 随时可能变化，必须通过 Provider 边界隔离 |
-| Ember 真实账号行为 | 部分实机确认 | 两个账号的登录/uploadinfo、旧逐级源解析、双重查重、preID、一次 Range challenge、秒传复用、目标复核、source/playback downurl、128 KiB Range 和保留文件的 preexisting 快速路径已通过；重复运行未再次上传且未调用删除。新的父目录路径接口、风控和长期稳定性仍未证实 |
+| Ember 真实账号行为 | 部分实机确认 | 两个账号的登录/uploadinfo、旧逐级源解析、双重查重（当时为无条件执行；现 DirectPlay 仅在锁等待或同进程代际变化时执行锁内二次查重，合同检查器仍固定执行两次）、preID、一次 Range challenge、秒传复用、目标复核、source/playback downurl、128 KiB Range 和保留文件的 preexisting 快速路径已通过；重复运行未再次上传且未调用删除。新的父目录路径接口、风控和长期稳定性仍未证实 |
 
 证据等级：
 
