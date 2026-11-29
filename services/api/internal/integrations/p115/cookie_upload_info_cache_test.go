@@ -2,9 +2,11 @@ package p115
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -128,6 +130,135 @@ func TestShouldRetryRapidUploadWithRefresh(t *testing.T) {
 			t.Fatalf("%s: shouldRetryRapidUploadWithRefresh() = %t, want %t", test.name, got, test.want)
 		}
 	}
+}
+
+// TestUploadInfoCacheSingleFlightMergesConcurrentFetches 锁定并发未命中只触发一次拉取，
+// 单个调用方取消不影响其他等待方，且共享拉取保留首个调用方的上下文值。
+func TestUploadInfoCacheSingleFlightMergesConcurrentFetches(t *testing.T) {
+	type traceKey struct{}
+	var cache uploadInfoCache
+	key := uploadInfoCacheKey(fixtureCredential())
+	now := func() time.Time { return time.Unix(fixtureUploadTimestamp, 0).UTC() }
+	release := make(chan struct{})
+	started := make(chan struct{})
+	var fetches atomic.Int32
+	var sawTrace atomic.Bool
+	fetch := func(ctx context.Context) (UploadInfo, error) {
+		if fetches.Add(1) == 1 {
+			close(started)
+		}
+		sawTrace.Store(ctx.Value(traceKey{}) == "trace-1")
+		select {
+		case <-release:
+			return UploadInfo{UserID: "12345", UserKey: "fixture-user-key"}, nil
+		case <-ctx.Done():
+			return UploadInfo{}, ctx.Err()
+		}
+	}
+
+	canceledCtx, cancelFirst := context.WithCancel(context.WithValue(context.Background(), traceKey{}, "trace-1"))
+	firstDone := make(chan error, 1)
+	go func() {
+		_, _, err := cache.getOrFetch(canceledCtx, key, now, fetch)
+		firstDone <- err
+	}()
+	<-started
+
+	const waiters = 4
+	var wg sync.WaitGroup
+	results := make(chan error, waiters)
+	for i := 0; i < waiters; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			info, fromCache, err := cache.getOrFetch(context.Background(), key, now, fetch)
+			if err == nil && (fromCache || info.UserKey != "fixture-user-key") {
+				err = errors.New("unexpected shared result")
+			}
+			results <- err
+		}()
+	}
+	waitForUploadInfoWaiters(t, &cache, key, waiters+1)
+
+	cancelFirst()
+	if err := <-firstDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller error = %v, want context.Canceled", err)
+	}
+	close(release)
+	wg.Wait()
+	close(results)
+	for err := range results {
+		if err != nil {
+			t.Fatalf("shared waiter error = %v", err)
+		}
+	}
+	if fetches.Load() != 1 {
+		t.Fatalf("fetches = %d, want 1 single-flight fetch", fetches.Load())
+	}
+	if !sawTrace.Load() {
+		t.Fatal("shared fetch lost caller context values")
+	}
+	if _, fromCache, err := cache.getOrFetch(context.Background(), key, now, fetch); err != nil || !fromCache {
+		t.Fatalf("post-flight getOrFetch() fromCache=%t err=%v, want cache hit", fromCache, err)
+	}
+}
+
+// TestUploadInfoCacheCancelsSharedFetchWhenAllWaitersLeave 锁定全部等待方取消后共享拉取被取消且不写缓存。
+func TestUploadInfoCacheCancelsSharedFetchWhenAllWaitersLeave(t *testing.T) {
+	var cache uploadInfoCache
+	key := uploadInfoCacheKey(fixtureCredential())
+	now := func() time.Time { return time.Unix(fixtureUploadTimestamp, 0).UTC() }
+	started := make(chan struct{})
+	fetchCanceled := make(chan struct{})
+	fetch := func(ctx context.Context) (UploadInfo, error) {
+		close(started)
+		<-ctx.Done()
+		close(fetchCanceled)
+		return UploadInfo{}, ctx.Err()
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := cache.getOrFetch(ctx, key, now, fetch)
+		done <- err
+	}()
+	<-started
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("getOrFetch() error = %v, want context.Canceled", err)
+	}
+	select {
+	case <-fetchCanceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared fetch was not canceled after all waiters left")
+	}
+	cache.mu.Lock()
+	_, cached := cache.entries[key]
+	cache.mu.Unlock()
+	if cached {
+		t.Fatal("canceled fetch must not populate cache")
+	}
+}
+
+// waitForUploadInfoWaiters 等待指定数量的调用方加入同一单飞拉取。
+func waitForUploadInfoWaiters(t *testing.T, cache *uploadInfoCache, key [sha256.Size]byte, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cache.mu.Lock()
+		flight := cache.flights[key]
+		count := 0
+		if flight != nil {
+			count = flight.waiters
+		}
+		cache.mu.Unlock()
+		if count == want {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatalf("single-flight waiters did not reach %d", want)
 }
 
 func binaryHTTPResponse(statusCode int, body []byte) *http.Response {

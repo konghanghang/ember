@@ -3,9 +3,11 @@ package p115
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -76,6 +78,76 @@ func TestDynamicCookieProxySwitchesAndFailsClosed(t *testing.T) {
 	parsed, _ := url.Parse("http://user:top-secret@proxy.example.com:7890")
 	if redacted := redactProxyURL(parsed); redacted != "http://proxy.example.com:7890" {
 		t.Fatalf("redactProxyURL() = %q", redacted)
+	}
+}
+
+// countingIdleCloser 记录代理切换时空闲连接清理次数。
+type countingIdleCloser struct {
+	mu    sync.Mutex
+	count int
+}
+
+func (c *countingIdleCloser) CloseIdleConnections() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.count++
+}
+
+func (c *countingIdleCloser) calls() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.count
+}
+
+// TestDynamicCookieProxyClosesIdleConnectionsAndLogsRedactedOnChange 锁定配置变化时
+// 才清理空闲连接并输出一次脱敏日志，配置不变时不重复清理或刷日志。
+func TestDynamicCookieProxyClosesIdleConnectionsAndLogsRedactedOnChange(t *testing.T) {
+	closer := &countingIdleCloser{}
+	var logs []string
+	proxyState := &dynamicCookieProxy{logf: func(format string, args ...interface{}) {
+		logs = append(logs, fmt.Sprintf(format, args...))
+	}}
+	current := "http://user:top-secret@proxy.example.com:7890"
+	proxyState.setProvider(func(context.Context) (string, error) { return current, nil }, closer)
+	if closer.calls() != 1 {
+		t.Fatalf("setProvider closeIdle calls = %d, want 1", closer.calls())
+	}
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://webapi.115.com/files", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequestWithContext() error = %v", err)
+	}
+
+	if _, err := proxyState.proxyForRequest(req); err != nil {
+		t.Fatalf("first proxyForRequest() error = %v", err)
+	}
+	if _, err := proxyState.proxyForRequest(req); err != nil {
+		t.Fatalf("repeat proxyForRequest() error = %v", err)
+	}
+	if closer.calls() != 1 || len(logs) != 1 {
+		t.Fatalf("unchanged config closeIdle=%d logs=%d, want 1 and 1", closer.calls(), len(logs))
+	}
+
+	current = "socks5h://other:also-secret@10.0.0.2:1080"
+	if _, err := proxyState.proxyForRequest(req); err != nil {
+		t.Fatalf("switched proxyForRequest() error = %v", err)
+	}
+	current = ""
+	if _, err := proxyState.proxyForRequest(req); err != nil {
+		t.Fatalf("cleared proxyForRequest() error = %v", err)
+	}
+	if closer.calls() != 3 || len(logs) != 3 {
+		t.Fatalf("switch/clear closeIdle=%d logs=%d, want 3 and 3", closer.calls(), len(logs))
+	}
+	wantTargets := []string{`"http://proxy.example.com:7890"`, `"socks5h://10.0.0.2:1080"`, `"direct"`}
+	for i, line := range logs {
+		if !strings.Contains(line, "code=proxy_config_updated") || !strings.Contains(line, "target="+wantTargets[i]) {
+			t.Fatalf("log[%d] = %q, want target %s", i, line, wantTargets[i])
+		}
+		for _, secret := range []string{"top-secret", "also-secret", "user:", "other:"} {
+			if strings.Contains(line, secret) {
+				t.Fatalf("log[%d] leaked %q: %q", i, secret, line)
+			}
+		}
 	}
 }
 

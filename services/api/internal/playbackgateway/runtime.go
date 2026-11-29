@@ -36,6 +36,12 @@ const (
 	runtimeMaxHeaderBytes                = 1 << 20
 )
 
+// 生产装配期的可替换依赖，仅供测试锁定 115 代理绑定与 DirectPlay 组装。
+var (
+	bindCookieProxyProvider          = p115integration.SetCookieProxyProvider
+	buildProductionDirectPlayService = newProductionDirectPlayService
+)
+
 var (
 	ErrRuntimeConfig                = errors.New("playback gateway runtime configuration invalid")
 	ErrRuntimeDependency            = errors.New("playback gateway runtime dependency missing")
@@ -152,8 +158,8 @@ func NewProductionRuntime(
 	directPlayService := dependencies.DirectPlayService
 	playbackSessionService := dependencies.PlaybackSessionService
 	if directPlayService == nil {
-		p115integration.SetCookieProxyProvider(dependencies.Settings.P115ProxyURL)
-		directPlayService, playbackSessionService, dependencyCloser, err = newProductionDirectPlayService(
+		bindCookieProxyProvider(dependencies.Settings.P115ProxyURL)
+		directPlayService, playbackSessionService, dependencyCloser, err = buildProductionDirectPlayService(
 			dependencies.Database, config.encryptionKey, identity.ID, config.redisURL, config.businessTimezone,
 		)
 		if err != nil {

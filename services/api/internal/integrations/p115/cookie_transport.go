@@ -25,6 +25,11 @@ const (
 // ProxyURLProvider 读取当前 115 专用出口代理地址；返回空字符串表示直连。
 type ProxyURLProvider func(ctx context.Context) (string, error)
 
+// idleConnectionCloser 是代理切换时需要清理空闲连接的连接池最小能力。
+type idleConnectionCloser interface {
+	CloseIdleConnections()
+}
+
 var (
 	cookieTransportOnce sync.Once
 	cookieTransport     *http.Transport
@@ -38,7 +43,7 @@ type dynamicCookieProxy struct {
 	provider    ProxyURLProvider
 	initialized bool
 	lastRaw     string
-	transport   *http.Transport
+	transport   idleConnectionCloser
 	logf        func(format string, args ...interface{})
 }
 
@@ -50,7 +55,7 @@ func SetCookieProxyProvider(provider ProxyURLProvider) {
 	cookieProxyState.setProvider(provider, transport)
 }
 
-func (p *dynamicCookieProxy) setProvider(provider ProxyURLProvider, transport *http.Transport) {
+func (p *dynamicCookieProxy) setProvider(provider ProxyURLProvider, transport idleConnectionCloser) {
 	p.mu.Lock()
 	p.provider = provider
 	p.initialized = false
@@ -65,7 +70,7 @@ func (p *dynamicCookieProxy) setProvider(provider ProxyURLProvider, transport *h
 	}
 }
 
-func (p *dynamicCookieProxy) bindTransport(transport *http.Transport) {
+func (p *dynamicCookieProxy) bindTransport(transport idleConnectionCloser) {
 	p.mu.Lock()
 	p.transport = transport
 	p.mu.Unlock()
@@ -99,7 +104,7 @@ func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error
 		}
 	}
 
-	var toClose *http.Transport
+	var toClose idleConnectionCloser
 	changed := false
 	p.mu.Lock()
 	if !p.initialized {
