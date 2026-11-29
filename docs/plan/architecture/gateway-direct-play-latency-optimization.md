@@ -78,7 +78,7 @@
 - 阶段一复用现有 `settings` 表与 `ConfigService` 短缓存机制，新增配置键 `P115_PROXY_URL`：
   - 分组：`ConfigGroupMedia`（`媒体集成`）
   - 类型：`ConfigValueSecret`（`Sensitive: true`，`is_encrypted=true` 加密存储，支持含账密的代理 URL 且不向前端/日志回显明文凭证）
-  - 默认值：空字符串（留空表示 115 流量直连，不回退系统 `HTTPS_PROXY` 或仅按显式约定处理）
+  - 默认值：空字符串（留空表示 115 流量直连；115 连接池不读取 `HTTP(S)_PROXY` 环境变量，此前依赖环境变量代理的部署须改为后台配置，升级说明见 `docs/reference/configuration-reference.md`）
   - 校验规则：允许留空（清空恢复直连）；非空时仅允许绝对 URL，协议限定 `http`、`https`、`socks5`、`socks5h`，必须包含合法主机名与端口，禁止换行/控制字符/空白与非空路径片段冲突。
 - 阶段二/三仅涉及进程内短期缓存与可选预热开关/并发上限配置。
 

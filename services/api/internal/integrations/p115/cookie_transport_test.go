@@ -79,6 +79,29 @@ func TestDynamicCookieProxySwitchesAndFailsClosed(t *testing.T) {
 	}
 }
 
+// TestDynamicCookieProxyIgnoresEnvironmentProxy 锁定 115 连接池只认后台配置：
+// 未绑定提供者或配置为空时直连，不读取 HTTP(S)_PROXY。
+func TestDynamicCookieProxyIgnoresEnvironmentProxy(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://env-proxy.invalid:3128")
+	t.Setenv("HTTP_PROXY", "http://env-proxy.invalid:3128")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://webapi.115.com/files", nil)
+	if err != nil {
+		t.Fatalf("http.NewRequestWithContext() error = %v", err)
+	}
+
+	unbound := newCookieTransportWithProxy(&dynamicCookieProxy{})
+	if got, err := unbound.Proxy(req); err != nil || got != nil {
+		t.Fatalf("unbound Proxy() = %v, %v; want direct", got, err)
+	}
+
+	proxyState := &dynamicCookieProxy{}
+	bound := newCookieTransportWithProxy(proxyState)
+	proxyState.setProvider(func(context.Context) (string, error) { return "", nil }, bound)
+	if got, err := bound.Proxy(req); err != nil || got != nil {
+		t.Fatalf("empty config Proxy() = %v, %v; want direct", got, err)
+	}
+}
+
 // TestCookieAdapterPreservesProxyConfigSentinel 证明代理配置故障穿过观测层后
 // 仍可被识别为 ErrProxyConfigUnavailable，同时保留 ErrProviderUnavailable 回退语义。
 func TestCookieAdapterPreservesProxyConfigSentinel(t *testing.T) {

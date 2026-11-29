@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	configpkg "github.com/konghang/ember/backend/internal/config"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 )
 
@@ -47,6 +48,8 @@ func runCommand(stdout, stderr io.Writer, getenv func(string) string) int {
 		return 2
 	}
 
+	// 115 出口代理只认后台 P115_PROXY_URL；未连接数据库时直连，不读取 HTTP(S)_PROXY。
+	p115integration.SetCookieProxyProvider(configpkg.NewConfigService().P115ProxyURL)
 	ctx, cancel := context.WithTimeout(context.Background(), transferCheckTimeout)
 	defer cancel()
 	report, err := p115integration.RunTransferContractCheck(

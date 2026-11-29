@@ -41,7 +41,8 @@ type dynamicCookieProxy struct {
 }
 
 // SetCookieProxyProvider 绑定或替换 115 专用连接池的运行期代理提供者，
-// 并清理已有空闲连接以使新配置立即生效。传入 nil 时回退到进程环境变量代理。
+// 并清理已有空闲连接以使新配置立即生效。未绑定或传入 nil 时 115 请求直连，
+// 不读取 HTTP(S)_PROXY 等进程环境变量。
 func SetCookieProxyProvider(provider ProxyURLProvider) {
 	transport := sharedCookieTransport()
 	cookieProxyState.setProvider(provider, transport)
@@ -68,7 +69,7 @@ func (p *dynamicCookieProxy) bindTransport(transport *http.Transport) {
 	p.mu.Unlock()
 }
 
-// proxyForRequest 解析本次 115 请求应使用的代理地址。
+// proxyForRequest 解析本次 115 请求应使用的代理地址；未绑定提供者时直连。
 // 配置读取或解析失败返回 ErrProxyConfigUnavailable（同时满足 ErrProviderUnavailable），
 // 不静默绕过代理；仅在配置变更时清理旧空闲连接并输出脱敏日志（不含账密）。
 func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error) {
@@ -76,7 +77,7 @@ func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error
 	provider := p.provider
 	p.mu.Unlock()
 	if provider == nil {
-		return http.ProxyFromEnvironment(req)
+		return nil, nil
 	}
 
 	ctx := context.Background()
@@ -145,16 +146,17 @@ func sharedCookieTransport() *http.Transport {
 	return cookieTransport
 }
 
-// newCookieTransport clones the standard transport to keep proxy and HTTP/2
-// behavior, and bounds only connection setup, never a response body read.
+// newCookieTransport clones the standard transport to keep HTTP/2 behavior,
+// and bounds only connection setup, never a response body read.
 func newCookieTransport() *http.Transport {
 	return newCookieTransportWithProxy(&dynamicCookieProxy{})
 }
 
+// newCookieTransportWithProxy 构建 115 专用连接池，代理只由 proxyState 的后台配置决定。
 func newCookieTransportWithProxy(proxyState *dynamicCookieProxy) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
-		base = &http.Transport{Proxy: http.ProxyFromEnvironment}
+		base = &http.Transport{}
 	}
 	transport := base.Clone()
 	transport.Proxy = proxyState.proxyForRequest
