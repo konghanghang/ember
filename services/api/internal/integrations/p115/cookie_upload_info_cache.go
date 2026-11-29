@@ -72,7 +72,8 @@ func (c *uploadInfoCache) getOrFetch(
 		if c.flights == nil {
 			c.flights = make(map[[sha256.Size]byte]*uploadInfoFlight)
 		}
-		sharedCtx, cancel := context.WithTimeout(context.Background(), cookieHTTPClientTimeout)
+		// 共享拉取保留首个调用方的 trace 等上下文值，但不继承其取消；全部等待方离开时才取消。
+		sharedCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cookieHTTPClientTimeout)
 		flight = &uploadInfoFlight{done: make(chan struct{}), cancel: cancel}
 		c.flights[key] = flight
 		go c.runFlight(sharedCtx, key, flight, now, fetch)
