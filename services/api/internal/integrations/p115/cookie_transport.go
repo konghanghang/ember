@@ -3,13 +3,14 @@ package p115
 import (
 	"context"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 const (
@@ -38,6 +39,7 @@ type dynamicCookieProxy struct {
 	initialized bool
 	lastRaw     string
 	transport   *http.Transport
+	logf        func(format string, args ...interface{})
 }
 
 // SetCookieProxyProvider 绑定或替换 115 专用连接池的运行期代理提供者，
@@ -111,13 +113,17 @@ func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error
 		toClose = p.transport
 		changed = true
 	}
+	logf := p.logf
 	p.mu.Unlock()
 
 	if toClose != nil {
 		toClose.CloseIdleConnections()
 	}
 	if changed {
-		log.Printf("[P115] level=info code=proxy_config_updated enabled=%t target=%q", parsed != nil, redactProxyURL(parsed))
+		if logf == nil {
+			logf = logging.Infof
+		}
+		logf("[P115] level=info code=proxy_config_updated enabled=%t target=%q", parsed != nil, redactProxyURL(parsed))
 	}
 	return parsed, nil
 }

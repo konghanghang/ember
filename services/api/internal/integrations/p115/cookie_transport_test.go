@@ -94,7 +94,7 @@ func TestDynamicCookieProxyIgnoresEnvironmentProxy(t *testing.T) {
 		t.Fatalf("unbound Proxy() = %v, %v; want direct", got, err)
 	}
 
-	proxyState := &dynamicCookieProxy{}
+	proxyState := &dynamicCookieProxy{logf: func(string, ...interface{}) {}}
 	bound := newCookieTransportWithProxy(proxyState)
 	proxyState.setProvider(func(context.Context) (string, error) { return "", nil }, bound)
 	if got, err := bound.Proxy(req); err != nil || got != nil {
@@ -113,7 +113,7 @@ func TestCookieAdapterPreservesProxyConfigSentinel(t *testing.T) {
 		{"invalid url", func(context.Context) (string, error) { return "not a proxy url", nil }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			proxyState := &dynamicCookieProxy{}
+			proxyState := &dynamicCookieProxy{logf: func(string, ...interface{}) {}}
 			transport := newCookieTransportWithProxy(proxyState)
 			proxyState.setProvider(test.provider, transport)
 			client := &http.Client{Transport: transport, Timeout: cookieHTTPClientTimeout}
