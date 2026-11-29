@@ -46,7 +46,7 @@ func TestRunTransferContractCheckCompletesChallengeAndRetainsCreatedFile(t *test
 	if len(provider.uploadRequests) != 2 {
 		t.Fatalf("upload requests = %d", len(provider.uploadRequests))
 	}
-	if first := provider.uploadRequests[0]; first.PreID != contractRangeSHA1 || first.SignKey != "" || first.SignValue != "" || first.TargetParentID != "300" {
+	if first := provider.uploadRequests[0]; first.PreID != contractRangeSHA1 || first.SignKey != "" || first.SignValue != "" || first.TargetParentID != "target-dir-300" {
 		t.Fatalf("first upload request = %+v", first)
 	}
 	if second := provider.uploadRequests[1]; second.PreID != contractRangeSHA1 || second.SignKey != "fixture-sign-key" || second.SignValue != transferChallengeSHA1 {
@@ -65,7 +65,7 @@ func TestRunTransferContractCheckCompletesChallengeAndRetainsCreatedFile(t *test
 		contractSourceCookie, contractPlaybackCookie, contractSourceUID, contractPlaybackUID, contractUserKey,
 		contractRelativePath, "/EmberPlayback", contractSourceSHA1, contractRangeSHA1, transferChallengeSHA1,
 		transferPlaybackSHA1, "sourcepickcode01", "targetpickcode01", "playback.115.com/private?signed=secret",
-		"300", "source-file-id", "target-file-id",
+		"target-dir-300", "source-dir-100", "source-file-id", "target-file-id",
 	} {
 		if strings.Contains(output, secret) {
 			t.Fatalf("transfer report exposed %q: %s", secret, output)
@@ -189,12 +189,12 @@ func newFakeTransferContractProvider() *fakeTransferContractProvider {
 		sourceUploadInfo:   UploadInfo{UserID: contractSourceUID, UserKey: contractUserKey},
 		playbackUploadInfo: UploadInfo{UserID: contractPlaybackUID, UserKey: contractUserKey},
 		sourceFile: File{
-			ID: "source-file-id", PickCode: "sourcepickcode01", ParentID: "100", Name: "fixture-video.mkv",
+			ID: "source-file-id", PickCode: "sourcepickcode01", ParentID: "source-dir-100", Name: "fixture-video.mkv",
 			SHA1: contractSourceSHA1, Size: 10_747_391_752,
 		},
-		targetDirectory: Directory{ID: "300", ParentID: "0", Name: "EmberPlayback", Path: "/EmberPlayback"},
+		targetDirectory: Directory{ID: "target-dir-300", ParentID: "0", Name: "EmberPlayback", Path: "/EmberPlayback"},
 		targetFile: File{
-			ID: "target-file-id", PickCode: "targetpickcode01", ParentID: "300", Name: "fixture-video.mkv",
+			ID: "target-file-id", PickCode: "targetpickcode01", ParentID: "target-dir-300", Name: "fixture-video.mkv",
 			SHA1: contractSourceSHA1, Size: 10_747_391_752,
 		},
 		searchResults: [][]File{{}, {}},
