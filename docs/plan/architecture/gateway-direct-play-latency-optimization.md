@@ -149,7 +149,7 @@
    1. `LoadEnabledSourceLocation` + 路径映射；未命中 115 映射前缀时跳过（`reason=path_not_mapped`）。
    2. `PeekActiveCredentialByRole(source)`；源账号非 `active`（冷却、限流、风控、凭证失效）时跳过（`reason=account_not_active`），不租用半开探测。
    3. 源账号由所有用户共享 Adapter 的按 UID 数据面令牌桶（默认 `2 rps / burst 4 / MaxWait 2s`），一次预热约消耗 `3` 个令牌（`source_parent`、`source_list`、`download_url`）。预热开始前要求该 UID 令牌桶已补满且无人排队（`CookieHTTPAdapter.DataPlaneIdle`，只推算不消耗令牌）；此后预热 context 带后台优先级（`p115.WithBackgroundDataPlane`），**每次**数据面请求只原子取现成令牌，令牌不足或已有正式请求排队时立即返回 `ErrDataPlaneBusy`（属 `ErrDataPlaneQueueLimited`，不回写健康），绝不进入普通等待队列。以上任一让路均记 `reason=data_plane_busy`。
-      - 源目录共享单飞由预热发起时继承后台优先级；正式请求加入后整次共享读取降为普通优先级，剩余翻页与列表正常排队；若加入时共享读取已因后台让路失败，正式请求以自身优先级重读一次，不把让路错误当作起播失败。
+      - 源目录共享单飞由预热发起时继承后台优先级；正式请求加入后整次共享读取降为普通优先级，剩余翻页与列表正常排队，正式请求全部取消离开、只剩预热时恢复后台优先级；若加入时共享读取已因后台让路失败，正式请求以自身优先级重读一次，不把让路错误当作起播失败。
    4. `ResolveFileByPath`（沿用源目录读取预算与共享读取单飞），校验源文件身份。
    5. `sourcePreID`：与真实起播共用 `preIDCache` 与单飞；命中缓存则不再读取，未命中时读取源文件前 `128KB` 并写入缓存，同时填充 Adapter 的源 `DownloadURL` 短期复用缓存。
 4. **严格约束**：
@@ -208,7 +208,7 @@
   - 阶段三本地实现与单元测试完成：
     - `directplay.Service.WarmSource` 只读预热（并发 `2` 满额丢弃、去重截止对齐 preID 缓存过期 / 失败 `1m`、独立预算 `20s`、源账号数据面非空闲时让路），与起播共用 `preIDCache` 单飞，不回写健康。
     - `p115.CookieHTTPAdapter.DataPlaneIdle`：按 UID 推算令牌桶是否已满且无排队，不消耗令牌。
-    - `p115.WithBackgroundDataPlane` / `ErrDataPlaneBusy`：后台请求逐次原子取现成令牌、忙时立即让路；源目录共享单飞在正式请求加入后降级为普通优先级，让路失败时正式请求重读一次。
+    - `p115.WithBackgroundDataPlane` / `ErrDataPlaneBusy`：后台请求逐次原子取现成令牌、忙时立即让路；源目录共享单飞按在场正式请求数切换优先级（有正式请求时普通、全部离开后恢复后台），让路失败时正式请求重读一次。
     - 采集白名单接纳 `source_warm_finished`、`source_warm_dropped`、`playback_source_warm_requested` 固定字段，跨语言合同新增预热日志 producer。
     - `p115account.Service.PeekActiveCredentialByRole` 与 `GetActiveRuntimeByRole` 只读加载 active 账号，不租用半开探测。
     - Gateway 在 `PlaybackInfo` 凭证写入后投递预热（最多 `2` 个路径），未实现预热接口时不受影响。

@@ -439,3 +439,46 @@ func TestSourceDirectoryFlightRegularJoinerRetriesBackgroundYield(t *testing.T) 
 		t.Fatalf("resolve calls = %d, want original plus one regular retry", resolves.Load())
 	}
 }
+
+// TestSourceDirectoryFlightRestoresBackgroundAfterRegularLeaves 锁定正式请求加入后又取消时，
+// 只剩预热的共享读取恢复后台优先级，后续列表请求重新按让路规则准入。
+func TestSourceDirectoryFlightRestoresBackgroundAfterRegularLeaves(t *testing.T) {
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	var listBackground atomic.Bool
+	adapter := newDeleteTestAdapter(t, httpDoerFunc(func(request *http.Request) (*http.Response, error) {
+		if request.URL.Path == "/files/get_path_id" {
+			started <- struct{}{}
+			<-release
+			return sourceFlightResponse(`{"state":true,"id":300}`), nil
+		}
+		listBackground.Store(BackgroundDataPlane(request.Context()))
+		return sourceFlightResponse(fmt.Sprintf(`{"state":true,"cid":300,"count":1,"offset":0,"data":[
+			{"fid":789,"cid":300,"n":"01.mkv","pc":"%s","sha":"%s","s":1024}]}`, fixtureDownloadPickCode, fixtureSHA1)), nil
+	}))
+	query := FilePathQuery{RootID: "100", RelativePath: "Season/01.mkv"}
+	warm := make(chan error, 1)
+	go func() {
+		_, err := adapter.ResolveFileByPath(WithBackgroundDataPlane(context.Background()), fixtureCredential(), query)
+		warm <- err
+	}()
+	<-started
+	regularCtx, cancelRegular := context.WithCancel(context.Background())
+	regular := make(chan error, 1)
+	go func() {
+		_, err := adapter.ResolveFileByPath(regularCtx, fixtureCredential(), query)
+		regular <- err
+	}()
+	waitSourceFlightWaiters(t, &adapter.sourceFlights, 2)
+	cancelRegular()
+	if err := <-regular; !errors.Is(err, context.Canceled) {
+		t.Fatalf("regular error = %v, want canceled", err)
+	}
+	waitSourceFlightWaiters(t, &adapter.sourceFlights, 1)
+	close(release)
+	if err := <-warm; err != nil {
+		t.Fatalf("warm error = %v", err)
+	}
+	if !listBackground.Load() {
+		t.Fatal("list request kept regular priority after the only regular joiner left")
+	}
+}

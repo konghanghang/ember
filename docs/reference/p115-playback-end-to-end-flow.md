@@ -641,7 +641,7 @@ Debug 请求摘要记录有界 method/Host/原始 request path、query key、rou
 
 115 Cookie Provider、Adapter 和账号验证共享进程内唯一的 115 连接池（每主机 16 个空闲连接、空闲超时 `5m`，保留 TLS 校验，不改全局 Transport）；错误响应和提前返回按 64 KiB 上限排空 body 后关闭以复用连接，超过上限（如 Range 被回成整文件 200）直接关闭。
 
-`PlaybackInfo` 写入播放凭证后，Gateway 对最多 2 个已接受路径投递非阻塞只读预热：只读取 active 源账号，执行源文件解析和 preID 读取，写入与起播共用的 `preIDCache`（起播时记 `preIDCache=hit`，预热仍在读取时记 `preIDWait`）。预热不涉及播放账号、目标查重、秒传、配额、任务、租约与账号健康；并发 2 满额丢弃；源账号共享的数据面令牌桶未补满或有人排队时不启动，启动后每次数据面请求只取现成令牌、忙时立即让路而不进入普通等待队列（`reason=data_plane_busy`），共享源目录读取被正式请求加入后按普通优先级完成；同路径在 preID 缓存过期前 / 失败后 1 分钟内不重复。结果见 `[DirectPlay] code=source_warm_finished result=warmed|cached|skipped|failed reason=...`。
+`PlaybackInfo` 写入播放凭证后，Gateway 对最多 2 个已接受路径投递非阻塞只读预热：只读取 active 源账号，执行源文件解析和 preID 读取，写入与起播共用的 `preIDCache`（起播时记 `preIDCache=hit`，预热仍在读取时记 `preIDWait`）。预热不涉及播放账号、目标查重、秒传、配额、任务、租约与账号健康；并发 2 满额丢弃；源账号共享的数据面令牌桶未补满或有人排队时不启动，启动后每次数据面请求只取现成令牌、忙时立即让路而不进入普通等待队列（`reason=data_plane_busy`），共享源目录读取在有正式请求等待时按普通优先级执行，正式请求全部取消离开后恢复后台让路；同路径在 preID 缓存过期前 / 失败后 1 分钟内不重复。结果见 `[DirectPlay] code=source_warm_finished result=warmed|cached|skipped|failed reason=...`。
 
 Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端条件头、强制重验、Range 和不可缓存图片继续透传，内部 PlaybackInfo / 视频 / 字幕不使用图片缓存。HTTP 新鲜度、304、HEAD、内存上限及取消边界见[播放代理合同 2.3](./emby-playback-proxy-contract.md#23-上游连接池与图片缓存)。两项缓存均不增加起播许可或 115 文件。
 

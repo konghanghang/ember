@@ -26,6 +26,7 @@ type sourceDirectoryFlight struct {
 	done     chan struct{}
 	cancel   context.CancelFunc
 	waiters  int
+	regulars int // Regular-priority waiters; zero means only background warm-ups remain.
 	joined   int
 	entries  []sourceListEntry // Immutable after done closes; callers return individual File copies.
 	err      error
@@ -62,7 +63,8 @@ func (group *sourceDirectoryFlights) do(ctx context.Context, key [sha256.Size]by
 
 // doOnce shares only unfinished reads. Each waiter owns its cancellation; the last
 // departing waiter removes and cancels the call so later requests can retry.
-// A regular joiner downgrades a background flight so its remaining requests queue normally.
+// The flight queues normally while any regular waiter remains and returns to
+// background yielding once only warm-up waiters are left.
 func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Size]byte, resolve func(context.Context) ([]sourceListEntry, error)) ([]sourceListEntry, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -84,16 +86,24 @@ func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Siz
 		call = &sourceDirectoryFlight{done: make(chan struct{}), cancel: cancel, priority: priority}
 		group.calls[key] = call
 		go group.run(sharedCtx, key, call, resolve)
-	} else if !background {
-		call.priority.background.Store(false)
 	}
 	call.waiters++
 	call.joined++
+	if !background {
+		call.regulars++
+		call.priority.background.Store(false)
+	}
 	group.mu.Unlock()
 	defer func() {
 		group.mu.Lock()
 		defer group.mu.Unlock()
 		call.waiters--
+		if !background {
+			call.regulars--
+			if call.regulars == 0 && call.waiters > 0 {
+				call.priority.background.Store(true)
+			}
+		}
 		if call.waiters == 0 {
 			if group.calls[key] == call {
 				delete(group.calls, key)
