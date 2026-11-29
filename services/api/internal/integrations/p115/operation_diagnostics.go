@@ -131,6 +131,9 @@ func (o *operationObservation) do(client httpDoer, request *http.Request) (*http
 			reason = "request_deadline"
 		}
 		return response, &operationFailure{cause: request.Context().Err(), stage: o.stage, reason: reason}
+	case errors.Is(err, ErrProxyConfigUnavailable):
+		// 本地代理配置故障需保留独立哨兵，避免被归入 115 账号健康。
+		return response, &operationFailure{cause: proxyConfigError("transport"), stage: o.stage, reason: "proxy_config_unavailable"}
 	case errors.As(err, &dns):
 		reason = "dns_error"
 	case errors.As(err, &network) && network.Timeout():

@@ -1237,7 +1237,8 @@ func runtimeHealthOutcome(operation string, err error) (p115account.RuntimeHealt
 		return "", false
 	case errors.Is(err, p115integration.ErrSourceDirectoryTimeout), errors.Is(err, ErrSourceReadTimeout),
 		errors.Is(err, p115integration.ErrSourceRangeTimeout),
-		errors.Is(err, p115integration.ErrDataPlaneQueueLimited):
+		errors.Is(err, p115integration.ErrDataPlaneQueueLimited),
+		errors.Is(err, p115integration.ErrProxyConfigUnavailable):
 		return "", false
 	case errors.Is(err, p115integration.ErrCredentialRejected):
 		return p115account.RuntimeHealthCredentialRejected, true

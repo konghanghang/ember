@@ -68,8 +68,9 @@ func (p *dynamicCookieProxy) bindTransport(transport *http.Transport) {
 	p.mu.Unlock()
 }
 
-// proxyForRequest 解析本次 115 请求应使用的代理地址；
-// 仅在配置变更时清理旧空闲连接并输出脱敏日志（不含账密）。
+// proxyForRequest 解析本次 115 请求应使用的代理地址。
+// 配置读取或解析失败返回 ErrProxyConfigUnavailable（同时满足 ErrProviderUnavailable），
+// 不静默绕过代理；仅在配置变更时清理旧空闲连接并输出脱敏日志（不含账密）。
 func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error) {
 	p.mu.Lock()
 	provider := p.provider
@@ -84,14 +85,14 @@ func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error
 	}
 	raw, err := provider(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("%w: proxy config unavailable", ErrProviderUnavailable)
+		return nil, proxyConfigError("read_failed")
 	}
 	raw = strings.TrimSpace(raw)
 	var parsed *url.URL
 	if raw != "" {
 		parsed, err = url.Parse(raw)
 		if err != nil || !parsed.IsAbs() || parsed.Host == "" {
-			return nil, fmt.Errorf("%w: proxy url invalid", ErrProviderUnavailable)
+			return nil, proxyConfigError("url_invalid")
 		}
 	}
 
@@ -118,6 +119,11 @@ func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error
 		log.Printf("[P115] level=info code=proxy_config_updated enabled=%t target=%q", parsed != nil, redactProxyURL(parsed))
 	}
 	return parsed, nil
+}
+
+// proxyConfigError 返回仅含固定原因的代理配置错误，同时保留 ErrProviderUnavailable 的回退语义。
+func proxyConfigError(reason string) error {
+	return fmt.Errorf("%w: %s: %w", ErrProxyConfigUnavailable, reason, ErrProviderUnavailable)
 }
 
 // redactProxyURL 仅保留代理协议与主机端口，绝不暴露用户名、密码或查询参数。

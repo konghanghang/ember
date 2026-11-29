@@ -108,3 +108,33 @@ func TestDownloadAccountFailuresRetainHealthOutcomes(t *testing.T) {
 		}
 	}
 }
+
+// TestProxyConfigFailureDoesNotWriteAccountHealth 锁定 115 出口代理配置读取/解析失败
+// 按本地配置故障处理：仍回退 Emby，但不回写 source 或 playback 账号运行期健康。
+func TestProxyConfigFailureDoesNotWriteAccountHealth(t *testing.T) {
+	proxyFailure := fmt.Errorf("%w: read_failed: %w", p115.ErrProxyConfigUnavailable, p115.ErrProviderUnavailable)
+	for _, operation := range []string{failureOperationResolveSourcePath, failureOperationHashSourcePreID, failureOperationRapidUpload,
+		failureOperationSearchPlaybackTarget, failureOperationGetDownloadURL} {
+		if outcome, ok := runtimeHealthOutcome(operation, proxyFailure); ok {
+			t.Fatalf("%s wrote proxy config failure to account health: %s", operation, outcome)
+		}
+		if mapped := mapProviderFailure(operation, proxyFailure); !errors.Is(mapped, ErrProviderUnavailable) {
+			t.Fatalf("%s lost provider-unavailable fallback mapping: %v", operation, mapped)
+		}
+	}
+
+	provider := newFakeProvider()
+	provider.searchResults = [][]p115.File{{provider.targetFile}}
+	provider.downloadErr = proxyFailure
+	health := &fakeAccountHealthReporter{}
+	service := newServiceWithDependencies(fakeAccountLoader{health: health}, provider, &fakeTaskStore{}, &fakeTaskLocker{})
+	candidate, err := service.Resolve(context.Background(), fixtureResolveRequest())
+	if !errors.Is(err, ErrProviderUnavailable) || candidate.URL != "" {
+		t.Fatalf("Resolve() error=%v hasCandidate=%t, want provider unavailable fallback", err, candidate.URL != "")
+	}
+	for _, event := range health.events {
+		if event.outcome != p115account.RuntimeHealthSucceeded {
+			t.Fatalf("proxy config failure wrote account health: %+v", health.events)
+		}
+	}
+}

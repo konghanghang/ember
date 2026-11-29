@@ -65,8 +65,8 @@ func TestDynamicCookieProxySwitchesAndFailsClosed(t *testing.T) {
 	// 配置读取失败时 fail-closed，不静默绕过代理且不泄露敏感信息。
 	providerErr = errors.New("db unavailable: top-secret")
 	got, err = transport.Proxy(req)
-	if !errors.Is(err, ErrProviderUnavailable) || got != nil {
-		t.Fatalf("Proxy(error) = %v, %v; want ErrProviderUnavailable", got, err)
+	if !errors.Is(err, ErrProxyConfigUnavailable) || !errors.Is(err, ErrProviderUnavailable) || got != nil {
+		t.Fatalf("Proxy(error) = %v, %v; want ErrProxyConfigUnavailable", got, err)
 	}
 	if strings.Contains(err.Error(), "top-secret") {
 		t.Fatalf("Proxy(error) leaked secret: %v", err)
@@ -76,5 +76,39 @@ func TestDynamicCookieProxySwitchesAndFailsClosed(t *testing.T) {
 	parsed, _ := url.Parse("http://user:top-secret@proxy.example.com:7890")
 	if redacted := redactProxyURL(parsed); redacted != "http://proxy.example.com:7890" {
 		t.Fatalf("redactProxyURL() = %q", redacted)
+	}
+}
+
+// TestCookieAdapterPreservesProxyConfigSentinel 证明代理配置故障穿过观测层后
+// 仍可被识别为 ErrProxyConfigUnavailable，同时保留 ErrProviderUnavailable 回退语义。
+func TestCookieAdapterPreservesProxyConfigSentinel(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		provider ProxyURLProvider
+	}{
+		{"read failed", func(context.Context) (string, error) { return "", errors.New("decrypt failed: top-secret") }},
+		{"invalid url", func(context.Context) (string, error) { return "not a proxy url", nil }},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			proxyState := &dynamicCookieProxy{}
+			transport := newCookieTransportWithProxy(proxyState)
+			proxyState.setProvider(test.provider, transport)
+			client := &http.Client{Transport: transport, Timeout: cookieHTTPClientTimeout}
+			adapter, err := newCookieHTTPAdapter(client, "https://provider.test/app/uploadinfo", "https://provider.test/files/shasearch", "https://provider.test/4.0/initupload.php")
+			if err != nil {
+				t.Fatalf("newCookieHTTPAdapter() error = %v", err)
+			}
+
+			_, err = adapter.GetUploadInfo(context.Background(), fixtureCredential())
+			if !errors.Is(err, ErrProxyConfigUnavailable) || !errors.Is(err, ErrProviderUnavailable) {
+				t.Fatalf("GetUploadInfo() error = %v, want proxy config sentinel and provider unavailable", err)
+			}
+			if strings.Contains(err.Error(), "top-secret") || strings.Contains(err.Error(), "not a proxy url") {
+				t.Fatalf("proxy config error leaked raw value: %v", err)
+			}
+			if _, reason, _ := FailureDiagnostic(err); reason != "proxy_config_unavailable" {
+				t.Fatalf("FailureDiagnostic reason = %q, want proxy_config_unavailable", reason)
+			}
+		})
 	}
 }

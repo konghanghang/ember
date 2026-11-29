@@ -87,6 +87,9 @@ var (
 	ErrProviderRejected        = errors.New("p115 provider rejected request")
 	ErrProviderUnavailable     = errors.New("p115 provider unavailable")
 	ErrProviderRateLimited     = errors.New("p115 provider rate limited")
+	// ErrProxyConfigUnavailable 表示 115 出口代理配置读取、解密或解析失败；
+	// 它属于本地配置故障，不得回写 115 账号运行期健康。
+	ErrProxyConfigUnavailable = errors.New("p115 proxy config unavailable")
 	// ErrProviderRiskControl is reserved until a verified 115 structured
 	// risk-control code exists. Bare HTTP 403 must not produce it.
 	ErrProviderRiskControl = errors.New("p115 provider risk control")
