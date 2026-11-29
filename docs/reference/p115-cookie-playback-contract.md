@@ -18,7 +18,7 @@ OpenAPI 获批后的正式授权、Token 生命周期和官方端点合同见 [1
 | Cookie 登录状态检查 | 同提交内 `login_status` 与 `user_id`；2026-08-22 两个真实 Cookie | 固定 GET 端点、`state` 和 Cookie `UID` 取值已在两个不同账号上通过；长期稳定性、风控和其他客户端仍未证实 |
 | Cookie 上传初始化加解密 | 同提交内 `p115cipher` `0.0.5.4` 黑盒输出；2026-08-22 受控写入验证 | Ember 已用无敏感信息固定向量锁定 token、AES-CBC、LZ4、签名和完整上传表单；真实端点曾返回 220/236 字节二进制响应，均由完整 AES blocks 加 12 字节短尾部组成。对齐固定实现的完整 block 解密与 LZ4 终止语义后，真实 `range_challenge → reused` 已通过 |
 | 源路径解析与 Range 校验 | 同提交内 `fs_dir_getid2`、`fs_files`、`read_range` 和秒传 Range callback；父目录快速解析已有 fake HTTP 合同；2026-08-22 本地真实只读检查仍是旧逐级 `/files` 路径 | 父目录路径一次解析、最终目录完整分页与文件唯一性已由自动化锁定；旧真实源文件曾按 root-relative path/size 成功解析并完成精确 128 KiB Range，但尚未真实验证 `/files/get_path_id` 的响应和非零 `parent_id` 行为 |
-| 真实下载 CDN hostname | 2026-08-22 本地一次性只读检查；UDown/38.2.0 UA；真实 `proapi.115.com` 加密响应、DNS 与 TLS 证书 | source 下载 URL 返回 `cdnfhnfile.115cdn.net`；TLS 证书组织为广东一一五科技股份有限公司且 SAN 覆盖 `*.115cdn.net` / `115cdn.net`，Ember 仅把本次精确 hostname 加入 allowlist |
+| 真实下载 CDN hostname | 2026-08-22 本地一次性只读检查；UDown/38.2.0 UA；真实 `proapi.115.com` 加密响应、DNS 与 TLS 证书 | source 下载 URL 返回 `cdnfhnfile.115cdn.net`；TLS 证书组织为广东一一五科技股份有限公司且 SAN 覆盖 `*.115cdn.net` / `115cdn.net`，当时仅加入精确 hostname；当前域名边界见 [5.5 下载地址](#55-下载地址) |
 | `emby-toolkit` 小号播放行为 | `emby-toolkit` `v10.8.63`、提交 `7e64564884c9949390e5894b4be71038808e4e2a` | 只用于理解账号选择与失败语义，不复制 AGPL 代码 |
 | 上游许可证 | 固定提交根 `LICENSE` / `pyproject.toml` 和模块 `pyproject.toml` 写 MIT，但模块 `LICENSE` / `LICENSE_zh` 与源码 `__license__` 写 GPLv3 | 按 GPLv3 保守边界处理：不复制、翻译或运行时依赖上游源码，只使用临时黑盒执行得到的兼容向量；这不是对上游最终许可的法律认定 |
 | 115 Cookie/Web API 稳定性 | 非官方接口 | 随时可能变化，必须通过 Provider 边界隔离 |
@@ -381,12 +381,14 @@ data=<RSA encrypted {pickcode,user_id}>
 `CookieHTTPAdapter.GetDownloadURL` 当前固定：
 
 - 只接受绝对 HTTPS URL；禁止 userinfo、显式端口、fragment、IP literal 和非 allowlist 主机。
-- 首期 allowlist 允许 `115.com` 及其子域，并根据 2026-08-22 受控真实响应额外精确允许 `cdnfhnfile.115cdn.net`；不因此开放整个 `*.115cdn.net`。所有匹配都使用完整 hostname 边界，其他 CDN hostname 必须取得同等级真实证据后再逐项加入。
+- allowlist 允许 `115.com`、`115cdn.net` 及两者的子域，使用根域相等或带点后缀匹配；`cdnfhn304.115cdn.net` 等同域节点可以通过，`evil115cdn.net`、`115cdn.net.example` 等伪装域名拒绝。该规则不扩展到 `115cdn.com` 或其他域名家族；新增域名家族仍需核对归属与下载合同。
 - `t`、`c`、`f` 必须各出现一次：`t` 是严格晚于当前时间的 Unix 秒并原样映射为 UTC `ExpiresAt`；`c` 是非负并发打开上限，`0` 表示无限；`f="" | 0 | 1 | 3` 分别映射为 none、none、same_user_agent、same_user_agent_and_cookie。
 - 未知 `f` 返回 `ErrDownloadURLIncompatible`；已过期返回 `ErrDownloadURLExpired`；负数 `c` 返回文件级 `ErrFileUnavailable`；域名/协议不允许返回 `ErrDownloadURLNotAllowed`。
-- URL 安全策略拒绝使用类型化 `DownloadURLPolicyError` 保留固定 reason、受限 scheme 和仅含 ASCII hostname；普通 `Error()`、API 和日志仍只看到通用 sentinel。一次性检查器可以显式读取这三个安全字段定位合同漂移，但不能输出 path、query、userinfo、端口值、IP 或完整 URL。
+- URL 安全策略拒绝使用类型化 `DownloadURLPolicyError` 保留固定 reason、受限 scheme 和仅含 ASCII hostname；普通 `Error()` 与 API 错误仍只看到通用 sentinel。`host_not_allowed` 的 DirectPlay 普通失败日志和 Gateway Info 最终决策额外记录 `providerRejectedHost`，仅接受最长 253 字符的小写 ASCII hostname，拒绝 IP literal 和 URL 组成部分；其他策略拒绝不记录该字段。一次性检查器仍可读取 reason、scheme 和 hostname，所有出口都禁止输出 path、query、userinfo、端口值、IP 或完整 URL。
 - Adapter 返回 Provider 原始过期边界，不在这里扣除缓存安全窗口；后续缓存层必须以 `ExpiresAt` 为上限并预留安全窗口。
 - URL、Cookie、RSA 数据、Provider response 和原始错误文本不进入 JSON、日志或错误消息。
+
+`115cdn.net` 域名范围依据包括上述受控 TLS 证据、[V2Fly 固定版本的 115 域名规则](https://github.com/v2fly/domain-list-community/blob/f134cc91b739724a5acfdbf54aea439b3d3fef64/data/115)，以及公开反馈中的另一个下载节点 [`cdnfhn304.115cdn.net`](https://github.com/orzogc/fake115uploader/issues/84#issuecomment-2878444890)。公开实现 [OpenList 115 驱动](https://github.com/OpenListTeam/OpenList/blob/ef02ff04f740cbf2811d25698e5442d9ddf8d105/drivers/115/driver.go#L66) 与 [p115tiny302](https://github.com/ChenyangGao/p115client/blob/b649be77a6c77681e26d6eb1d1d013418b49d5e8/modules/p115tiny302/p115tiny302/app.py#L529) 的取链/跳转路径直接使用接口返回的 URL，未固定枚举 CDN 节点。这些是域名与兼容性证据，不是官方完整 CDN 清单，也不证明所有子域均有实机播放结果；HTTPS、userinfo、端口、IP literal、过期及 HeaderMode 校验仍独立执行。
 
 `f=3` 会被准确映射，但首期播放网关仍必须按不兼容拒绝 302，因为最终播放器未被证明能够自然携带响应 Cookie。不能把 Cookie 拼进 URL，也不能泄露播放小号凭证。
 
@@ -502,7 +504,7 @@ SHA1 + size + isDirectory=false
 
 - 生产日志先出现父目录解析约 10 秒失败，后又出现目录解析成功、起播许可继承通过，但 `hash_source_preid` 在约 1.21 秒失败。现有样本无法确定后者是直链响应解析、解密还是 Range 校验失败，不把任一假设当作协议事实。
 - Debug `provider_operation_completed` 区分 `source_parent/source_list/download_url/source_range/cookie_get/rapid_upload`，记录固定 reason、数值 HTTP 状态、networkPhase、DNS/连接/TLS/首字节与总耗时；复用连接的前几项可以为零。`download_url` 描述源取链；`source_range` 的 trace 只在实际 CDN 请求前创建，其网络与首字节耗时不包含先前的取链请求。Debug `source_range_completed` 汇总 `sourceDownloadMs/rangeReadMs/durationMs/success`；前两项分别是取链与 Range 阶段耗时，整次 Hash 总耗时仍计入 DirectPlay `preIDMs/challengeMs`，不可再次相加。HTTP trace 字段不携带域名、IP、URL、Cookie 或原始响应。秒传的上传信息 GET 与实际上传 POST 分别观测；`rapid_upload` 保留脱敏阶段、HTTP 状态与取消语义，协议错误仍可携带既有有界检查器证据。
-- 失败元数据沿 Provider → DirectPlay → Gateway 传递，最终决策增加 `providerStage/providerReason/providerHTTPStatus`；嵌套直链失败保留 download_url 阶段，不误报为 CDN Range 失败。无精确细分的外部错误使用固定兜底原因，不输出原始错误。
+- 失败元数据沿 Provider → DirectPlay → Gateway 传递，最终决策增加 `providerStage/providerReason/providerHTTPStatus`，下载域名拒绝时按 5.5 节附带 `providerRejectedHost`；嵌套直链失败保留 download_url 阶段，不误报为 CDN Range 失败。无精确细分的外部错误使用固定兜底原因，不输出原始错误。
 - DirectPlay 源路径读取（`ResolveFileByPath`）使用与共享目录 flight 对齐的 30 秒预算。每次 preID/challenge 的获取源直链与实际 CDN Range 各有独立 5 秒窗口，不再由 Service 或 Adapter 额外套 10 秒总定时器；两阶段串行且名义预算之和仍为 10 秒，后者包含 DNS、TCP/TLS、响应头和完整 body 读取。取链窗口包括本地数据面排队及响应解析；取链失败后不发起 Range。各阶段受调用方更早 deadline 和整次加速 2 分钟总 deadline 约束，不新增部署配置。
 - Adapter 的本地阶段超时使用 `ErrSourceRangeTimeout`，DirectPlay 统一映射为 `source_read_timeout` 并保留可用的失败 HTTP 阶段；客户端取消/自身 deadline 保持原有语义。本地预算耗尽与真实网络错误分开，不污染账号健康。共享目录的 30 秒总预算、单 HTTP 10 秒底层上限仍保留；最后一个等待者退出会取消共享请求。
 - 2026-10-12 在部署 `preview-f18c84e`、Emby `4.9.3.0`、Infuse `8.5.6` 上的受控抓包，观察到旧的 5 秒共享 preID 预算分别在 TLS 和等待响应头阶段耗尽；后一例 TCP 建连约 183 ms、源取链约 2.37 s，不能只归因为 SYN 重传。另一个首次转存样本成功，停止后重播命中缓存。该证据指导预算拆分，不证明本次修复已经部署或首帧延迟已经改善；原始抓包和完整响应不进入仓库。
@@ -562,7 +564,7 @@ playbackAccountId + SHA1 + size
 - 获取最终直链时使用真实客户端 User-Agent；直链缓存至少按 `accountId + pickCode + UA` 隔离。
 - 只有实测证明存在 IP 绑定后，才把客户端 IP 纳入缓存键；不得凭经验增加。
 - 缓存有效期不得超过链接参数 `t`，并预留安全窗口。
-- `Location` 必须匹配配置的 115/CDN 域名 allowlist，禁止开放重定向。Gateway 最终 302 与直链缓存命中复用 `IsAllowedDownloadHost` 同一边界，不放宽 `*.115cdn.net`。
+- `Location` 必须匹配 115/CDN 域名 allowlist，禁止开放重定向。Gateway 最终 302 与直链缓存命中复用 `IsAllowedDownloadHost`，统一允许 `115.com`、`115cdn.net` 及两者的子域，匹配规则见 [5.5 下载地址](#55-下载地址)。
 - 源账号用于 Range challenge 的直链永远不能返回给客户端。
 - `f=3` 或其他需要额外 Cookie 的链接，在证明 Infuse 能自然满足前按不兼容处理。
 - 不兼容、凭证失效或 Provider 不可用时向 Gateway 返回类型化内部错误，禁止改用 source 账号；Gateway 不签发 302，记录脱敏 fallback 原因并透明转发原始 Emby 视频请求。
@@ -620,7 +622,7 @@ DirectPlay 仅对源 preID 读取返回的类型化 `DownloadURLPolicyError(host
 - 已有媒体、目标文件和较新的成功 preID 证据优先。退避检查位于锁内二次查重和当前转存许可之后、配额和任务创建之前；仍执行必要的源解析、目标查重、实时身份 / 账号 / 租约门控，不省略这些检查。
 - 命中沿原 `hash_source_preid` 和固定 Provider 细节回退 Emby，不创建失败任务、预占转存额度或再次读取 preID / 秒传，不重放账号故障。只在本次失败任务成功持久化、调用者仍有效时建立退避。
 - 取消、deadline、临时 Provider 故障、裸协议错误、Redis / 数据库失败、许可和并发拒绝均不缓存。退避只减少短期重复失败，不能代替真实 URL 域名合同核对。
-- Debug `source_failure_backoff` 仅含 `outcome=stored|hit`、固定 `reasonCode=download_host_not_allowed` 和内部源账号 / 文件标识；不保留原始 error、URL、Host 或凭据。仓库外采集继续丢弃账号和文件标识。
+- 失败缓存仅额外保留诊断边界提取的拒绝 hostname，使退避命中后的 Gateway Info 决策仍有 `providerRejectedHost`；不保留原始 error、URL 或凭据。Debug `source_failure_backoff` 仍仅含 `outcome=stored|hit`、固定 `reasonCode=download_host_not_allowed` 和内部源账号 / 文件标识；仓库外采集继续丢弃账号和文件标识。
 
 ## 10. 保留、冷却与未来清理
 

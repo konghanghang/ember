@@ -123,7 +123,7 @@ p115 contract check evidence: reason=<reason> scheme=<scheme> host=<hostname-or-
 
 不要根据一次失败反复重试。记录 stage/code 后先检查合同、Cookie、UA、路径和目标账号状态。
 
-截至 2026-08-22，真实 source downurl 已观察到 `cdnfhnfile.115cdn.net`。仓库只精确允许该 hostname；若再次出现其他 `115cdn.net` 子域，仍应停止并按同一证据流程核对，不能自行把配置扩展成通配后缀。
+2026-08-22 的真实 source downurl 已观察到 `cdnfhnfile.115cdn.net`。当前仓库按[下载地址合同](../reference/p115-cookie-playback-contract.md#55-下载地址)允许 `115.com`、`115cdn.net` 及两者的子域；同域不同 CDN 节点不再逐个枚举。出现边界外 hostname 或其他 URL 策略拒绝时，仍应停止并按上述安全证据流程核对。
 
 同日完成的本地只读验证结果：两个账号有效且不同，`uploadinfo` 身份匹配，10,747,391,752 字节 source 文件解析成功，playback 查重正常未命中；source URL 为 `same_user_agent`、并发上限 `2`，并以精确 `bytes=0-131071` 成功读取 `131072` 字节。该结果没有验证 playback 最终下载 URL，也不代表 `hz-sb` 出口或 Infuse 行为。
 

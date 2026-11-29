@@ -902,6 +902,7 @@ func newVideoRequest(method, target string) *http.Request {
 	return request
 }
 
+// TestValidRedirectCandidateAllowsUnlimitedConcurrencyAndKeepsAllowlist 验证最终跳转接纳 CDN 子域并拒绝域名伪装。
 func TestValidRedirectCandidateAllowsUnlimitedConcurrencyAndKeepsAllowlist(t *testing.T) {
 	now := time.Now().Add(time.Minute)
 	if !validRedirectCandidate(directplay.RedirectCandidate{
@@ -914,10 +915,15 @@ func TestValidRedirectCandidateAllowsUnlimitedConcurrencyAndKeepsAllowlist(t *te
 	}) {
 		t.Fatal("foreign host passed final 302 allowlist")
 	}
-	if validRedirectCandidate(directplay.RedirectCandidate{
-		URL: "https://other.115cdn.net/video.mkv", ExpiresAt: now, ConcurrentOpenLimit: 2,
+	if !validRedirectCandidate(directplay.RedirectCandidate{
+		URL: "https://cdnfhn304.115cdn.net/video.mkv", ExpiresAt: now, ConcurrentOpenLimit: 2,
 	}) {
-		t.Fatal("allowlist was widened to sibling 115cdn.net hosts")
+		t.Fatal("115 CDN subdomain rejected by final 302 allowlist")
+	}
+	if validRedirectCandidate(directplay.RedirectCandidate{
+		URL: "https://cdnfhn304.115cdn.net.example/video.mkv", ExpiresAt: now, ConcurrentOpenLimit: 2,
+	}) {
+		t.Fatal("spoofed 115 CDN suffix passed final 302 allowlist")
 	}
 }
 

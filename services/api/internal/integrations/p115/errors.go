@@ -64,7 +64,7 @@ func (err *RapidUploadProtocolError) Unwrap() error {
 	return ErrProviderProtocol
 }
 
-// Error intentionally omits URL components from ordinary logs and API errors.
+// Error 使用通用消息，拒绝主机名仅通过专用诊断字段提供。
 func (err *DownloadURLPolicyError) Error() string {
 	return ErrDownloadURLNotAllowed.Error()
 }

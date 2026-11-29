@@ -14,10 +14,10 @@ import (
 	"github.com/konghang/ember/backend/internal/services/p115quota"
 )
 
-// TestDownloadCacheReplaysAfterStoppedWithNewSession locks down the requested
-// behavior while avoiding repeated file lookups and keeping a separate lease.
+// TestDownloadCacheReplaysAfterStoppedWithNewSession 验证 CDN 子域直链可跨播放会话复用，且新会话独立申请租约。
 func TestDownloadCacheReplaysAfterStoppedWithNewSession(t *testing.T) {
 	provider := newFakeProvider()
+	provider.download.URL = "https://cdnfhn304.115cdn.net/video.mkv"
 	provider.searchResults = [][]p115.File{{provider.targetFile}, {provider.targetFile}}
 	leases := p115quota.NewMemoryLeaseStore()
 	service := newRoutedDirectPlayForTest(t, &fakeRoutedAccountRuntime{}, provider, leases)

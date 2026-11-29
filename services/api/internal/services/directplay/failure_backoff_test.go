@@ -1,9 +1,11 @@
 package directplay
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -12,9 +14,12 @@ import (
 	p115 "github.com/konghang/ember/backend/internal/integrations/p115"
 )
 
-// TestSourceFailureBackoffSkipsRepeatedTransferWork keeps deterministic source
-// rejection from creating another task or pending quota for the same caller.
+// TestSourceFailureBackoffSkipsRepeatedTransferWork 验证退避保留拒绝主机名且不重复创建任务或占用配额。
 func TestSourceFailureBackoffSkipsRepeatedTransferWork(t *testing.T) {
+	var output bytes.Buffer
+	previousOutput := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previousOutput) })
 	fixture := newPreIDFixture(t)
 	fixture.provider.hash = func(context.Context, int, p115.FileRangeRequest) (p115.FileRangeHash, error) {
 		return p115.FileRangeHash{}, &p115.DownloadURLPolicyError{
@@ -28,7 +33,16 @@ func TestSourceFailureBackoffSkipsRepeatedTransferWork(t *testing.T) {
 			InspectFailure(err).ProviderOperation != failureOperationHashSourcePreID {
 			t.Fatalf("attempt %d: candidate=%t err=%v detail=%+v", i, candidate.URL != "", err, InspectFailure(err))
 		}
+		if host := InspectFailure(err).ProviderDetail.RejectedDownloadHost(); host != "untrusted.example" {
+			t.Fatalf("attempt %d lost rejected hostname: %q", i, host)
+		}
+		if strings.Contains(err.Error(), "untrusted.example") {
+			t.Fatal("hostname escaped into public failure text")
+		}
 		fixture.assertQuota(t, request.UserID, 0)
+	}
+	if !strings.Contains(output.String(), `providerRejectedHost="untrusted.example"`) {
+		t.Fatalf("ordinary failure log lost rejected hostname: %s", output.String())
 	}
 	if got := fixture.provider.snapshot(); got.hashes != 1 || got.uploads != 0 || got.verifies != 0 {
 		t.Fatalf("repeated failure performed more Provider work: %+v", got)
@@ -235,16 +249,14 @@ func TestSourceFailureBackoffRejectsCanceledAndUnpersistedFailures(t *testing.T)
 	}
 }
 
-// stableSourceHostRefusal produces a typed deterministic failure with a host
-// that must never be retained in the process-local failure cache or its logs.
+// stableSourceHostRefusal 生成携带脱敏主机名的确定性域名拒绝。
 func stableSourceHostRefusal(context.Context, int, p115.FileRangeRequest) (p115.FileRangeHash, error) {
 	return p115.FileRangeHash{}, &p115.DownloadURLPolicyError{
 		Reason: p115.DownloadURLPolicyHostNotAllowed, Scheme: "https", Host: "untrusted.example",
 	}
 }
 
-// TestSourceFailureBackoffClassifiesAndBounds verifies the narrow admission
-// list, immutable deadlines, no retained host and bounded LRU independently.
+// TestSourceFailureBackoffClassifiesAndBounds 验证准入、脱敏主机名、固定期限及 LRU 容量。
 func TestSourceFailureBackoffClassifiesAndBounds(t *testing.T) {
 	_, stable := stableSourceHostRefusal(context.Background(), 0, p115.FileRangeRequest{})
 	now := time.Date(2026, 11, 3, 12, 0, 0, 0, time.FixedZone("fixture", 8*60*60))
@@ -262,8 +274,8 @@ func TestSourceFailureBackoffClassifiesAndBounds(t *testing.T) {
 		t.Fatal("typed stable refusal not cached")
 	}
 	entry, ok := cache.get("first", now.Add(9*time.Second))
-	if !ok || strings.Contains(fmt.Sprintf("%+v", entry), "untrusted.example") {
-		t.Fatal("safe entry missing or retained host")
+	if !ok || entry.detail.RejectedDownloadHost() != "untrusted.example" {
+		t.Fatal("safe entry lost rejected hostname")
 	}
 	if cache.put(context.Background(), "first", stable, now.Add(9*time.Second)) {
 		t.Fatal("duplicate refusal extended a live window")

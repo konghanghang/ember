@@ -1,4 +1,5 @@
 """Filter known diagnostic fields before raw Docker logs leave the Gateway host."""
+import ipaddress
 import json
 import re
 import shlex
@@ -159,6 +160,17 @@ def safe_version(value):
     return isinstance(value, str) and re.fullmatch(r"[0-9][0-9.-]{0,31}", value) is not None
 
 
+def safe_rejected_host(value):
+    """仅接纳有界小写 ASCII hostname，不接纳 IP 或 URL 组成部分。"""
+    if not isinstance(value, str) or not re.fullmatch(r"[a-z0-9.-]{1,253}", value):
+        return False
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return True
+    return False
+
+
 def is_enum(value, allowed):
     """Reject nested or non-string JSON values before testing fixed-label membership."""
     return isinstance(value, str) and value in allowed
@@ -184,6 +196,10 @@ def filter_record(values):
     allowed = _STRICT_FIELDS.get(code)
     for key, value in values.items():
         if not isinstance(key, str) or (allowed is not None and key not in allowed):
+            continue
+        if key == "providerRejectedHost":
+            if code == "direct_play_fallback" and values.get("providerReason") == "download_host_not_allowed" and safe_rejected_host(value):
+                row[key] = value
             continue
         if type(value) is int:
             value = str(value)

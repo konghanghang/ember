@@ -155,8 +155,7 @@ func TestOperationTraceRecordsOnlyTiming(t *testing.T) {
 	}
 }
 
-// TestDownloadPolicyDiagnosticDoesNotLeakTarget preserves the exact rejection
-// category while excluding even sanitized hostname evidence from playback logs.
+// TestDownloadPolicyDiagnosticDoesNotLeakTarget 验证固定拒绝原因与通用错误文本不泄露目标地址。
 func TestDownloadPolicyDiagnosticDoesNotLeakTarget(t *testing.T) {
 	for _, test := range []struct {
 		err  error
@@ -180,4 +179,24 @@ func TestDownloadPolicyDiagnosticDoesNotLeakTarget(t *testing.T) {
 			t.Fatalf("unsafe/missing reason: %s %v", reason, err)
 		}
 	}
+}
+
+// TestFailureDetailRetainsRejectedHostSnapshot 验证嵌套失败保留主机名快照，公开错误不回显该字段。
+func TestFailureDetailRetainsRejectedHostSnapshot(t *testing.T) {
+	policy := &DownloadURLPolicyError{Reason: DownloadURLPolicyHostNotAllowed, Scheme: "https", Host: "UNTRUSTED.EXAMPLE"}
+	_, download := observeOperation(context.Background(), "download_url")
+	download.status = http.StatusOK
+	_, source := observeOperation(context.Background(), "source_range")
+	err := source.finish(download.finish(policy))
+	detail := InspectFailureDetail(err)
+	policy.Host = "changed.example"
+	stage, reason, status := detail.Fields()
+	if stage != "download_url" || reason != "download_host_not_allowed" || status != http.StatusOK ||
+		detail.RejectedDownloadHost() != "untrusted.example" {
+		t.Fatalf("lost rejection details: stage=%s reason=%s status=%d host=%s", stage, reason, status, detail.RejectedDownloadHost())
+	}
+	if !errors.Is(err, ErrDownloadURLNotAllowed) || strings.Contains(err.Error(), "example") {
+		t.Fatalf("changed public error contract: %v", err)
+	}
+	t.Logf("REJECTED_HOST_FIELDS %s", strings.Join(detail.LogFields(), " "))
 }

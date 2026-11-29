@@ -80,11 +80,13 @@ python3 -B scripts/gateway-capture/gateway_capture.py logs \
 
 也可省略 metadata，明确填写带时区的 `--since` 与 `--until`；二者不可与 metadata 同时使用。元数据 epoch 转为 UTC 是 PCAP/Docker 外部时间合同，不改变 Ember 的 `CRON_TIMEZONE`。日志默认 `--tail 10000`，最大 20000；窗口内日志超过 tail 时较早记录会缺失，不能据此声称某一步没有发生。
 
-远端先按 code/字段白名单过滤，原始 Docker 日志不传回本机。输出包括白名单内的加速决策、源目录/取链/Range/秒传 POST 计时、PlaybackInfo 意图状态、租约及停止事件，以及 `request_completed`、`authentication_request_shape`、`authentication_upstream_response`、`application_header_parse_failed`。认证与请求摘要按各自 code 限定字段，只保留固定路由/客户端分类、HTTP 状态、有界计数、字段存在/类型状态和固定解析原因；密码、Cookie、Token、原始 path、媒体路径、完整响应和任意 message 不输出。未知 code、字段及非枚举值丢弃，日志定义增加后需同步过滤规则。
+远端先按 code/字段白名单过滤，原始 Docker 日志不传回本机。输出包括白名单内的加速决策、源目录/取链/Range/秒传 POST 计时、PlaybackInfo 意图状态、租约及停止事件，以及 `request_completed`、`authentication_request_shape`、`authentication_upstream_response`、`application_header_parse_failed`。认证与请求摘要按各自 code 限定字段，只保留固定路由/客户端分类、HTTP 状态、有界计数、字段存在/类型状态和固定解析原因；密码、Cookie、Token、原始 path、媒体路径、完整响应和任意 message 不输出。未知 code、字段及未通过各字段校验的值丢弃，日志定义增加后需同步过滤规则。
 
 离线读取日志 JSON 时直接重新校验字典，不把键值拼回日志文本；嵌套对象、数组、越界数字和伪造字段均不能绕过相同白名单。`usernameState/pwState/passwordState` 不含字段值，非空不证明凭据正确；解析失败与最终 HTTP 状态是两个独立观察。
 
 只读优化诊断使用独立字段白名单：`image_cache_result` 仅接纳内部 requestId 与 `hit|filled|bypass|error`；`source_failure_backoff` 仅接纳 `stored|hit` 与固定 `download_host_not_allowed`，丢弃原始源账号 / 文件标识；`emby_transport_ready` 只保留 runtime 所有权及有界连接池 / 超时参数。图片缓存结果不证明上游本轮被调用或客户端显示成功，退避命中不代表新增转存。原始路径、Host、Header、凭据和图片字节继续丢弃。
+
+下载域名拒绝使用一个受限 hostname 特例：仅在 `code=direct_play_fallback` 且 `providerReason=download_host_not_allowed` 时保留 `providerRejectedHost`。该值必须是最多 253 字符的小写 ASCII hostname，仅含字母、数字、点和连字符，禁止 IP literal；不接纳 URL、端口、userinfo、路径、query 或签名。远端日志过滤与离线 JSON 读取执行相同检查，其他字段仍保持原有长度及内容限制；该字段用于定位拒绝目标，不证明域名可信或已完成播放。
 
 首次转存归因仅保留 `transferTrigger=explicit_playback|session_playback|compatible_request|existing_target|policy_denied` 五种固定值，未知值丢弃。`playback_activity_observed` 仅表示已接受事件匹配授权媒体，不等于建立 Redis 租约或客户端完成播放；`playback_event_received.contentType` 仅保留固定类别。兼容子限额拒绝使用 `compatibility_quota_exceeded`。白名单同时接纳 `transfer_policy_unavailable`、`playback_info_revalidation_started`、`playback_info_revalidated` 和 `playback_info_revalidation_failed`，用于区分策略拒绝、已有目标复用和固定会话重新核验；继续丢弃原始错误类型/消息、凭据和 URL。
 

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,16 +41,40 @@ func (e *operationFailure) Unwrap() error { return e.cause }
 type FailureDetail struct {
 	stage, reason string
 	status        int
+	rejectedHost  string
 }
 
-// InspectFailureDetail extracts immutable safe metadata for propagation.
+// InspectFailureDetail 提取不可变的失败元数据，仅域名策略拒绝保留脱敏 hostname。
 func InspectFailureDetail(err error) FailureDetail {
 	s, r, h := FailureDiagnostic(err)
-	return FailureDetail{s, r, h}
+	detail := FailureDetail{stage: s, reason: r, status: h}
+	var policy *DownloadURLPolicyError
+	if errors.As(err, &policy) && policy.Reason == DownloadURLPolicyHostNotAllowed {
+		host := safeDownloadURLHostname(policy.Host)
+		if net.ParseIP(host) == nil {
+			detail.rejectedHost = host
+		}
+	}
+	return detail
 }
 
 // Fields returns fixed stage/reason labels and a numeric HTTP status.
 func (d FailureDetail) Fields() (string, string, int) { return d.stage, d.reason, d.status }
+
+// RejectedDownloadHost 仅向诊断日志提供被拒绝的 ASCII hostname，不含 IP 或其他 URL 组成部分。
+func (d FailureDetail) RejectedDownloadHost() string { return d.rejectedHost }
+
+// LogFields 为普通失败日志与 Gateway 决策生成同一组脱敏诊断字段。
+func (d FailureDetail) LogFields() []string {
+	var fields []string
+	if d.stage != "" {
+		fields = append(fields, "providerStage="+d.stage, "providerReason="+d.reason, "providerHTTPStatus="+strconv.Itoa(d.status))
+	}
+	if d.rejectedHost != "" {
+		fields = append(fields, "providerRejectedHost="+strconv.Quote(d.rejectedHost))
+	}
+	return fields
+}
 
 // FailureDiagnostic returns adapter-owned metadata for the final playback log.
 // Arbitrary external errors are never formatted or inspected as strings.

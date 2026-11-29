@@ -1871,15 +1871,15 @@ func singleDownloadQueryValue(query url.Values, key string) (string, error) {
 	return values[0], nil
 }
 
-// IsAllowedDownloadHost keeps redirects inside the initial 115-owned hostname
-// boundary. Gateway and caches reuse this exact allowlist; it is not widened here.
+// IsAllowedDownloadHost 为 Gateway 跳转与直链缓存提供统一的 115 域名边界。
 func IsAllowedDownloadHost(hostname string) bool {
 	return isAllowed115DownloadHost(hostname)
 }
 
-// isAllowed115DownloadHost keeps redirects inside the initial 115-owned hostname boundary.
+// isAllowed115DownloadHost 仅接纳 115 下载根域及带点边界的子域。
 func isAllowed115DownloadHost(hostname string) bool {
-	return hostname == "115.com" || strings.HasSuffix(hostname, ".115.com") || hostname == "cdnfhnfile.115cdn.net"
+	return hostname == "115.com" || strings.HasSuffix(hostname, ".115.com") ||
+		hostname == "115cdn.net" || strings.HasSuffix(hostname, ".115cdn.net")
 }
 
 // isValidDownloadPickCode accepts one lowercase file pickcode and rejects directory-like f prefixes.

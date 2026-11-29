@@ -45,6 +45,49 @@ def offline_result(frames, rows=None):
 
 
 class DiagnosticLogTests(unittest.TestCase):
+    def test_rejected_download_hostname_survives_log_and_offline_filters(self):
+        """仅在下载域名拒绝日志中保留受限 hostname，其他原始字段仍丢弃。"""
+        longest_host = ".".join(["a" * 63] * 3 + ["b" * 61])
+        for hostname in ["untrusted.example", "localhost", longest_host]:
+            with self.subTest(hostname=hostname):
+                fields = dict(providerReason="download_host_not_allowed", providerRejectedHost=hostname,
+                    requestId="0123456789abcdef-1", providerOperation="x" * 129,
+                    URL="https://" + SECRET + "/private?signature=" + SECRET,
+                    Cookie=SECRET, path=SECRET, host=SECRET)
+                row = logs.filter_line(log_line("direct_play_fallback", **fields))
+                self.assertEqual(row.get("providerRejectedHost"), hostname)
+                self.assertNotIn("providerOperation", row)
+                self.assertNotIn(SECRET, json.dumps(row))
+                raw_row = dict(dockerTimestamp=STAMP, code="direct_play_fallback", **fields)
+                result = offline_result([], [raw_row])
+                self.assertEqual(result["gatewayDiagnostics"][0]["providerRejectedHost"], hostname)
+                self.assertNotIn(SECRET, json.dumps(result))
+
+    def test_rejected_download_hostname_rejects_unsafe_values_and_wrong_context(self):
+        """hostname 特例不接纳 IP、URL、注入或非下载域名拒绝日志。"""
+        invalid_hosts = ["", "192.0.2.1", "127.0.0.1", "::1", "[2001:db8::1]",
+            "https://untrusted.example/private?signature=" + SECRET, "user@untrusted.example",
+            "untrusted.example:443", "untrusted.example/private", "untrusted.example?token=" + SECRET,
+            "untrusted.example\ncode=direct_play_redirect", "untrusted.example\r\n" + SECRET,
+            "untrusted.example other=" + SECRET, "UPPER.example", "例子.example", "a" * 254]
+        for hostname in invalid_hosts:
+            with self.subTest(hostname=hostname):
+                fields = dict(providerReason="download_host_not_allowed", providerRejectedHost=hostname)
+                self.assertNotIn("providerRejectedHost", logs.filter_line(log_line("direct_play_fallback", **fields)))
+                self.assertNotIn("providerRejectedHost", logs.filter_record(dict(
+                    dockerTimestamp=STAMP, code="direct_play_fallback", **fields)))
+        for value in [[], {}, None, True, 123]:
+            row = logs.filter_record(dict(dockerTimestamp=STAMP, code="direct_play_fallback",
+                providerReason="download_host_not_allowed", providerRejectedHost=value))
+            self.assertNotIn("providerRejectedHost", row)
+        for code, reason in [("direct_play_redirect", "download_host_not_allowed"),
+                ("provider_operation_completed", "download_host_not_allowed"),
+                ("direct_play_fallback", "provider_unavailable"), ("direct_play_fallback", None)]:
+            fields = dict(providerReason=reason, providerRejectedHost="untrusted.example")
+            self.assertNotIn("providerRejectedHost", logs.filter_line(log_line(code, **fields)))
+            self.assertNotIn("providerRejectedHost", logs.filter_record(dict(
+                dockerTimestamp=STAMP, code=code, **fields)))
+
     def test_read_path_optimization_logs_keep_only_code_specific_fields(self):
         """Keep fixed cache/pool evidence without expanding existing outcome enums."""
         fixtures = [

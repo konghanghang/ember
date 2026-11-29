@@ -61,11 +61,12 @@ func TestCookieHTTPAdapterGetDownloadURLUsesRealClientUserAgentAndMapsURL(t *tes
 	}
 }
 
-func TestCookieHTTPAdapterGetDownloadURLAllowsObservedExact115CDNHost(t *testing.T) {
+// TestCookieHTTPAdapterGetDownloadURLAllows115CDNSubdomain 验证取链接口接纳不同的 115 CDN 节点。
+func TestCookieHTTPAdapterGetDownloadURLAllows115CDNSubdomain(t *testing.T) {
 	directURL := strings.Replace(
 		fixtureDirectDownloadURL("1", "1", fixtureDownloadExpiry),
 		"cdnfhnfile.115.com",
-		"cdnfhnfile.115cdn.net",
+		"cdnfhn304.115cdn.net",
 		1,
 	)
 	server := newDownloadURLServer(t)
@@ -83,15 +84,21 @@ func TestCookieHTTPAdapterGetDownloadURLAllowsObservedExact115CDNHost(t *testing
 	}
 }
 
-func TestAllowed115DownloadHostKeeps115CDNNetBoundaryExact(t *testing.T) {
+// TestAllowed115DownloadHostKeepsDomainBoundaries 验证根域、子域与伪装域名的信任边界。
+func TestAllowed115DownloadHostKeepsDomainBoundaries(t *testing.T) {
 	tests := map[string]bool{
 		"115.com":                       true,
 		"cdnfhnfile.115.com":            true,
 		"cdnfhnfile.115cdn.net":         true,
-		"115cdn.net":                    false,
-		"other.115cdn.net":              false,
+		"115cdn.net":                    true,
+		"cdnfhn304.115cdn.net":          true,
+		"edge.cdn.115cdn.net":           true,
 		"cdnfhnfile.115cdn.net.example": false,
+		"115cdn.net.example":            false,
+		"evil115cdn.net":                false,
 		"evil115.com":                   false,
+		"115.com.example":               false,
+		"115cdn.com":                    false,
 	}
 	for hostname, want := range tests {
 		if got := isAllowed115DownloadHost(hostname); got != want {

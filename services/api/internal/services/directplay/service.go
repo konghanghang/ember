@@ -1162,16 +1162,16 @@ func (service *Service) fetchDownloadCandidate(
 	}, nil
 }
 
-// reportProviderFailure preserves the operation's safe fallback diagnostics
-// while reporting only failures with account-wide scope to the health state machine.
+// reportProviderFailure 记录脱敏故障与被拒主机名，仅将账号级失败交给健康状态机。
 func (service *Service) reportProviderFailure(
 	ctx context.Context,
 	account p115account.ActiveAccountCredential,
 	operation string,
 	providerErr error,
 ) error {
-	if stage, reason, status := p115integration.FailureDiagnostic(providerErr); stage != "" {
-		log.Printf("[DirectPlay] code=provider_operation_failed accountId=%s operation=%s providerStage=%s providerReason=%s providerHTTPStatus=%d", account.Credential.AccountID, operation, stage, reason, status)
+	providerDetail := p115integration.InspectFailureDetail(providerErr)
+	if fields := providerDetail.LogFields(); len(fields) > 0 {
+		log.Printf("[DirectPlay] code=provider_operation_failed accountId=%s operation=%s %s", account.Credential.AccountID, operation, strings.Join(fields, " "))
 	}
 	// Request budgets and lease cancellation do not diagnose Provider health.
 	if ctx.Err() != nil {

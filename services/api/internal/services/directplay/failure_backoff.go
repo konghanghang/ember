@@ -24,8 +24,7 @@ type cachedSourceFailure struct {
 	createdAt, expiresAt time.Time
 }
 
-// sourceFailureBackoff bounds deterministic source refusals without retaining
-// raw errors, credentials, URLs or hostnames. It never grants playback access.
+// sourceFailureBackoff 为确定性拒绝保留短期诊断及脱敏 hostname，不保存原始错误、凭据或 URL。
 type sourceFailureBackoff struct {
 	mu       sync.Mutex
 	entries  map[string]*list.Element

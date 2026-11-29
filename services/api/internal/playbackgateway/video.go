@@ -680,8 +680,7 @@ func videoDecisionHeadline(decision videoDecision) []string {
 	return fields
 }
 
-// appendVideoDecisionContext adds only relevant diagnostics for the selected
-// outcome; empty fallback/task/mapping fields are intentionally omitted.
+// appendVideoDecisionContext 添加决策所需诊断与脱敏拒绝主机名，省略无关的空字段。
 func appendVideoDecisionContext(fields []string, decision videoDecision, duration int64) []string {
 	fields = append(fields,
 		"decision="+decision.Decision,
@@ -692,9 +691,7 @@ func appendVideoDecisionContext(fields []string, decision videoDecision, duratio
 	fields = appendOptionalLogField(fields, "fallbackTarget", decision.FallbackTarget, false)
 	fields = appendOptionalLogField(fields, "providerOperation", decision.ProviderOperation, false)
 	fields = appendOptionalLogField(fields, "transferTrigger", decision.TransferTrigger, false)
-	if stage, reason, status := decision.ProviderFailure.ProviderDetail.Fields(); stage != "" {
-		fields = append(fields, "providerStage="+stage, "providerReason="+reason, "providerHTTPStatus="+strconv.Itoa(status))
-	}
+	fields = append(fields, decision.ProviderFailure.ProviderDetail.LogFields()...)
 	if decision.Decision == "fallback" && decision.UpstreamStatus > 0 {
 		fields = append(fields, "fallbackPhase=response_headers")
 		if !decision.FallbackStartedAt.IsZero() {
