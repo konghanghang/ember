@@ -316,11 +316,13 @@ onMounted(() => {
         actions-class="flex items-center justify-end gap-2 self-end xl:ml-auto xl:shrink-0"
       >
         <div class="flex flex-col gap-3 xl:col-span-2 xl:flex-row xl:items-end">
-          <div class="w-full xl:w-auto xl:shrink-0">
+          <div class="w-full space-y-1.5 xl:w-auto xl:shrink-0">
+            <p class="text-xs font-semibold tracking-wide text-gray-500">时间窗口</p>
             <EmberSegmentTabs
               :model-value="queryParams.range ?? 'today'"
               :tabs="rangeTabs"
               :full-width="false"
+              field-height
               ariaLabel="画像时间窗口切换"
               @change="handleRangeSelect"
             />

@@ -132,12 +132,15 @@ const distributionBarStyle = (
       </template>
 
       <template #actions>
-        <div class="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:items-center md:justify-end">
-          <div class="w-full md:w-auto">
+        <div class="flex w-full flex-col gap-3 md:w-auto md:flex-row md:flex-wrap md:items-end md:justify-end">
+          <!-- 与右侧日期字段保持同一结构（标签 + 42px 控件）并底部对齐 -->
+          <div class="w-full space-y-1.5 md:w-auto">
+            <p class="text-xs font-semibold tracking-wide text-gray-500">时间窗口</p>
             <EmberSegmentTabs
               :model-value="selectedRange"
               :tabs="rangeTabs"
               :full-width="false"
+              field-height
               ariaLabel="画像时间窗口切换"
               @change="handleRangeSelect"
             />

@@ -14,10 +14,13 @@ const props = withDefaults(defineProps<{
   fullWidth?: boolean
   /** 所有断点都撑满父容器并均分分段（如侧边栏分区切换）；默认只在 lg 以下撑满 */
   stretch?: boolean
+  /** 与筛选输入框同高（--ember-field-height，42px），用于和日期 / 下拉字段并排放置 */
+  fieldHeight?: boolean
   ariaLabel: string
 }>(), {
   fullWidth: true,
-  stretch: false
+  stretch: false,
+  fieldHeight: false
 })
 
 const emit = defineEmits<{
@@ -119,7 +122,8 @@ const handleKeydown = (event: KeyboardEvent) => {
     ref="rootRef"
     :class="[
       'relative inline-flex max-w-full overflow-x-auto rounded-2xl bg-slate-100 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-      props.stretch ? 'w-full' : props.fullWidth ? 'w-full lg:w-auto' : 'w-auto'
+      props.stretch ? 'w-full' : props.fullWidth ? 'w-full lg:w-auto' : 'w-auto',
+      props.fieldHeight ? 'h-[var(--ember-field-height)] items-stretch' : ''
     ]"
     role="radiogroup"
     aria-orientation="horizontal"
@@ -133,8 +137,9 @@ const handleKeydown = (event: KeyboardEvent) => {
       role="radio"
       :aria-checked="props.modelValue === tab.key"
       :tabindex="activeIndex === index ? 0 : -1"
-      class="flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ember/10"
+      class="flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ember/10"
       :class="[
+        props.fieldHeight ? 'py-0' : 'py-2.5',
         props.stretch ? 'flex-1' : props.fullWidth ? 'flex-1 lg:flex-none' : '',
         props.modelValue === tab.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
       ]"
