@@ -1,6 +1,7 @@
 package playbackgateway
 
 import (
+	"io"
 	"net/http"
 	"net/url"
 	"sort"
@@ -45,8 +46,7 @@ type requestLogSnapshot struct {
 	userAgentVersion           string
 }
 
-// requestStatusWriter records the first HTTP status without changing the
-// wrapped writer. Unwrap preserves optional capabilities used by ReverseProxy.
+// requestStatusWriter 记录首个 HTTP 状态并透传流式复制能力，Unwrap 保留代理所需的可选能力。
 type requestStatusWriter struct {
 	http.ResponseWriter
 	statusCode int
@@ -67,6 +67,17 @@ func (writer *requestStatusWriter) Write(body []byte) (int, error) {
 		writer.WriteHeader(http.StatusOK)
 	}
 	return writer.ResponseWriter.Write(body)
+}
+
+// ReadFrom 透传底层流式复制并记录隐式 200；底层不支持时退回普通复制。
+func (writer *requestStatusWriter) ReadFrom(reader io.Reader) (int64, error) {
+	if writer.statusCode == 0 {
+		writer.WriteHeader(http.StatusOK)
+	}
+	if readerFrom, ok := writer.ResponseWriter.(io.ReaderFrom); ok {
+		return readerFrom.ReadFrom(reader)
+	}
+	return io.Copy(struct{ io.Writer }{writer.ResponseWriter}, reader)
 }
 
 // Unwrap lets http.ResponseController reach Flush, Hijack and deadline support

@@ -118,6 +118,33 @@ func TestGatewayLocalMediaServesRangeWhenPersonalAccountMissing(t *testing.T) {
 	assertSecretsAbsent(t, logs, fixtureAccessToken, "session-1")
 }
 
+// TestGatewayLocalMediaPreservesReaderFrom 验证完整请求链保留底层文件复制能力和 Range 响应。
+func TestGatewayLocalMediaPreservesReaderFrom(t *testing.T) {
+	fixture := newLocalVideoFixture(t, &fakeDirectPlayService{err: directplay.ErrPersonalAccountMissing}, true)
+	fixture.gateway.debugEnabled = func() bool { return true }
+	fixture.recordProof(1024)
+	request := newVideoRequest(http.MethodGet, fixtureLocalVideoRequest)
+	request.Header.Set("Range", "bytes=128-895")
+	writer := &readerFromResponseWriter{ResponseRecorder: httptest.NewRecorder()}
+
+	fixture.gateway.ServeHTTP(writer, request)
+
+	if writer.readFromCalls != 1 {
+		t.Fatalf("underlying ReadFrom calls = %d, want 1", writer.readFromCalls)
+	}
+	if writer.Code != http.StatusPartialContent || !bytes.Equal(writer.Body.Bytes(), fixture.content[128:896]) {
+		t.Fatalf("response = %d bytes=%d", writer.Code, writer.Body.Len())
+	}
+	if got := writer.Header().Get("Content-Range"); got != "bytes 128-895/1024" {
+		t.Fatalf("Content-Range = %q", got)
+	}
+	if fixture.upstreamCalls.Load() != 0 {
+		t.Fatalf("unexpected Emby requests: %d", fixture.upstreamCalls.Load())
+	}
+	assertSingleDecisionLog(t, fixture.logs.String(), "local", "direct_play", "personal_account_missing")
+	assertLogContains(t, fixture.logs.String(), "code=request_completed", "statusCode=206", "localResult=completed")
+}
+
 // TestGatewayLocalMediaNotUsedWhenDirectPlayRedirects 确认 115 直链成功时保持 302，不读取本地文件。
 func TestGatewayLocalMediaNotUsedWhenDirectPlayRedirects(t *testing.T) {
 	directPlay := &fakeDirectPlayService{result: directplay.RedirectCandidate{
@@ -280,6 +307,28 @@ func TestGatewayLocalMediaLogsInterruptedStream(t *testing.T) {
 		t.Fatalf("status = %d upstream = %d", writer.status, fixture.upstreamCalls.Load())
 	}
 	assertLogContains(t, fixture.logs.String(), "decision=local", "level=warn", "result=failure", "localResult=interrupted")
+}
+
+// TestGatewayLocalMediaLogsReaderFromInterruption 确认底层快速复制中断仍记录失败且不重试上游。
+func TestGatewayLocalMediaLogsReaderFromInterruption(t *testing.T) {
+	fixture := newLocalVideoFixture(t, &fakeDirectPlayService{err: directplay.ErrPersonalAccountMissing}, true)
+	fixture.recordProof(1024)
+	request := newVideoRequest(http.MethodGet, fixtureLocalVideoRequest)
+	request.Header.Set("Range", "bytes=128-895")
+	writer := &readerFromResponseWriter{
+		ResponseRecorder: httptest.NewRecorder(),
+		readFromErr:      errors.New("fixture stream interrupted"),
+	}
+
+	fixture.gateway.ServeHTTP(writer, request)
+
+	if writer.readFromCalls != 1 || writer.Code != http.StatusPartialContent || !bytes.Equal(writer.Body.Bytes(), fixture.content[128:144]) {
+		t.Fatalf("ReadFrom calls=%d response=%d bytes=%d", writer.readFromCalls, writer.Code, writer.Body.Len())
+	}
+	if fixture.upstreamCalls.Load() != 0 {
+		t.Fatalf("unexpected Emby requests: %d", fixture.upstreamCalls.Load())
+	}
+	assertLogContains(t, fixture.logs.String(), "decision=local", "level=warn", "result=failure", "statusCode=206", "localResult=interrupted")
 }
 
 // TestGatewayLocalMediaKeepsSessionEventsDelegatedToLeases 锁定现有行为：本地播放后的事件仍按会话交给租约服务。
