@@ -1,18 +1,16 @@
 <script setup lang="ts">
 import Navbar from '../components/home/Navbar.vue'
 import HeroSection from '../components/home/HeroSection.vue'
-import MarqueeSection from '../components/home/MarqueeSection.vue'
 import FeaturesSection from '../components/home/FeaturesSection.vue'
 import Footer from '../components/home/Footer.vue'
 </script>
 
 <template>
-  <div class="min-h-screen bg-gray-50 text-gray-900 font-sans selection:bg-ember selection:text-white overflow-x-hidden flex flex-col">
+  <div class="relative flex min-h-screen flex-col overflow-x-hidden bg-[linear-gradient(180deg,#f8f5f2_0%,#f6efea_40%,#f3e6df_70%,#f7f3f0_100%)] text-gray-900">
     <Navbar />
-    
+
     <main class="flex-grow">
       <HeroSection />
-      <MarqueeSection />
       <FeaturesSection />
     </main>
 

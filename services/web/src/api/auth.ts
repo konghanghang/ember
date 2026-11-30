@@ -80,7 +80,7 @@ export function resetPasswordByCode(data: {
 
 export function validateRegistrationCode(code: string): Promise<RedemptionCode> {
   return request({
-    url: `/register/code/${code}/validate`,
+    url: `/register/code/${encodeURIComponent(code)}/validate`,
     method: 'get'
   })
 }

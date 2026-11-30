@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Lock, Message, Ticket, User, ArrowLeft } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/store/auth'
 import { getRegistrationMode, sendEmailCode, validateRegistrationCode } from '@/api/auth'
 
 const router = useRouter()
+const route = useRoute()
 const authStore = useAuthStore()
 
 const mode = ref<'open' | 'invite'>('open')
@@ -19,12 +20,15 @@ const allowedEmailDomains = ref<string[]>([])
 const emailDomainError = ref('')
 let countdownTimer: ReturnType<typeof setInterval> | null = null
 
+// 支持 ?code= 预填兑换码（如管理员分享的邀请链接），注册时仍按原流程校验。
+const queryCode = typeof route.query.code === 'string' ? route.query.code.trim() : ''
+
 const form = ref({
   username: '',
   password: '',
   email: '',
   emailCode: '',
-  code: ''
+  code: queryCode
 })
 
 const codeRequired = computed(() => mode.value === 'invite')

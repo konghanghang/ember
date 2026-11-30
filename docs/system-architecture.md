@@ -228,6 +228,7 @@ services/
 │  │  │  └─ element-plus.ts      # Element Plus 按需组件/指令/样式注册入口
 │  │  ├─ components/
 │  │  │  ├─ console/             # 控制台外框组件（Sidebar 分区导航 / TopBar 面包屑 / CommandPalette 快速跳转）
+│  │  │  ├─ home/                # 首页（HomeScreen 银幕 / SeatingHall 放映厅入座动画 / HomeEntry 入口 / Navbar / FeaturesSection / Footer）
 │  │  │  ├─ common/
 │  │  │  │  ├─ BrandMark.vue     # 品牌标识（首页与控制台共用）
 │  │  │  │  └─ DefaultAvatar.vue # 默认头像（首字母 + 稳定配色）
@@ -259,11 +260,11 @@ services/
 │  │  ├─ router/index.ts         # 路由 + 导航守卫（角色鉴权）
 │  │  ├─ constants/consoleNavigation.ts # 控制台导航单一数据源（侧边栏 / 面包屑 / 快速跳转共用）
 │  │  └─ views/
-│  │     ├─ HomeView.vue         # 首页
+│  │     ├─ HomeView.vue         # 首页（放映厅：银幕标题 + 入座动画 + 注册 / 登录入口）
 │  │     ├─ LoginView.vue        # 登录
 │  │     ├─ NotFoundView.vue     # 404
 │  │     ├─ user/
-│  │     │  └─ RegisterView.vue  # 注册（动态模式：open/invite，支持邮箱验证码）
+│  │     │  └─ RegisterView.vue  # 注册（动态模式：open/invite，支持邮箱验证码，读取 ?code= 预填兑换码）
 │  │     ├─ console/             # 统一控制台（admin + user 共享布局）
 │  │     │  ├─ Layout.vue        # 控制台布局
 │  │     │  ├─ DashboardView.vue # 概览页（会员状态 / 媒体统计 / 服务器入口 / 最近入库摘要 / Emby 桥接）
