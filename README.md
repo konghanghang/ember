@@ -4,7 +4,7 @@ Ember 是一个面向 Emby 的用户管理系统，采用 Monorepo 管理 API、
 
 [![Test](https://github.com/konghanghang/ember/actions/workflows/test.yml/badge.svg)](https://github.com/konghanghang/ember/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-1.23-blue.svg)](https://go.dev/)
+[![Go](https://img.shields.io/badge/go-1.24-blue.svg)](https://go.dev/)
 [![Vue](https://img.shields.io/badge/vue-3.x-green.svg)](https://vuejs.org/)
 [![Python](https://img.shields.io/badge/python-3.11-blue.svg)](https://python.org/)
 
@@ -12,17 +12,60 @@ Ember 是一个面向 Emby 的用户管理系统，采用 Monorepo 管理 API、
 
 ## 系统架构概览
 
-[![Ember 系统架构概览：Web、Telegram Bot、Playback Gateway、Go API、数据存储与外部集成](./docs/assets/ember-system-architecture.png)](./docs/assets/ember-system-architecture.png)
+```mermaid
+flowchart LR
+    subgraph Users["使用者"]
+        Browser["浏览器<br/>用户 / 管理员"]
+        Player["Emby 客户端<br/>Infuse / Emby Web 等"]
+        TgUser["Telegram 用户 / 管理员"]
+    end
 
-点击图片查看原图。此图为概览快照；图中的兑换中心已并入计费中心，当前模块职责与运行链路以[系统架构文档](./docs/system-architecture.md)为准。
+    subgraph Ember["Ember"]
+        Web["ember-web<br/>Vue 静态站 + Nginx"]
+        API["ember-api<br/>Go API + cron"]
+        Gateway["ember-gateway<br/>播放网关（可选）"]
+        Bot["ember-bot<br/>Python Bot + FastAPI（可选）"]
+        PG[("PostgreSQL")]
+        Redis[("Redis<br/>仅 Gateway")]
+    end
 
-## 快速导航
+    subgraph External["外部系统"]
+        Emby["Emby Server<br/>+ Playback Reporting"]
+        TMDB["TMDB"]
+        MP["MoviePilot"]
+        Stripe["Stripe"]
+        SMTP["SMTP"]
+        TgAPI["Telegram Bot API"]
+        P115["115 网盘 / CDN"]
+    end
 
-- 第一次了解项目：先看 [系统架构](./docs/system-architecture.md)
-- 准备开始开发：先看 [参考文档入口](./docs/reference/README.md)
-- 准备部署或本地拉起完整环境：看 [部署指南](./docs/runbooks/deployment.md)
-- 查完整文档入口：看 [文档中心](./docs/README.md)
-- 只关心某个服务：看 [API 服务文档](./services/api/README.md)、[Web 服务文档](./services/web/README.md)、[Bot 服务文档](./services/bot/README.md)
+    Browser --> Web
+    Web -- "/api/*" --> API
+    Web -- "/telegram/webhook" --> Bot
+    Player --> Gateway
+    TgUser --> TgAPI --> Bot
+
+    API --> PG
+    Gateway --> PG
+    Gateway --> Redis
+    Bot -- "Internal API<br/>X-Internal-Secret" --> API
+    API -- "火忘通知<br/>X-Internal-Secret" --> Bot
+
+    API --> Emby
+    API --> TMDB
+    API --> MP
+    API --> Stripe
+    API --> SMTP
+    Gateway --> Emby
+    Gateway --> P115
+    Bot --> TgAPI
+
+    Stripe -- "Webhook" --> API
+    Emby -- "Webhook" --> API
+    Player -. "302 后直连" .-> P115
+```
+
+注册、权益、支付、求片、播放网关、Bot 与定时任务等主要流程图见[系统流程总览](./docs/reference/system-flow-overview.md)；模块职责与运行细节以[系统架构文档](./docs/system-architecture.md)为准。
 
 ## 适用对象
 
@@ -37,9 +80,13 @@ Ember 是一个面向 Emby 的用户管理系统，采用 Monorepo 管理 API、
 
 - 用户注册与登录：支持开放注册或兑换码注册，支持邮箱验证码
 - Emby 账号生命周期管理：试用、续期、过期封禁、管理员手动启停
+- 分组权益：按分组独立计时，按权益等级选出生效组；到期自动回退到其他有效组，支持分组观看保号
 - 兑换码系统：同时用于注册门控与续期
 - 付费方案与 Stripe 一次性支付
-- 求片订阅：TMDB 搜索、管理员审批、MoviePilot 自动下载
+- 求片订阅：TMDB 搜索、管理员审批、MoviePilot 自动下载，Emby 入库后自动收口
+- 缺集工单与追剧日历：扫描连载剧缺集并补全，按周展示更新
+- 媒体库管理：按分组下发 Emby 媒体库与 Policy 模板，用户可调整个人媒体库显示偏好
+- 播放网关（可选）：代理 Emby 客户端请求，支持 115 直连播放与本地媒体源，不满足条件时回退 Emby
 - 播放排行榜与用户画像能力
 - Telegram Bot：通知、审批、账号绑定、续期与查询
 
@@ -102,45 +149,35 @@ docker compose up -d
 
 ## 技术栈
 
-- 后端：Go 1.24 + Gin + GORM + PostgreSQL 15
+- 后端：Go 1.24 + Gin + GORM + PostgreSQL 16
 - 前端：Vue 3 + TypeScript + Element Plus + Tailwind CSS
 - Bot：Python 3.11 + python-telegram-bot + FastAPI
-- 基础设施：Docker + Docker Compose + Nginx
+- 基础设施：Docker + Docker Compose + Nginx；播放网关额外使用 Redis
 
 ## 仓库地图
 
-- `services/api/`：Go API 服务，负责用户、账号、支付、兑换码、订阅、排行等核心业务接口
+- `services/api/`：Go API 服务，负责用户、账号、权益、支付、兑换码、订阅、排行等核心业务接口；播放网关与 API 共用同一程序，以 `gateway` 子命令独立运行
 - `services/web/`：Vue 管理后台与用户控制台
 - `services/bot/`：Telegram Bot 服务，负责通知、审批和账号相关交互
 - `infrastructure/`：数据库、Docker Compose、Nginx 与部署资源
 - `docs/`：唯一文档中心，包含架构、参考资料、操作手册、方案与归档
 
-## 本地开发与验证
+## 文档与开发入口
 
-- 环境准备与阅读顺序：见 [参考文档入口](./docs/reference/README.md)
-- API 最小验证：`cd services/api && go vet ./... && go test ./... && go build ./...`
-- Web 最小验证：`cd services/web && npm ci && npm run build`
-- Bot 最小验证：`cd services/bot && pip install -r requirements.txt && python -m py_compile main.py`
-- 需要手工回归的场景：见 [测试指南](./docs/runbooks/testing.md)
+- 第一次了解项目：[系统流程总览](./docs/reference/system-flow-overview.md) → [系统架构](./docs/system-architecture.md)
+- 开始开发：[参考文档入口](./docs/reference/README.md)（最短阅读路径与文档判断规则）、[项目治理经验](./docs/reference/project-governance-guide.md)
+- API 约束：[API 开发与目录规范](./docs/reference/api-development-conventions.md)、[API 响应规范](./docs/reference/api-response-standard.md)
+- 前端页面与视觉规范：[Web 设计规范](./docs/reference/web-design-guide.md)
+- 多 Agent 协作：[多 Agent 协作指南](./docs/reference/multi-agent-collaboration-guide.md)
+- 部署与测试：[部署指南](./docs/runbooks/deployment.md)、[测试指南](./docs/runbooks/testing.md)（含需要手工回归的场景）
+- 各服务文档：[API](./services/api/README.md)、[Web](./services/web/README.md)、[Bot](./services/bot/README.md)
+- 全部文档：[文档中心](./docs/README.md)
 
-## 开发协作
+最小验证命令：
 
-- 开发入口与阅读顺序：见 [参考文档入口](./docs/reference/README.md)
-- 项目治理与目录边界：见 [项目治理经验](./docs/reference/project-governance-guide.md)
-- API 约束：见 [API 开发与目录规范](./docs/reference/api-development-conventions.md) 与 [API 响应规范](./docs/reference/api-response-standard.md)
-- 前端页面与视觉规范：见 [Web 设计规范](./docs/reference/web-design-guide.md)
-- 多 Agent 协作：见 [多 Agent 协作指南](./docs/reference/multi-agent-collaboration-guide.md)
-
-## 文档入口
-
-- [系统架构](./docs/system-architecture.md) - 当前系统的核心真相来源
-- [参考文档入口](./docs/reference/README.md) - 开发时的最短阅读路径与文档判断规则
-- [文档中心](./docs/README.md) - 统一导航，按参考资料、操作手册、方案草稿、归档分类
-- [部署指南](./docs/runbooks/deployment.md)
-- [测试指南](./docs/runbooks/testing.md)
-- [API 服务文档](./services/api/README.md)
-- [Web 服务文档](./services/web/README.md)
-- [Bot 服务文档](./services/bot/README.md)
+- API：`cd services/api && go vet ./... && go test ./... && go build ./...`
+- Web：`cd services/web && npm ci && npm run build`
+- Bot：`cd services/bot && pip install -r requirements.txt && python -m py_compile main.py`
 
 ## License
 

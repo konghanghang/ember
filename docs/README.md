@@ -5,6 +5,7 @@
 ## 阅读顺序
 
 1. [系统架构](./system-architecture.md)：先建立系统全局认知。
+   - 想先看图：看 [系统流程总览](./reference/system-flow-overview.md)，用 Mermaid 图串起组件关系和主要业务流程。
 2. [参考文档入口](./reference/README.md)：再看开发时真正要遵守的入口规则。
 3. 按用途进入对应分区：`reference`、`runbooks`、`proposals`、`archive`。
 
@@ -21,6 +22,7 @@
 ### 核心
 
 - [系统架构](./system-architecture.md)
+- [系统流程总览](./reference/system-flow-overview.md)
 - [参考文档入口](./reference/README.md)
 
 ### 稳定参考

@@ -5,6 +5,7 @@
 ## 最短阅读路径
 
 1. [系统架构](../system-architecture.md)
+   - 想先看图了解组件与业务流程：看 [系统流程总览](./system-flow-overview.md)
 2. [API 开发与目录规范](./api-development-conventions.md)
 3. [项目治理经验](./project-governance-guide.md)
 4. [Git 协作规范](./git-workflow-guide.md)
@@ -49,6 +50,7 @@
 - [`docs/plan/` 目录治理规范](./plan-directory-governance.md) - 新计划文档的职责分类与落位规则
 - [多 Agent 协作指南](./multi-agent-collaboration-guide.md) - 多 agent 任务拆分、职责边界与提问模板
 - [配置参考](./configuration-reference.md) - 配置来源、优先级和边界
+- [系统流程总览](./system-flow-overview.md) - 用 Mermaid 图说明组件关系、部署启动、认证、权益、支付、求片、播放网关、Bot 与定时任务等主要流程
 - [数据模型参考](./data-model-reference.md) - 系统表结构、字段语义与关系说明
 - [API 端点目录](./api-endpoint-catalog.md) - HTTP / Internal API 路由分组与用途总表
 - [Emby 4.9.3.0 与 Playback Reporting API 合同](./playback-reporting-api-contract.md) - 播放排行榜依赖的 Emby / Playback Reporting 接口、字段、时间语义、兼容边界与固定版本出处
