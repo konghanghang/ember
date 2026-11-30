@@ -76,11 +76,13 @@ type Config struct {
 	WebSurfacePolicy       WebSurfacePolicy
 	LogLevelPolicy         LogLevelPolicy
 	TransferTriggerPolicy  TransferTriggerPolicy
-	Transport              http.RoundTripper
-	Logger                 *log.Logger
-	Debug                  bool
-	ApplyLogLevel          func(string) error
-	DebugEnabled           func() bool
+	// LocalMedia 为可选本地媒体源；nil 表示未启用，视频决策与现状一致。
+	LocalMedia    *localMediaSource
+	Transport     http.RoundTripper
+	Logger        *log.Logger
+	Debug         bool
+	ApplyLogLevel func(string) error
+	DebugEnabled  func() bool
 }
 
 // Gateway validates mapped tokens before proxying protected requests and
@@ -96,6 +98,7 @@ type Gateway struct {
 	webSurfacePolicy               WebSurfacePolicy
 	logLevelPolicy                 LogLevelPolicy
 	transferTriggerPolicy          TransferTriggerPolicy
+	localMedia                     *localMediaSource
 	applyLogLevel                  func(string) error
 	debugEnabled                   func() bool
 	logLevelRefreshFailed          atomic.Bool
@@ -190,6 +193,7 @@ func New(config Config) (*Gateway, error) {
 		webSurfacePolicy:               config.WebSurfacePolicy,
 		logLevelPolicy:                 config.LogLevelPolicy,
 		transferTriggerPolicy:          config.TransferTriggerPolicy,
+		localMedia:                     config.LocalMedia,
 		applyLogLevel:                  applyLogLevel,
 		debugEnabled:                   debugEnabled,
 		logger:                         logger,

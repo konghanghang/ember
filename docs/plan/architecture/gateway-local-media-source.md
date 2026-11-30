@@ -1,6 +1,6 @@
 # Gateway 本地媒体源（硬盘优先）实施方案
 
-> 状态：口径已确认，待开发
+> 状态：本地实现与验证完成，待部署和真实播放验收
 > 负责人：Ember
 > 更新时间：2026-11-30
 
@@ -39,7 +39,7 @@ Emby 的视频请求只携带 `ItemId + MediaSourceId`，文件路径由 Emby �
 - 官方 Compose 中的 Gateway 只挂载日志卷，没有任何媒体挂载。
 - 播放事件租约：`playback_session_lease.go` 在 Emby 成功接受 Playing/Progress/Stopped 后，按会话指纹推进 115 Redis 租约，不区分该会话后续请求的实际数据来源；`playback_activity.go` 不允许已建立 115 租约的会话转为回退活动。因此，同一会话先 `302`、后回退 Emby 时，旧 115 租约会继续续期。这是现有行为。
 - 证明允许 Size 缺失或为 0（`playback_proof_test.go`、`stream_first_test.go` 已锁定），Emby 合同也记录了真实的 Size=0 条目。
-- Go 基线：`services/api/go.mod` 为 `go 1.23`，工具链为 `go1.24.13`；`golang.org/x/sys` 仅为间接依赖。
+- Go 基线：方案编写时 `services/api/go.mod` 为 `go 1.23`，工具链为 `go1.24.13`；实施时已提升为 `go 1.24`。
 
 ## 方案设计
 
@@ -95,8 +95,8 @@ Emby 的视频请求只携带 `ItemId + MediaSourceId`，文件路径由 Emby �
 
 ### 5. 失败路径与边界条件
 
-- 本地未命中时使用固定原因码：`local_disabled`、`local_not_mapped`、`local_path_invalid`、`local_outside_root`、`local_missing`、`local_not_regular`、`local_size_mismatch`、`local_open_failed`。随后回退 Emby，回退日志保留该原因码。
-- 响应头发出后读取失败：无法再回退 Emby，中断连接并记录 `local_stream_interrupted`。客户端取消沿用现有 `playback_canceled`（`499`）语义，不记为故障。
+- 本地未命中时使用固定原因码：`local_not_mapped`、`local_path_invalid`、`local_missing`、`local_not_regular`、`local_size_mismatch`、`local_open_failed`，随后回退 Emby，回退日志以 `localReason` 保留该原因码；未启用时不输出。`os.Root` 的越界错误未导出，越界与其他打开失败统一为 `local_open_failed`，不做错误文本匹配。
+- 响应头发出后读取失败：无法再回退 Emby，中断连接；决策日志保持 `code=local_media_served` 与真实状态码，记录 `localResult=interrupted`、`result=failure`，级别为 warn。客户端主动断开记录 `localResult=client_closed`，不记为故障。
 - 本地文件在做种结束后被删除：后续请求自然变为 `local_missing` 并回退 Emby，无需通知 Gateway。
 - 本地文件与网盘副本相对路径不一致（换版、改名、来自网盘整理入口）：本地未命中，回退 Emby，不做模糊匹配。
 - 本地读取不经过 Emby 的视频数据通道。Emby `SimultaneousStreamLimit` 对这类请求是否仍然生效，与 115 `302` 一样“未证实”，不写成当前保证。
@@ -157,6 +157,28 @@ Emby 的视频请求只携带 `ItemId + MediaSourceId`，文件路径由 Emby �
 - 同一用户播放本地不存在的条目：回退 Emby，并记录 `local_missing`。
 - 已绑定个人 115 的用户：仍为 `302`。
 - 需要转封装的客户端（如 Emby Web）：仍由 Emby 处理。
+
+## 实施进度
+
+### 已完成（2026-11-30，本地）
+
+- `go.mod` 提升为 `go 1.24`，同步根 `AGENTS.md`、`README.md`、`docs/system-architecture.md` 与运行期缓存计划中的 Go 版本描述。
+- 新增 `playbackgateway/local_media.go`（配置校验、`os.Root` 根目录边界、只读打开、Content-Type 映射）与 `video_local.go`（本地响应与 `decision=local` 日志）；`video.go` 在 DirectPlay 未启用、非终止失败与候选无效三处先尝试本地源；`runtime.go` 在请求 Emby 身份前打开根目录，`Close` 时释放。
+- 官方 Compose 为 Gateway 透传两个环境变量，默认留空；只读挂载由部署者在 override 中配置。
+- 同步端到端流程 1.5 节、Emby 播放代理合同决策表、配置参考 3.4、部署 runbook 与架构文档。
+- 实施中补充：`os.Root` 不允许绝对路径符号链接；打开前以 `Root.Stat` 拒绝非普通文件，并以非阻塞标志打开，避免 FIFO 阻塞。
+
+### 本地验证
+
+- `go build ./...`、`go vet ./...`、`go test ./...` 通过（Go 1.24.13，`services/api`）。
+- 新增 `local_media_test.go`（配置、路径安全、越界与根目录内符号链接、FIFO、Size 校验、Content-Type）、`video_local_test.go`（决策顺序、Range/多段/416/HEAD、未命中原因、未配置不变、取消与无证明不读本地、可回退失败、传输中断、事件仍交租约服务）与 runtime 启动/关闭测试。
+- 测试只使用临时目录与 fake DirectPlay、Emby，不访问 115、CloudDrive2 或真实 Emby。
+
+### 剩余项
+
+- 部署：Gateway 只读挂载本地根目录并配置两项环境变量。
+- 真实验收：未绑定 115 用户的本地命中与拖动、本地缺失回退、个人 115 用户仍 `302`、Emby Web 转封装仍由 Emby 处理；统计 `sizeVerified=false` 占比。
+- 删除 Emby 硬盘库等运维步骤不属于本计划，在部署验收通过后另行执行。
 
 ## 落地后文档处理
 

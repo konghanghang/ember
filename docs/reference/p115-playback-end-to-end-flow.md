@@ -11,13 +11,14 @@
 
 ## 1. 核心原则
 
-当前实现只有三种视频请求决策：
+当前实现有四种视频请求决策，其中 `local` 仅在部署启用本地媒体源时出现：
 
 | 决策 | 条件 | 客户端结果 |
 | --- | --- | --- |
 | `reject` | Token/身份/用户硬状态失败，或 DirectPlay 期间请求已取消/超时 | Gateway 固定终止，不访问后续 Emby/115 |
 | `redirect` | Principal、PlaybackInfo 证明、请求资格和 115 全链路均成功 | Gateway 返回空体 `302`，客户端直连 115 CDN |
-| `fallback` | Principal 合法，但请求不适合加速或任一 115 步骤失败 | 透明代理权威 Emby 请求 |
+| `local` | 已有合格证明的静态原文件请求，DirectPlay 未产生 `302` 且非终止失败（或未启用），本地媒体源命中 | Gateway 只读返回本地文件，由标准库处理 Range/HEAD |
+| `fallback` | Principal 合法，但请求不适合加速，或 115 与本地源均未命中 | 透明代理权威 Emby 请求 |
 
 最重要的边界是：
 
@@ -51,7 +52,7 @@
 
 - source 路径映射使用独立非敏感加载边界：只读取唯一启用的管理员全局 source 的 `embyPathPrefix/sourceRootId`，不检查 Provider 的 `active/error/cooling_down`、不读取 Provider UID、不解密 Cookie 或申请半开探测；管理员手工停用 source、没有唯一启用记录或位置非法时直接回退 Emby，真正访问 115 仍走严格凭证加载器并复核 source 位置。
 - DirectPlay 返回取消/deadline 或 request context 已终止时返回 `499/504`，不发起 Emby fallback。已进入代理后，上游传输返回包装后的 `context.Canceled` 则返回空体 `499`，普通请求只记 Debug 取消信息，视频保留单条 Info `playback_canceled`，不误记上游故障。
-- 其他 DirectPlay 不适用或失败场景透明回退 Emby。仅旧 plain stream 的缺会话补查分支生成权威地址；新增扩展名 stream / 固定 original 补查分支保留原客户端 URL、RawQuery、Range 和 Header。Gateway 不读取媒体文件，也不自行实现 Range、缓存或传输编码语义。
+- 其他 DirectPlay 不适用或失败场景透明回退 Emby。仅旧 plain stream 的缺会话补查分支生成权威地址；新增扩展名 stream / 固定 original 补查分支保留原客户端 URL、RawQuery、Range 和 Header。Gateway 不读取 Emby 媒体文件或网盘挂载，也不自行实现 Range、缓存或传输编码语义；唯一例外是部署显式启用的本地媒体源（见 1.5 节），其 Range/HEAD/条件请求完全交给 `http.ServeContent`。
 
 继承显式起播意图的内部媒体证明，在视频准入阶段使用其记录的原客户端会话建立 115 租约；后续客户端事件无需会话翻译，原样转发 Emby 后更新相同租约。媒体证明仍按补查会话验证，日志以 `playback_lease_session_bound` 关联原会话与 proof 的脱敏引用。此修复解决收到事件却找不到对应租约的问题，不证明客户端为何出现上报空档；超过 reservation/active/paused 原 TTL 的租约仍不复活。升级前已使用内部会话建立的旧租约不会被迁移，应停止并重新起播建立新租约。
 
@@ -95,6 +96,17 @@ DirectPlay 先保留现有缓存/目标查重行为；内容锁内再次确认�
 
 该假设由 [Gateway 主计划的独立观察项](../plan/architecture/gateway-client-compatibility.md#独立观察infuse-thumb-与详情视频探测) 继续维护。后续如获授权，先核对单集 thumb 是否存在且能由 Emby 提供；若确有缺图且决定执行对照，再通过既有刮削流程补齐图片，对比相同客户端、相同浏览操作下的视频请求。记录 Infuse 缓存状态，并用此前未打开的单集作对照，避免把缓存命中误判为补图效果。尚未执行补图或真实客户端对照，当前记录不要求必须补图，也不把假设观察并入播放通过结论。
 
+### 1.5 本地媒体源（硬盘优先，可选）
+
+部署同时配置 `PLAYBACK_GATEWAY_LOCAL_MEDIA_PREFIX` 与 `PLAYBACK_GATEWAY_LOCAL_MEDIA_ROOT` 时启用；两项都为空时关闭，只配置一项、路径不规范或根目录不可用时 Gateway 拒绝启动。设计与确认口径见[实施计划](../plan/architecture/gateway-local-media-source.md)。
+
+- 触发位置：只在身份、请求形态、PlaybackInfo 证明与容器检查都通过后，DirectPlay 返回非终止失败、候选无效或 DirectPlay 未启用时尝试。请求本身取消/超时仍为 `499/504`；DirectPlay 内部预算耗尽等可回退失败可尝试本地。`system` 与 `personal` 路由不变，115 成功时始终 `302`。
+- 路径边界：只使用证明中的 Emby MediaSource Path，必须以“前缀 + `/`”开头且为规范绝对路径；去掉前缀后通过启动时打开的 `os.Root` 只读打开，越界路径和指向根目录外或绝对路径的符号链接被拒绝。打开前后都要求普通文件，打开使用非阻塞标志。
+- 版本一致性：证明 Size 为正数时必须与本地大小相等；Size 缺失或为 0 时仍使用本地并记录 `sizeVerified=false`。部署前提是本地文件与网盘同一相对路径内容一致。
+- 响应：`Content-Type` 按已核验容器固定映射，`Cache-Control: no-store`；Range、多段 Range、HEAD、`If-Range` 由 `http.ServeContent` 处理。响应头发出后无法回退 Emby，传输结果记录为 `localResult=completed|client_closed|interrupted`。
+- 未命中：以 `localReason=local_not_mapped|local_path_invalid|local_missing|local_not_regular|local_size_mismatch|local_open_failed` 进入原 Emby 回退；未启用时不输出该字段。
+- 租约与事件：本地命中不新建 115 Redis 租约，也不记录 115 会话关联；事件仍透明转发 Emby，并沿用现有会话规则。同一会话此前已取得 `302` 时，后续事件继续推进原 115 租约，与“先 `302` 后回退 Emby”的现有行为一致。
+
 ## 2. 组件与职责
 
 ```mermaid
@@ -133,7 +145,7 @@ flowchart LR
 | P115AccountService | 加密凭证、owner/状态/唯一性、personal/system 路由元数据、准入后凭证加载、控制面用量与 revoked tombstone | 不做 Provider 秒传编排，不清理 Redis 旧租约 |
 | CookieProvider | 固定 Cookie/Web 协议、路径解析、查重、秒传、目标复核、下载 URL、Range Hash | 不做用户资格和 Gateway 决策 |
 | EmbyTokenService | Token HMAC 映射、实时用户资格、软撤销 | 不保存 Token 明文，不替代 Emby Token |
-| Playback Gateway | Emby 透明代理、身份门控、证明观察、视频决策、成功事件后的 Redis 租约更新和单条最终日志 | 不持久化播放决策，不读取媒体文件，不把 Cookie/Provider UID/Redis Key 给客户端或日志 |
+| Playback Gateway | Emby 透明代理、身份门控、证明观察、视频决策、成功事件后的 Redis 租约更新和单条最终日志 | 不持久化播放决策，除显式启用的本地媒体源外不读取媒体文件，不把 Cookie/Provider UID/Redis Key 给客户端或日志 |
 | DirectPlayService | 路由元数据、Redis reservation、source 解析、目标查重、转存配额、保留式秒传、任务/锁、直链候选 | 不注册 HTTP 路由，不删除保留文件，不把 Redis 故障写成账号健康错误 |
 | Redis | account/user `leases + active`、反向 session、用户 transfer pending/succeeded；Lua 原子更新，缺失 Key 按零 | 不保存 Cookie、下载 URL、原始 Provider UID 或原始 PlaySessionId，不从 PostgreSQL 重建 |
 | PostgreSQL | 账号密文、Token 摘要、transfer provenance、唯一约束与 advisory lock | 不保存完整 115 URL、Token 或播放证明 Path |

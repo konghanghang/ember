@@ -89,6 +89,7 @@ type productionConfig struct {
 	embyAPIKey       string
 	redisURL         string
 	businessTimezone *time.Location
+	localMedia       localMediaConfig
 }
 
 type listenFunction func(network, address string) (net.Listener, error)
@@ -104,6 +105,7 @@ type Runtime struct {
 	shutdownTimeout  time.Duration
 	dependencyCloser io.Closer
 	ownedTransport   *http.Transport
+	localMedia       *localMediaSource
 	closeOnce        sync.Once
 	closeErr         error
 }
@@ -129,17 +131,24 @@ func NewProductionRuntime(
 		transport = ownedTransport
 	}
 	var dependencyCloser io.Closer
+	var localMedia *localMediaSource
 	constructionComplete := false
 	defer func() {
 		if !constructionComplete {
 			if ownedTransport != nil {
 				ownedTransport.CloseIdleConnections()
 			}
+			_ = localMedia.Close()
 			if dependencyCloser != nil {
 				_ = dependencyCloser.Close()
 			}
 		}
 	}()
+	// 本地根目录在请求 Emby 之前打开，配置可用性错误不依赖上游状态。
+	localMedia, err = openLocalMediaSource(config.localMedia)
+	if err != nil {
+		return nil, err
+	}
 	verifier, err := embypkg.NewServerIdentityVerifier(config.embyURL, config.embyAPIKey, transport)
 	if err != nil {
 		return nil, ErrRuntimeConfig
@@ -187,6 +196,7 @@ func NewProductionRuntime(
 		WebSurfacePolicy:       dependencies.Settings,
 		LogLevelPolicy:         dependencies.Settings,
 		TransferTriggerPolicy:  dependencies.Settings,
+		LocalMedia:             localMedia,
 		Transport:              transport,
 		Logger:                 logger,
 		DebugEnabled:           logpkg.DebugEnabled,
@@ -211,11 +221,15 @@ func NewProductionRuntime(
 		shutdownTimeout:  runtimeShutdownTimeout,
 		dependencyCloser: dependencyCloser,
 		ownedTransport:   ownedTransport,
+		localMedia:       localMedia,
 	}
 	if ownedTransport != nil {
 		logger.Printf("[PlaybackGateway] code=emby_transport_ready ownership=runtime maxIdleConns=%d maxIdleConnsPerHost=%d dialTimeoutMs=%d tlsHandshakeTimeoutMs=%d",
 			embyTransportMaxIdleConns, embyTransportMaxIdleConnsPerHost,
 			embyTransportDialTimeout.Milliseconds(), embyTransportTLSHandshakeTimeout.Milliseconds())
+	}
+	if localMedia.enabled() {
+		logger.Printf("[PlaybackGateway] code=local_media_ready prefix=%q root=%q", config.localMedia.prefix, config.localMedia.root)
 	}
 	constructionComplete = true
 	return runtime, nil
@@ -335,6 +349,9 @@ func (runtime *Runtime) Close() error {
 		if runtime.dependencyCloser != nil {
 			runtime.closeErr = runtime.dependencyCloser.Close()
 		}
+		if err := runtime.localMedia.Close(); err != nil && runtime.closeErr == nil {
+			runtime.closeErr = err
+		}
 	})
 	return runtime.closeErr
 }
@@ -412,6 +429,10 @@ func loadProductionConfig(getenv func(string) string, settings RuntimeSettings) 
 	}
 	if !validExactNonEmpty(config.embyAPIKey) {
 		return productionConfig{}, ErrRuntimeEmbyAPIKeyUnavailable
+	}
+	config.localMedia, err = loadLocalMediaConfig(getenv)
+	if err != nil {
+		return productionConfig{}, err
 	}
 	return config, nil
 }

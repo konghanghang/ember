@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -98,6 +99,9 @@ func TestNewProductionRuntimeRejectsMissingConfigurationBeforeIdentityRequest(t 
 		{name: "missing Emby URL", env: runtimeEnvironmentMap(), settings: fakeRuntimeSettings{"EMBY_API_KEY": fixtureRuntimeAPIKey}, database: &gorm.DB{}, wantErr: ErrRuntimeEmbyURLUnavailable},
 		{name: "missing Emby API key", env: runtimeEnvironmentMap(), settings: fakeRuntimeSettings{"EMBY_URL": "http://emby.invalid"}, database: &gorm.DB{}, wantErr: ErrRuntimeEmbyAPIKeyUnavailable},
 		{name: "invalid CRON timezone", env: runtimeEnvironmentMap(), settings: fakeRuntimeSettings{"EMBY_URL": "http://emby.invalid", "EMBY_API_KEY": fixtureRuntimeAPIKey, "CRON_TIMEZONE": "invalid/timezone"}, database: &gorm.DB{}, wantErr: ErrRuntimeTimezoneInvalid},
+		{name: "local media prefix only", env: map[string]string{localMediaPrefixEnv: "/mnt/cloud/archive"}, settings: validRuntimeSettings(), database: &gorm.DB{}, wantErr: ErrRuntimeLocalMediaConfigInvalid},
+		{name: "local media relative root", env: map[string]string{localMediaPrefixEnv: "/mnt/cloud/archive", localMediaRootEnv: "media"}, settings: validRuntimeSettings(), database: &gorm.DB{}, wantErr: ErrRuntimeLocalMediaConfigInvalid},
+		{name: "local media root unavailable", env: map[string]string{localMediaPrefixEnv: "/mnt/cloud/archive", localMediaRootEnv: "/nonexistent-ember-local-media-root"}, settings: validRuntimeSettings(), database: &gorm.DB{}, wantErr: ErrRuntimeLocalMediaRootUnavailable},
 		{name: "missing database dependency", env: runtimeEnvironmentMap(), settings: validRuntimeSettings(), wantErr: ErrRuntimeDependency},
 		{name: "missing settings dependency", env: runtimeEnvironmentMap(), database: &gorm.DB{}, wantErr: ErrRuntimeDependency},
 	}
@@ -115,6 +119,43 @@ func TestNewProductionRuntimeRejectsMissingConfigurationBeforeIdentityRequest(t 
 			assertRuntimeSecretsAbsent(t, err.Error(), fixtureRuntimeDatabaseURL, fixtureRuntimeEncryptionKey, fixtureRuntimeAPIKey)
 			assertRuntimeSecretsAbsent(t, logs.String(), fixtureRuntimeDatabaseURL, fixtureRuntimeEncryptionKey, fixtureRuntimeAPIKey)
 		})
+	}
+}
+
+// TestNewProductionRuntimeEnablesLocalMediaAndClosesRoot 验证本地源配置生效、启动日志不含其他敏感值，且关闭时释放根目录句柄。
+func TestNewProductionRuntimeEnablesLocalMediaAndClosesRoot(t *testing.T) {
+	var identityCalls atomic.Int32
+	upstream := newRuntimeIdentityServer(t, &identityCalls, fixtureRuntimeEmbyVersion)
+	defer upstream.Close()
+	root := t.TempDir()
+
+	var logs bytes.Buffer
+	runtime, err := NewProductionRuntime(context.Background(), runtimeEnvironment(map[string]string{
+		localMediaPrefixEnv: "/mnt/cloud/archive",
+		localMediaRootEnv:   root,
+	}), ProductionDependencies{
+		Database:          &gorm.DB{},
+		Settings:          fakeRuntimeSettings{"EMBY_URL": upstream.URL, "EMBY_API_KEY": fixtureRuntimeAPIKey},
+		Logger:            log.New(&logs, "", 0),
+		DirectPlayService: &fakeDirectPlayService{},
+	})
+	if err != nil {
+		t.Fatalf("NewProductionRuntime() error = %v", err)
+	}
+	if !runtime.localMedia.enabled() {
+		t.Fatal("local media not enabled")
+	}
+	for _, expected := range []string{"code=local_media_ready", `prefix="/mnt/cloud/archive"`, "root=" + strconv.Quote(root)} {
+		if !strings.Contains(logs.String(), expected) {
+			t.Fatalf("logs = %q, want %s", logs.String(), expected)
+		}
+	}
+	assertRuntimeSecretsAbsent(t, logs.String(), fixtureRuntimeDatabaseURL, fixtureRuntimeEncryptionKey, fixtureRuntimeAPIKey)
+	if err := runtime.Close(); err != nil {
+		t.Fatalf("Close() = %v", err)
+	}
+	if _, err := runtime.localMedia.root.Stat("."); err == nil {
+		t.Fatal("local media root still usable after Close")
 	}
 }
 

@@ -76,6 +76,9 @@ type videoDecision struct {
 	EmbyPathPrefix     string
 	SourceRootID       string
 	MappedRelativePath string
+	LocalReason        string
+	LocalSizeVerified  bool
+	LocalResult        string
 	Routing            directplay.RoutingDiagnostics
 	Timing             directplay.TimingDiagnostics
 	StartedAt          time.Time
@@ -185,7 +188,7 @@ func (gateway *Gateway) serveVideo(
 	if gateway.directPlayService == nil {
 		decision.Stage = "eligibility"
 		decision.ReasonCode = "direct_play_disabled"
-		gateway.proxyVideoFallback(writer, fallbackRequest, decision, principal, fallbackSource)
+		gateway.serveLocalOrFallback(writer, request, fallbackRequest, decision, principal, fallbackSource, proof)
 		return
 	}
 
@@ -245,13 +248,13 @@ func (gateway *Gateway) serveVideo(
 		decision.AccountRole = failureContext.AccountRole
 		decision.Stage = "direct_play"
 		decision.ReasonCode = directPlayReasonCode(err)
-		gateway.proxyVideoFallback(writer, fallbackRequest, decision, principal, fallbackSource)
+		gateway.serveLocalOrFallback(writer, request, fallbackRequest, decision, principal, fallbackSource, proof)
 		return
 	}
 	if !validRedirectCandidate(candidate) {
 		decision.Stage = "direct_play"
 		decision.ReasonCode = "provider_protocol"
-		gateway.proxyVideoFallback(writer, fallbackRequest, decision, principal, fallbackSource)
+		gateway.serveLocalOrFallback(writer, request, fallbackRequest, decision, principal, fallbackSource, proof)
 		return
 	}
 
@@ -666,6 +669,20 @@ func videoDecisionHeadline(decision videoDecision) []string {
 			"fallbackResult="+fallbackResult,
 			"statusCode="+strconv.Itoa(decision.StatusCode),
 		)
+	case "local":
+		// 响应头发出后的中断不改变状态码，需按传输结果判定失败。
+		result := requestOutcome(decision.StatusCode)
+		if result != "success" || decision.LocalResult == "interrupted" {
+			result = "failure"
+		}
+		level := "info"
+		if result == "failure" {
+			level = "warn"
+		}
+		fields = append(fields,
+			"level="+level, "code=local_media_served", "message="+strconv.Quote("本地硬盘播放"),
+			"result="+result, "statusCode="+strconv.Itoa(decision.StatusCode), "target=local",
+		)
 	case "reject":
 		fields = append(fields,
 			"level=warn", "code=playback_rejected", "message="+strconv.Quote("播放请求已拒绝"),
@@ -691,6 +708,11 @@ func appendVideoDecisionContext(fields []string, decision videoDecision, duratio
 	fields = appendOptionalLogField(fields, "fallbackTarget", decision.FallbackTarget, false)
 	fields = appendOptionalLogField(fields, "providerOperation", decision.ProviderOperation, false)
 	fields = appendOptionalLogField(fields, "transferTrigger", decision.TransferTrigger, false)
+	fields = appendOptionalLogField(fields, "localReason", decision.LocalReason, false)
+	if decision.Decision == "local" {
+		fields = append(fields, "sizeVerified="+strconv.FormatBool(decision.LocalSizeVerified))
+		fields = appendOptionalLogField(fields, "localResult", decision.LocalResult, false)
+	}
 	fields = append(fields, decision.ProviderFailure.ProviderDetail.LogFields()...)
 	if decision.Decision == "fallback" && decision.UpstreamStatus > 0 {
 		fields = append(fields, "fallbackPhase=response_headers")

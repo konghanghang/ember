@@ -30,6 +30,25 @@ Gateway 固定监听容器内 `8081`；Compose 只把它映射到 `127.0.0.1:${P
 
 当前合同只允许一个 Gateway 进程消费这些 Key，不支持多 Gateway、Redis Cluster 或跨主机时钟协调。部署时禁止使用 `docker compose up --scale ember-gateway>1`、多个宿主机 Gateway 或其他副本编排；这不是经过验证的高可用拓扑。DirectPlay 在无锁等待且无进程内代际变化时会跳过锁内二次 `targetSearch`，该优化同样以单 Gateway 副本为前提；多副本会让其他进程刚完成的转存逃过回查并重复转存。Redis 不可用、超时或脚本失败时，Gateway 不签发新的 115 `302`，但合法请求继续走 Emby fallback；API 用量字段显示不可用而不是零。Redis 数据丢失后以当前空 Key 重新计数，不从 PostgreSQL 或 `playback_transfer_tasks` 重建。
 
+### 可选本地媒体源（硬盘优先）
+
+适用于本地实体文件与网盘副本保持相同相对路径的部署：用户没有可用 115 直链时，Gateway 直接从本地硬盘返回文件，本地没有才回退 Emby。行为合同见[端到端流程 1.5 节](../reference/p115-playback-end-to-end-flow.md#15-本地媒体源硬盘优先可选)。
+
+前提：
+
+- 本地根目录下的文件与网盘同一相对路径上的文件内容一致；换版或改名导致路径不一致时自然回退 Emby，同名但内容不同的替换不在 Gateway 检测范围内（Size 已知时除外）。
+- 媒体目录内不使用绝对路径符号链接；相对符号链接也不能指向根目录外。
+- Gateway 容器内运行用户对根目录及其子目录有读与执行权限，对媒体文件有读权限。
+
+启用步骤（以下路径均为示意）：
+
+1. 在私有 Compose override 中为 `ember-gateway` 增加只读挂载，例如 `/srv/media/video:/media/local:ro`。官方 Compose 不默认挂载任何媒体目录。
+2. 在 Compose 读取的部署环境中（官方 Compose 已透传这两项，默认留空）设置 `PLAYBACK_GATEWAY_LOCAL_MEDIA_PREFIX` 为 STRM 内写入的播放路径根，例如 `/mnt/cloud/archive`；设置 `PLAYBACK_GATEWAY_LOCAL_MEDIA_ROOT` 为容器内挂载点，例如 `/media/local`。两项必须同时配置。
+3. 重建 Gateway：`docker compose --profile gateway up -d ember-gateway`。启动日志出现 `code=local_media_ready` 表示已启用；配置非法或根目录不可用时 Gateway 拒绝启动。
+4. 用未绑定 115 的账号播放一个本地存在的条目，Gateway 日志应出现 `decision=local code=local_media_served`；播放本地不存在的条目应回退 Emby 并带 `localReason=local_missing`。
+
+回滚：删除两项环境变量和只读挂载后重建 Gateway，视频决策恢复为原有 `redirect/fallback/reject`。
+
 ### 外部 Nginx 示例
 
 下面只展示 Gateway 需要的代理边界，证书路径和 TLS 策略由部署者按现有环境补齐：

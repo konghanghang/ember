@@ -221,8 +221,12 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 | `PLAYBACK_GATEWAY_PORT` | 否 | Gateway 宿主机回环映射端口；默认 `8081`，Compose 将其映射到 Gateway 固定的容器内 `8081`，Go 进程不读取 |
 | `REDIS_URL` | 条件敏感 | API 与 Gateway 共用的 Redis DSN；官方 Compose 缺省为 `redis://redis:6379/0`，外部 Redis 可覆盖 |
 | `REDIS_IMAGE` | 否 | 只控制 Compose 内置 Redis 镜像；默认浮动 `redis:alpine`，不作为服务端版本锁定或兼容性声明 |
+| `PLAYBACK_GATEWAY_LOCAL_MEDIA_PREFIX` | 否 | 可选本地媒体源：Emby MediaSource Path 中可映射到本地的前缀，即 STRM 写入的播放路径根；须为规范、非 `/` 的绝对 POSIX 路径 |
+| `PLAYBACK_GATEWAY_LOCAL_MEDIA_ROOT` | 否 | 可选本地媒体源：Gateway 容器内只读挂载的本地媒体根目录；规则同上，启动时以 `os.Root` 打开 |
 
 API 固定使用默认端口 `8080`，Gateway 固定监听 `:8081`。直接运行 `ember gateway` 也使用 `8081`；不再提供 `PLAYBACK_GATEWAY_LISTEN_ADDR`。
+
+本地媒体源两项必须同时配置或同时留空；只配置一项、路径不规范或根目录不可用时 Gateway 拒绝启动。两项只从环境变量读取，不进入设置中心，与容器只读挂载一起变更。行为合同见 [端到端流程 1.5 节](./p115-playback-end-to-end-flow.md#15-本地媒体源硬盘优先可选)。
 
 `REDIS_URL` 不进入设置中心。客户端固定 `500ms` 连接/读/写超时并关闭自动重试，不执行 `INFO` 或版本探测。当前只支持一个 Gateway 进程，不承诺多 Gateway、Redis Cluster 或跨主机时钟兼容；Redis 当前 Key 是唯一真相，重启或数据丢失后缺失 Key 按零重新开始，不从 PostgreSQL 重建。连接串、Redis Key 和 Lua 参数不得进入日志。
 
