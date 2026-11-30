@@ -545,6 +545,33 @@ describe('MediaGapsView', () => {
     wrapper.unmount()
   })
 
+  it('明细模式工单数取全量总数，按状态统计只基于本页并明确标注本页', async () => {
+    vi.mocked(getMediaGaps).mockResolvedValue({
+      data: [buildGap(), buildGap({ id: 'gap_2', status: 'REQUESTED' })],
+      total: 50,
+      page: 1,
+      pageSize: 20,
+    })
+    const wrapper = mountView()
+    await resolvePending()
+    ;(wrapper.vm as unknown as { viewMode: string }).viewMode = 'table'
+    await resolvePending()
+
+    const stats = Object.fromEntries(
+      wrapper.findAll('.compact-stat-label').map((label) => [label.text(), label.element.nextElementSibling?.textContent]),
+    )
+    expect(stats).toEqual({
+      工单: '50',
+      本页工单: '2',
+      本页待处理: '1',
+      本页已下发: '1',
+      本页下发失败: '0',
+      本页已完成: '0',
+      本页已忽略: '0',
+    })
+    wrapper.unmount()
+  })
+
   it('删除状态冲突会刷新，明细页超出新总数时回退并清除选择', async () => {
     const wrapper = mountView()
     await resolvePending()

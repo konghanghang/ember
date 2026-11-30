@@ -1107,31 +1107,31 @@ async function saveRanks() {
           <div class="grid gap-3 md:grid-cols-2">
             <div class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 p-3">
               <span class="text-sm font-medium text-gray-700">允许下载</span>
-              <el-switch v-model="policyForm.enableContentDownloading" />
+              <el-switch v-model="policyForm.enableContentDownloading" aria-label="允许下载" />
             </div>
             <div class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 p-3">
               <span class="text-sm font-medium text-gray-700">Live TV</span>
-              <el-switch v-model="policyForm.enableLiveTvAccess" />
+              <el-switch v-model="policyForm.enableLiveTvAccess" aria-label="Live TV" />
             </div>
             <div class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 p-3">
               <span class="text-sm font-medium text-gray-700">同步转码</span>
-              <el-switch v-model="policyForm.enableSyncTranscoding" />
+              <el-switch v-model="policyForm.enableSyncTranscoding" aria-label="同步转码" />
             </div>
             <div class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 p-3">
               <span class="text-sm font-medium text-gray-700">音频转码</span>
-              <el-switch v-model="policyForm.enableAudioPlaybackTranscoding" />
+              <el-switch v-model="policyForm.enableAudioPlaybackTranscoding" aria-label="音频转码" />
             </div>
             <div class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 p-3">
               <span class="text-sm font-medium text-gray-700">视频转码</span>
-              <el-switch v-model="policyForm.enableVideoPlaybackTranscoding" />
+              <el-switch v-model="policyForm.enableVideoPlaybackTranscoding" aria-label="视频转码" />
             </div>
             <div class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 p-3">
               <span class="text-sm font-medium text-gray-700">Remux</span>
-              <el-switch v-model="policyForm.enablePlaybackRemuxing" />
+              <el-switch v-model="policyForm.enablePlaybackRemuxing" aria-label="Remux" />
             </div>
             <div class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 p-3 md:col-span-2">
               <span class="text-sm font-medium text-gray-700">远程访问</span>
-              <el-switch v-model="policyForm.enableRemoteAccess" />
+              <el-switch v-model="policyForm.enableRemoteAccess" aria-label="远程访问" />
             </div>
           </div>
         </el-form>

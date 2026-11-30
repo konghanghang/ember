@@ -2,6 +2,8 @@
 import { computed, nextTick, onMounted, ref } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { onBeforeRouteLeave } from 'vue-router'
+import { useAuthStore } from '@/store/auth'
 import { CopyDocument, Key, Monitor, QuestionFilled, Setting } from '@element-plus/icons-vue'
 import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
@@ -55,6 +57,7 @@ const groupOrder: ConfigGroupKey[] = [
   'deployment'
 ]
 
+const authStore = useAuthStore()
 const loading = ref(false)
 const runningCron = ref(false)
 const activeGroup = ref<ConfigGroupKey>('business')
@@ -155,10 +158,33 @@ const isItemDirty = (item: AdminConfigItem) => isConfigItemDirty(item, draftValu
 const groupHasChanges = (group: ConfigGroupSection) =>
   group.items.some(item => item.editable && isItemDirty(item))
 
+const hasUnsavedChanges = computed(() => groupSections.value.some(groupHasChanges))
+
+/**
+ * 重新拉取配置，同时保留尚未提交成功的草稿。
+ * 用于分组保存后（全部成功或中途失败）：已保存项回到服务端最新值，其余脏草稿（含其他分组）原样恢复。
+ */
+const refetchConfigsKeepingDrafts = async (savedKeys: Set<string>) => {
+  const pendingDrafts = configs.value
+    .filter(item => item.editable && !savedKeys.has(item.key) && isItemDirty(item))
+    .map(item => [item.key, draftValues.value[item.key]] as const)
+
+  await fetchConfigs()
+
+  for (const [key, value] of pendingDrafts) {
+    if (key in draftValues.value) {
+      draftValues.value[key] = value
+    }
+  }
+}
+
 const buildUpdatePayload = (item: AdminConfigItem) =>
   buildConfigUpdatePayload(item, draftValues.value[item.key])
 
-/** 保存分组内变更；请求失败时保留草稿并恢复操作状态，便于修正后重试。 */
+/**
+ * 逐项保存分组内变更；请求失败时保留未保存草稿并恢复操作状态，便于修正后重试。
+ * 中途失败且已有项落库时，刷新生效值并提示「已保存 x/y 项」。
+ */
 const handleSaveGroup = async (group: ConfigGroupSection) => {
   const changedItems = group.items.filter(item => item.editable && isItemDirty(item))
   if (changedItems.length === 0) {
@@ -167,17 +193,27 @@ const handleSaveGroup = async (group: ConfigGroupSection) => {
   }
 
   savingGroups.value[group.key] = true
+  const savedKeys = new Set<string>()
+  let allSaved = false
   try {
     for (const item of changedItems) {
       const payload = buildUpdatePayload(item)
       if (!payload) continue
       await updateConfig(item.key, payload)
+      savedKeys.add(item.key)
     }
+    allSaved = true
 
     ElMessage.success(`${group.label}保存成功`)
-    await fetchConfigs()
+    // 只把本组已保存项刷新为服务端值，其他分组的未保存草稿继续保留
+    await refetchConfigsKeepingDrafts(savedKeys)
   } catch {
-    // 请求层已经展示服务端错误，页面只接住异常，不重复提示或重置草稿。
+    // 请求层已经展示服务端错误；一项都没保存时只保留草稿等待重试。
+    // 逐项保存中途失败时，前面的项已落库：刷新生效值并保留其余草稿，明确告知保存进度。
+    if (!allSaved && savedKeys.size > 0) {
+      await refetchConfigsKeepingDrafts(savedKeys).catch(() => undefined)
+      ElMessage.warning(`${group.label}已保存 ${savedKeys.size}/${changedItems.length} 项，其余未保存`)
+    }
   } finally {
     savingGroups.value[group.key] = false
   }
@@ -492,6 +528,23 @@ const handleGroupTabKeydown = (event: KeyboardEvent, groupKey: ConfigGroupKey) =
   }
 }
 
+// 离开设置中心前拦截未保存草稿；确认框取消视为留在当前页。
+// 登出或 401 失效时会话已清空，必须直接放行，否则“留下”会把用户困在失效页面。
+onBeforeRouteLeave(async (to) => {
+  if (!hasUnsavedChanges.value) return true
+  if (to.name === 'login' || !authStore.isAuthenticated) return true
+  try {
+    await ElMessageBox.confirm('有未保存的配置修改，离开后将丢失。', '离开设置中心', {
+      confirmButtonText: '离开',
+      cancelButtonText: '留下',
+      type: 'warning',
+    })
+    return true
+  } catch {
+    return false
+  }
+})
+
 onMounted(async () => {
   loading.value = true
   try {
@@ -549,6 +602,12 @@ onMounted(async () => {
             >
               <span class="truncate">{{ group.label }}</span>
               <div class="ml-3 flex items-center gap-2">
+                <span
+                  v-if="groupHasChanges(group)"
+                  class="whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700"
+                >
+                  未保存
+                </span>
                 <span
                   v-if="getCriticalMissingItems(group.items).length > 0"
                   class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
@@ -789,6 +848,8 @@ onMounted(async () => {
 
                   <div
                     v-else-if="item.editable && item.type === 'enum'"
+                    role="group"
+                    :aria-label="item.label"
                     class="rounded-xl border border-gray-200 bg-gray-50 p-1.5"
                   >
                     <div class="flex flex-wrap gap-1.5">
@@ -828,6 +889,7 @@ onMounted(async () => {
                     <span class="text-sm font-medium text-gray-700">{{ draftValues[item.key] ? '已开启' : '未开启' }}</span>
                     <el-switch
                       v-model="draftValues[item.key]"
+                      :aria-label="item.label"
                       inline-prompt
                       active-text="开"
                       inactive-text="关"
@@ -837,6 +899,7 @@ onMounted(async () => {
                   <el-checkbox-group
                     v-else-if="item.editable && item.type === 'json_list'"
                     v-model="draftValues[item.key]"
+                    :aria-label="item.label"
                     class="flex flex-wrap gap-2"
                   >
                     <el-checkbox
@@ -854,6 +917,7 @@ onMounted(async () => {
                     v-model="draftValues[item.key]"
                     :min="item.minValue"
                     :max="item.maxValue"
+                    :aria-label="item.label"
                     class="w-full !w-full form-number"
                     controls-position="right"
                   />
@@ -864,6 +928,7 @@ onMounted(async () => {
                   >
                     <el-input
                       v-model="draftValues[item.key]"
+                      :aria-label="item.label"
                       show-password
                       :placeholder="item.hasValue ? (item.maskedValue ? `${item.maskedValue}（输入新值以覆盖）` : '已设置，输入新值以覆盖') : (item.placeholder || '请输入配置值')"
                       clearable
@@ -884,6 +949,7 @@ onMounted(async () => {
                     v-else-if="item.editable && item.multiline"
                     v-model="draftValues[item.key]"
                     type="textarea"
+                    :aria-label="item.label"
                     :rows="3"
                     :placeholder="item.placeholder || '请输入配置值'"
                     class="input-ember"
@@ -892,6 +958,7 @@ onMounted(async () => {
                   <el-input
                     v-else-if="item.editable"
                     v-model="draftValues[item.key]"
+                    :aria-label="item.label"
                     :placeholder="item.placeholder || '请输入配置值'"
                     clearable
                     class="input-ember"

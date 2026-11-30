@@ -65,14 +65,12 @@ watch(
   <div class="space-y-6">
     <EmberPageHeaderCard title="播放中心">
       <template #actions>
-        <div class="max-w-full overflow-x-auto">
-          <EmberSegmentTabs
-            :model-value="activeTab"
-            :tabs="tabs"
-            ariaLabel="播放中心分段切换"
-            @change="setTab"
-          />
-        </div>
+        <EmberSegmentTabs
+          :model-value="activeTab"
+          :tabs="tabs"
+          ariaLabel="播放中心分段切换"
+          @change="setTab"
+        />
       </template>
     </EmberPageHeaderCard>
 

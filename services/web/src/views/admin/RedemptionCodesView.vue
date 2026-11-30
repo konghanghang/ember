@@ -410,7 +410,7 @@ onMounted(async () => {
           <label class="text-xs font-semibold tracking-wide text-gray-500">显示范围</label>
           <div class="flex h-[42px] items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
             <span class="text-sm text-gray-600">包含失效/耗尽</span>
-            <el-switch v-model="queryParams.showAll" size="small" @change="handleSearch" />
+            <el-switch v-model="queryParams.showAll" size="small" aria-label="包含失效/耗尽" @change="handleSearch" />
           </div>
         </div>
 

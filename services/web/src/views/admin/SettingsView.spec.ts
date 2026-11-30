@@ -14,6 +14,7 @@ import {
   updateConfig,
 } from '@/api/admin'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { onBeforeRouteLeave } from 'vue-router'
 
 vi.mock('@/api/admin', () => ({
   getConfigs: vi.fn(),
@@ -21,6 +22,16 @@ vi.mock('@/api/admin', () => ({
   runCronJob: vi.fn(),
   testConfigGroup: vi.fn(),
   updateConfig: vi.fn(),
+}))
+
+vi.mock('vue-router', () => ({
+  onBeforeRouteLeave: vi.fn(),
+}))
+
+const authState = vi.hoisted(() => ({ isAuthenticated: true }))
+
+vi.mock('@/store/auth', () => ({
+  useAuthStore: () => authState,
 }))
 
 vi.mock('element-plus', () => ({
@@ -284,6 +295,105 @@ describe('SettingsView', () => {
     expect(getConfigs).toHaveBeenCalledTimes(2)
     expect(input.element).toHaveProperty('value', '0 3 * * *')
     expect(saveButton.element).toHaveProperty('disabled', true)
+    wrapper.unmount()
+  })
+
+  it('分组内部分保存失败时重新拉取配置，保留未保存草稿并提示保存进度', async () => {
+    const first = createConfigItem({ key: 'first_link', label: '第一链接', placeholder: 'first', value: 'a' })
+    const second = createConfigItem({ key: 'second_link', label: '第二链接', placeholder: 'second', value: 'b' })
+    const other = createConfigItem({ key: 'other_link', group: 'media', groupLabel: '媒体服务', label: '媒体链接', placeholder: 'other', value: 'c' })
+    vi.mocked(getConfigs)
+      .mockResolvedValueOnce({ data: [first, second, other] })
+      .mockResolvedValueOnce({ data: [{ ...first, value: 'a2', source: 'database' }, second, other] })
+    vi.mocked(updateConfig)
+      .mockResolvedValueOnce({ ...first, value: 'a2' })
+      .mockRejectedValueOnce(new Error('boom'))
+    const errorHandler = vi.fn()
+    const wrapper = mountView(errorHandler)
+    await flushPromises()
+
+    await findButton(wrapper, '媒体服务').trigger('click')
+    await wrapper.get('input[placeholder="other"]').setValue('c2')
+    await findButton(wrapper, '基础业务').trigger('click')
+    await wrapper.get('input[placeholder="first"]').setValue('a2')
+    await wrapper.get('input[placeholder="second"]').setValue('b2')
+    await findButton(wrapper, '保存本组配置').trigger('click')
+    await flushPromises()
+
+    expect(updateConfig).toHaveBeenCalledTimes(2)
+    expect(getConfigs).toHaveBeenCalledTimes(2)
+    expect(errorHandler).not.toHaveBeenCalled()
+    expect(ElMessage.success).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalledWith('基础业务已保存 1/2 项，其余未保存')
+    expect(wrapper.get('input[placeholder="first"]').element).toHaveProperty('value', 'a2')
+    expect(wrapper.get('input[placeholder="second"]').element).toHaveProperty('value', 'b2')
+    expect(findButton(wrapper, '基础业务').text()).toContain('未保存')
+
+    await findButton(wrapper, '媒体服务').trigger('click')
+    expect(wrapper.get('input[placeholder="other"]').element).toHaveProperty('value', 'c2')
+    wrapper.unmount()
+  })
+
+  it('分组标签标记未保存修改，离开页面前按确认结果放行或拦截', async () => {
+    vi.mocked(getConfigs).mockResolvedValue({ data: [createConfigItem()] })
+    const wrapper = mountView()
+    await flushPromises()
+    const guard = vi.mocked(onBeforeRouteLeave).mock.calls[0]?.[0] as unknown as (to: { name: string }) => Promise<boolean>
+    const leaveGuard = () => guard({ name: 'console-dashboard' })
+
+    expect(findButton(wrapper, '基础业务').text()).not.toContain('未保存')
+    await expect(leaveGuard()).resolves.toBe(true)
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+
+    await wrapper.get('input[placeholder="https://t.me/ember"]').setValue('https://t.me/draft')
+    expect(findButton(wrapper, '基础业务').text()).toContain('未保存')
+
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await expect(leaveGuard()).resolves.toBe(false)
+    vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as never)
+    await expect(leaveGuard()).resolves.toBe(true)
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('登出或会话失效时离开设置中心不弹确认框', async () => {
+    vi.mocked(getConfigs).mockResolvedValue({ data: [createConfigItem()] })
+    const wrapper = mountView()
+    await flushPromises()
+    const guard = vi.mocked(onBeforeRouteLeave).mock.calls[0]?.[0] as unknown as (to: { name: string }) => Promise<boolean>
+
+    await wrapper.get('input[placeholder="https://t.me/ember"]').setValue('https://t.me/draft')
+
+    await expect(guard({ name: 'login' })).resolves.toBe(true)
+    authState.isAuthenticated = false
+    await expect(guard({ name: 'console-dashboard' })).resolves.toBe(true)
+    authState.isAuthenticated = true
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('保存一个分组成功后保留其他分组的未保存草稿', async () => {
+    const first = createConfigItem({ key: 'first_link', label: '第一链接', placeholder: 'first', value: 'a' })
+    const other = createConfigItem({ key: 'other_link', group: 'media', groupLabel: '媒体服务', label: '媒体链接', placeholder: 'other', value: 'c' })
+    vi.mocked(getConfigs)
+      .mockResolvedValueOnce({ data: [first, other] })
+      .mockResolvedValueOnce({ data: [{ ...first, value: 'a2', source: 'database' }, other] })
+    vi.mocked(updateConfig).mockResolvedValueOnce({ ...first, value: 'a2' })
+    const wrapper = mountView()
+    await flushPromises()
+
+    await findButton(wrapper, '媒体服务').trigger('click')
+    await wrapper.get('input[placeholder="other"]').setValue('c2')
+    await findButton(wrapper, '基础业务').trigger('click')
+    await wrapper.get('input[placeholder="first"]').setValue('a2')
+    await findButton(wrapper, '保存本组配置').trigger('click')
+    await flushPromises()
+
+    expect(ElMessage.success).toHaveBeenCalledWith('基础业务保存成功')
+    expect(findButton(wrapper, '基础业务').text()).not.toContain('未保存')
+    expect(findButton(wrapper, '媒体服务').text()).toContain('未保存')
+    await findButton(wrapper, '媒体服务').trigger('click')
+    expect(wrapper.get('input[placeholder="other"]').element).toHaveProperty('value', 'c2')
     wrapper.unmount()
   })
 

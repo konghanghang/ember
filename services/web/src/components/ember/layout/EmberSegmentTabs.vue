@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import type { Component, ComponentPublicInstance } from 'vue'
 
 type SegmentTab = {
@@ -22,6 +22,7 @@ const emit = defineEmits<{
   change: [value: string]
 }>()
 
+const rootRef = ref<HTMLDivElement | null>(null)
 const tabRefs = ref<Array<HTMLButtonElement | null>>([])
 
 const activeIndex = computed(() => {
@@ -61,6 +62,31 @@ const moveFocus = (offset: number) => {
   selectTabByIndex(nextIndex, { focus: true })
 }
 
+/**
+ * 窄屏下分段条会横向滚动；把指定分段滚到可视区内，避免选中项停留在视口外。
+ * 只调整容器自身的 scrollLeft，不用 scrollIntoView，防止带动页面纵向滚动。
+ */
+const scrollTabIntoView = (index: number) => {
+  const root = rootRef.value
+  const tab = tabRefs.value[index]
+  if (!root || !tab) return
+
+  const tabStart = tab.offsetLeft
+  const tabEnd = tabStart + tab.offsetWidth
+  const viewStart = root.scrollLeft
+  const viewEnd = viewStart + root.clientWidth
+
+  if (tabStart < viewStart) {
+    root.scrollLeft = tabStart
+  } else if (tabEnd > viewEnd) {
+    root.scrollLeft = tabEnd - root.clientWidth
+  }
+}
+
+// 选中项由外部路由或键盘切换驱动时，同步把它滚入可视区。
+watch(activeIndex, (index) => scrollTabIntoView(index), { flush: 'post' })
+onMounted(() => scrollTabIntoView(activeIndex.value))
+
 const handleKeydown = (event: KeyboardEvent) => {
   switch (event.key) {
     case 'ArrowRight':
@@ -87,7 +113,11 @@ const handleKeydown = (event: KeyboardEvent) => {
 
 <template>
   <div
-    :class="['inline-flex rounded-2xl bg-slate-100 p-1', props.fullWidth ? 'w-full lg:w-auto' : 'w-auto']"
+    ref="rootRef"
+    :class="[
+      'relative inline-flex max-w-full overflow-x-auto rounded-2xl bg-slate-100 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+      props.fullWidth ? 'w-full lg:w-auto' : 'w-auto'
+    ]"
     role="radiogroup"
     aria-orientation="horizontal"
     :aria-label="props.ariaLabel"
@@ -100,7 +130,7 @@ const handleKeydown = (event: KeyboardEvent) => {
       role="radio"
       :aria-checked="props.modelValue === tab.key"
       :tabindex="activeIndex === index ? 0 : -1"
-      class="flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ember/10"
+      class="flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-ember/10"
       :class="[
         props.fullWidth ? 'flex-1 lg:flex-none' : '',
         props.modelValue === tab.key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
@@ -109,7 +139,7 @@ const handleKeydown = (event: KeyboardEvent) => {
       @keydown="handleKeydown"
     >
       <el-icon v-if="tab.icon"><component :is="tab.icon" /></el-icon>
-      <span>{{ tab.label }}</span>
+      <span class="whitespace-nowrap">{{ tab.label }}</span>
     </button>
   </div>
 </template>

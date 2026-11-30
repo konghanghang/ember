@@ -71,7 +71,6 @@ const planGroupOptions = computed(() => planGroups.value.map(group => ({
 })))
 
 const defaultPlanGroup = computed(() => planGroups.value.find(group => group.isDefault) ?? null)
-const activeCount = computed(() => tableData.value.filter(item => item.isActive).length)
 
 const handlePageSizeChange = (size: number) => {
   queryParams.value.pageSize = size
@@ -262,7 +261,7 @@ onMounted(async () => {
     <EmberPageHeaderCard :hide-title="props.embedded" title="付费方案">
       <template #titleSuffix>
         <span class="rounded-full bg-gray-100 px-2 py-1 text-xs font-normal text-gray-500">
-          {{ activeCount }}/{{ total }} 启用
+          共 {{ total }} 个方案
         </span>
       </template>
 
@@ -310,7 +309,7 @@ onMounted(async () => {
           <label class="text-xs font-semibold tracking-wide text-gray-500">显示范围</label>
           <div class="flex h-[42px] items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
             <span class="text-sm text-gray-600">包含下架方案</span>
-            <el-switch v-model="queryParams.showAll" size="small" @change="handleFilterChange" />
+            <el-switch v-model="queryParams.showAll" size="small" aria-label="包含下架方案" @change="handleFilterChange" />
           </div>
         </div>
 

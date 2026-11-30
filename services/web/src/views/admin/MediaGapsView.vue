@@ -188,43 +188,20 @@ const dispatchFailedCount = computed(() => {
 
 // 统计徽章 tone 只允许 tokens.ts 的五值（§3.5）：
 // 待处理/下发失败 → danger，已下发 → info，已完成 → success，工单/剧集/已忽略 → neutral。
-const compactStats = computed<Array<{ label: string; value: number; tone: Tone }>>(() => [
-  {
-    label: '工单',
-    value: itemTotal.value,
-    tone: 'neutral'
-  },
-  {
-    label: viewMode.value === 'grouped' ? '剧集' : '当前页剧集',
-    value: seriesCount.value,
-    tone: 'neutral'
-  },
-  {
-    label: '待处理',
-    value: missingCount.value,
-    tone: 'danger'
-  },
-  {
-    label: '已下发',
-    value: requestedCount.value,
-    tone: 'info'
-  },
-  {
-    label: '下发失败',
-    value: dispatchFailedCount.value,
-    tone: 'danger'
-  },
-  {
-    label: '已完成',
-    value: ingestedCount.value,
-    tone: 'success'
-  },
-  {
-    label: '已忽略',
-    value: ignoredCount.value,
-    tone: 'neutral'
-  }
-])
+// 工单数始终来自后端全量总数；明细模式没有服务端状态汇总，其余统计只能基于本页，标签统一加「本页」前缀。
+const compactStats = computed<Array<{ label: string; value: number; tone: Tone }>>(() => {
+  const grouped = viewMode.value === 'grouped'
+  const pageScoped = (label: string) => (grouped ? label : `本页${label}`)
+  return [
+    { label: '工单', value: itemTotal.value, tone: 'neutral' },
+    { label: grouped ? '剧集' : '本页工单', value: seriesCount.value, tone: 'neutral' },
+    { label: pageScoped('待处理'), value: missingCount.value, tone: 'danger' },
+    { label: pageScoped('已下发'), value: requestedCount.value, tone: 'info' },
+    { label: pageScoped('下发失败'), value: dispatchFailedCount.value, tone: 'danger' },
+    { label: pageScoped('已完成'), value: ingestedCount.value, tone: 'success' },
+    { label: pageScoped('已忽略'), value: ignoredCount.value, tone: 'neutral' }
+  ]
+})
 
 const currentPageSizes = computed(() => {
   return viewMode.value === 'grouped' ? groupedPageSizes : tablePageSizes

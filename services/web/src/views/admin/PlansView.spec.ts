@@ -9,11 +9,12 @@ import type { Plan } from '@/types/api'
 vi.mock('@/api/admin', () => ({ createPlan: vi.fn(), deletePlan: vi.fn(), getPlanGroups: vi.fn(), getPlans: vi.fn(), updatePlan: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
 const passthrough = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.()) } })
+const headerStub = defineComponent({ setup(_, { slots }) { return () => h('div', [h('header', { 'data-test': 'title-suffix' }, slots.titleSuffix?.()), slots.default?.()]) } })
 
 /** Mount the real page with fake API and form containers, without backend or payment traffic. */
 async function mountView() {
  const wrapper = shallowMount(PlansView, { global: { directives: { loading: () => {} }, stubs: {
- EmberFormDialog: passthrough, EmberTableCard: passthrough, EmberPageHeaderCard: passthrough,
+ EmberFormDialog: passthrough, EmberTableCard: passthrough, EmberPageHeaderCard: headerStub,
  'el-form': passthrough, 'el-form-item': passthrough,
  ...Object.fromEntries(['icon','option','switch','table-column','tag','pagination','input','input-number','select'].map(name => [`el-${name}`, true]))
  } } })
@@ -54,6 +55,13 @@ describe('单分组套餐管理', () => {
   await vm.handleUpdate()
   expect(updatePlan).toHaveBeenCalledWith('p1',expect.objectContaining({ planGroup:'BASE', validityType:'duration', days:60 }))
   expect(vi.mocked(updatePlan).mock.calls[0]?.[1]).not.toHaveProperty('benefits')
+  w.unmount()
+ })
+ it('页头只展示服务端总数，不用本页数据拼启用比例', async () => {
+  const plan = { id:'p1', name:'月卡', description:'', planGroup:'BASE', validityType:'duration', days:30, price:999, currency:'usd', isActive:true, sortOrder:0, createdAt:'', updatedAt:'' } as Plan
+  vi.mocked(getPlans).mockResolvedValue({ data: [plan], total: 25, page: 1, pageSize: 10, totalPages: 3 })
+  const w = await mountView()
+  expect(w.get('[data-test="title-suffix"]').text()).toBe('共 25 个方案')
   w.unmount()
  })
  it('拒绝未选分组和0天限时商品', async () => {

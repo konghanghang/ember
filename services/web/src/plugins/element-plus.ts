@@ -2,6 +2,7 @@ import type { App, Component } from 'vue'
 import { defineAsyncComponent } from 'vue'
 import ElAlert from 'element-plus/es/components/alert/index'
 import ElButton from 'element-plus/es/components/button/index'
+import ElConfigProvider from 'element-plus/es/components/config-provider/index'
 import ElForm, { ElFormItem } from 'element-plus/es/components/form/index'
 import ElIcon from 'element-plus/es/components/icon/index'
 import ElInput from 'element-plus/es/components/input/index'
@@ -9,6 +10,7 @@ import ElLoading from 'element-plus/es/components/loading/index'
 
 import 'element-plus/es/components/alert/style/css'
 import 'element-plus/es/components/button/style/css'
+import 'element-plus/es/components/config-provider/style/css'
 import 'element-plus/es/components/form/style/css'
 import 'element-plus/es/components/form-item/style/css'
 import 'element-plus/es/components/icon/style/css'
@@ -16,10 +18,13 @@ import 'element-plus/es/components/input/style/css'
 import 'element-plus/es/components/loading/style/css'
 import 'element-plus/es/components/message/style/css'
 import 'element-plus/es/components/message-box/style/css'
+// Element Plus 日期面板按实例调用 dayjs().locale(lang)，需预先注册 zh-cn 语言包（周起始日等）。
+import 'dayjs/locale/zh-cn'
 
 const syncComponents = [
   ElAlert,
   ElButton,
+  ElConfigProvider,
   ElForm,
   ElFormItem,
   ElIcon,

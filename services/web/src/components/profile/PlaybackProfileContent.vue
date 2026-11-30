@@ -222,7 +222,7 @@ const distributionBarStyle = (
         </div>
 
         <div v-if="hourlyDistribution.length > 0" class="mt-6 h-64">
-          <div class="flex h-full items-end gap-2">
+          <div class="flex h-full items-end gap-0.5 md:gap-2">
             <div
               v-for="item in hourlyDistribution"
               :key="item.hour"
@@ -233,7 +233,7 @@ const distributionBarStyle = (
                 placement="top"
                 :show-after="80"
               >
-                <div class="flex flex-1 items-end rounded-2xl bg-gray-100/80 px-1 pt-4">
+                <div class="flex flex-1 items-end rounded-lg bg-gray-100/80 px-0.5 pt-4 md:rounded-2xl md:px-1">
                   <div
                     class="w-full rounded-t-xl transition-all duration-300"
                     :class="[
@@ -247,10 +247,16 @@ const distributionBarStyle = (
                 </div>
               </el-tooltip>
               <div class="text-center">
-                <p class="text-[11px] font-semibold" :class="isPeakHour(item.hour) ? 'text-gray-900' : 'text-gray-600'">
+                <p
+                  class="text-[11px] font-semibold"
+                  :class="[
+                    isPeakHour(item.hour) ? 'text-gray-900' : 'text-gray-600',
+                    item.hour % 2 === 1 ? 'invisible md:visible' : ''
+                  ]"
+                >
                   {{ String(item.hour).padStart(2, '0') }}
                 </p>
-                <p class="text-[11px]" :class="item.count > 0 ? 'text-gray-500' : 'text-gray-300'">{{ item.count }}</p>
+                <p class="hidden text-[11px] md:block" :class="item.count > 0 ? 'text-gray-500' : 'text-gray-300'">{{ item.count }}</p>
               </div>
             </div>
           </div>
