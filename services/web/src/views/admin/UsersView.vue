@@ -344,7 +344,7 @@ const normalizeExpiresAt = (value?: string | null) => {
 
 const editingAdmin = ref(false)
 
-/** 打开用户资料表单，按全局业务时区回填当前分组期限；管理员不提供权益编辑。 */
+/** 打开用户资料表单；普通用户按业务时区回填期限，管理员只编辑资料和分组。 */
 const handleOpenEdit = async (row: UserInfo) => {
   const version = ++editLoadVersion
   editExpiryReady.value = false
@@ -388,17 +388,18 @@ const handleOpenEdit = async (row: UserInfo) => {
   }
 }
 
-/** 默认不改期限；资料和延期在同一事务保存，重试复用操作号，换组与改期限分开提交。 */
+/** 管理员换组可保留未改动的空邮箱；资料和延期同事务保存，期限重试复用操作号。 */
 const handleUpdateUser = async () => {
   const email = editForm.value.email.trim()
-  if (!email) {
+  const emailChanged = email !== editOriginal.value.email
+  if (!email && (!editingAdmin.value || emailChanged)) {
     ElMessage.warning('邮箱不能为空')
     return
   }
 
   const payload: UpdateAdminUserRequest = {}
 
-  if (email !== editOriginal.value.email) {
+  if (emailChanged) {
     payload.email = email
   }
   if (editForm.value.isActive !== editOriginal.value.isActive) {
@@ -1032,6 +1033,7 @@ const entitlementUser = ref<UserInfo | null>(null)
           <template #default="{ row }">
             <div class="flex items-center justify-end gap-2 whitespace-nowrap">
               <button
+                v-if="row.role === 'user'"
                 class="inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-2 text-sm text-ember transition-colors hover:bg-ember/10 cursor-pointer"
                 @click="entitlementUser = row"
               >权益</button>
@@ -1358,11 +1360,11 @@ const entitlementUser = ref<UserInfo | null>(null)
             />
           </el-form-item>
 
-          <el-form-item v-if="!editingAdmin" label="分组">
+          <el-form-item label="分组">
             <el-select v-model="editForm.planGroup" :disabled="editExpiryChanged" class="w-full form-select" placeholder="选择分组">
               <el-option v-for="option in planGroupOptions" :key="option.value" :label="option.label" :value="option.value" />
             </el-select>
-            <p class="mt-2 text-xs text-gray-500">更换分组保留原有效期。</p>
+            <p v-if="!editingAdmin" class="mt-2 text-xs text-gray-500">更换分组保留原有效期。</p>
           </el-form-item>
 
           <template v-if="!editingAdmin">

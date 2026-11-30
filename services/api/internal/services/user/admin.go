@@ -270,10 +270,9 @@ func (s *UserService) UpdateUserByAdmin(userID string, req *AdminUpdateUserReque
 	return s.UpdateUserByAdminWithContext(context.Background(), userID, req, "system:user-service")
 }
 
-// UpdateUserByAdminWithContext preserves the existing transactional admin edit
-// while revoking old mappings before any explicit is_active assignment.
-// Date inputs without an offset use CRON_TIMEZONE; an explicit extension shares the transaction
-// with profile edits and reuses its operation key to prevent double extension on retries.
+// UpdateUserByAdminWithContext 在用户行锁内保存资料；管理员换组不发放权益或同步 Emby Policy。
+// 普通用户换组保留原期限，显式延期复用操作号；无时区日期按 CRON_TIMEZONE 解析。
+// 显式赋值 is_active 前撤销旧登录映射，资料与延期在同一事务提交。
 func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID string, req *AdminUpdateUserRequest, operatorID string) (*UserView, error) {
 	if req == nil {
 		return nil, ErrRequestInvalid
@@ -303,7 +302,7 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 		parsed = parsed.UTC()
 		requestedExpiry = &parsed
 	}
-	// A group-only edit transfers the existing grant without changing its term.
+	// 普通用户仅换组时转移原权益并保留期限；管理员只保存所属分组。
 	transferGroup := req.PlanGroup != nil && req.ExpiresAt == nil && !req.ClearExpiresAt
 
 	tx := db.DB.Begin()
@@ -317,7 +316,8 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 		tx.Rollback()
 		return nil, ErrUserNotFound
 	}
-	needSyncEmbyPolicy := adminUpdateChangesEmbyPolicy(req)
+	isAdmin := user.IsAdmin()
+	needSyncEmbyPolicy := !isAdmin && adminUpdateChangesEmbyPolicy(req)
 	originalGroup, originalExpiry := user.PlanGroup, user.ExpiresAt
 
 	if req.Email != nil {
@@ -356,8 +356,8 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 		user.ExpiresAt = requestedExpiry
 	}
 
-	if transferGroup {
-		if user.IsAdmin() || originalGroup == nil {
+	if transferGroup && !isAdmin {
+		if originalGroup == nil {
 			tx.Rollback()
 			return nil, ErrRequestInvalid
 		}
@@ -373,8 +373,8 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 				return nil, err
 			}
 		}
-	} else if req.PlanGroup != nil || req.ExpiresAt != nil || req.ClearExpiresAt {
-		if user.IsAdmin() {
+	} else if req.ExpiresAt != nil || req.ClearExpiresAt {
+		if isAdmin {
 			tx.Rollback()
 			return nil, ErrRequestInvalid
 		}
@@ -399,7 +399,7 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 	}
 
 	if req.ExtendDays != nil {
-		if user.IsAdmin() || user.PlanGroup == nil {
+		if isAdmin || user.PlanGroup == nil {
 			tx.Rollback()
 			return nil, ErrRequestInvalid
 		}
@@ -419,6 +419,18 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 		"is_active":  user.IsActive,
 		"plan_group": user.PlanGroup,
 		"expires_at": user.ExpiresAt,
+	}
+	if isAdmin {
+		updates = map[string]interface{}{}
+		if req.Email != nil {
+			updates["email"] = user.Email
+		}
+		if req.IsActive != nil {
+			updates["is_active"] = user.IsActive
+		}
+		if req.PlanGroup != nil {
+			updates["plan_group"] = user.PlanGroup
+		}
 	}
 	if req.IsActive != nil {
 		reason := embytokenpkg.RevokeReasonUserDisabled
@@ -446,6 +458,9 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 
 	if err := tx.Commit().Error; err != nil {
 		return nil, ErrUserUpdateFailed
+	}
+	if isAdmin && req.PlanGroup != nil {
+		log.Printf("[User] 管理员分组已保存 userId=%s planGroup=%s operatorId=%s", user.ID, *user.PlanGroup, operatorID)
 	}
 	if needSyncEmbyPolicy {
 		if err := s.syncEmbyPolicy(&user, "admin_user_update"); err != nil {

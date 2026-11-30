@@ -1,6 +1,7 @@
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, inject, provide, type ComponentPublicInstance, type PropType } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { ElMessage } from 'element-plus'
 
 import UsersView from './UsersView.vue'
 import UserEntitlementsPanel from '@/components/billing/UserEntitlementsPanel.vue'
@@ -68,6 +69,50 @@ const emptyStub = defineComponent({
   },
 })
 
+const userRowsKey = Symbol('user-rows')
+
+/** 将接口加载的表格数据提供给行操作列。 */
+const rowActionsTableStub = defineComponent({
+  props: { data: { type: Array as PropType<UserInfo[]>, default: () => [] } },
+  setup(props, { slots }) {
+    provide(userRowsKey, () => props.data)
+    return () => h('div', slots.default?.())
+  },
+})
+
+/** 只渲染操作列的真实行插槽，覆盖角色相关入口。 */
+const rowActionsColumnStub = defineComponent({
+  props: { label: String },
+  setup(props, { slots }) {
+    const rows = inject<() => UserInfo[]>(userRowsKey, () => [])
+    return () => props.label === '操作'
+      ? h('div', rows().map(row => h('div', { 'data-user-id': row.id }, slots.default?.({ row }))))
+      : null
+  },
+})
+
+/** 仅展示已打开的弹窗，并保留表单和提交按钮。 */
+const activeFormDialogStub = defineComponent({
+  props: { modelValue: Boolean, title: String },
+  setup(props, { slots }) {
+    return () => props.modelValue
+      ? h('section', { 'data-dialog': props.title }, [slots.default?.(), slots.footer?.()])
+      : null
+  },
+})
+
+/** 将输入操作传给表单模型，以验证邮箱清空后的提交校验。 */
+const formInputStub = defineComponent({
+  props: { modelValue: String },
+  emits: ['update:modelValue'],
+  setup(props, { emit }) {
+    return () => h('input', {
+      value: props.modelValue,
+      onInput: (event: Event) => emit('update:modelValue', (event.target as HTMLInputElement).value),
+    })
+  },
+})
+
 function createUser(overrides: Partial<UserInfo> = {}): UserInfo {
   return {
     id: 'user_1',
@@ -85,7 +130,8 @@ function createUser(overrides: Partial<UserInfo> = {}): UserInfo {
   }
 }
 
-async function mountView() {
+/** 按需渲染表格行和弹窗，验证实际点击与表单提交。 */
+async function mountView(renderRowActions = false) {
   const wrapper = shallowMount(UsersView, {
     global: {
       directives: {
@@ -98,11 +144,11 @@ async function mountView() {
         DefaultAvatar: emptyStub,
         EmberDateField: passthroughStub,
         EmberFilterPanel: passthroughStub,
-        EmberFormDialog: passthroughStub,
+        EmberFormDialog: renderRowActions ? activeFormDialogStub : passthroughStub,
         EmberPageHeaderCard: passthroughStub,
         EmberSearchInput: passthroughStub,
         EmberSelectField: passthroughStub,
-        EmberTableCard: passthroughStub,
+        EmberTableCard: renderRowActions ? rowActionsTableStub : passthroughStub,
         'el-date-picker': emptyStub,
         'el-dropdown': passthroughStub,
         'el-dropdown-item': passthroughStub,
@@ -111,13 +157,13 @@ async function mountView() {
         'el-form-item': passthroughStub,
         'el-icon': passthroughStub,
         'el-checkbox': emptyStub,
-        'el-input': emptyStub,
+        'el-input': renderRowActions ? formInputStub : emptyStub,
         'el-input-number': emptyStub,
         'el-option': emptyStub,
         'el-pagination': emptyStub,
         'el-select': passthroughStub,
         'el-switch': emptyStub,
-        'el-table-column': emptyStub,
+        'el-table-column': renderRowActions ? rowActionsColumnStub : emptyStub,
         'el-tag': passthroughStub,
         'el-tooltip': passthroughStub,
       },
@@ -139,6 +185,76 @@ describe('UsersView', () => {
       page: 1,
       pageSize: 10,
     })
+  })
+
+  it.each(['alice@example.com', ''])('管理员从编辑入口换组只提交所属分组，不修改权益期限，原邮箱：%s', async (email) => {
+    const admin = createUser({ id: 'admin_1', role: 'admin', email, planGroup: 'DEFAULT', effectivePlanGroup: 'DEFAULT' })
+    vi.mocked(getUsers).mockResolvedValue({ data: [admin], total: 1, page: 1, pageSize: 10 })
+    vi.mocked(getPlanGroups).mockResolvedValue({ data: [
+      { key: 'DEFAULT', name: '默认分组', isDefault: true, sortOrder: 0, p115PlaybackMode: 'personal', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 },
+      { key: 'SYSTEM', name: '共享播放组', isDefault: false, sortOrder: 1, p115PlaybackMode: 'system', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 },
+    ] })
+    vi.mocked(updateAdminUser).mockResolvedValue({ ...admin, planGroup: 'SYSTEM', effectivePlanGroup: 'SYSTEM' })
+    const wrapper = await mountView(true)
+
+    await wrapper.get('[data-user-id="admin_1"] button[aria-label="编辑信息"]').trigger('click')
+    const dialog = wrapper.get('[data-dialog="编辑用户"]')
+    const groupField = dialog.find('[label="分组"]')
+    expect(groupField.exists()).toBe(true)
+    expect(dialog.find('[label="当前分组有效期"]').exists()).toBe(false)
+    expect(getEntitlements).not.toHaveBeenCalled()
+
+    groupField.findComponent<ComponentPublicInstance>('.form-select').vm.$emit('update:modelValue', 'SYSTEM')
+    await flushPromises()
+    const saveButton = dialog.findAll('button').find(button => button.text() === '保存更改')
+    expect(saveButton).toBeDefined()
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    expect(updateAdminUser).toHaveBeenCalledExactlyOnceWith('admin_1', { planGroup: 'SYSTEM' })
+    expect(wrapper.find('[data-dialog="编辑用户"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    { role: 'admin' as const, originalEmail: 'alice@example.com' },
+    { role: 'user' as const, originalEmail: 'alice@example.com' },
+    { role: 'user' as const, originalEmail: '' },
+  ])('空邮箱仍拒绝提交：$role 原邮箱 $originalEmail', async ({ role, originalEmail }) => {
+    const user = createUser({ role, email: originalEmail, planGroup: 'DEFAULT', effectivePlanGroup: 'DEFAULT' })
+    vi.mocked(getUsers).mockResolvedValue({ data: [user], total: 1, page: 1, pageSize: 10 })
+    const wrapper = await mountView(true)
+
+    await wrapper.get('[data-user-id="user_1"] button[aria-label="编辑信息"]').trigger('click')
+    await flushPromises()
+    const dialog = wrapper.get('[data-dialog="编辑用户"]')
+    dialog.find('[label="分组"]').findComponent<ComponentPublicInstance>('.form-select').vm.$emit('update:modelValue', 'SYSTEM')
+    await dialog.get('[label="电子邮箱"] input').setValue('')
+    await dialog.findAll('button').find(button => button.text() === '保存更改')!.trigger('click')
+    await flushPromises()
+
+    expect(updateAdminUser).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalledWith('邮箱不能为空')
+    expect(wrapper.find('[data-dialog="编辑用户"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('管理员隐藏权益入口，普通用户仍可从行操作打开权益弹窗', async () => {
+    const admin = createUser({ id: 'admin_1', role: 'admin' })
+    const user = createUser({ id: 'user_1', role: 'user', planGroup: 'DEFAULT' })
+    vi.mocked(getUsers).mockResolvedValue({ data: [admin, user], total: 2, page: 1, pageSize: 10 })
+    const wrapper = await mountView(true)
+
+    const adminActions = wrapper.get('[data-user-id="admin_1"]')
+    expect(adminActions.findAll('button').some(button => button.text() === '权益')).toBe(false)
+    const entitlementButton = wrapper.get('[data-user-id="user_1"]').findAll('button').find(button => button.text() === '权益')
+    expect(entitlementButton).toBeDefined()
+    await entitlementButton!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-dialog="管理用户权益"]').exists()).toBe(true)
+    expect(wrapper.findComponent(UserEntitlementsPanel).props('userId')).toBe('user_1')
+    wrapper.unmount()
   })
 
   it('权益保存后刷新打开的弹窗当前分组，无需关闭重开', async () => {
