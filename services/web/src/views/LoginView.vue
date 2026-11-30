@@ -355,7 +355,7 @@ const handleLogin = async () => {
   justify-content: center;
   padding: 0.75rem;
   border-radius: 0.75rem;
-  background-color: #f9fafb;
-  box-shadow: 0 0 0 1px #e5e7eb inset;
+  background-color: #faf7f5;
+  box-shadow: 0 0 0 1px #e8e0db inset;
 }
 </style>

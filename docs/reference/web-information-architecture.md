@@ -108,7 +108,7 @@
 ### 2.4 设计系统
 
 - **CSS 类**：`panel-clean`（卡片）, `input-ember`（输入框）, `btn-ember`（按钮）
-- **颜色**：ember 色系（品牌红 `#E50914`）
+- **颜色**：ember 色系（丝绒红 `#B3141D`）+ 暖灰中性色板（覆盖 Tailwind `gray` / `slate`）
 - **布局**：Tailwind 响应式 grid + Element Plus 组件
 - **图标**：`@element-plus/icons-vue`
 - **构建元信息**：`utils/buildInfo.ts` 统一消费 `VITE_GIT_COMMIT_SHA`、`VITE_GITHUB_REPOSITORY`、`VITE_GITHUB_REPOSITORY_URL`，缺失 hash 时降级展示 `dev`

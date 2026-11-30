@@ -14,8 +14,10 @@
 
 ### 2.1 色彩
 
-- 品牌主色：`ember`（`#E50914`），用于主按钮和焦点强调。
-- 页面底色：`bg-gray-50`。
+- 品牌主色：`ember`（丝绒红 `#B3141D`，与首页放映厅座椅一致），用于主按钮、选中态和焦点强调；焦点光圈用 `rgba(179, 20, 29, 0.1)`。
+- 中性色：Tailwind 的 `gray` / `slate` 在 `tailwind.config.js` 中统一覆盖为暖灰色板（50–900 与默认 gray 明度逐级对应），页面里照常写 `text-gray-500`、`bg-gray-50` 即可，不再手写冷灰十六进制值；确需写死颜色时使用暖灰色板中的对应值。
+- 页面底色：控制台主区域 `bg-cinema-bg`（暖白 `#F7F3F0`，与首页一致）；`bg-gray-50` 用于页内浅底区块。
+- Element Plus 主色及其深浅变体在 `base.css` 中统一覆盖，组件内不要再单独指定主色。
 - 内容容器：`bg-white`。
 - 状态色：成功绿、警告黄、错误红、信息蓝。
 
@@ -322,7 +324,7 @@
 .filter-input:focus {
   background-color: #ffffff;
   border-color: var(--ember-red);
-  box-shadow: 0 0 0 4px rgba(229, 9, 20, 0.1);
+  box-shadow: 0 0 0 4px rgba(179, 20, 29, 0.1);
 }
 
 :deep(.filter-date .el-input__wrapper) {
@@ -338,7 +340,7 @@
   background-color: #ffffff !important;
   box-shadow:
     0 0 0 1px var(--ember-red) inset,
-    0 0 0 4px rgba(229, 9, 20, 0.1) !important;
+    0 0 0 4px rgba(179, 20, 29, 0.1) !important;
 }
 
 :deep(.filter-date .el-input__inner) {

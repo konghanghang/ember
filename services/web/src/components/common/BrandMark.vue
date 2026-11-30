@@ -17,7 +17,7 @@ withDefaults(defineProps<{
       <!-- 两侧半圆缺口表示票根打孔 -->
       <path
         d="M6 3h16a3 3 0 0 1 3 3v5.2a2.8 2.8 0 0 0 0 5.6V22a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-5.2a2.8 2.8 0 0 0 0-5.6V6a3 3 0 0 1 3-3Z"
-        fill="#E50914"
+        fill="#B3141D"
       />
       <path d="M10.5 9h7M10.5 14h5.5M10.5 19h7M10.5 9v10" stroke="#fff" stroke-width="2.2" stroke-linecap="round" fill="none" />
     </svg>

@@ -1,30 +1,30 @@
-/* Modern Clean Style - Base Variables */
+/* 基础变量：暖白底 + 丝绒红品牌色（与首页放映厅一致，修改时同步 tailwind.config.js 与设计规范 2.1） */
 :root {
-  /* Bright Foundations */
-  --bg-cinema: #F9FAFB;
+  /* 底色 */
+  --bg-cinema: #F7F3F0;
   --bg-surface: #FFFFFF;
-  --bg-surface-light: #F3F4F6;
+  --bg-surface-light: #F3EEEB;
 
-  /* Netflix Red Accents */
-  --ember-red: #E50914;
-  --ember-glow: #F40612;
+  /* 品牌色：丝绒红 */
+  --ember-red: #B3141D;
+  --ember-glow: #C8202A;
   --ember-gold: #F59E0B;
-  --ember-dim: rgba(229, 9, 20, 0.1);
+  --ember-dim: rgba(179, 20, 29, 0.1);
 
   /* High Contrast Text */
-  --text-primary: #111827;
-  --text-secondary: #6B7280;
-  --text-muted: #9CA3AF;
+  --text-primary: #1f1a1a;
+  --text-secondary: #7B6F69;
+  --text-muted: #A69A94;
 
   /* Borders & Shadows */
-  --border-subtle: #E5E7EB;
+  --border-subtle: #E8E0DB;
   --border-focus: var(--ember-red);
   --shadow-soft: 0 4px 6px -1px rgba(0, 0, 0, 0.05), 0 2px 4px -1px rgba(0, 0, 0, 0.03);
 
   /* Shared Ember Field Tokens */
   --ember-field-height: 42px;
   --ember-field-radius: 0.75rem;
-  --ember-field-bg: #F9FAFB;
+  --ember-field-bg: #FAF7F5;
   --ember-field-bg-hover: #FFFFFF;
   --ember-field-shadow: 0 0 0 1px var(--border-subtle) inset;
   --ember-field-shadow-focus: 0 0 0 1px var(--ember-red) inset, 0 0 0 4px var(--ember-dim);
@@ -87,7 +87,7 @@ body {
 
 .btn-ember:hover {
   transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(229, 9, 20, 0.3);
+  box-shadow: 0 4px 12px rgba(179, 20, 29, 0.3);
   filter: brightness(1.05);
 }
 
@@ -214,7 +214,7 @@ body {
 }
 
 .ember-filter-input::placeholder {
-  color: #9ca3af;
+  color: #a69a94;
 }
 
 .ember-filter-input:hover {
@@ -330,6 +330,13 @@ body {
 
 :root {
   --el-color-primary: var(--ember-red);
+  /* Element Plus 会用主色的深浅变体做悬停、按下和浅底；只覆盖主色时这些变体仍是默认蓝色 */
+  --el-color-primary-light-3: #CA5A61;
+  --el-color-primary-light-5: #D98A8E;
+  --el-color-primary-light-7: #E8B9BB;
+  --el-color-primary-light-8: #F0D0D2;
+  --el-color-primary-light-9: #F7E8E8;
+  --el-color-primary-dark-2: #8F1017;
   --el-bg-color: var(--bg-surface);
   --el-text-color-primary: var(--text-primary);
   --el-text-color-regular: var(--text-secondary);
@@ -399,7 +406,7 @@ body {
 
 .ember-range-picker-popper .el-picker-panel {
   border-radius: 1rem !important;
-  border-color: #e5e7eb !important;
+  border-color: #e8e0db !important;
   box-shadow: 0 20px 40px rgba(15, 23, 42, 0.12) !important;
 }
 
@@ -412,7 +419,7 @@ body {
   min-height: 34px !important;
   border-radius: var(--ember-field-radius) !important;
   background-color: var(--ember-field-bg) !important;
-  box-shadow: 0 0 0 1px #e5e7eb inset !important;
+  box-shadow: 0 0 0 1px #e8e0db inset !important;
   transition: all 0.2s ease !important;
 }
 
@@ -436,7 +443,7 @@ body {
 
 .ember-form-dialog .el-dialog__header {
   margin-right: 0;
-  border-bottom: 1px solid #f3f4f6;
+  border-bottom: 1px solid #f3eeeb;
   padding: 20px 24px;
 }
 
@@ -445,7 +452,7 @@ body {
 }
 
 .ember-form-dialog .el-dialog__footer {
-  border-top: 1px solid #f3f4f6;
+  border-top: 1px solid #f3eeeb;
   padding: 16px 24px 20px;
 }
 

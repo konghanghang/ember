@@ -14,8 +14,8 @@ const props = withDefaults(defineProps<{
 }>(), {
   loading: false,
   headerCellStyle: () => ({
-    background: '#f9fafb',
-    color: '#6b7280',
+    background: '#faf7f5',
+    color: '#7b6f69',
     fontWeight: '600'
   }),
   headerClass: 'border-b border-gray-100 px-5 py-4',

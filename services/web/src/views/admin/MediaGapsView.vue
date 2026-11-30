@@ -1630,7 +1630,7 @@ watch(sortMode, () => {
 }
 
 .compact-stat-value {
-  color: #111827;
+  color: #1f1a1a;
 }
 
 .series-card {
@@ -1653,11 +1653,11 @@ watch(sortMode, () => {
   display: inline-flex;
   align-items: center;
   border-radius: 9999px;
-  background: #f3f4f6;
+  background: #f3eeeb;
   padding: 0.25rem 0.625rem;
   font-size: 0.75rem;
   font-weight: 700;
-  color: #374151;
+  color: #4a403c;
 }
 
 .season-block {
@@ -1669,12 +1669,12 @@ watch(sortMode, () => {
 .season-action-btn {
   cursor: pointer;
   border-radius: 9999px;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e8e0db;
   background: #fff;
   padding: 0.35rem 0.7rem;
   font-size: 0.7rem;
   font-weight: 700;
-  color: #4b5563;
+  color: #5f544f;
   transition:
     background-color 0.18s ease,
     color 0.18s ease,
@@ -1690,7 +1690,7 @@ watch(sortMode, () => {
 .season-action-btn-muted {
   border-color: rgba(107, 114, 128, 0.16);
   background: #f8fafc;
-  color: #6b7280;
+  color: #7b6f69;
 }
 
 .episode-chip {
@@ -1715,7 +1715,7 @@ watch(sortMode, () => {
 }
 
 .episode-chip-selected {
-  box-shadow: 0 0 0 2px rgba(229, 9, 20, 0.12);
+  box-shadow: 0 0 0 2px rgba(179, 20, 29, 0.12);
 }
 
 .episode-chip-icon {
@@ -1753,9 +1753,9 @@ watch(sortMode, () => {
 }
 
 .episode-chip-ignored {
-  background: #f3f4f6;
-  border-color: #d1d5db;
-  color: #6b7280;
+  background: #f3eeeb;
+  border-color: #d6cbc5;
+  color: #7b6f69;
 }
 
 .episode-chip-more,
@@ -1799,7 +1799,7 @@ watch(sortMode, () => {
 .series-expand-btn {
   cursor: pointer;
   border-radius: 9999px;
-  background: rgba(229, 9, 20, 0.08);
+  background: rgba(179, 20, 29, 0.08);
   padding: 0.5rem 0.85rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -1811,12 +1811,12 @@ watch(sortMode, () => {
 
 .series-expand-btn:hover {
   transform: translateY(-1px);
-  background: rgba(229, 9, 20, 0.12);
+  background: rgba(179, 20, 29, 0.12);
 }
 
 .series-expand-btn-muted {
-  background: #f3f4f6;
-  color: #4b5563;
+  background: #f3eeeb;
+  color: #5f544f;
 }
 
 .series-action-btn {
@@ -1825,7 +1825,7 @@ watch(sortMode, () => {
   gap: 0.375rem;
   cursor: pointer;
   border-radius: 9999px;
-  background: rgba(229, 9, 20, 0.08);
+  background: rgba(179, 20, 29, 0.08);
   padding: 0.55rem 0.9rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -1838,12 +1838,12 @@ watch(sortMode, () => {
 
 .series-action-btn:hover {
   transform: translateY(-1px);
-  background: rgba(229, 9, 20, 0.12);
+  background: rgba(179, 20, 29, 0.12);
 }
 
 .series-action-btn-muted {
-  background: #f3f4f6;
-  color: #4b5563;
+  background: #f3eeeb;
+  color: #5f544f;
 }
 
 .series-action-btn-disabled {
@@ -1854,10 +1854,10 @@ watch(sortMode, () => {
 
 .inline-code {
   border-radius: 9999px;
-  background: #f3f4f6;
+  background: #f3eeeb;
   padding: 0.15rem 0.45rem;
   font-size: 0.7rem;
-  color: #374151;
+  color: #4a403c;
 }
 
 .action-link {
@@ -1869,22 +1869,22 @@ watch(sortMode, () => {
 }
 
 .action-link:hover {
-  color: rgba(229, 9, 20, 0.78);
+  color: rgba(179, 20, 29, 0.78);
 }
 
 .action-link--muted {
-  color: #6b7280;
+  color: #7b6f69;
 }
 
 .action-link--disabled {
-  color: #9ca3af;
+  color: #a69a94;
   cursor: not-allowed;
   pointer-events: none;
 }
 
 .candidate-card {
   cursor: pointer;
-  border: 1px solid #e5e7eb;
+  border: 1px solid #e8e0db;
   border-radius: 1rem;
   background: #ffffff;
   padding: 1rem;
@@ -1895,24 +1895,24 @@ watch(sortMode, () => {
 }
 
 .candidate-card:hover {
-  border-color: rgba(229, 9, 20, 0.18);
+  border-color: rgba(179, 20, 29, 0.18);
   box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
   transform: translateY(-1px);
 }
 
 .candidate-card--active {
-  border-color: rgba(229, 9, 20, 0.55);
+  border-color: rgba(179, 20, 29, 0.55);
   box-shadow:
-    0 0 0 1px rgba(229, 9, 20, 0.18),
-    0 12px 28px rgba(229, 9, 20, 0.08);
+    0 0 0 1px rgba(179, 20, 29, 0.18),
+    0 12px 28px rgba(179, 20, 29, 0.08);
 }
 
 .candidate-chip {
   border-radius: 9999px;
-  background: #f3f4f6;
+  background: #f3eeeb;
   padding: 0.25rem 0.625rem;
   font-size: 0.75rem;
-  color: #4b5563;
+  color: #5f544f;
 }
 
 .candidate-description {
@@ -1947,15 +1947,15 @@ watch(sortMode, () => {
 }
 
 :deep(.media-gap-scan-confirm__cancel.el-button) {
-  border: 1px solid #e5e7eb !important;
+  border: 1px solid #e8e0db !important;
   background: #ffffff !important;
-  color: #374151 !important;
+  color: #4a403c !important;
 }
 
 :deep(.media-gap-scan-confirm__cancel.el-button:hover) {
-  border-color: #d1d5db !important;
-  background: #f9fafb !important;
-  color: #111827 !important;
+  border-color: #d6cbc5 !important;
+  background: #faf7f5 !important;
+  color: #1f1a1a !important;
 }
 
 :deep(.media-gap-scan-confirm .el-message-box__btns .el-button) {

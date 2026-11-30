@@ -480,8 +480,8 @@ onMounted(() => {
 <style scoped>
 .tv-calendar-shell {
   --tv-paper: #ffffff;
-  --tv-ink: #111827;
-  --tv-muted: #6b7280;
+  --tv-ink: #1f1a1a;
+  --tv-muted: #7b6f69;
   --tv-line: rgba(148, 163, 184, 0.18);
   --tv-shadow: 0 14px 34px rgba(15, 23, 42, 0.05);
   --tv-shadow-soft: 0 8px 18px rgba(15, 23, 42, 0.035);

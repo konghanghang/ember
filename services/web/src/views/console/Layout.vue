@@ -87,7 +87,7 @@ watch(
 </script>
 
 <template>
-  <div class="flex h-screen overflow-hidden bg-gray-50">
+  <div class="flex h-screen overflow-hidden bg-cinema-bg">
     <!-- 桌面端固定侧边栏 -->
     <div class="hidden lg:fixed lg:inset-y-0 lg:flex lg:w-64">
       <Sidebar />

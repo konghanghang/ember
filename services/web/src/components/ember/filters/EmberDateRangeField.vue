@@ -63,7 +63,7 @@ const handleChange = (value: [string, string] | [] | null | undefined) => {
 :deep(.ember-filter-date-range .el-range-separator) {
   min-width: 1.5rem;
   justify-content: center;
-  color: #6b7280;
+  color: #7b6f69;
 }
 
 :deep(.ember-filter-date-range .el-range__icon) {
