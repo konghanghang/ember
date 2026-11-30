@@ -836,7 +836,7 @@ const entitlementUser = ref<UserInfo | null>(null)
 
       <EmberFilterPanel
         wrapper-class="flex flex-col gap-3 xl:flex-row xl:items-end"
-        content-class="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-4 flex-1"
+        content-class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 flex-1"
         actions-class="flex items-center gap-2 self-end xl:ml-auto xl:shrink-0"
       >
         <EmberSearchInput
@@ -893,22 +893,15 @@ const entitlementUser = ref<UserInfo | null>(null)
           />
         </EmberSelectField>
 
-        <details class="md:col-span-2 2xl:col-span-4">
-          <summary class="cursor-pointer text-sm text-gray-600 focus-visible:outline-ember">
-            更多筛选<span v-if="queryParams.expiresAfter" class="ml-1 text-ember">（1）</span>
-          </summary>
-          <div class="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-4">
-            <EmberDateField
-              v-model="queryParams.expiresAfter"
-              label="到期晚于"
-              type="date"
-              value-format="YYYY-MM-DD"
-              placeholder="选择日期"
-              clearable
-              @change="handleFilterChange"
-            />
-          </div>
-        </details>
+        <EmberDateField
+          v-model="queryParams.expiresAfter"
+          label="到期晚于"
+          type="date"
+          value-format="YYYY-MM-DD"
+          placeholder="选择日期"
+          clearable
+          @change="handleFilterChange"
+        />
 
         <template #actions>
             <button
