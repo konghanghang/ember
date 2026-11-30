@@ -23,6 +23,12 @@
   - `EmberEmptyStateCard`：统一中性 / 风险态空状态容器和可选动作区
 - `components/common/`
   - `ProjectSourceLink`：展示 GitHub 仓库入口与可选当前前端构建短 commit hash；首页 Navbar 只展示源码入口，控制台 Sidebar 展示低干扰 build 信息，不承载业务状态
+  - `BrandMark`：品牌图形 + 字标，首页导航与控制台侧边栏共用
+- 控制台外框（`views/console/Layout.vue` + `components/console/`）
+  - 导航数据单一来源 `constants/consoleNavigation.ts`：分区（我的 / 管理）、分组、条目、中心页子 tab 快捷项，以及按身份过滤和最长前缀匹配
+  - `Sidebar`：管理员通过分区切换在“我的 / 管理”间切换；普通用户只有“我的”
+  - `TopBar`：面包屑（分区 › 父级页面）、页面标题、快速跳转入口、账号菜单
+  - `CommandPalette`：`Ctrl / ⌘ + K` 快速跳转，候选来自导航数据源
 
 当前已接入这套基础组件的后台页面包括：
 

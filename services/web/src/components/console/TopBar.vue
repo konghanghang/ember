@@ -4,14 +4,17 @@ import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   ArrowDown,
+  ArrowRight,
   Expand,
   Fold,
+  Search,
   Setting,
   SwitchButton
 } from '@element-plus/icons-vue'
 import DefaultAvatar from '@/components/common/DefaultAvatar.vue'
 import { useAuthStore } from '@/store/auth'
 import { useUserStore } from '@/store/user'
+import { matchNavItem } from '@/constants/consoleNavigation'
 
 const router = useRouter()
 const route = useRoute()
@@ -24,6 +27,7 @@ defineProps<{
 
 defineEmits<{
   (e: 'toggle-sidebar'): void
+  (e: 'open-search'): void
 }>()
 
 const routeMeta: Record<string, { title: string }> = {
@@ -53,6 +57,23 @@ const currentMeta = computed(() => {
   return routeMeta[name] ?? { title: '控制台' }
 })
 
+/**
+ * 面包屑：分区 › 父级页面。
+ * 当前页本身就是导航条目时只显示分区；详情页（如用户画像）额外给出可点击的父级页面。
+ */
+const breadcrumb = computed(() => {
+  const matched = matchNavItem(route.path ?? '')
+  if (!matched) return null
+  const isSelf = matched.item.path === route.path
+  return {
+    section: matched.section.title,
+    parent: isSelf ? null : matched.item,
+  }
+})
+
+/** 快捷键提示按平台显示 ⌘K 或 Ctrl K */
+const shortcutLabel = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+
 const profile = computed(() => userStore.profile)
 const displayName = computed(() => profile.value?.username || '当前用户')
 const displayEmail = computed(() => profile.value?.email || '未设置联系邮箱')
@@ -78,7 +99,9 @@ const handleLogout = async () => {
   <header class="sticky top-0 z-10 flex h-[72px] items-center justify-between border-b border-gray-200 bg-white/90 px-4 backdrop-blur sm:px-6">
     <div class="flex min-w-0 items-center gap-4">
       <button
-        aria-label="切换侧边栏"
+        type="button"
+        aria-label="打开导航菜单"
+        aria-haspopup="dialog"
         class="rounded-xl p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 lg:hidden cursor-pointer"
         @click="$emit('toggle-sidebar')"
       >
@@ -88,11 +111,29 @@ const handleLogout = async () => {
       </button>
 
       <div class="min-w-0">
+        <nav v-if="breadcrumb" aria-label="面包屑" class="hidden items-center gap-1 text-xs text-gray-500 sm:flex">
+          <span>{{ breadcrumb.section }}</span>
+          <template v-if="breadcrumb.parent">
+            <el-icon :size="10" aria-hidden="true"><ArrowRight /></el-icon>
+            <router-link :to="breadcrumb.parent.path" class="hover:text-ember cursor-pointer">{{ breadcrumb.parent.title }}</router-link>
+          </template>
+        </nav>
         <p class="truncate text-lg font-semibold text-gray-900">{{ currentMeta.title }}</p>
       </div>
     </div>
 
-    <div class="flex items-center gap-3">
+    <div class="flex items-center gap-2 sm:gap-3">
+      <button
+        type="button"
+        aria-label="搜索页面"
+        class="inline-flex h-10 items-center gap-2 rounded-xl border border-gray-200 bg-white px-2.5 text-sm text-gray-500 transition-colors hover:border-gray-300 hover:text-gray-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-ember/10 cursor-pointer md:w-56 md:px-3"
+        @click="$emit('open-search')"
+      >
+        <el-icon :size="16"><Search /></el-icon>
+        <span class="hidden flex-1 text-left md:inline">搜索页面</span>
+        <kbd class="hidden rounded-md border border-gray-200 px-1.5 text-xs text-gray-400 md:inline">{{ shortcutLabel }}</kbd>
+      </button>
+
       <el-dropdown trigger="click" placement="bottom-end">
         <button
           aria-label="打开账号菜单"

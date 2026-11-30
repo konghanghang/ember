@@ -1,0 +1,189 @@
+import type { Component } from 'vue'
+import {
+  Calendar,
+  CollectionTag,
+  CreditCard,
+  DataLine,
+  Document,
+  Film,
+  Goods,
+  Histogram,
+  Iphone,
+  Key,
+  Monitor,
+  Odometer,
+  Setting,
+  ShoppingCart,
+  Ticket,
+  Trophy,
+  User,
+  UserFilled,
+  VideoPlay,
+  Warning,
+} from '@element-plus/icons-vue'
+
+/**
+ * 控制台导航单一数据源：侧边栏、顶栏面包屑和 Ctrl+K 快速跳转共用。
+ *
+ * 分区规则：
+ * - personal（我的）：所有登录用户可见；`exactRole: 'user'` 的条目只给普通用户（管理员没有个人续费）
+ * - admin（管理）：仅管理员可见
+ */
+
+export type ConsoleSectionKey = 'personal' | 'admin'
+
+export interface ConsoleNavItem {
+  title: string
+  path: string
+  icon: Component
+  /** 仅该角色可见；不设置表示分区内所有人可见 */
+  exactRole?: 'user'
+}
+
+export interface ConsoleNavGroup {
+  /** 分组标题；为空表示不显示组标题 */
+  title?: string
+  items: ConsoleNavItem[]
+}
+
+export interface ConsoleNavSection {
+  key: ConsoleSectionKey
+  title: string
+  adminOnly: boolean
+  groups: ConsoleNavGroup[]
+}
+
+/** 只出现在快速跳转里的中心页子 tab，不占侧边栏位置 */
+export interface ConsoleShortcut {
+  title: string
+  /** 所属页面，用于在列表里区分同名条目 */
+  parent: string
+  to: string
+  icon: Component
+  section: ConsoleSectionKey
+}
+
+export const consoleNavSections: ConsoleNavSection[] = [
+  {
+    key: 'personal',
+    title: '我的',
+    adminOnly: false,
+    groups: [
+      {
+        items: [
+          { title: '概览', path: '/console/dashboard', icon: Odometer },
+          { title: '账号中心', path: '/console/account', icon: UserFilled },
+          { title: '我的画像', path: '/console/profile-analytics', icon: Histogram },
+        ],
+      },
+      {
+        title: '观影',
+        items: [
+          { title: '订阅管理', path: '/console/subscriptions', icon: VideoPlay },
+          { title: '追剧日历', path: '/console/tv-calendar', icon: Calendar },
+          { title: '播放排行榜', path: '/console/rankings', icon: Trophy },
+        ],
+      },
+      {
+        items: [
+          { title: '续费中心', path: '/console/renewal', icon: ShoppingCart, exactRole: 'user' },
+        ],
+      },
+    ],
+  },
+  {
+    key: 'admin',
+    title: '管理',
+    adminOnly: true,
+    groups: [
+      {
+        title: '运营',
+        items: [
+          { title: '用户中心', path: '/console/users', icon: User },
+          { title: '计费中心', path: '/console/billing', icon: Ticket },
+          { title: '播放中心', path: '/console/playback', icon: DataLine },
+        ],
+      },
+      {
+        title: '媒体',
+        items: [
+          { title: '媒体质量', path: '/console/media-quality', icon: Film },
+          { title: '缺集管理', path: '/console/media-gaps', icon: Warning },
+        ],
+      },
+      {
+        title: '系统',
+        items: [
+          { title: '设备管理', path: '/console/devices', icon: Iphone },
+          { title: '115 账号', path: '/console/p115-accounts', icon: Key },
+          { title: '系统设置', path: '/console/settings', icon: Setting },
+        ],
+      },
+    ],
+  },
+]
+
+export const consoleShortcuts: ConsoleShortcut[] = [
+  { title: '付费方案', parent: '计费中心', to: '/console/billing?tab=plans', icon: Goods, section: 'admin' },
+  { title: '支付记录', parent: '计费中心', to: '/console/billing?tab=payments', icon: CreditCard, section: 'admin' },
+  { title: '兑换码', parent: '计费中心', to: '/console/billing?tab=codes', icon: Ticket, section: 'admin' },
+  { title: '兑换记录', parent: '计费中心', to: '/console/billing?tab=history', icon: Document, section: 'admin' },
+  { title: '套餐分组', parent: '计费中心', to: '/console/billing?tab=groups', icon: CollectionTag, section: 'admin' },
+  { title: '实时会话', parent: '播放中心', to: '/console/playback?tab=sessions', icon: Monitor, section: 'admin' },
+  { title: '用户画像', parent: '播放中心', to: '/console/playback?tab=profiles', icon: DataLine, section: 'admin' },
+  { title: '播放历史', parent: '播放中心', to: '/console/playback?tab=history', icon: Document, section: 'admin' },
+  { title: '新建订阅', parent: '订阅管理', to: '/console/subscriptions/new', icon: VideoPlay, section: 'personal' },
+]
+
+export interface NavViewer {
+  isAdmin: boolean
+  role: string | null | undefined
+}
+
+const canSeeItem = (item: ConsoleNavItem, viewer: NavViewer) =>
+  !item.exactRole || viewer.role === item.exactRole
+
+/** 按当前身份过滤后的导航分区：去掉无权限分区、无权限条目和变空的分组 */
+export function visibleNavSections(viewer: NavViewer): ConsoleNavSection[] {
+  return consoleNavSections
+    .filter((section) => !section.adminOnly || viewer.isAdmin)
+    .map((section) => ({
+      ...section,
+      groups: section.groups
+        .map((group) => ({ ...group, items: group.items.filter((item) => canSeeItem(item, viewer)) }))
+        .filter((group) => group.items.length > 0),
+    }))
+}
+
+/** 按身份过滤后的快速跳转附加条目 */
+export function visibleShortcuts(viewer: NavViewer): ConsoleShortcut[] {
+  return consoleShortcuts.filter((shortcut) => shortcut.section !== 'admin' || viewer.isAdmin)
+}
+
+/** 路径是否落在导航条目下（自身或子路径） */
+export const isNavPathActive = (currentPath: string, itemPath: string) =>
+  currentPath === itemPath || currentPath.startsWith(`${itemPath}/`)
+
+export interface NavMatch {
+  section: ConsoleNavSection
+  item: ConsoleNavItem
+}
+
+/**
+ * 找到当前路径所属的导航条目，用于高亮、面包屑和默认分区。
+ * 详情页（如 /console/playback/users/:id）按最长前缀归到父级条目。
+ */
+export function matchNavItem(currentPath: string): NavMatch | null {
+  let best: NavMatch | null = null
+  for (const section of consoleNavSections) {
+    for (const group of section.groups) {
+      for (const item of group.items) {
+        if (!isNavPathActive(currentPath, item.path)) continue
+        if (!best || item.path.length > best.item.path.length) {
+          best = { section, item }
+        }
+      }
+    }
+  }
+  return best
+}

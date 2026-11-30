@@ -227,8 +227,9 @@ services/
 │  │  ├─ plugins/
 │  │  │  └─ element-plus.ts      # Element Plus 按需组件/指令/样式注册入口
 │  │  ├─ components/
-│  │  │  ├─ console/             # 控制台导航 / 顶栏等布局组件
+│  │  │  ├─ console/             # 控制台外框组件（Sidebar 分区导航 / TopBar 面包屑 / CommandPalette 快速跳转）
 │  │  │  ├─ common/
+│  │  │  │  ├─ BrandMark.vue     # 品牌标识（首页与控制台共用）
 │  │  │  │  └─ DefaultAvatar.vue # 默认头像（首字母 + 稳定配色）
 │  │  │  ├─ ember/               # Ember Web 基础组件层（后台/控制台高频骨架）
 │  │  │  │  ├─ data-display/
@@ -256,6 +257,7 @@ services/
 │  │  │  ├─ user.ts              # 用户状态
 │  │  │  └─ admin.ts             # 管理员状态
 │  │  ├─ router/index.ts         # 路由 + 导航守卫（角色鉴权）
+│  │  ├─ constants/consoleNavigation.ts # 控制台导航单一数据源（侧边栏 / 面包屑 / 快速跳转共用）
 │  │  └─ views/
 │  │     ├─ HomeView.vue         # 首页
 │  │     ├─ LoginView.vue        # 登录
