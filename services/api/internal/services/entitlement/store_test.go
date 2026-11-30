@@ -95,22 +95,16 @@ func TestReconcileFallsBackWithoutClearingManualBan(t *testing.T) {
 	}
 }
 
-// TestCatalogRequiresExplicitRanksAndNestedLibraries protects the upgrade purchase gate.
-func TestCatalogRequiresExplicitRanksAndNestedLibraries(t *testing.T) {
+// TestCatalogRequiresCompleteUniqueRanks 验证新购门控只要求完整且不重复的权益等级，不约束媒体库包含关系。
+func TestCatalogRequiresCompleteUniqueRanks(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		rank    interface{}
-		include bool
-		valid   bool
-	}{{"unconfigured", nil, true, false}, {"not_nested", 20, false, false}, {"nested", 20, true, true}} {
+		name  string
+		rank  interface{}
+		valid bool
+	}{{"unconfigured", nil, false}, {"negative", -1, false}, {"duplicate", 10, false}, {"ranked", 20, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, mock := mockDatabase(t)
 			mock.ExpectQuery(`SELECT .*plan_groups`).WillReturnRows(sqlmock.NewRows([]string{"key", "entitlement_rank"}).AddRow("A", 10).AddRow("B", tc.rank))
-			libraries := sqlmock.NewRows([]string{"plan_group_key", "library_id"}).AddRow("A", "library-1").AddRow("B", "library-2")
-			if tc.include {
-				libraries.AddRow("B", "library-1")
-			}
-			mock.ExpectQuery(`SELECT .*plan_group_media_libraries`).WillReturnRows(libraries)
 			err := ValidateCatalog(db)
 			if (err == nil) != tc.valid {
 				t.Fatalf("valid=%t err=%v", tc.valid, err)

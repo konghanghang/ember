@@ -3,7 +3,6 @@ package entitlement
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"time"
 
@@ -277,24 +276,12 @@ func AdjustLocked(tx *gorm.DB, user *models.User, target Holding, revoke bool, k
 	return saveLocked(tx, user, before, after, ranks, key, actor, reason, at)
 }
 
-// ValidateCatalog checks all configured group ranks and adjacent library supersets before selling.
+// ValidateCatalog 校验所有分组均已配置互不重复的非负权益等级，未就绪时禁止新购。
+// 等级只决定生效优先级，不约束各分组媒体库之间的包含关系。
 func ValidateCatalog(tx *gorm.DB) error {
 	var groups []models.PlanGroup
 	if err := tx.Order("entitlement_rank ASC NULLS LAST").Find(&groups).Error; err != nil {
 		return err
-	}
-	var libraries []models.PlanGroupMediaLibrary
-	if err := tx.Find(&libraries).Error; err != nil {
-		return err
-	}
-	sets := map[string]map[string]bool{}
-	for _, group := range groups {
-		sets[group.Key] = map[string]bool{}
-	}
-	for _, library := range libraries {
-		if sets[library.PlanGroupKey] != nil {
-			sets[library.PlanGroupKey][library.LibraryID] = true
-		}
 	}
 	if len(groups) == 0 {
 		return ErrGroupsNotReady
@@ -303,17 +290,8 @@ func ValidateCatalog(tx *gorm.DB) error {
 		if group.EntitlementRank == nil || *group.EntitlementRank < 0 {
 			return ErrGroupsNotReady
 		}
-		if i == 0 {
-			continue
-		}
-		previous := groups[i-1]
-		if *previous.EntitlementRank == *group.EntitlementRank {
+		if i > 0 && *groups[i-1].EntitlementRank == *group.EntitlementRank {
 			return ErrGroupsNotReady
-		}
-		for library := range sets[previous.Key] {
-			if !sets[group.Key][library] {
-				return fmt.Errorf("%w: %s 未包含 %s 的全部媒体库", ErrGroupsNotReady, group.Key, previous.Key)
-			}
 		}
 	}
 	return nil

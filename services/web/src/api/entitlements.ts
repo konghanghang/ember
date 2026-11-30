@@ -20,7 +20,7 @@ export function adjustEntitlement(userId: string, data: EntitlementAdjustment): 
   return request({ url: `/admin/users/${encodeURIComponent(userId)}/entitlements`, method: 'post', data })
 }
 
-/** 显式保存所有分组的权益等级，服务端校验资源库逐级包含。 */
+/** 显式保存所有分组的权益等级，服务端校验等级完整且互不重复。 */
 export function setEntitlementRanks(ranks: Record<string, number>): Promise<void> {
   return request({ url: '/admin/plan-groups/ranks', method: 'put', data: { ranks } })
 }

@@ -245,7 +245,7 @@
 | GET | `/api/v1/user/entitlements` | 普通用户本人；返回 `{data,businessTimezone}`，逐项 `userId/planGroup/planGroupName/validityType/expiresAt`，包括仍保留的过期项 |
 | GET | `/api/v1/admin/users/:id/entitlements` | 管理员查看指定用户权益，同一列表结构 |
 | POST | `/api/v1/admin/users/:id/entitlements` | `operationId`（重试复用）、`planGroup`、`action=set\|extend\|revoke`；extend 提交正整数 `days`，set 提交 `validityType` 与限时 `expiresAt`；永久不填期限 |
-| PUT | `/api/v1/admin/plan-groups/ranks` | `{ranks:{分组key:等级}}`，完整唯一非负整数映射；校验高组资源包含低组后保存并重算用户 |
+| PUT | `/api/v1/admin/plan-groups/ranks` | `{ranks:{分组key:等级}}`，完整唯一非负整数映射；校验通过后保存并重算用户，不校验分组间媒体库包含关系 |
 | POST | `/api/v1/admin/payments/:id/resolve` | `{resolution:external_refund\|compensation,note,benefits?}`；退款只记录外部结果，补偿原子发放，已收口重复请求不重发 |
 
 套餐接口使用唯一 `planGroup`、显式 `validityType` 和 `days`；`duration` 的天数为正整数，`permanent` 天数规范化为 0。创建必填分组和类型；编辑按合并后的字段校验。商品查询响应的 `planGroupName` 为当前分组名称，不修改订单快照。用户套餐列表仍使用 `data`，同一目录/价格附 `purchasable/purchaseReason`，不按当前组过滤。Profile 增加 `resourceAccessGranted`；`isExpired` 表示本地重算后的无权益状态，不是前端实时到期计算。

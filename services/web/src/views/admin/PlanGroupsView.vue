@@ -569,7 +569,7 @@ function openRanks() {
   rankDraft.value = Object.fromEntries(groups.value.map(g => [g.key, g.entitlementRank ?? undefined]))
   rankDialog.value = true
 }
-/** 一次提交完整等级映射，失败保留输入以便修正包含关系。 */
+/** 一次提交完整等级映射，失败保留输入以便修正后重试。 */
 async function saveRanks() {
   const values = Object.values(rankDraft.value)
   if (values.some(v => v === undefined || !Number.isInteger(v) || v < 0) || new Set(values).size !== values.length) { ElMessage.warning('请为每组填写不同的非负整数等级'); return }
@@ -1157,7 +1157,7 @@ async function saveRanks() {
   </div>
   <EmberFormDialog v-model="rankDialog" title="配置权益等级" width="520px">
     <div>
-      <p class="mb-4 text-sm text-gray-500">等级越高越优先生效；高等级须包含低等级的全部媒体库。</p>
+      <p class="mb-4 text-sm text-gray-500">等级越高越优先生效。</p>
       <el-form label-position="top" class="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
         <el-form-item v-for="group in groups" :key="group.key" :label="group.name">
           <el-input-number v-model="rankDraft[group.key]" :min="0" :precision="0" class="w-full !w-full form-number" />

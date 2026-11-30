@@ -639,7 +639,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 
 Stripe 一次性支付流程管理。
 
-- `GetPlanGroups()` / `CreatePlanGroup()` / `UpdatePlanGroup()` / `DeletePlanGroup()` — 后台套餐分组管理；默认分组全局唯一；分组除名称/排序外还承载 `subscriptionAutoApproveDailyLimit` 这类审核权益配置。分组存在性及引用检查覆盖套餐权益、订单快照、用户权益和兑换码；默认分组变更不失效订单。权益等级通过完整映射保存并验证媒体库逐级包含，配置不齐时拒绝新购
+- `GetPlanGroups()` / `CreatePlanGroup()` / `UpdatePlanGroup()` / `DeletePlanGroup()` — 后台套餐分组管理；默认分组全局唯一；分组除名称/排序外还承载 `subscriptionAutoApproveDailyLimit` 这类审核权益配置。分组存在性及引用检查覆盖套餐权益、订单快照、用户权益和兑换码；默认分组变更不失效订单。权益等级通过完整映射保存，只校验等级完整且互不重复，配置不齐时拒绝新购；等级仅决定生效优先级，不要求高等级媒体库包含低等级，媒体库始终只跟随当前生效组
 - `CreateCheckoutSession(userID, planID)` — **批次 2 改造为占位幂等模式**：先在事务里 `INSERT payments (status='pending', stripeSessionId='') ON CONFLICT (uq_payments_pending_user_plan) DO NOTHING`，命中冲突回查现有 pending 复用；事务外调 Stripe 时携带 `Idempotency-Key=checkout:<paymentId>`，并发的两个请求拿到同一 paymentId → Stripe 返回同一 Session；最后 `UPDATE payments SET stripeSessionId, checkoutUrl WHERE id=?` 回填
 - 套餐列表与创建/编辑响应关联唯一分组的当前名称 `planGroupName`；商品不再接收或返回 `benefits`，历史订单快照保持不变。后台权益保存后同步刷新列表与打开弹窗的当前分组；用户不再匹配筛选时关闭旧弹窗。
 - 同一订单重试收费的金额、币种及天数始终来自 `Payment.Amount/Currency/Days`，与 `Payment.benefits` 一起形成不可变交付快照；改价或修改套餐权益仅影响新订单。名称/描述、跳转 URL 和支付方式未持久化为请求快照，它们变更后仍可能造成 Stripe 幂等参数不一致拒绝，不自动改写已有订单或生成替代身份。

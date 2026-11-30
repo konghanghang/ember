@@ -43,7 +43,6 @@ func TestGetPlansForUserResolvesNames(t *testing.T) {
 			mock.ExpectQuery(`SELECT .* FROM "user_entitlements"`).WithArgs("user_1").WillReturnRows(holdings)
 			mock.ExpectQuery(`SELECT .* FROM "plan_groups"`).WillReturnRows(sqlmock.NewRows([]string{"key", "entitlement_rank"}).AddRow("BASE", 1))
 			mock.ExpectQuery(`SELECT .* FROM "plan_groups"`).WillReturnRows(sqlmock.NewRows([]string{"key", "entitlement_rank"}).AddRow("BASE", 1))
-			mock.ExpectQuery(`SELECT .* FROM "plan_group_media_libraries"`).WillReturnRows(sqlmock.NewRows([]string{"plan_group_key", "library_id"}))
 			location, err := time.LoadLocation("Asia/Shanghai")
 			if err != nil {
 				t.Fatal(err)

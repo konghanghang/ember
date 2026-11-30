@@ -19,7 +19,7 @@ var (
 	ErrInvalidBenefit = errors.New("权益配置无效")
 	ErrInvalidHolding = errors.New("用户权益记录无效")
 	ErrAlreadyOwned   = errors.New("已拥有对应永久权益")
-	ErrGroupsNotReady = errors.New("请先完成分组等级和资源库包含关系配置")
+	ErrGroupsNotReady = errors.New("请先完成分组权益等级配置")
 )
 
 // Benefit is the immutable grant instruction stored with a purchased product.
