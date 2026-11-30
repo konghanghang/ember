@@ -102,7 +102,7 @@ docker compose up -d
 
 ## 技术栈
 
-- 后端：Go 1.23 + Gin + GORM + PostgreSQL 15
+- 后端：Go 1.24 + Gin + GORM + PostgreSQL 15
 - 前端：Vue 3 + TypeScript + Element Plus + Tailwind CSS
 - Bot：Python 3.11 + python-telegram-bot + FastAPI
 - 基础设施：Docker + Docker Compose + Nginx
