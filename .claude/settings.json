@@ -53,13 +53,10 @@
     "additionalDirectories": [
     ],
 
-    "defaultMode": "acceptEdits",
     "disableBypassPermissionsMode": "disable"
   },
 
   "env": {
     "MAVEN_OPTS": "-Xmx1024m"
-  },
-
-  "outputStyle": "Explanatory"
+  }
 }
