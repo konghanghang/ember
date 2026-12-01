@@ -72,6 +72,7 @@ func (gateway *Gateway) preparePlaybackInfoRequest(request *http.Request, princi
 	switch request.Method {
 	case http.MethodGet:
 		gateway.logPlaybackInfoRequest(request, principal, itemID, "client", "not_applicable", nil)
+		gateway.logRequestParamsDebug(request, "playback_info", nil)
 		userID, ok := singleBoundedQueryValue(request.URL.Query(), "UserId", maxApplicationUserIDSize)
 		return itemID, ok && userID == principal.User.EmbyID, playbackTransferIntent{}
 	case http.MethodPost:
@@ -83,18 +84,18 @@ func (gateway *Gateway) preparePlaybackInfoRequest(request *http.Request, princi
 }
 
 // inspectPlaybackInfoPostRequest restores the exact body after reading a
-// bounded JSON copy. Proof eligibility retains its UserId contract; a separate
-// strict sidecar recognizes unambiguous client intent without changing bytes.
+// bounded copy. Proof eligibility retains its UserId contract while tolerating
+// empty bodies or valid JSON objects sent with missing/non-JSON Content-Type
+// (such as Emby Theater); raw bytes forwarded to Emby are never modified.
 func (gateway *Gateway) inspectPlaybackInfoPostRequest(request *http.Request, principal embytoken.Principal, itemID string) (bool, playbackTransferIntent) {
 	state := "missing"
 	var observed []byte
-	defer func() { gateway.logPlaybackInfoRequest(request, principal, itemID, "client", state, observed) }()
+	var rawBody []byte
+	defer func() {
+		gateway.logPlaybackInfoRequest(request, principal, itemID, "client", state, observed)
+		gateway.logRequestParamsDebug(request, "playback_info", rawBody)
+	}()
 	if request.Body == nil {
-		return false, playbackTransferIntent{}
-	}
-	mediaType, _, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
-	if err != nil || mediaType != "application/json" {
-		state = "unsupported_content_type"
 		return false, playbackTransferIntent{}
 	}
 	originalBody := request.Body
@@ -104,12 +105,44 @@ func (gateway *Gateway) inspectPlaybackInfoPostRequest(request *http.Request, pr
 		state = "read_error_or_too_large"
 		return false, playbackTransferIntent{}
 	}
-	state, observed = "json", prefix
-	var payload playbackInfoRequestPayload
-	if err := json.Unmarshal(prefix, &payload); err != nil {
+	rawBody = prefix
+
+	mediaType, _, ctErr := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	isJSONContentType := ctErr == nil && mediaType == "application/json"
+	trimmed := bytes.TrimSpace(prefix)
+
+	// 部分客户端（如 Emby Theater）发送 POST PlaybackInfo 时仅用 query 传参、body 为空且未声明 application/json。
+	// 空正文时退回校验 query UserId，允许记录播放证明。
+	if len(trimmed) == 0 {
+		state = "empty"
+		if !queryKeyExistsFold(request.URL.Query(), "UserId") {
+			return true, playbackTransferIntent{}
+		}
+		userID, ok := singleBoundedQueryValue(request.URL.Query(), "UserId", maxApplicationUserIDSize)
+		return ok && userID == principal.User.EmbyID, playbackTransferIntent{}
+	}
+
+	if !isJSONContentType && !bytes.HasPrefix(trimmed, []byte("{")) {
+		state = "unsupported_content_type"
 		return false, playbackTransferIntent{}
 	}
+
+	var payload playbackInfoRequestPayload
+	if err := json.Unmarshal(prefix, &payload); err != nil {
+		if isJSONContentType {
+			state, observed = "json", prefix
+		} else {
+			state = "unsupported_content_type"
+		}
+		return false, playbackTransferIntent{}
+	}
+	state, observed = "json", prefix
+
 	eligible := payload.UserID == "" || payload.UserID == principal.User.EmbyID
+	if eligible && payload.UserID == "" && queryKeyExistsFold(request.URL.Query(), "UserId") {
+		userID, ok := singleBoundedQueryValue(request.URL.Query(), "UserId", maxApplicationUserIDSize)
+		eligible = ok && userID == principal.User.EmbyID
+	}
 	if !eligible || queryKeyExistsFold(request.URL.Query(), "IsPlayback") || queryKeyExistsFold(request.URL.Query(), "MediaSourceId") {
 		// The fixed POST contract uses body fields; unknown query/body binding
 		// precedence must not grant permission to create a new 115 file.

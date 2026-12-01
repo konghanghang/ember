@@ -111,6 +111,7 @@ func (gateway *Gateway) inspectPlaybackSessionRequest(request *http.Request) pla
 	originalBody := request.Body
 	prefix, readErr := io.ReadAll(io.LimitReader(originalBody, gateway.maxPlaybackSessionRequestBytes+1))
 	request.Body = &replayedBody{Reader: io.MultiReader(bytes.NewReader(prefix), originalBody), closer: originalBody}
+	gateway.logRequestParamsDebug(request, "playback_session", prefix)
 	if readErr != nil {
 		event.snapshotState = "read_failed"
 		return event

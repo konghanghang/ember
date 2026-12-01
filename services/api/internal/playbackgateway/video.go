@@ -94,6 +94,7 @@ func (gateway *Gateway) serveVideo(
 	accessToken string,
 	startedAt time.Time,
 ) {
+	gateway.logRequestParamsDebug(request, "video", nil)
 	fallbackRequest := request
 	fallbackSource := onDemandFallbackSourceClient
 	playbackInfoResolved := false
