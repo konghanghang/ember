@@ -657,29 +657,30 @@ onMounted(fetchData)
         <span class="rounded-full bg-gray-100 px-2 py-1 text-xs font-normal text-gray-500">{{ total }} 个订阅</span>
       </template>
       <template #actions>
-        <div class="flex w-full flex-col gap-3 md:w-auto md:items-end">
+        <div class="flex w-full flex-col gap-3 md:flex-row md:flex-wrap md:items-center md:justify-end">
           <EmberSegmentTabs
             v-model="queryParams.status"
             :tabs="statusTabs"
             :full-width="false"
+            field-height
             ariaLabel="订阅状态筛选"
           />
 
-          <div class="flex flex-wrap items-center gap-3">
+          <div class="flex shrink-0 items-center justify-end gap-2.5">
             <button
               type="button"
               @click="fetchData"
-              class="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
+              class="inline-flex h-[42px] w-[42px] cursor-pointer items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
               aria-label="刷新订阅列表"
               title="刷新列表"
             >
-              <el-icon :size="20"><Refresh /></el-icon>
+              <el-icon :size="18"><Refresh /></el-icon>
             </button>
 
             <button
               type="button"
               @click="router.push('/console/subscriptions/new')"
-              class="btn-ember inline-flex cursor-pointer flex-shrink-0 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99]"
+              class="btn-ember inline-flex h-[42px] cursor-pointer flex-shrink-0 items-center gap-2 rounded-xl px-4 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99]"
             >
               <el-icon><Plus /></el-icon>
               <span>新建订阅</span>
