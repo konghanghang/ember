@@ -111,7 +111,7 @@ Gateway 缺省为 Emby 构造独立的标准 HTTP Transport：全局 / 每主机
 - 相同可缓存读取可合并，每个等待者独立取消；最后一个退出时取消上游，不发布已取消代次。最多 `16` 个在途键、每键 `64` 位等待者，达到上限旁路；按单体上限计算，受控候选正文最多约 `32 MiB`，不包含读取缓冲扩容和透明代理本身的内存。不可缓存响应（包括重验 304 新增 Cookie 或改为私有策略）仅交给一位等待者，其余各自透传，避免共享 Cookie 或未知响应。
 - 超大或读取失败时按原顺序重放已读字节、错误和剩余流；不使用过期图片兜底。图片 miss / 重验不调用 DirectPlay，也不创建 115 文件；普通视频、字幕和 API 不进入此缓存。
 
-Debug `image_cache_result` 只记录内部 requestId 和 `outcome=hit|filled|bypass|error`；生产自有池初始化记录 `emby_transport_ready` 的固定容量与超时，不输出上游地址或凭据。自动化与后续真实收益验证见[只读路径优化计划](../plan/architecture/gateway-read-path-optimization.md)。
+Debug `image_cache_result` 只记录内部 requestId 和 `outcome=hit|filled|bypass|error`；生产自有池初始化记录 `emby_transport_ready` 的固定容量与超时，不输出上游地址或凭据。自动化与后续真实收益验证见[只读路径优化计划](../archive/plan/architecture/gateway-read-path-optimization.md)。
 
 ## 3. 用户认证合同
 

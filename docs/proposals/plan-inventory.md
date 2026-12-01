@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-11-03（新增 Gateway 只读路径优化，现行实施稿 11 份）
+> 更新时间：2026-12-01（归档 Gateway 本地媒体源、Gateway 只读路径优化与分组观看保号三份实施稿，现行实施稿 10 份）
 
 本清单只回答三件事：
 
@@ -114,10 +114,9 @@
 | 文档 | 盘点结论 | 主要证据或剩余项 | 建议动作 |
 |------|----------|------------------|----------|
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
-| [分组观看保号](../plan/billing-redemption/watch-activity-renewal.md) | 实现完成，待分项验收 | 专用 PostgreSQL 与管理员页面已有记录；10/18 保留起点修复已落地，10/23 历史镜像包含该修复；用户端页面、真实考核与权限同步未验收 | 保留验收计划，不重复要求已完成的管理员页面验收 |
 | [Emby–115 DirectPlay 总计划](../plan/architecture/emby-115-direct-play-gateway.md) | 播放数据面主体完成，运维待实施 | 任务查询/重试、主动健康告警、文件容量清理和部分 CDN 取证未完成；目录与 Redis 已落地 | 按单 Gateway 保留当前剩余项，不把多实例列为归档门槛 |
-| [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证，未提升最低 Go 语言版本；5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
-| [Gateway 只读路径优化](../plan/architecture/gateway-read-path-optimization.md) | 本地实现与验证完成，待真实验收 | 全量非数据库 Go、五包 race、vet/build、41 项采集测试与跨语言合同通过，三条图片审查问题已修复并复核 | 承接部署与真实收益，不能把 fake 请求计数变化当成客户端验收 |
+| [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证；Go 语言基线已升至 1.24，5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
+| [Gateway 115 直链冷启动耗时优化](../plan/architecture/gateway-direct-play-latency-optimization.md) | 阶段一/二/三基础已部署，阶段三补项待开发 | Infuse 显式起播意图预热入口待补，真实预热耗时收益待验收 | 继续保留实施计划 |
 | [Telegram 通知静音规则](../plan/bot-telegram/notification-mute-rules.md) | 待开发 | 已有订阅结果通知，但没有事件规则、用户偏好和统一静音入口 | 继续保留实施计划 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
 | [Gateway 客户端兼容与转存策略](../plan/architecture/gateway-client-compatibility.md) | 实施、CI 与 hz 部署完成，待真实验收 | e78d8f80 的完整 Test 及三镜像构建通过，hz 四容器目标 revision/健康和 4 分钟稳定性已核对；默认 strict，客户端和性能仍未实测 | 承接旧专项取证，按单 Gateway 完成授权范围内验收 |
@@ -133,6 +132,9 @@
 
 | 文档 | 盘点结论 | 主要证据 | 建议动作 |
 |------|----------|----------|----------|
+| [Gateway 本地媒体源（硬盘优先）](../archive/plan/architecture/gateway-local-media-source.md) | 2026-12-01 实施收尾归档 | `os.Root` 本地媒体源、`decision=local` 日志、Compose 透传与部署文档已落地并随 `v2.5.1` 上线 | 挂载目录后的真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接 |
+| [Gateway 只读路径优化](../archive/plan/architecture/gateway-read-path-optimization.md) | 2026-12-01 实施收尾归档 | 失败短期退避、专用 Emby 连接池、图片条件缓存、全量/race、41 项采集测试与审查收口并随 `v2.5.0` 上线 | 真实流量命中率与收益观测由现行参考文档承接，不把 fake 计数当客户端验收 |
+| [分组观看保号](../archive/plan/billing-redemption/watch-activity-renewal.md) | 2026-12-01 实施收尾归档 | 代码、迁移、专用 PostgreSQL 与管理端复验收口，10/18 保留起点修复已落地并随镜像部署 | 用户端与真实考核观察由[观看保号运行手册](../runbooks/watch-retention.md)承接 |
 | [套餐与分组权益改版](../archive/plan/billing-redemption/plan-group-entitlements.md) | 2026-10-25 实施收尾归档 | c20080cc/2c320f36/065f1b3a 已提交，历史数据库/页面/Stripe 沙盒验证有记录；10/23 镜像包含这些改动 | 业务验收、种子用户迁组状态和外部边界由[升级手册](../runbooks/entitlements-upgrade.md)承接 |
 | [115 个人账号与 Redis 配额](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md) | 2026-10-25 实施收尾归档 | 四阶段代码、基础及9/21后续 PostgreSQL 专项已完成；真实个人 Cookie/Redis/配额尚未验收 | 现行实现及逐项真实验收清单由[端到端参考](../reference/p115-playback-end-to-end-flow.md)承接 |
 | [115 新增转存起播许可](../archive/plan/architecture/p115-transfer-playback-intent.md) | 2026-10-25 被新主计划接替 | 严格许可已实现；兼容模式不伪造许可；首次/停止/重播取证和 thumb 假设仍未完成 | 由[客户端兼容主计划](../plan/architecture/gateway-client-compatibility.md)接替，不写成实机验收通过 |

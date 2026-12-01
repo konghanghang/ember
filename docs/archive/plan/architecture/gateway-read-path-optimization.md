@@ -1,14 +1,14 @@
 # Gateway 只读路径优化方案
 
-> 状态：本地实现与验证完成，待部署和真实收益验收
+> 状态：已归档（2026-12-01；实施、审查与现行文档已收口并随 v2.5.0 上线，真实流量观测由现行参考文档承接）
 > 负责人：Ember
-> 更新时间：2026-11-03
+> 更新时间：2026-12-01
 
 ## 背景
 
 同一媒体的稳定取链失败可能让连续视频请求重复执行源读取与失败任务写入。首页和列表同时产生的图片短请求，也存在连接复用、重复读取与并发合并的优化空间。用户已授权实施失败短期退避、专用 Emby HTTP 连接池、图片条件缓存三项优化。
 
-本方案依据现行代码及固定上游源码对照，不将候选性能收益写成已证实结果。上游参考沿用[客户端兼容主计划](./gateway-client-compatibility.md)中的固定提交；不引入上游详情预热、管理员凭证注入或宽缓存键。
+本方案依据现行代码及固定上游源码对照，不将候选性能收益写成已证实结果。上游参考沿用[客户端兼容主计划](../../../plan/architecture/gateway-client-compatibility.md)中的固定提交；不引入上游详情预热、管理员凭证注入或宽缓存键。
 
 ## 目标
 
@@ -35,7 +35,7 @@
 | 图片路径 | `playbackgateway/web_surface.go` 已限定匿名图片范围；`gateway.go` 对精确匿名图片直接代理，受保护请求解析 Principal 后代理，当前没有图片响应体缓存或图片并发合并。 |
 | 现有保护 | 同身份 PlaybackInfo 合并、直链/媒体/preID 成功缓存、源目录在途合并、账号限流、停止撤销和内容锁内查重均已存在，不重复实现。 |
 
-Emby method、path、权限和 DTO 继续复用[播放代理 API 合同](../../reference/emby-playback-proxy-contract.md)的 `4.9.3.0` 固定证据与已确认运行范围。时区沿用全局 `CRON_TIMEZONE`；HTTP 日期在协议边界按 HTTP 合同处理，不新增子系统时区。
+Emby method、path、权限和 DTO 继续复用[播放代理 API 合同](../../../reference/emby-playback-proxy-contract.md)的 `4.9.3.0` 固定证据与已确认运行范围。时区沿用全局 `CRON_TIMEZONE`；HTTP 日期在协议边界按 HTTP 合同处理，不新增子系统时区。
 
 ## 方案设计
 
@@ -109,7 +109,7 @@ go vet ./...
 go build ./...
 ```
 
-复用[测试指南](../../runbooks/testing.md)的 fake/mock 边界；新增诊断字段如影响采集合同，还须运行既有采集离线和跨语言合同检查。纯文档检查覆盖相对链接、路径和 `git diff --check`。
+复用[测试指南](../../../runbooks/testing.md)的 fake/mock 边界；新增诊断字段如影响采集合同，还须运行既有采集离线和跨语言合同检查。纯文档检查覆盖相对链接、路径和 `git diff --check`。
 
 这些验证不连接真实 Emby / 115 / Redis / PostgreSQL，不启动项目服务。生产命中率、首屏或起播收益未测量时继续标记未证实，不把 fake 请求计数变化称为真实客户端验收。
 
@@ -136,6 +136,6 @@ go build ./...
 
 ## 落地后文档处理
 
-稳定行为分别提炼到 [system-architecture.md](../../system-architecture.md)、[播放代理合同](../../reference/emby-playback-proxy-contract.md)、[115 Cookie 合同](../../reference/p115-cookie-playback-contract.md)、[115 端到端参考](../../reference/p115-playback-end-to-end-flow.md)及[测试指南](../../runbooks/testing.md)；不写维护者实例标识、观看统计或逐次运维流水。
+稳定行为已提炼到 [system-architecture.md](../../../system-architecture.md)、[播放代理合同](../../../reference/emby-playback-proxy-contract.md)、[115 Cookie 合同](../../../reference/p115-cookie-playback-contract.md)、[115 端到端参考](../../../reference/p115-playback-end-to-end-flow.md)及[测试指南](../../../runbooks/testing.md)；不写维护者实例标识、观看统计或逐次运维流水。
 
-三项各自满足实现、必要测试、资源与兼容边界验证后标记完成；当三项均收口、现行文档同步、最终审查无未处理 P0 / P1 / P2，且剩余真实验收项已有明确承接时，本计划迁入 `docs/archive/plan/architecture/`。归档前先修正状态、当前事实和验证记录，再按[归档治理规范](../../reference/archive-governance.md)同步入口与直接引用。
+三项实现、自动化验证、独立审查与现行文档同步均已完成并随 `v2.5.0` 上线，本方案于 2026-12-01 按[归档治理规范](../../../reference/archive-governance.md)迁入 `docs/archive/plan/architecture/`；真实流量下的命中率与收益观测边界保留在现行参考文档，不因归档改写为已实测通过。

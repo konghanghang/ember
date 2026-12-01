@@ -84,7 +84,7 @@ Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，�
 - stale key 首次访问可先返回旧值并触发异步刷新。
 - 内置 loader、同 key 并发合并、容量限制、W-TinyLFU、统计和主动失效能力。
 
-当前稳定版 [v2.3.0](https://github.com/maypok86/otter/releases/tag/v2.3.0) 的 [go.mod](https://github.com/maypok86/otter/blob/v2.3.0/go.mod) 要求 Go `1.24`。Ember 模块已于 2026-11-30 随[本地媒体源](./gateway-local-media-source.md)提升为 `go 1.24`（工具链仍为 `go1.24.13`），Go 语言版本不再是采用 Otter v2 的阻塞项；是否引入仍按本文观察期结论判断。
+当前稳定版 [v2.3.0](https://github.com/maypok86/otter/releases/tag/v2.3.0) 的 [go.mod](https://github.com/maypok86/otter/blob/v2.3.0/go.mod) 要求 Go `1.24`。Ember 模块已于 2026-11-30 随[本地媒体源](../../archive/plan/architecture/gateway-local-media-source.md)提升为 `go 1.24`（工具链仍为 `go1.24.13`），Go 语言版本不再是采用 Otter v2 的阻塞项；是否引入仍按本文观察期结论判断。
 
 ### 备选：Theine
 

@@ -1,8 +1,8 @@
 # Gateway 本地媒体源（硬盘优先）实施方案
 
-> 状态：本地实现与验证完成，待部署和真实播放验收
+> 状态：已归档（2026-12-01；代码、单测与部署文档已收口并随 v2.5.1 上线，真实播放验收由部署 runbook 与现行参考承接）
 > 负责人：Ember
-> 更新时间：2026-11-30
+> 更新时间：2026-12-01
 
 ## 背景
 
@@ -10,7 +10,7 @@
 
 只保留 STRM 库可以消除重复，但当前链路下，没有个人 115 播放能力的用户回退 Emby 后，视频由 Emby 经 CloudDrive2 读取网盘。即使本地硬盘有同一文件，也不会被使用，网盘下载流量与起播等待都会增加。
 
-Emby 的视频请求只携带 `ItemId + MediaSourceId`，文件路径由 Emby 按自身数据库解析，Gateway 无法让 Emby 改读另一个路径（见 [Emby 播放代理合同](../../reference/emby-playback-proxy-contract.md)）。要按用户决定数据来源，只能由 Gateway 在已有视频决策中直接提供本地文件。
+Emby 的视频请求只携带 `ItemId + MediaSourceId`，文件路径由 Emby 按自身数据库解析，Gateway 无法让 Emby 改读另一个路径（见 [Emby 播放代理合同](../../../reference/emby-playback-proxy-contract.md)）。要按用户决定数据来源，只能由 Gateway 在已有视频决策中直接提供本地文件。
 
 ## 目标
 
@@ -30,7 +30,7 @@ Emby 的视频请求只携带 `ItemId + MediaSourceId`，文件路径由 Emby �
 
 ## 当前事实
 
-- 相关文档：[115 Cookie 直连播放端到端流程](../../reference/p115-playback-end-to-end-flow.md)、[Emby 播放代理合同](../../reference/emby-playback-proxy-contract.md)、[Emby–115 DirectPlay 总计划](./emby-115-direct-play-gateway.md)、[配置参考](../../reference/configuration-reference.md)。
+- 相关文档：[115 Cookie 直连播放端到端流程](../../../reference/p115-playback-end-to-end-flow.md)、[Emby 播放代理合同](../../../reference/emby-playback-proxy-contract.md)、[Emby–115 DirectPlay 总计划](../../../plan/architecture/emby-115-direct-play-gateway.md)、[配置参考](../../../reference/configuration-reference.md)。
 - 视频决策入口：`services/api/internal/playbackgateway/video.go` 的 `serveVideo`。它依次检查请求形态（`Accelerated`）、PlaybackInfo 证明、原文件与容器一致性，再调用 `directplay.ResolveMediaPath`；成功时返回 `302`，其他非终止失败统一进入 `proxyVideoFallback`，由 Gateway 透明代理 Emby。
 - 回退 Emby 时，视频字节已经由 Gateway 中转；Gateway 的 `http.Server` 未设置 `WriteTimeout`，不会截断长时间视频传输。
 - 用户路由：`personal` 分组且未绑定个人账号时，DirectPlay 以 `personal_account_missing` 回退；`system` 分组使用管理员共享 playback。
@@ -182,6 +182,5 @@ Emby 的视频请求只携带 `ItemId + MediaSourceId`，文件路径由 Emby �
 
 ## 落地后文档处理
 
-- 本地源合同、决策顺序与原因码提炼到端到端流程和 Emby 播放代理合同，配置项写入配置参考。
-- 部署步骤（只读挂载、权限、启用与回滚）写入 `docs/runbooks/`。
-- 实施完成、验证收口后，本方案按[归档治理](../../reference/archive-governance.md)移入 `docs/archive/plan/architecture/`。
+- 本地源合同、决策顺序与原因码已提炼到端到端流程和 Emby 播放代理合同，配置项已写入配置参考，部署步骤（只读挂载、权限、启用与回滚）已写入 `docs/runbooks/deployment.md`。
+- 本方案代码、单测与现行文档均已收口并随 `v2.5.1` 上线，于 2026-12-01 按[归档治理](../../../reference/archive-governance.md)移入 `docs/archive/plan/architecture/`；挂载目录后的真实播放验收继续保留未证实边界，不因归档改写为已验收通过。

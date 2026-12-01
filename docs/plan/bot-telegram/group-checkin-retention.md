@@ -33,7 +33,7 @@
 | 保号 worker 目前只比较观看时长，事务内复核后写审计及失效状态 | `services/api/internal/services/entitlement/watch_retention_worker.go` |
 | 只考核当前生效组；其他有效组实际接替时开始完整周期 | `services/api/internal/services/entitlement/store.go`、[运行手册](../../runbooks/watch-retention.md) |
 | 有效永久权益覆盖的购买受限；限时权益可续费，续费保留考核起点 | `services/api/internal/services/entitlement/rules.go` |
-| 当前代码支持重新购买或管理员明确授予恢复失效权益；本轮确认保留管理员能力与审计 | 同上及 [原观看保号计划](../billing-redemption/watch-activity-renewal.md) |
+| 当前代码支持重新购买或管理员明确授予恢复失效权益；本轮确认保留管理员能力与审计 | 同上及 [原观看保号计划](../../archive/plan/billing-redemption/watch-activity-renewal.md) |
 | Bot 已有绑定、账号查询、群消息及 Internal API 通信，但尚无本计划签到入口 | `services/bot/app/server.py`、`services/bot/app/handlers/telegram_handler.py` |
 | 观看协议基线为 Emby 4.9.3.0、Playback Reporting 2.1.0.7 | [版本化 API 合同](../../reference/playback-reporting-api-contract.md) |
 

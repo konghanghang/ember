@@ -34,15 +34,12 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-11-30，`docs/plan/` 共 13 份现行实施稿：6 份继续推进实现或验收、6 份待开发、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由主计划或现行 runbook/reference 跟踪。
+截至 2026-12-01，`docs/plan/` 共 10 份现行实施稿：3 份继续推进实现或验收、6 份待开发、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由主计划或现行 runbook/reference 跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
-- [分组观看保号](./billing-redemption/watch-activity-renewal.md)（实现、专用 PostgreSQL 与管理员页面验收完成；10 月 18 日起点修复已落地，10 月 23 日有包含该修复的历史部署记录；用户端页面、真实考核与权限同步仍待验收）
 - [Emby–115 DirectPlay 总计划](./architecture/emby-115-direct-play-gateway.md)（播放数据面主体完成，单 Gateway 运维功能与部分真实取证待完成）
 - [Gateway 客户端兼容与转存策略](./architecture/gateway-client-compatibility.md)（本地与远端 CI 已通过，e78d8f80 已部署 hz 并完成四容器健康及稳定性检查；承接起播许可和 SenPlayer 分项验收，真实客户端与性能收益仍待验证；转存策略保持默认严格）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
-- [Gateway 只读路径优化](./architecture/gateway-read-path-optimization.md)（失败退避、专用连接池和图片缓存本地实现 / 验证完成；待部署与真实收益验收）
-- [Gateway 本地媒体源（硬盘优先）](./architecture/gateway-local-media-source.md)（本地实现与验证完成；待部署与真实播放验收）
 - [Gateway 115 直链冷启动耗时优化](./architecture/gateway-direct-play-latency-optimization.md)（阶段一、二及阶段三基础实现已部署；Infuse 显式起播意图预热入口待补，真实预热收益待验收）
 - [Telegram 通知静音规则](./bot-telegram/notification-mute-rules.md)（待开发；已有结果通知不等于静音治理）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
@@ -51,6 +48,10 @@
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
 
 最近已完成归档的实施稿包括：
+
+- [Gateway 本地媒体源（硬盘优先）](../archive/plan/architecture/gateway-local-media-source.md)（2026-12-01：代码、单测与部署文档收口并随 `v2.5.1` 上线；挂载目录后的真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接）
+- [Gateway 只读路径优化](../archive/plan/architecture/gateway-read-path-optimization.md)（2026-12-01：失败退避、专用连接池与图片缓存收口并随 `v2.5.0` 上线；真实流量收益观测由现行参考承接）
+- [分组观看保号](../archive/plan/billing-redemption/watch-activity-renewal.md)（2026-12-01：代码、迁移、专用 PostgreSQL 与管理端复验收口并上线；线上观察由[观看保号运行手册](../runbooks/watch-retention.md)承接）
 
 - [套餐与分组权益改版](../archive/plan/billing-redemption/plan-group-entitlements.md)（2026-10-25：实施与本地/沙盒验收收尾；剩余业务验收和种子用户迁组状态由[升级手册](../runbooks/entitlements-upgrade.md)维护）
 - [115 个人账号与 Redis 配额](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)（2026-10-25：四阶段实施与数据库专项完成；真实个人 Cookie/Redis/配额验收留在[端到端参考](../reference/p115-playback-end-to-end-flow.md)）

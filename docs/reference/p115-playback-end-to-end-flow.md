@@ -100,7 +100,7 @@ DirectPlay 先保留现有缓存/目标查重行为；内容锁内再次确认�
 
 ### 1.5 本地媒体源（硬盘优先，可选）
 
-部署同时配置 `PLAYBACK_GATEWAY_LOCAL_MEDIA_PREFIX` 与 `PLAYBACK_GATEWAY_LOCAL_MEDIA_ROOT` 时启用；两项都为空时关闭，只配置一项、路径不规范或根目录不可用时 Gateway 拒绝启动。设计与确认口径见[实施计划](../plan/architecture/gateway-local-media-source.md)。
+部署同时配置 `PLAYBACK_GATEWAY_LOCAL_MEDIA_PREFIX` 与 `PLAYBACK_GATEWAY_LOCAL_MEDIA_ROOT` 时启用；两项都为空时关闭，只配置一项、路径不规范或根目录不可用时 Gateway 拒绝启动。设计与确认口径见[实施计划](../archive/plan/architecture/gateway-local-media-source.md)。
 
 - 触发位置：只在身份、请求形态、PlaybackInfo 证明与容器检查都通过后，DirectPlay 返回非终止失败、候选无效或 DirectPlay 未启用时尝试。请求本身取消/超时仍为 `499/504`；DirectPlay 内部预算耗尽等可回退失败可尝试本地。`system` 与 `personal` 路由不变，115 成功时始终 `302`。
 - 路径边界：只使用证明中的 Emby MediaSource Path，必须以“前缀 + `/`”开头且为规范绝对路径；去掉前缀后通过启动时打开的 `os.Root` 只读打开，越界路径和指向根目录外或绝对路径的符号链接被拒绝。打开前后都要求普通文件，打开使用非阻塞标志。
@@ -659,7 +659,7 @@ Debug 请求摘要记录有界 method/Host/原始 request path、query key、rou
 
 Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端条件头、强制重验、Range 和不可缓存图片继续透传，内部 PlaybackInfo / 视频 / 字幕不使用图片缓存。HTTP 新鲜度、304、HEAD、内存上限及取消边界见[播放代理合同 2.3](./emby-playback-proxy-contract.md#23-上游连接池与图片缓存)。两项缓存均不增加起播许可或 115 文件。
 
-新增 `source_failure_backoff`、`image_cache_result`、`emby_transport_ready` 诊断按各自 code 限定字段，不能混用请求完成的 outcome 枚举；源码 / 测试事实与真实收益分别跟踪于[只读路径优化计划](../plan/architecture/gateway-read-path-optimization.md)。
+新增 `source_failure_backoff`、`image_cache_result`、`emby_transport_ready` 诊断按各自 code 限定字段，不能混用请求完成的 outcome 枚举；源码 / 测试事实与真实收益分别跟踪于[只读路径优化计划](../archive/plan/architecture/gateway-read-path-optimization.md)。
 
 ## 9. 数据与秘密边界
 

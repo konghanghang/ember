@@ -44,7 +44,7 @@
 
 - 相关文档：
   - `docs/plan/architecture/emby-115-direct-play-gateway.md`
-  - `docs/plan/architecture/gateway-read-path-optimization.md`
+  - `docs/archive/plan/architecture/gateway-read-path-optimization.md`
 - 相关服务与模块：
   - 传输层与代理：`services/api/internal/integrations/p115/cookie_transport.go`
   - 115 Cookie 适配器：`services/api/internal/integrations/p115/cookie_http_adapter.go`
