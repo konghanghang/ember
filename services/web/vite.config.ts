@@ -35,7 +35,29 @@ function readGitCommitSha() {
   }
 }
 
+function readGitLatestTag() {
+  const repoRoot = path.resolve(__dirname, '../..')
+  try {
+    return execFileSync('git', ['-C', repoRoot, 'describe', '--tags', '--abbrev=0'], {
+      encoding: 'utf8',
+    }).trim()
+  } catch {
+    try {
+      const tags = execFileSync('git', ['-C', repoRoot, 'tag', '--sort=-v:refname'], {
+        encoding: 'utf8',
+      }).trim()
+      return tags.split('\n')[0]?.trim() || ''
+    } catch {
+      return ''
+    }
+  }
+}
+
 const gitCommitSha = process.env.VITE_GIT_COMMIT_SHA?.trim() || process.env.GITHUB_SHA?.slice(0, 12) || readGitCommitSha()
+const gitTag =
+  process.env.VITE_GIT_TAG?.trim() ||
+  (process.env.GITHUB_REF_TYPE === 'tag' ? process.env.GITHUB_REF_NAME?.trim() : '') ||
+  readGitLatestTag()
 const githubRepository = process.env.VITE_GITHUB_REPOSITORY?.trim() || process.env.GITHUB_REPOSITORY?.trim() || 'konghanghang/ember'
 const githubRepositoryUrl = process.env.VITE_GITHUB_REPOSITORY_URL?.trim() || `https://github.com/${githubRepository}`
 
@@ -44,6 +66,7 @@ export default defineConfig({
   plugins: [vue()],
   define: {
     'import.meta.env.VITE_GIT_COMMIT_SHA': JSON.stringify(gitCommitSha),
+    'import.meta.env.VITE_GIT_TAG': JSON.stringify(gitTag),
     'import.meta.env.VITE_GITHUB_REPOSITORY': JSON.stringify(githubRepository),
     'import.meta.env.VITE_GITHUB_REPOSITORY_URL': JSON.stringify(githubRepositoryUrl),
   },

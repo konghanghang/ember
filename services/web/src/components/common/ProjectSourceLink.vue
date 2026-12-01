@@ -8,15 +8,19 @@ withDefaults(defineProps<{
   showCommit: true,
 })
 
-const commitLinkLabel = computed(() => (
-  buildInfo.commitSha
-    ? `查看当前构建提交 ${buildInfo.shortCommitSha}`
-    : '打开 GitHub 仓库'
-))
+const versionLinkLabel = computed(() => {
+  if (buildInfo.gitTag) {
+    return `查看版本 ${buildInfo.gitTag}`
+  }
+  if (buildInfo.commitSha) {
+    return `查看当前构建提交 ${buildInfo.shortCommitSha}`
+  }
+  return '打开 GitHub 仓库'
+})
 </script>
 
 <template>
-  <div class="inline-flex items-center gap-2 text-xs font-medium text-gray-500">
+  <div class="inline-flex items-center gap-1.5 text-xs font-medium text-gray-500">
     <a
       :href="buildInfo.repositoryUrl"
       target="_blank"
@@ -33,15 +37,14 @@ const commitLinkLabel = computed(() => (
 
     <a
       v-if="showCommit"
-      :href="buildInfo.commitUrl"
+      :href="buildInfo.versionUrl"
       target="_blank"
       rel="noreferrer"
-      :aria-label="commitLinkLabel"
-      :title="commitLinkLabel"
-      class="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-[11px] text-gray-400 transition-colors hover:bg-gray-100 hover:text-ember cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember"
+      :aria-label="versionLinkLabel"
+      :title="versionLinkLabel"
+      class="inline-flex items-center rounded-md px-1.5 py-1 font-mono text-[11px] text-gray-500 transition-colors hover:bg-gray-100 hover:text-ember cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ember"
     >
-      <span class="font-medium tracking-normal">build</span>
-      <span class="font-mono">{{ buildInfo.shortCommitSha }}</span>
+      {{ buildInfo.versionLabel }}
     </a>
   </div>
 </template>

@@ -13,8 +13,8 @@ const items = [
 </script>
 
 <template>
-  <section class="border-t border-gray-300/70 px-4 py-16 sm:px-6 lg:py-20" aria-labelledby="home-after-entry">
-    <div class="mx-auto max-w-6xl">
+  <section class="scroll-mt-20 border-t border-gray-300/70 px-4 py-16 sm:px-6 lg:py-20" aria-labelledby="home-after-entry">
+    <div class="mx-auto max-w-[1040px]">
       <h2 id="home-after-entry" class="text-2xl font-bold text-gray-900">入场之后</h2>
       <ul class="mt-10 grid gap-x-12 gap-y-10 sm:grid-cols-2">
         <li v-for="item in items" :key="item.title" class="flex gap-4">

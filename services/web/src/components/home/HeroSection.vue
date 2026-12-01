@@ -59,7 +59,8 @@ onMounted(() => {
 
 <template>
   <section
-    class="relative overflow-hidden px-4 pb-14 pt-16 sm:px-6 sm:pt-20 lg:pb-16"
+    id="home-hall"
+    class="relative scroll-mt-24 overflow-hidden px-4 pb-14 pt-6 sm:px-6 sm:pt-8 lg:pb-16"
     @pointermove="handlePointerMove"
     @pointerleave="resetTilt"
   >

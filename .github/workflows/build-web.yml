@@ -23,6 +23,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Determine image tags
         id: meta
@@ -32,14 +34,17 @@ jobs:
             VERSION=${GITHUB_REF#refs/tags/}
             echo "tags=${{ env.GHCR_IMAGE }}:${VERSION},${{ env.GHCR_IMAGE }}:latest" >> $GITHUB_OUTPUT
             echo "version=${VERSION}" >> $GITHUB_OUTPUT
+            echo "git_tag=${VERSION}" >> $GITHUB_OUTPUT
             echo "platforms=linux/amd64,linux/arm64" >> $GITHUB_OUTPUT
             echo "is_release=true" >> $GITHUB_OUTPUT
             echo "📦 Building release version: ${VERSION} (amd64 + arm64)"
           else
             # pre_release 分支触发 - 构建预览版本（仅 amd64，加快构建速度）
             SHORT_SHA=$(git rev-parse --short HEAD)
+            LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || true)
             echo "tags=${{ env.GHCR_IMAGE }}:preview,${{ env.GHCR_IMAGE }}:preview-${SHORT_SHA}" >> $GITHUB_OUTPUT
             echo "version=preview-${SHORT_SHA}" >> $GITHUB_OUTPUT
+            echo "git_tag=${LATEST_TAG}" >> $GITHUB_OUTPUT
             echo "platforms=linux/amd64" >> $GITHUB_OUTPUT
             echo "is_release=false" >> $GITHUB_OUTPUT
             echo "🚧 Building preview version: preview-${SHORT_SHA} (amd64 only)"
@@ -71,6 +76,7 @@ jobs:
           tags: ${{ steps.meta.outputs.tags }}
           build-args: |
             VITE_GIT_COMMIT_SHA=${{ github.sha }}
+            VITE_GIT_TAG=${{ steps.meta.outputs.git_tag }}
             VITE_GITHUB_REPOSITORY=${{ github.repository }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
