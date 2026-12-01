@@ -62,4 +62,31 @@ describe('user store — current behavior characterization', () => {
     expect(user.profile?.role).toBe('admin')
     expect(auth.role).toBe('admin')
   })
+
+  it('fetchEmbyConfig 同步默认入口与 Gateway 入口，未配置时一并清空', async () => {
+    const user = useUserStore()
+    getEmbyConfigMock.mockResolvedValueOnce({
+      success: true,
+      configured: true,
+      url: 'https://emby.example.com',
+      gatewayUrl: 'https://gateway.example.com',
+    })
+
+    await user.fetchEmbyConfig()
+    expect(user.embyConfigured).toBe(true)
+    expect(user.embyUrl).toBe('https://emby.example.com')
+    expect(user.embyGatewayUrl).toBe('https://gateway.example.com')
+
+    getEmbyConfigMock.mockResolvedValueOnce({
+      success: true,
+      configured: false,
+      url: '',
+      gatewayUrl: '',
+    })
+
+    await user.fetchEmbyConfig()
+    expect(user.embyConfigured).toBe(false)
+    expect(user.embyUrl).toBe('')
+    expect(user.embyGatewayUrl).toBe('')
+  })
 })

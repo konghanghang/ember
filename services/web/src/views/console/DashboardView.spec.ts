@@ -44,6 +44,7 @@ const userStoreState = reactive({
     createdAt: '2025-01-01T00:00:00Z',
   },
   embyUrl: 'https://emby.example.com',
+  embyGatewayUrl: '',
   embyConfigured: true,
 })
 
@@ -66,6 +67,9 @@ vi.mock('@/store/user', () => ({
     },
     get embyUrl() {
       return userStoreState.embyUrl
+    },
+    get embyGatewayUrl() {
+      return userStoreState.embyGatewayUrl
     },
     get embyConfigured() {
       return userStoreState.embyConfigured
@@ -132,6 +136,7 @@ describe('DashboardView 过期用户概览', () => {
     userStoreState.profile.expiresAt = '2026-01-01T00:00:00Z'
     userStoreState.profile.embyDisabled = true
     userStoreState.embyUrl = 'https://emby.example.com'
+    userStoreState.embyGatewayUrl = ''
     userStoreState.embyConfigured = true
 
     fetchEmbyConfigMock.mockResolvedValue({
@@ -177,5 +182,50 @@ describe('DashboardView 过期用户概览', () => {
     expect(wrapper.text()).toContain('服务器访问已锁定')
     expect(wrapper.text()).not.toContain('当前可用')
     expect(wrapper.text()).not.toContain('打开')
+  })
+
+  it('配置 Gateway 地址时主推 Gateway 并将默认入口作为次入口，未配置时主推默认入口', async () => {
+    userStoreState.profile.resourceAccessGranted = true
+    userStoreState.profile.expiresAt = '2099-01-01T00:00:00Z'
+    userStoreState.profile.embyDisabled = false
+    userStoreState.embyUrl = 'https://emby.example.com'
+    userStoreState.embyGatewayUrl = 'https://gateway.example.com'
+
+    const dualWrapper = mountView()
+    await flushPromises()
+
+    const dualRows = dualWrapper.findAll('[data-test="emby-access-link"]')
+    expect(dualRows).toHaveLength(2)
+    expect(dualRows[0].text()).toContain('Gateway 入口')
+    expect(dualRows[0].text()).toContain('推荐')
+    expect(dualRows[0].text()).toContain('支持 115 直链播放')
+    expect(dualRows[0].text()).toContain('https://gateway.example.com')
+    expect(dualRows[0].findAll('button')[1].classes()).toContain('btn-ember')
+
+    expect(dualRows[1].text()).toContain('默认入口')
+    expect(dualRows[1].text()).toContain('原服地址，网页端或备用访问')
+    expect(dualRows[1].text()).toContain('https://emby.example.com')
+    expect(dualRows[1].findAll('button')[1].classes()).not.toContain('btn-ember')
+    dualWrapper.unmount()
+
+    userStoreState.embyGatewayUrl = ''
+    const singleWrapper = mountView()
+    await flushPromises()
+
+    const singleRows = singleWrapper.findAll('[data-test="emby-access-link"]')
+    expect(singleRows).toHaveLength(1)
+    expect(singleRows[0].text()).toContain('默认入口')
+    expect(singleRows[0].text()).not.toContain('Gateway 入口')
+    expect(singleRows[0].findAll('button')[1].classes()).toContain('btn-ember')
+    singleWrapper.unmount()
+
+    userStoreState.embyGatewayUrl = 'https://emby.example.com/'
+    const dedupWrapper = mountView()
+    await flushPromises()
+
+    const dedupRows = dedupWrapper.findAll('[data-test="emby-access-link"]')
+    expect(dedupRows).toHaveLength(1)
+    expect(dedupRows[0].text()).toContain('Gateway 入口')
+    dedupWrapper.unmount()
   })
 })

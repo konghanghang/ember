@@ -491,7 +491,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 
 ### 5.8 MediaService (`services/media.go`)
 
-- `GetEmbyConfig()` — 优先返回设置中心里的前端 Emby 地址（配置键沿用 `NEXT_PUBLIC_EMBY_URL`），为空时回退 `EMBY_URL`，供控制台拼接 Emby 图片与地址展示
+- `GetEmbyConfig()` — 返回前端展示所需的默认入口（优先取 `NEXT_PUBLIC_EMBY_URL`，为空时回退 `EMBY_URL`）与可选 `PLAYBACK_GATEWAY_URL`（通过 `/emby/config` 的 `url` 与 `gatewayUrl` 下发）；配置了 `PLAYBACK_GATEWAY_URL` 时概览页主推 Gateway 入口并将默认入口作为次入口，未配置时继续主推默认入口
 - `IsEmbyConfigured()` — 代理 `EmbyService.IsConfigured()`，供 dashboard 媒体接口在调用上游前判断"系统是否已配置 Emby"，避免把"未配置"当成上游错误返回
 - `GetMediaStats()` — 5 分钟 RWMutex 缓存层；Emby integration 继续解析上游 PascalCase，HTTP handler 映射为 `data.movieCount / seriesCount / episodeCount`，Web Dashboard 与 Bot `/count` 共用该 Ember camelCase 合同
 - `GetLatestItems(embyUserID, itemType, limit)` — 通过 Emby `/Users/{userId}/Items/Latest` 获取最近入库媒体，并做短 TTL 去重缓存

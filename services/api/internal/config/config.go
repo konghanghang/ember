@@ -78,6 +78,7 @@ const defaultCronTimezone = "Asia/Shanghai"
 const defaultTelegramUpdateMode = "webhook"
 
 const (
+	PlaybackGatewayURLKey        = "PLAYBACK_GATEWAY_URL"
 	PlaybackGatewayWebEnabledKey = "PLAYBACK_GATEWAY_WEB_ENABLED"
 	LogLevelKey                  = "LOG_LEVEL"
 )
@@ -1217,6 +1218,21 @@ func getConfigDefinitions() []ConfigDefinition {
 			EmptyValueMode: ConfigEmptyValueFallback,
 			EmptyValueHint: "保存为空值后将回退到 Emby 服务地址。",
 			Normalize:      normalizeTrimmedURLAllowEmpty,
+		},
+		{
+			Key:                PlaybackGatewayURLKey,
+			DisableEnvFallback: true,
+			Group:              ConfigGroupMedia,
+			GroupLabel:         "媒体集成",
+			Label:              "Playback Gateway 地址",
+			Description:        "用户在概览页看到的 Gateway 入口地址；配置后主推 Gateway 入口，留空时仅展示默认 Emby 入口",
+			Type:               ConfigValueURL,
+			Editable:           true,
+			Placeholder:        "https://gateway.your-emby.com",
+			AllowEmpty:         true,
+			EmptyValueMode:     ConfigEmptyValueDisable,
+			EmptyValueHint:     "留空后概览页仅展示默认 Emby 入口。",
+			Normalize:          normalizeTrimmedURLAllowEmpty,
 		},
 		{
 			Key:                PlaybackGatewayWebEnabledKey,

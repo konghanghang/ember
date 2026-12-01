@@ -38,6 +38,7 @@ const emptyUser: UserInfo = {
 
 const user = computed(() => userStore.profile ?? emptyUser)
 const embyUrl = computed(() => userStore.embyUrl)
+const embyGatewayUrl = computed(() => userStore.embyGatewayUrl)
 const embyConfigured = computed(() => userStore.embyConfigured)
 const emptyStats: MediaStats = { movieCount: 0, seriesCount: 0, episodeCount: 0 }
 const stats = ref<MediaStats>({ ...emptyStats })
@@ -76,18 +77,56 @@ const membershipStatusHint = computed(() => {
   if (daysLeft.value === null) return ''
   return daysLeft.value <= 0 ? '等待到期检查' : `剩余 ${daysLeft.value} 天`
 })
-const hasEmbyAccessUrl = computed(() => Boolean(embyUrl.value))
+/** 规范化入口地址用于去重比较，避免尾斜杠差异导致展示重复入口。 */
+const normalizeAccessUrl = (value: string) => value.trim().replace(/\/+$/, '')
+
 const embyAccessLinks = computed(() => {
-  const url = embyUrl.value?.trim()
-  if (!url) return []
-  return [
-    {
+  const gateway = embyGatewayUrl.value?.trim() || ''
+  const primary = embyUrl.value?.trim() || ''
+  const links: Array<{
+    id: 'gateway' | 'primary'
+    label: string
+    badge: string
+    hint: string
+    url: string
+    primary: boolean
+  }> = []
+
+  if (gateway) {
+    links.push({
+      id: 'gateway',
+      label: 'Gateway 入口',
+      badge: '推荐',
+      hint: '支持 115 直链播放，客户端优先使用',
+      url: gateway,
+      primary: true
+    })
+    if (primary && normalizeAccessUrl(primary) !== normalizeAccessUrl(gateway)) {
+      links.push({
+        id: 'primary',
+        label: '默认入口',
+        badge: '',
+        hint: '原服地址，网页端或备用访问',
+        url: primary,
+        primary: false
+      })
+    }
+    return links
+  }
+
+  if (primary) {
+    links.push({
       id: 'primary',
       label: '默认入口',
-      url
-    }
-  ]
+      badge: '',
+      hint: '',
+      url: primary,
+      primary: true
+    })
+  }
+  return links
 })
+const hasEmbyAccessUrl = computed(() => embyAccessLinks.value.length > 0)
 
 /** 加载概览与当前权益要求，用请求代次防止旧用户或旧权益响应覆盖新状态。 */
 const fetchOverview = async () => {
@@ -213,37 +252,54 @@ watch(
               </span>
             </div>
 
-            <div v-if="hasEmbyAccessUrl && !showLockedServerState" class="space-y-3">
+            <div
+              v-if="hasEmbyAccessUrl && !showLockedServerState"
+              class="divide-y divide-gray-100 overflow-hidden rounded-xl border border-gray-100 bg-white"
+            >
               <article
                 v-for="link in embyAccessLinks"
                 :key="link.id"
-                class="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm"
+                data-test="emby-access-link"
+                class="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
               >
-                <div class="flex flex-col gap-3 xl:flex-row xl:items-center">
-                  <div class="min-w-0 flex-1">
-                    <p class="text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">{{ link.label }}</p>
-                    <code class="mt-2 block truncate rounded-2xl border border-gray-100 bg-gray-50 px-4 py-3 text-sm text-gray-700">
-                      {{ link.url }}
-                    </code>
-                  </div>
-
-                  <div class="flex items-center gap-2 xl:shrink-0">
-                    <button
-                      aria-label="复制 Emby 地址"
-                      class="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-400 transition-colors hover:bg-gray-50 hover:text-ember cursor-pointer"
-                      @click="copyToClipboard(link.url)"
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <p class="text-xs font-semibold text-gray-800">{{ link.label }}</p>
+                    <span
+                      v-if="link.badge"
+                      class="inline-flex items-center rounded-full bg-ember/10 px-2 py-0.5 text-[10px] font-semibold text-ember"
                     >
-                      <el-icon><CopyDocument /></el-icon>
-                    </button>
-
-                    <button
-                      type="button"
-                      class="btn-ember inline-flex h-11 items-center justify-center rounded-xl px-5 text-sm cursor-pointer"
-                      @click="openEmby(link.url)"
-                    >
-                      打开
-                    </button>
+                      {{ link.badge }}
+                    </span>
+                    <span v-if="link.hint" class="text-[11px] text-gray-400">
+                      {{ link.hint }}
+                    </span>
                   </div>
+                  <code class="mt-1 block truncate text-xs text-gray-500" :title="link.url">
+                    {{ link.url }}
+                  </code>
+                </div>
+
+                <div class="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    :aria-label="`复制${link.label}地址`"
+                    class="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-gray-200 bg-white text-gray-400 transition-colors hover:bg-gray-50 hover:text-ember"
+                    @click="copyToClipboard(link.url)"
+                  >
+                    <el-icon :size="15"><CopyDocument /></el-icon>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="inline-flex h-9 cursor-pointer items-center justify-center rounded-lg px-4 text-xs font-semibold transition-colors"
+                    :class="link.primary
+                      ? 'btn-ember'
+                      : 'border border-gray-200 bg-white text-gray-700 hover:border-ember/40 hover:bg-gray-50 hover:text-ember'"
+                    @click="openEmby(link.url)"
+                  >
+                    打开
+                  </button>
                 </div>
               </article>
             </div>

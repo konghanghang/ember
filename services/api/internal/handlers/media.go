@@ -21,6 +21,8 @@ type MediaHandler struct {
 	service *mediapkg.MediaService
 	// isEmbyConfigured 用于轻量测试注入；生产路径默认指向 service.IsEmbyConfigured。
 	isEmbyConfigured func() bool
+	// getEmbyConfig 用于轻量测试注入；生产路径默认指向 service.GetEmbyConfig。
+	getEmbyConfig func() (mediapkg.EmbyAccessConfig, error)
 	// getMediaStats 用于轻量测试注入；生产路径默认指向 service.GetMediaStats。
 	getMediaStats func() (*embyint.MediaStats, error)
 }
@@ -31,6 +33,7 @@ func NewMediaHandler() *MediaHandler {
 	return &MediaHandler{
 		service:          service,
 		isEmbyConfigured: service.IsEmbyConfigured,
+		getEmbyConfig:    service.GetEmbyConfig,
 		getMediaStats:    service.GetMediaStats,
 	}
 }
@@ -39,8 +42,8 @@ func NewMediaHandler() *MediaHandler {
 // GET /api/v1/emby/config
 //
 // 协议：
-//   - 系统未配置 → 200 {success:true, configured:false, url:""}
-//   - 系统已配置 → 200 {success:true, configured:true, url:"..."}
+//   - 系统未配置 → 200 {success:true, configured:false, url:"", gatewayUrl:""}
+//   - 系统已配置 → 200 {success:true, configured:true, url:"...", gatewayUrl:"..."}
 //   - 真实异常   → 500 {error:"上游服务暂不可用"}
 //
 // "configured=false" 是合法的初始化空状态而非错误，前端据此渲染引导卡片。
@@ -51,22 +54,24 @@ func (h *MediaHandler) GetEmbyConfig(c *gin.Context) {
 			"success":    true,
 			"configured": false,
 			"url":        "",
+			"gatewayUrl": "",
 		})
 		return
 	}
 
-	url, err := h.service.GetEmbyConfig()
+	cfg, err := h.getEmbyConfig()
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
 	}
-	if url == "" {
+	if cfg.URL == "" && cfg.GatewayURL == "" {
 		// 防御：IsConfigured 与 GetEmbyConfig 取值不一致，按未配置态返回。
-		log.Printf("[Media] GetEmbyConfig: IsConfigured=true 但 url 为空，按未初始化态返回")
+		log.Printf("[Media] GetEmbyConfig: IsConfigured=true 但入口地址均为空，按未初始化态返回")
 		c.JSON(http.StatusOK, gin.H{
 			"success":    true,
 			"configured": false,
 			"url":        "",
+			"gatewayUrl": "",
 		})
 		return
 	}
@@ -74,7 +79,8 @@ func (h *MediaHandler) GetEmbyConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success":    true,
 		"configured": true,
-		"url":        url,
+		"url":        cfg.URL,
+		"gatewayUrl": cfg.GatewayURL,
 	})
 }
 

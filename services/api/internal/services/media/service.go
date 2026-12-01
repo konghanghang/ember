@@ -95,19 +95,25 @@ func latestCacheKey(embyUserID, itemType string) string {
 	return itemType
 }
 
-// GetEmbyConfig 获取 Emby 服务器配置
-func (s *MediaService) GetEmbyConfig() (string, error) {
+// EmbyAccessConfig 描述前端概览页可用的 Emby 入口地址集合。
+type EmbyAccessConfig struct {
+	URL        string
+	GatewayURL string
+}
+
+// GetEmbyConfig 获取前端展示所需的 Emby 默认入口与可选 Gateway 入口地址。
+func (s *MediaService) GetEmbyConfig() (EmbyAccessConfig, error) {
 	configService := configpkg.NewConfigService()
-	url := configService.GetString("NEXT_PUBLIC_EMBY_URL")
+	url := strings.TrimSpace(configService.GetString("NEXT_PUBLIC_EMBY_URL"))
 	if url == "" {
-		url = configService.GetString("EMBY_URL")
+		url = strings.TrimSpace(configService.GetString("EMBY_URL"))
 	}
+	gatewayURL := strings.TrimSpace(configService.GetString(configpkg.PlaybackGatewayURLKey))
 
-	if url == "" {
-		return "", nil
-	}
-
-	return url, nil
+	return EmbyAccessConfig{
+		URL:        url,
+		GatewayURL: gatewayURL,
+	}, nil
 }
 
 // IsEmbyConfigured 检查 Emby 集成是否已配置（URL 与 API Key 齐全）。

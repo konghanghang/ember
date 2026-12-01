@@ -10,6 +10,7 @@ export const useUserStore = defineStore('user', () => {
   // auth store 的对应字段从 profile 派生，不再需要双向同步。
   const profile = ref<UserInfo | null>(null)
   const embyUrl = ref<string>('')
+  const embyGatewayUrl = ref<string>('')
   // embyConfigured 表示系统级 Emby 集成是否齐全（URL + API Key）。
   // 默认 true，避免首次进入 dashboard 在探测请求返回前误显示"未配置"空态。
   const embyConfigured = ref<boolean>(true)
@@ -22,12 +23,17 @@ export const useUserStore = defineStore('user', () => {
     embyUrl.value = url
   }
 
+  const setEmbyGatewayUrl = (url: string) => {
+    embyGatewayUrl.value = url
+  }
+
   const setEmbyConfigured = (configured: boolean) => {
     embyConfigured.value = configured
   }
 
   const clearEmbyUrl = () => {
     embyUrl.value = ''
+    embyGatewayUrl.value = ''
   }
 
   const fetchProfile = async () => {
@@ -56,10 +62,11 @@ export const useUserStore = defineStore('user', () => {
 
   const fetchEmbyConfig = async () => {
     const res = await consoleApi.getEmbyConfig()
-    // 兼容：老协议无 configured 字段时按 url 是否为空兜底，确保渐进升级期间行为一致。
-    const configured = res.configured ?? Boolean(res.url)
+    // 兼容：老协议无 configured 字段时按 url / gatewayUrl 是否为空兜底，确保渐进升级期间行为一致。
+    const configured = res.configured ?? Boolean(res.url || res.gatewayUrl)
     setEmbyConfigured(configured)
-    setEmbyUrl(configured ? res.url : '')
+    setEmbyUrl(configured ? (res.url || '') : '')
+    setEmbyGatewayUrl(configured ? (res.gatewayUrl || '') : '')
     return res
   }
 
@@ -72,9 +79,11 @@ export const useUserStore = defineStore('user', () => {
   return {
     profile,
     embyUrl,
+    embyGatewayUrl,
     embyConfigured,
     setProfile,
     setEmbyUrl,
+    setEmbyGatewayUrl,
     setEmbyConfigured,
     clearEmbyUrl,
 

@@ -1299,6 +1299,7 @@ export interface SystemInfoResponse {
 export interface EmbyConfigResponse {
   success: boolean
   url: string
+  gatewayUrl?: string
   configured?: boolean
 }
 

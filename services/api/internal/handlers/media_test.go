@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	mediapkg "github.com/konghang/ember/backend/internal/services/media"
 )
 
 // 关键约定：emby 未配置时三个 dashboard 接口必须返回 200 + configured:false，而不是 500。
@@ -30,12 +31,47 @@ func TestMediaHandlerGetEmbyConfigReturnsUnconfiguredStateWhenEmbyMissing(t *tes
 		Success    bool   `json:"success"`
 		Configured bool   `json:"configured"`
 		URL        string `json:"url"`
+		GatewayURL string `json:"gatewayUrl"`
 	}
 	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("failed to decode response: %v", err)
 	}
-	if !resp.Success || resp.Configured || resp.URL != "" {
+	if !resp.Success || resp.Configured || resp.URL != "" || resp.GatewayURL != "" {
 		t.Fatalf("expected unconfigured state, got %+v", resp)
+	}
+}
+
+func TestMediaHandlerGetEmbyConfigReturnsURLAndGatewayURL(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	handler := &MediaHandler{
+		isEmbyConfigured: func() bool { return true },
+		getEmbyConfig: func() (mediapkg.EmbyAccessConfig, error) {
+			return mediapkg.EmbyAccessConfig{
+				URL:        "https://emby.example.com",
+				GatewayURL: "https://gateway.example.com",
+			}, nil
+		},
+	}
+
+	ctx, recorder := newTestConfigContext(http.MethodGet, "/api/v1/emby/config", nil)
+	handler.GetEmbyConfig(ctx)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected status 200, got %d", recorder.Code)
+	}
+
+	var resp struct {
+		Success    bool   `json:"success"`
+		Configured bool   `json:"configured"`
+		URL        string `json:"url"`
+		GatewayURL string `json:"gatewayUrl"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("failed to decode response: %v", err)
+	}
+	if !resp.Success || !resp.Configured || resp.URL != "https://emby.example.com" || resp.GatewayURL != "https://gateway.example.com" {
+		t.Fatalf("unexpected configured response: %+v", resp)
 	}
 }
 

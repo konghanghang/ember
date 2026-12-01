@@ -358,6 +358,28 @@ func TestPaymentAndTelegramConfigDefinitionsAreEditable(t *testing.T) {
 	}
 }
 
+func TestPlaybackGatewayURLConfigIsDatabaseManagedAndOptional(t *testing.T) {
+	definition, ok := getConfigDefinitionMap()[PlaybackGatewayURLKey]
+	if !ok {
+		t.Fatalf("expected %s definition", PlaybackGatewayURLKey)
+	}
+	if definition.Group != ConfigGroupMedia || definition.Type != ConfigValueURL ||
+		!definition.Editable || !definition.AllowEmpty || definition.RestartRequired ||
+		definition.EnvKey != "" || !definition.DisableEnvFallback ||
+		definition.EmptyValueMode != ConfigEmptyValueDisable {
+		t.Fatalf("unexpected playback gateway URL definition: %+v", definition)
+	}
+	if definition.Normalize == nil {
+		t.Fatal("expected playback gateway URL normalizer")
+	}
+	if got, err := definition.Normalize("  "); err != nil || got != "" {
+		t.Fatalf("Normalize(empty)=(%q,%v), want empty string", got, err)
+	}
+	if got, err := definition.Normalize(" https://gateway.example.com/ "); err != nil || got != "https://gateway.example.com" {
+		t.Fatalf("Normalize(url)=(%q,%v), want trimmed url", got, err)
+	}
+}
+
 func TestPlaybackGatewayWebConfigIsDatabaseManagedAndImmediate(t *testing.T) {
 	definition, ok := getConfigDefinitionMap()[PlaybackGatewayWebEnabledKey]
 	if !ok {
