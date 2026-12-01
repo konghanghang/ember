@@ -1,18 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref } from 'vue'
-import type { Component } from 'vue'
 import { ElMessage } from 'element-plus'
-import {
-  CircleCheckFilled,
-  Clock,
-  Refresh,
-  VideoPlay,
-  WarningFilled
-} from '@element-plus/icons-vue'
-import EmberDateField from '@/components/ember/filters/EmberDateField.vue'
+import { Refresh, VideoPlay } from '@element-plus/icons-vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
-import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue'
-import type { Tone } from '@/components/ember/tokens'
+import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import { addDays, endOfMonthLocal, formatDateLocal, startOfMonthLocal, startOfWeekLocal } from '@/utils/date'
 import { useAuthStore } from '@/store/auth'
 import { getGlobalTVCalendar } from '@/api/console'
@@ -26,21 +17,32 @@ const loading = ref(false)
 const refreshing = ref(false)
 const calendarError = ref('')
 
+const todayDate = formatDateLocal(new Date())
 const calendarData = ref<TVCalendarWeeklyData>({ dateRange: '', days: [] })
 const dayRowRefs = ref<Record<string, HTMLElement | null>>({})
 const failedPosterKeys = ref<Record<string, boolean>>({})
 
 const filters = reactive({
-  weekDate: formatDateLocal(new Date()),
+  weekDate: todayDate,
   status: '' as TVCalendarStatus | ''
 })
 
-const statusOptions: Array<{ label: string; value: TVCalendarStatus | '' }> = [
-  { label: '全部状态', value: '' },
-  { label: '已入库', value: 'ready' },
-  { label: '缺失', value: 'missing' },
-  { label: '今日播出', value: 'today' },
-  { label: '待播', value: 'upcoming' }
+/** 缓存当前周未按状态过滤时的各状态数量，切筛选时仍能直观看到本周分布。 */
+const cachedWeekCounts = ref<{
+  dateRange: string
+  counts: Record<TVCalendarStatus | '', number>
+} | null>(null)
+
+const statusOptions: Array<{
+  label: string
+  value: TVCalendarStatus | ''
+  dotClass: string
+}> = [
+  { label: '全部', value: '', dotClass: 'bg-gray-400' },
+  { label: '今日播出', value: 'today', dotClass: 'bg-amber-500' },
+  { label: '已入库', value: 'ready', dotClass: 'bg-emerald-500' },
+  { label: '缺失', value: 'missing', dotClass: 'bg-red-500' },
+  { label: '待播', value: 'upcoming', dotClass: 'bg-gray-400' }
 ]
 
 const selectableRange = computed(() => {
@@ -56,51 +58,25 @@ const selectableRange = computed(() => {
 const dayColumns = computed(() => calendarData.value.days || [])
 const totalItems = computed(() => dayColumns.value.reduce((sum, day) => sum + day.items.length, 0))
 const activeDayCount = computed(() => dayColumns.value.filter((day) => day.items.length > 0).length)
-const readyCount = computed(() => countItemsByStatus('ready'))
-const todayCount = computed(() => countItemsByStatus('today'))
-const missingCount = computed(() => countItemsByStatus('missing'))
 const hasCalendarItems = computed(() => totalItems.value > 0)
-type SummaryCard = {
-  title: string
-  value: number
-  detail?: string
-  icon: Component
-  tone: Tone
-}
+const isViewingToday = computed(() => filters.weekDate === todayDate)
 
-const summaryCards = computed<SummaryCard[]>(() => [
-  {
-    title: '本周条目',
-    value: totalItems.value,
-    detail: `${activeDayCount.value} 个活跃日期`,
-    icon: VideoPlay,
-    tone: 'neutral'
-  },
-  {
-    title: '已入库',
-    value: readyCount.value,
-    icon: CircleCheckFilled,
-    tone: 'success'
-  },
-  {
-    title: '今日播出',
-    value: todayCount.value,
-    icon: Clock,
-    tone: 'info'
-  },
-  {
-    title: '缺失集数',
-    value: missingCount.value,
-    icon: WarningFilled,
-    tone: 'warning'
-  }
-])
-
-function countItemsByStatus(status: TVCalendarStatus): number {
-  return dayColumns.value.reduce(
+function countItemsByStatus(days: TVCalendarWeeklyData['days'], status: TVCalendarStatus): number {
+  return days.reduce(
     (sum, day) => sum + day.items.filter((item) => item.status === status).length,
     0
   )
+}
+
+/** 获取某个状态胶囊的展示数量；跨周且处于单状态筛选态时仅展示当前激活态计数。 */
+function getStatusCount(status: TVCalendarStatus | ''): number | null {
+  if (cachedWeekCounts.value && cachedWeekCounts.value.dateRange === calendarData.value.dateRange) {
+    return cachedWeekCounts.value.counts[status]
+  }
+  if (filters.status === '' || filters.status === status) {
+    return status === '' ? totalItems.value : countItemsByStatus(dayColumns.value, status)
+  }
+  return null
 }
 
 function extractErrorMessage(error: unknown, fallback: string): string {
@@ -222,7 +198,21 @@ async function fetchCalendar(targetDate?: string): Promise<void> {
       status: filters.status || undefined
     }
     const res = await getGlobalTVCalendar(params)
-    calendarData.value = res.data || { dateRange: '', days: [] }
+    const nextData = res.data || { dateRange: '', days: [] }
+    calendarData.value = nextData
+    if (!filters.status) {
+      const days = nextData.days || []
+      cachedWeekCounts.value = {
+        dateRange: nextData.dateRange,
+        counts: {
+          '': days.reduce((sum, day) => sum + day.items.length, 0),
+          today: countItemsByStatus(days, 'today'),
+          ready: countItemsByStatus(days, 'ready'),
+          missing: countItemsByStatus(days, 'missing'),
+          upcoming: countItemsByStatus(days, 'upcoming')
+        }
+      }
+    }
     shouldScroll = Boolean(targetDate)
   } catch (error) {
     calendarData.value = { dateRange: '', days: [] }
@@ -263,299 +253,255 @@ async function changeWeekDate(): Promise<void> {
   await fetchCalendar(filters.weekDate)
 }
 
+async function jumpToToday(): Promise<void> {
+  filters.weekDate = todayDate
+  await fetchCalendar(todayDate)
+}
+
 onMounted(() => {
   void loadAll()
 })
 </script>
 
 <template>
-  <div class="tv-calendar-shell">
-    <section class="tv-panel overflow-hidden rounded-[32px]">
-      <div class="tv-stage p-6 sm:p-8">
-        <div class="space-y-6">
-          <div class="max-w-3xl">
-            <h1 class="tv-display text-4xl leading-none text-slate-950 sm:text-5xl">追剧日历</h1>
+  <div class="tv-calendar-shell space-y-5">
+    <EmberPageHeaderCard title="追剧日历">
+      <template #titleSuffix>
+        <span
+          v-if="!loading"
+          class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium tabular-nums text-gray-600"
+        >
+          本周 {{ totalItems }} 集 · {{ activeDayCount }} 天有更
+        </span>
+      </template>
+
+      <template #actions>
+        <div class="flex w-full flex-wrap items-center justify-end gap-2.5 sm:w-auto">
+          <div class="w-full sm:w-[168px]">
+            <el-date-picker
+              v-model="filters.weekDate"
+              type="date"
+              value-format="YYYY-MM-DD"
+              format="YYYY-MM-DD"
+              placeholder="定位日期"
+              aria-label="定位日期"
+              :clearable="false"
+              :disabled-date="isWeekDateDisabled"
+              class="w-full input-ember form-date"
+              @change="changeWeekDate"
+            />
           </div>
 
-          <div class="flex flex-wrap items-center gap-3">
-            <button
-              v-if="isAdmin"
-              type="button"
-              :disabled="refreshing"
-              class="inline-flex cursor-pointer items-center gap-2 rounded-full border border-slate-300 bg-white/80 px-5 py-2 text-sm font-semibold text-slate-700 transition-colors hover:border-slate-950 hover:text-slate-950 disabled:cursor-not-allowed disabled:opacity-60"
-              @click="handleSync"
-            >
-              <span v-if="refreshing" class="h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-slate-700"></span>
-              <el-icon v-else :size="16"><Refresh /></el-icon>
-              <span>{{ refreshing ? '同步中...' : '手动同步' }}</span>
-            </button>
-          </div>
+          <button
+            v-if="!isViewingToday"
+            type="button"
+            class="inline-flex h-[42px] cursor-pointer items-center rounded-xl border border-gray-200 bg-white px-3.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50"
+            @click="jumpToToday"
+          >
+            回到今天
+          </button>
 
-          <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <EmberMetricCard
-              v-for="card in summaryCards"
-              :key="card.title"
-              :title="card.title"
-              :value="card.value"
-              :detail="card.detail"
-              :tone="card.tone"
-              value-class="mt-3 text-3xl font-bold text-gray-900"
-            >
-              <div class="mt-3 inline-flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500">
-                <el-icon :size="16">
-                  <component :is="card.icon" />
-                </el-icon>
-              </div>
-            </EmberMetricCard>
-          </div>
-
-          <el-alert
-            v-if="calendarError"
-            class="tv-floating-alert"
-            type="warning"
-            :closable="false"
-            show-icon
-            title="追剧日历暂时不可用"
-            :description="calendarError"
-          />
+          <button
+            v-if="isAdmin"
+            type="button"
+            :disabled="refreshing"
+            class="inline-flex h-[42px] cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+            @click="handleSync"
+          >
+            <span v-if="refreshing" class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-ember"></span>
+            <el-icon v-else :size="16"><Refresh /></el-icon>
+            <span>{{ refreshing ? '同步中...' : '手动同步' }}</span>
+          </button>
         </div>
+      </template>
+
+      <div class="mt-4 flex flex-wrap items-center gap-2">
+        <button
+          v-for="option in statusOptions"
+          :key="option.value"
+          type="button"
+          :class="statusChipClass(option.value)"
+          :aria-pressed="filters.status === option.value"
+          @click="changeStatus(option.value)"
+        >
+          <span
+            v-if="option.value"
+            class="h-1.5 w-1.5 rounded-full"
+            :class="filters.status === option.value ? 'bg-white' : option.dotClass"
+            aria-hidden="true"
+          ></span>
+          <span>{{ option.label }}</span>
+          <span
+            v-if="getStatusCount(option.value) !== null"
+            class="rounded-full px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums"
+            :class="filters.status === option.value ? 'bg-white/20 text-white' : 'bg-gray-100 text-gray-600'"
+          >
+            {{ getStatusCount(option.value) }}
+          </span>
+        </button>
       </div>
 
-      <div class="tv-board p-4 sm:p-6">
-        <div class="flex flex-col gap-4 border-b border-slate-200/80 pb-5 xl:flex-row xl:items-end xl:justify-between">
-          <div class="tv-toolbar">
-            <div class="tv-picker-inline">
-              <div class="tv-picker-copy">
-                <div class="w-full sm:w-[200px]">
-                  <EmberDateField
-                    v-model="filters.weekDate"
-                    label="定位日期"
-                    class="tv-week-picker"
-                    type="date"
-                    value-format="YYYY-MM-DD"
-                    format="YYYY-MM-DD"
-                    placeholder="选择任意日期"
-                    :clearable="false"
-                    :disabled-date="isWeekDateDisabled"
-                    @change="changeWeekDate"
-                  />
-                </div>
-              </div>
-            </div>
-            <div class="tv-status-group">
-              <button
-                v-for="option in statusOptions"
-                :key="option.value"
-                type="button"
-                :class="statusChipClass(option.value)"
-                :aria-pressed="filters.status === option.value"
-                @click="changeStatus(option.value)"
-              >
-                {{ option.label }}
-              </button>
-            </div>
-          </div>
-        </div>
+      <el-alert
+        v-if="calendarError"
+        class="mt-4"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="追剧日历暂时不可用"
+        :description="calendarError"
+      />
+    </EmberPageHeaderCard>
 
-        <div v-if="loading" class="mt-6 space-y-4">
-          <div v-for="index in 7" :key="index" class="tv-day-row animate-pulse">
-            <div class="tv-day-row-head">
-              <div class="h-4 w-12 rounded-full bg-slate-200/70"></div>
-              <div class="mt-3 h-10 w-16 rounded-2xl bg-slate-200/70"></div>
-              <div class="mt-3 h-4 w-20 rounded-full bg-slate-200/60"></div>
-            </div>
-            <div class="tv-day-row-track">
-              <div class="tv-day-row-strip">
-                <div v-for="inner in 7" :key="inner" class="tv-mini-card rounded-[18px] bg-white/90">
-                  <div class="h-24 rounded-[14px] bg-slate-200/70"></div>
-                  <div class="mt-3 h-4 w-4/5 rounded-full bg-slate-200/70"></div>
-                  <div class="mt-2 h-3 w-3/5 rounded-full bg-slate-200/60"></div>
-                  <div class="mt-4 h-7 w-full rounded-full bg-slate-200/70"></div>
-                </div>
+    <div v-if="loading" class="space-y-3">
+      <div v-for="index in 5" :key="index" class="tv-day-row animate-pulse">
+        <div class="tv-day-row-head">
+          <div class="h-3.5 w-10 rounded-full bg-gray-200/80"></div>
+          <div class="mt-2 h-8 w-16 rounded-xl bg-gray-200/80"></div>
+          <div class="mt-3 h-5 w-14 rounded-full bg-gray-200/70"></div>
+        </div>
+        <div class="tv-day-row-track">
+          <div class="tv-day-row-strip">
+            <div v-for="inner in 5" :key="inner" class="tv-mini-card overflow-hidden">
+              <div class="aspect-[2/3] bg-gray-200/70"></div>
+              <div class="space-y-2 p-2.5">
+                <div class="h-3.5 w-4/5 rounded-full bg-gray-200/80"></div>
+                <div class="h-3 w-3/5 rounded-full bg-gray-200/60"></div>
               </div>
             </div>
           </div>
         </div>
+      </div>
+    </div>
 
-        <EmberEmptyStateCard
-          v-else-if="!hasCalendarItems"
-          class="mt-6"
-          :icon="VideoPlay"
-          title="当前周历还没有可展示条目"
-          description="切换其他状态筛选，或让管理员手动同步一次。"
+    <EmberEmptyStateCard
+      v-else-if="!hasCalendarItems"
+      :icon="VideoPlay"
+      title="当前周历还没有可展示条目"
+      description="切换其他状态筛选，或让管理员手动同步一次。"
+    >
+      <template v-if="isAdmin" #actions>
+        <button
+          type="button"
+          :disabled="refreshing"
+          class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+          @click="handleSync"
         >
-          <template v-if="isAdmin" #actions>
-            <button
-              type="button"
-              :disabled="refreshing"
-              class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
-              @click="handleSync"
-            >
-              <span v-if="refreshing" class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-ember"></span>
-              <el-icon v-else :size="16"><Refresh /></el-icon>
-              <span>{{ refreshing ? '同步中...' : '立即同步' }}</span>
-            </button>
-          </template>
-        </EmberEmptyStateCard>
+          <span v-if="refreshing" class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-ember"></span>
+          <el-icon v-else :size="16"><Refresh /></el-icon>
+          <span>{{ refreshing ? '同步中...' : '立即同步' }}</span>
+        </button>
+      </template>
+    </EmberEmptyStateCard>
 
-        <div v-else class="mt-6 space-y-4">
-          <article
-            v-for="day in dayColumns"
-            :key="day.date"
-            :ref="element => setDayRowRef(day.date, element as HTMLElement | null)"
-            class="tv-day-row"
-            :class="{
-              'tv-day-row-today': day.isToday,
-              'tv-day-row-active': day.items.length > 0
-            }"
-          >
-            <div class="tv-day-row-head">
-              <div>
-                <p class="text-xs font-medium uppercase tracking-[0.22em] text-slate-400">{{ dayDateMonth(day.date) }}</p>
-                <div class="mt-2 flex items-end gap-1.5">
-                  <span class="text-[2rem] font-semibold leading-none text-slate-950">{{ dayDateNumber(day.date) }}</span>
-                  <span class="pb-1 text-sm text-slate-500">{{ day.weekdayCn }}</span>
-                </div>
-              </div>
-              <span class="mt-3 inline-flex rounded-full border border-slate-200 bg-white/85 px-2.5 py-1 text-[11px] font-medium text-slate-600">
-                {{ day.isToday ? '今天' : `${day.items.length} 集` }}
+    <div v-else class="space-y-3">
+      <article
+        v-for="day in dayColumns"
+        :key="day.date"
+        :ref="element => setDayRowRef(day.date, element as HTMLElement | null)"
+        class="tv-day-row"
+        :class="{
+          'tv-day-row-today': day.isToday,
+          'tv-day-row-active': day.items.length > 0,
+          'tv-day-row-compact': day.items.length === 0
+        }"
+      >
+        <template v-if="day.items.length === 0">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5">
+              <span class="text-sm font-semibold tabular-nums text-gray-700">
+                {{ dayDateMonth(day.date) }}{{ dayDateNumber(day.date) }}
+              </span>
+              <span class="text-xs text-gray-500">{{ day.weekdayCn }}</span>
+              <span
+                v-if="day.isToday"
+                class="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+              >
+                今天
               </span>
             </div>
+            <span class="text-xs text-gray-400">当日无更新</span>
+          </div>
+        </template>
 
-            <div v-if="day.items.length === 0" class="tv-day-row-empty">
-              <p class="max-w-[220px] text-sm leading-6 text-slate-400">当天没有命中当前视图和状态筛选</p>
+        <template v-else>
+          <div class="tv-day-row-head">
+            <div>
+              <p class="text-xs font-medium tracking-wide text-gray-400">{{ dayDateMonth(day.date) }}</p>
+              <div class="mt-1.5 flex items-end gap-1.5">
+                <span class="text-[1.85rem] font-semibold leading-none tabular-nums text-gray-900">{{ dayDateNumber(day.date) }}</span>
+                <span class="pb-0.5 text-sm text-gray-500">{{ day.weekdayCn }}</span>
+              </div>
             </div>
+            <span
+              class="mt-3 inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium tabular-nums"
+              :class="day.isToday ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-gray-200 bg-gray-50 text-gray-600'"
+            >
+              {{ day.isToday ? `今天 · ${day.items.length} 集` : `${day.items.length} 集` }}
+            </span>
+          </div>
 
-            <div v-else class="tv-day-row-track">
-              <div class="tv-day-row-strip">
-                <div
-                  v-for="item in day.items"
-                  :key="`${day.date}-${item.tmdbId}-${item.season}-${item.episode}`"
-                  class="tv-mini-card"
-                >
-                  <div class="tv-mini-poster-shell">
-                    <div class="tv-mini-poster">
-                      <img
-                        v-if="canRenderPoster(item.tmdbId, item.posterUrl)"
-                        :src="item.posterUrl"
-                        :alt="item.showName"
-                        class="h-full w-full object-cover"
-                        loading="lazy"
-                        @error="handlePosterError(item.tmdbId, item.posterUrl)"
-                      />
-                      <div v-else class="flex h-full w-full items-center justify-center text-lg font-semibold text-slate-800">
-                        {{ getPosterFallback(item.showName) }}
-                      </div>
-                    </div>
-                    <div class="tv-mini-overlay">
-                      <span :class="statusBadgeClass(item.status)">{{ statusText(item.status) }}</span>
-                      <span class="tv-mini-code">
-                        S{{ String(item.season).padStart(2, '0') }} · E{{ item.episode }}
-                      </span>
+          <div class="tv-day-row-track">
+            <div class="tv-day-row-strip">
+              <div
+                v-for="item in day.items"
+                :key="`${day.date}-${item.tmdbId}-${item.season}-${item.episode}`"
+                class="tv-mini-card"
+              >
+                <div class="tv-mini-poster-shell">
+                  <div class="tv-mini-poster">
+                    <img
+                      v-if="canRenderPoster(item.tmdbId, item.posterUrl)"
+                      :src="item.posterUrl"
+                      :alt="item.showName"
+                      class="h-full w-full object-cover"
+                      loading="lazy"
+                      @error="handlePosterError(item.tmdbId, item.posterUrl)"
+                    />
+                    <div v-else class="flex h-full w-full items-center justify-center text-lg font-semibold text-gray-700">
+                      {{ getPosterFallback(item.showName) }}
                     </div>
                   </div>
-
-                  <div class="mt-3">
-                    <p class="truncate text-sm font-semibold text-slate-950">{{ item.showName }}</p>
-                    <p
-                      v-if="item.episodeName"
-                      class="mt-1 line-clamp-1 text-[11px] leading-5 text-slate-500"
-                    >
-                      {{ item.episodeName }}
-                    </p>
-                    <div class="mt-3">
-                      <span class="truncate text-[10px] font-medium uppercase tracking-[0.16em] text-slate-400">{{ item.airDate }}</span>
-                    </div>
+                  <div class="tv-mini-overlay">
+                    <span :class="statusBadgeClass(item.status)">{{ statusText(item.status) }}</span>
+                    <span class="tv-mini-code">
+                      S{{ String(item.season).padStart(2, '0') }} · E{{ item.episode }}
+                    </span>
                   </div>
+                </div>
+
+                <div class="p-2.5">
+                  <p class="truncate text-sm font-semibold text-gray-900" :title="item.showName">{{ item.showName }}</p>
+                  <p
+                    v-if="item.episodeName"
+                    class="mt-0.5 truncate text-[11px] leading-4 text-gray-500"
+                    :title="item.episodeName"
+                  >
+                    {{ item.episodeName }}
+                  </p>
                 </div>
               </div>
             </div>
-          </article>
-        </div>
-      </div>
-    </section>
+          </div>
+        </template>
+      </article>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .tv-calendar-shell {
-  --tv-paper: #ffffff;
-  --tv-ink: #1f1a1a;
-  --tv-muted: #7b6f69;
-  --tv-line: rgba(166, 154, 148, 0.22);
-  --tv-shadow: 0 14px 34px rgba(31, 26, 26, 0.05);
   --tv-shadow-soft: 0 8px 18px rgba(31, 26, 26, 0.035);
-}
-
-.tv-panel {
-  border: 1px solid rgba(232, 224, 219, 0.9);
-  background: #ffffff;
-  box-shadow: var(--tv-shadow);
-}
-
-.tv-stage {
-  position: relative;
-  overflow: hidden;
-  background:
-    radial-gradient(circle at top left, rgba(251, 191, 36, 0.08), transparent 26%),
-    linear-gradient(180deg, #fffdf8 0%, #ffffff 68%);
-}
-
-.tv-stage::after {
-  content: '';
-  position: absolute;
-  inset: auto -80px -110px auto;
-  width: 280px;
-  height: 280px;
-  border-radius: 999px;
-  background: radial-gradient(circle, rgba(31, 26, 26, 0.06), transparent 68%);
-  pointer-events: none;
-}
-
-.tv-board {
-  border-top: 1px solid rgba(232, 224, 219, 0.9);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 247, 245, 0.85));
-}
-
-.tv-display {
-  font-family: inherit;
-  font-weight: 700;
-  letter-spacing: -0.03em;
-}
-
-.tv-day-row,
-.tv-mini-card {
-  backdrop-filter: blur(14px);
-}
-
-.tv-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem 1rem;
-}
-
-.tv-picker-inline {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-}
-
-.tv-picker-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
 }
 
 .tv-status-chip {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.4rem;
   border-radius: 999px;
   border: 1px solid rgba(215, 205, 199, 0.95);
   background: #ffffff;
-  padding: 0.5rem 0.9rem;
+  padding: 0.375rem 0.75rem;
   font-size: 0.78rem;
   font-weight: 600;
   color: #605550;
@@ -581,21 +527,9 @@ onMounted(() => {
   color: #ffffff;
 }
 
-.tv-picker-card {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.tv-status-group {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem;
-}
-.tv-mini-poster {
-  overflow: hidden;
-  background: linear-gradient(145deg, #f8d7a3 0%, #fff3db 100%);
+.tv-status-chip:focus-visible {
+  outline: 2px solid rgba(31, 26, 26, 0.85);
+  outline-offset: 2px;
 }
 
 .tv-day-row {
@@ -611,6 +545,13 @@ onMounted(() => {
 
 .tv-day-row-active {
   background: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 252, 247, 0.96));
+}
+
+.tv-day-row-compact {
+  display: block;
+  min-height: 52px;
+  padding: 0.8rem 1rem;
+  background: rgba(255, 255, 255, 0.86);
 }
 
 .tv-day-row-today {
@@ -651,22 +592,16 @@ onMounted(() => {
 .tv-day-row-strip {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: 136px;
+  grid-auto-columns: 148px;
   gap: 0.75rem;
 }
 
-.tv-day-row-empty {
-  display: flex;
-  align-items: center;
-  min-height: 140px;
-  padding-left: 0.5rem;
-}
-
 .tv-mini-card {
-  border-radius: 18px;
+  overflow: hidden;
+  border-radius: 16px;
   border: 1px solid rgba(232, 224, 219, 0.88);
   background: rgba(255, 255, 255, 0.98);
-  padding: 0.55rem;
+  padding: 0;
   box-shadow: 0 6px 14px rgba(31, 26, 26, 0.04);
   transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
 }
@@ -680,15 +615,17 @@ onMounted(() => {
 .tv-mini-poster-shell {
   position: relative;
   overflow: hidden;
-  border-radius: 14px;
+  border-radius: 0;
   background: linear-gradient(180deg, rgba(31, 26, 26, 0.08), rgba(31, 26, 26, 0.32));
 }
 
 .tv-mini-poster {
   width: 100%;
-  aspect-ratio: 3 / 4;
-  border-radius: 14px;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: 0;
   flex-shrink: 0;
+  background: linear-gradient(145deg, #f8d7a3 0%, #fff3db 100%);
 }
 
 .tv-mini-overlay {
@@ -748,46 +685,20 @@ onMounted(() => {
   color: #605550;
 }
 
-.tv-floating-alert :deep(.el-alert) {
-  border-radius: 24px;
-}
-
-.tv-status-chip:focus-visible {
-  outline: 2px solid rgba(31, 26, 26, 0.85);
-  outline-offset: 2px;
-}
-
 @media (max-width: 1279px) {
   .tv-day-row {
     grid-template-columns: 96px minmax(0, 1fr);
   }
 
   .tv-day-row-strip {
-    grid-auto-columns: 128px;
+    grid-auto-columns: 138px;
   }
 }
 
 @media (max-width: 767px) {
-  .tv-stage,
-  .tv-panel,
   .tv-day-row {
     border-radius: 18px;
-  }
-
-  .tv-day-row {
     grid-template-columns: 1fr;
-  }
-
-  .tv-toolbar,
-  .tv-picker-card,
-  .tv-picker-inline {
-    width: 100%;
-    align-items: stretch;
-    flex-direction: column;
-  }
-
-  .tv-picker-copy {
-    width: 100%;
   }
 
   .tv-day-row-head {
@@ -798,12 +709,13 @@ onMounted(() => {
   }
 
   .tv-day-row-strip {
-    grid-auto-columns: 132px;
+    grid-auto-columns: 136px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tv-status-chip {
+  .tv-status-chip,
+  .tv-mini-card {
     transition: none;
   }
 }
