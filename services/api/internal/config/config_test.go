@@ -641,6 +641,32 @@ func TestValidateTelegramChatID(t *testing.T) {
 	}
 }
 
+func TestValidateTelegramBotUsername(t *testing.T) {
+	if err := validateTelegramBotUsernameAllowEmpty(""); err != nil {
+		t.Fatalf("expected empty bot username to be allowed, got %v", err)
+	}
+	if err := validateTelegramBotUsernameAllowEmpty("  @ember_test_bot  "); err != nil {
+		t.Fatalf("expected @-prefixed bot username to be valid, got %v", err)
+	}
+	normalized, err := normalizeTelegramBotUsername("  @ember_test_bot  ")
+	if err != nil || normalized != "ember_test_bot" {
+		t.Fatalf("expected normalized username ember_test_bot, got %q err=%v", normalized, err)
+	}
+	for _, invalid := range []string{"ab", "@@ember_bot", "ember-bot", "ember bot", "https://t.me/ember_bot"} {
+		if err := validateTelegramBotUsernameAllowEmpty(invalid); err == nil {
+			t.Fatalf("expected %q to fail validation", invalid)
+		}
+	}
+
+	def, ok := getConfigDefinitionMap()["TELEGRAM_BOT_USERNAME"]
+	if !ok {
+		t.Fatalf("expected TELEGRAM_BOT_USERNAME to be registered")
+	}
+	if !def.Editable || !def.AllowEmpty || def.RestartRequired || def.Group != ConfigGroupNotification {
+		t.Fatalf("unexpected TELEGRAM_BOT_USERNAME definition: %+v", def)
+	}
+}
+
 func TestTurnstileConfigDefinitions(t *testing.T) {
 	definitions := getConfigDefinitionMap()
 	testCases := []struct {

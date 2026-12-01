@@ -823,6 +823,16 @@ onMounted(() => {
                   <code class="block rounded-xl border border-gray-200 bg-white px-4 py-5 text-center text-xl font-bold tracking-wider text-gray-900 sm:text-2xl">
                     /bind {{ telegramBindCode.code }}
                   </code>
+                  <a
+                    v-if="telegramBindCode.deepLink"
+                    :href="telegramBindCode.deepLink"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-test="telegram-deep-link-btn"
+                    class="btn-ember inline-flex h-11 w-full items-center justify-center rounded-xl px-5 text-sm font-semibold cursor-pointer"
+                  >
+                    在 Telegram 中一键绑定
+                  </a>
                   <div class="flex flex-col gap-3 text-xs text-gray-500 sm:flex-row sm:items-center sm:justify-between">
                     <span>有效至 {{ formatDateTime(telegramBindCode.expiresAt, 'time') }}</span>
                     <button

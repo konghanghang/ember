@@ -49,9 +49,11 @@ from app.handlers.telegram_handler import (
     handle_bind,
     handle_callback,
     handle_count,
+    handle_help,
     handle_info,
     handle_libraries,
     handle_libraries_callback,
+    handle_menu_callback,
     handle_new_member,
     handle_pending_reject_reason,
     handle_refresh_menu,
@@ -60,6 +62,7 @@ from app.handlers.telegram_handler import (
     handle_resetpw,
     handle_search,
     handle_search_callback,
+    handle_start,
     send_payment_notification,
     send_registration_notification,
     send_auto_approved_subscription_notification,
@@ -159,8 +162,11 @@ tg_app.add_handler(TypeHandler(Update, handle_update_lifecycle), group=-1)
 tg_app.add_handler(CallbackQueryHandler(handle_callback, pattern=r"^(approve|reject):"))
 tg_app.add_handler(CallbackQueryHandler(handle_search_callback, pattern=r"^sub:"))
 tg_app.add_handler(CallbackQueryHandler(handle_libraries_callback, pattern=r"^lib:"))
+tg_app.add_handler(CallbackQueryHandler(handle_menu_callback, pattern=r"^menu:"))
 tg_app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
 tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_pending_reject_reason))
+tg_app.add_handler(CommandHandler("start", handle_start))
+tg_app.add_handler(CommandHandler("help", handle_help))
 tg_app.add_handler(CommandHandler("bind", handle_bind))
 tg_app.add_handler(CommandHandler("count", handle_count))
 tg_app.add_handler(CommandHandler("info", handle_info))
@@ -268,6 +274,7 @@ async def resolve_command_scope_chat_ids() -> tuple[int | None, int | None]:
 
 async def sync_bot_commands() -> None:
     commands = [
+        BotCommand("start", "打开主菜单"),
         BotCommand("search", "搜索影视"),
         BotCommand("bind", "绑定 Ember 账号"),
         BotCommand("count", "查看媒体库统计"),
@@ -275,6 +282,7 @@ async def sync_bot_commands() -> None:
         BotCommand("libraries", "管理媒体库显示"),
         BotCommand("redeem", "兑换续期码"),
         BotCommand("resetpw", "重置密码"),
+        BotCommand("help", "查看使用帮助"),
     ]
     admin_chat_id, group_chat_id = await resolve_command_scope_chat_ids()
 

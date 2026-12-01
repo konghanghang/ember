@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import AccountCenterView from './AccountCenterView.vue'
 import {
   applyCurrentUserMediaLibraryPolicySync,
+  generateTelegramBindCode,
   getUserMediaLibraries,
   resetUserMediaLibraryPreferences,
   sendEmailChangeCode,
@@ -1117,5 +1118,46 @@ describe('AccountCenterView 密码修改', () => {
     expect(userStoreState.profile.passwordResetRequired).toBe(false)
     expect(authStoreState.passwordResetRequired).toBe(false)
     expect(wrapper.find('[data-test="password-reset-banner"]').exists()).toBe(false)
+  })
+
+  it('生成绑定码返回 deepLink 时展示 Telegram 一键绑定按钮', async () => {
+    vi.mocked(generateTelegramBindCode).mockResolvedValueOnce({
+      code: '654321',
+      expiresAt: '2026-12-01T18:05:00Z',
+      botUsername: 'ember_helper_bot',
+      deepLink: 'https://t.me/ember_helper_bot?start=bind_654321',
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const generateBtn = wrapper.findAll('button').find(item => item.text().includes('生成绑定验证码'))
+    expect(generateBtn, '未找到生成绑定验证码按钮').toBeTruthy()
+    await generateBtn!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('/bind 654321')
+    const deepLinkBtn = wrapper.find('[data-test="telegram-deep-link-btn"]')
+    expect(deepLinkBtn.exists()).toBe(true)
+    expect(deepLinkBtn.attributes('href')).toBe('https://t.me/ember_helper_bot?start=bind_654321')
+    expect(deepLinkBtn.attributes('target')).toBe('_blank')
+  })
+
+  it('生成绑定码未返回 deepLink 时隐藏一键绑定按钮并保留手动绑定码', async () => {
+    vi.mocked(generateTelegramBindCode).mockResolvedValueOnce({
+      code: '123456',
+      expiresAt: '2026-12-01T18:05:00Z',
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const generateBtn = wrapper.findAll('button').find(item => item.text().includes('生成绑定验证码'))
+    expect(generateBtn, '未找到生成绑定验证码按钮').toBeTruthy()
+    await generateBtn!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('/bind 123456')
+    expect(wrapper.find('[data-test="telegram-deep-link-btn"]').exists()).toBe(false)
   })
 })

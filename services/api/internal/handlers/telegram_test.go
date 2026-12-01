@@ -122,6 +122,78 @@ func TestTelegramHandlerGenerateBindCodeMapsErrors(t *testing.T) {
 	}
 }
 
+func TestTelegramHandlerGenerateBindCodeDeepLink(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	expiresAt := time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC)
+
+	testCases := []struct {
+		name            string
+		botUsername     string
+		wantBotUsername string
+		wantDeepLink    string
+	}{
+		{
+			name:            "configured with at prefix",
+			botUsername:     " @ember_helper_bot ",
+			wantBotUsername: "ember_helper_bot",
+			wantDeepLink:    "https://t.me/ember_helper_bot?start=bind_654321",
+		},
+		{
+			name:            "empty bot username omits deepLink",
+			botUsername:     "",
+			wantBotUsername: "",
+			wantDeepLink:    "",
+		},
+		{
+			name:            "invalid bot username omits deepLink",
+			botUsername:     "bad-bot/name",
+			wantBotUsername: "",
+			wantDeepLink:    "",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			handler := &TelegramHandler{
+				telegramService: &stubTelegramService{
+					generateBindCodeFn: func(userID string) (string, time.Time, error) {
+						return "654321", expiresAt, nil
+					},
+				},
+				getBotUsername: func() string {
+					return tc.botUsername
+				},
+			}
+
+			ctx, recorder := newTestTelegramContext(http.MethodPost, "/api/v1/telegram/bindcode", nil)
+			ctx.Set("userID", "user_1")
+			handler.GenerateBindCode(ctx)
+
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("expected status 200, got %d body=%s", recorder.Code, recorder.Body.String())
+			}
+
+			var resp struct {
+				Code        string `json:"code"`
+				BotUsername string `json:"botUsername"`
+				DeepLink    string `json:"deepLink"`
+			}
+			if err := json.Unmarshal(recorder.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("failed to decode response: %v", err)
+			}
+			if resp.Code != "654321" {
+				t.Fatalf("expected code 654321, got %q", resp.Code)
+			}
+			if resp.BotUsername != tc.wantBotUsername {
+				t.Fatalf("expected botUsername %q, got %q", tc.wantBotUsername, resp.BotUsername)
+			}
+			if resp.DeepLink != tc.wantDeepLink {
+				t.Fatalf("expected deepLink %q, got %q", tc.wantDeepLink, resp.DeepLink)
+			}
+		})
+	}
+}
+
 func TestTelegramHandlerUnbindMapsErrors(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

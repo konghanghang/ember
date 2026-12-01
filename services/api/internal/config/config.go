@@ -1848,6 +1848,22 @@ func getConfigDefinitions() []ConfigDefinition {
 			Normalize:          normalizeTrimmedString,
 		},
 		{
+			Key:             "TELEGRAM_BOT_USERNAME",
+			EnvKey:          "TELEGRAM_BOT_USERNAME",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram Bot 用户名",
+			Description:     "用于生成 Web 端一键绑定跳转链接（不含 @），留空时仅展示手动 /bind 验证码",
+			Type:            ConfigValueString,
+			DefaultValue:    "",
+			Placeholder:     "my_ember_bot",
+			Editable:        true,
+			RestartRequired: false,
+			AllowEmpty:      true,
+			Validate:        validateTelegramBotUsernameAllowEmpty,
+			Normalize:       normalizeTelegramBotUsername,
+		},
+		{
 			Key:               "TELEGRAM_WEBHOOK_SECRET",
 			EnvKey:            "TELEGRAM_WEBHOOK_SECRET",
 			Group:             ConfigGroupDeployment,
@@ -2122,6 +2138,41 @@ func validateTelegramSignedChatIDAllowEmpty(value string) error {
 	chatID, err := strconv.ParseInt(trimmed, 10, 64)
 	if err != nil || chatID == 0 {
 		return errors.New("Telegram 群组 Chat ID 无效")
+	}
+	return nil
+}
+
+// NormalizeTelegramBotUsername 去除首尾空白和单个前导 @，并校验是否仅包含字母、数字和下划线。
+func NormalizeTelegramBotUsername(value string) (string, bool) {
+	trimmed := strings.TrimSpace(value)
+	trimmed = strings.TrimPrefix(trimmed, "@")
+	if trimmed == "" {
+		return "", false
+	}
+	if len(trimmed) < 3 || len(trimmed) > 64 {
+		return "", false
+	}
+	for _, r := range trimmed {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' {
+			continue
+		}
+		return "", false
+	}
+	return trimmed, true
+}
+
+func normalizeTelegramBotUsername(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	return strings.TrimPrefix(trimmed, "@"), nil
+}
+
+func validateTelegramBotUsernameAllowEmpty(value string) error {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	if _, ok := NormalizeTelegramBotUsername(trimmed); !ok {
+		return errors.New("Telegram Bot 用户名仅支持 3-64 位字母、数字和下划线")
 	}
 	return nil
 }

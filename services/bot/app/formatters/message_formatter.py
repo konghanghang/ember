@@ -701,3 +701,75 @@ def make_tv_confirm_keyboard(selected_season: int) -> InlineKeyboardMarkup:
             InlineKeyboardButton("↩ 返回结果", callback_data="sub:back"),
         ],
     ])
+
+
+def format_start_menu() -> str:
+    """格式化私聊 /start 欢迎与主菜单说明文本。"""
+    return (
+        "🔥 <b>欢迎使用 Ember Bot</b>\n\n"
+        "可通过下方快捷按钮直接查看账号、媒体库或使用帮助；"
+        "如需搜片求片或兑换续期，请直接发送对应命令：\n"
+        "• <code>/search 片名</code> — 搜索影视并求片\n"
+        "• <code>/bind 验证码</code> — 绑定 Ember 账号\n"
+        "• <code>/redeem 兑换码</code> — 兑换续期码"
+    )
+
+
+def format_help_message(is_admin: bool = False) -> str:
+    """格式化私聊 /help 帮助文本；仅配置管理员可见管理员命令段。"""
+    lines = [
+        "📖 <b>Ember Bot 使用帮助</b>",
+        "",
+        "<b>常用命令（私聊）</b>",
+        "• <code>/start</code> — 打开主菜单面板",
+        "• <code>/bind 6位验证码</code> — 绑定 Ember 账号（支持控制台一键跳转）",
+        "• <code>/info</code> — 查看账号信息与分组权益",
+        "• <code>/libraries</code> — 管理个人媒体库显示偏好",
+        "• <code>/count</code> — 查看当前媒体库统计",
+        "• <code>/search 关键词</code> — 搜索影视并提交求片",
+        "• <code>/redeem 兑换码</code> — 兑换续期码",
+        "• <code>/resetpw 新密码</code> — 重置账号密码",
+        "• <code>/help</code> — 查看本帮助",
+    ]
+    if is_admin:
+        lines.extend([
+            "",
+            "<b>管理员命令</b>",
+            "• <code>/refresh_menu</code> — 强制刷新当前群菜单（群聊）",
+            "• <code>/refresh_menu_chat chatId userId</code> — 定向清理群成员旧菜单",
+        ])
+    return "\n".join(lines)
+
+
+def format_media_stats(stats: dict) -> str:
+    """格式化媒体库统计结果。"""
+    movie_count = int(stats.get("movieCount", 0) or 0)
+    series_count = int(stats.get("seriesCount", 0) or 0)
+    episode_count = int(stats.get("episodeCount", 0) or 0)
+    return (
+        "🎬 <b>当前媒体库统计</b>\n\n"
+        f"电影：<b>{movie_count}</b>\n"
+        f"剧集：<b>{series_count}</b>\n"
+        f"总集数：<b>{episode_count}</b>"
+    )
+
+
+def make_main_menu_keyboard() -> InlineKeyboardMarkup:
+    """生成私聊主菜单快捷按钮面板。"""
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("👤 账号信息", callback_data="menu:info"),
+            InlineKeyboardButton("📚 媒体库设置", callback_data="menu:libraries"),
+        ],
+        [
+            InlineKeyboardButton("🎬 媒体库统计", callback_data="menu:count"),
+            InlineKeyboardButton("❓ 使用帮助", callback_data="menu:help"),
+        ],
+    ])
+
+
+def make_menu_back_keyboard() -> InlineKeyboardMarkup:
+    """生成返回私聊主菜单的快捷按钮。"""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("↩ 返回主菜单", callback_data="menu:home")],
+    ])

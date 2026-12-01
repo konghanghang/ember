@@ -2,6 +2,7 @@ import asyncio
 import os
 import sys
 import types
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -1117,6 +1118,119 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIs(query.edit_message_text.await_args.kwargs["reply_markup"], old_keyboard)
         query.answer.assert_awaited_once_with("操作失败：同步任务处理中", show_alert=True)
         message.reply_text.assert_not_called()
+
+    async def test_handle_start_without_args_sends_main_menu(self) -> None:
+        message = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")
+        update = _StubUpdate(message=message)
+        context = SimpleNamespace(args=[], bot=SimpleNamespace())
+
+        await telegram_handler.handle_start(update, context)
+
+        message.reply_text.assert_awaited_once()
+        text = message.reply_text.await_args.args[0]
+        self.assertIn("欢迎使用 Ember Bot", text)
+        markup = message.reply_text.await_args.kwargs["reply_markup"]
+        callback_datas = [btn.callback_data for row in markup.inline_keyboard for btn in row]
+        self.assertEqual(callback_datas, ["menu:info", "menu:libraries", "menu:count", "menu:help"])
+
+    async def test_handle_start_deep_link_binds_account_and_shows_menu(self) -> None:
+        message = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")
+        update = _StubUpdate(message=message)
+        context = SimpleNamespace(args=["bind_654321"], bot=SimpleNamespace())
+
+        with patch.object(
+            telegram_handler.api_client,
+            "verify_telegram_bind",
+            AsyncMock(return_value={"username": "alice"}),
+        ) as bind_mock:
+            await telegram_handler.handle_start(update, context)
+
+        bind_mock.assert_awaited_once_with(1001, "654321")
+        message.reply_text.assert_awaited_once()
+        self.assertIn("alice", message.reply_text.await_args.args[0])
+        self.assertIsNotNone(message.reply_text.await_args.kwargs.get("reply_markup"))
+
+    async def test_handle_start_deep_link_rejects_invalid_code_without_api_call(self) -> None:
+        message = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")
+        update = _StubUpdate(message=message)
+        context = SimpleNamespace(args=["bind_abc"], bot=SimpleNamespace())
+
+        with patch.object(
+            telegram_handler.api_client,
+            "verify_telegram_bind",
+            AsyncMock(),
+        ) as bind_mock:
+            await telegram_handler.handle_start(update, context)
+
+        bind_mock.assert_not_called()
+        message.reply_text.assert_awaited_once()
+        self.assertIn("验证码格式无效", message.reply_text.await_args.args[0])
+
+    async def test_handle_start_deep_link_blocked_in_group_chat(self) -> None:
+        message = _StubMessage(chat_id=-1001, user_id=1001, chat_type="supergroup")
+        update = _StubUpdate(message=message)
+        context = SimpleNamespace(args=["bind_654321"], bot=SimpleNamespace())
+
+        with patch.object(
+            telegram_handler.api_client,
+            "verify_telegram_bind",
+            AsyncMock(),
+        ) as bind_mock:
+            await telegram_handler.handle_start(update, context)
+
+        bind_mock.assert_not_called()
+        message.reply_text.assert_awaited_once()
+        self.assertIn("私聊", message.reply_text.await_args.args[0])
+
+    async def test_handle_help_hides_admin_commands_for_regular_user_and_shows_for_admin(self) -> None:
+        user_msg = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")
+        with patch.object(
+            telegram_handler,
+            "is_bot_admin",
+            AsyncMock(return_value=(False, "not admin")),
+        ):
+            await telegram_handler.handle_help(_StubUpdate(message=user_msg), SimpleNamespace(bot=SimpleNamespace()))
+        self.assertNotIn("/refresh_menu", user_msg.reply_text.await_args.args[0])
+
+        admin_msg = _StubMessage(chat_id=1002, user_id=1002, chat_type="private")
+        with patch.object(
+            telegram_handler,
+            "is_bot_admin",
+            AsyncMock(return_value=(True, None)),
+        ):
+            await telegram_handler.handle_help(_StubUpdate(message=admin_msg), SimpleNamespace(bot=SimpleNamespace()))
+        self.assertIn("/refresh_menu", admin_msg.reply_text.await_args.args[0])
+
+    async def test_handle_menu_callback_count_and_fallback_reply_on_edit_error(self) -> None:
+        message = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")
+        query = _StubQuery(data="menu:count", user_id=1001, message=message)
+        query.edit_message_text = AsyncMock(side_effect=RuntimeError("message can't be edited"))
+        update = _StubUpdate(callback_query=query)
+
+        with patch.object(
+            telegram_handler.api_client,
+            "get_media_stats",
+            AsyncMock(return_value={"success": True, "data": {"movieCount": 12, "seriesCount": 3, "episodeCount": 45}}),
+        ):
+            await telegram_handler.handle_menu_callback(update, SimpleNamespace(bot=SimpleNamespace()))
+
+        query.answer.assert_awaited_once()
+        query.edit_message_text.assert_awaited_once()
+        message.reply_text.assert_awaited_once()
+        self.assertIn("12", message.reply_text.await_args.args[0])
+        self.assertIn("45", message.reply_text.await_args.args[0])
+
+    async def test_handle_menu_callback_blocks_group_chat(self) -> None:
+        message = _StubMessage(chat_id=-1001, user_id=1001, chat_type="supergroup")
+        query = _StubQuery(data="menu:info", user_id=1001, message=message)
+        update = _StubUpdate(callback_query=query)
+
+        with patch.object(telegram_handler.api_client, "get_account_info", AsyncMock()) as info_mock:
+            await telegram_handler.handle_menu_callback(update, SimpleNamespace(bot=SimpleNamespace()))
+
+        info_mock.assert_not_called()
+        query.answer.assert_awaited_once_with("请在私聊中使用此功能", show_alert=True)
+
 
 
 if __name__ == "__main__":

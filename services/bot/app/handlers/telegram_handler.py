@@ -21,6 +21,8 @@ from app.formatters.message_formatter import (
     format_account_info,
     format_auto_approved_subscription_message,
     format_bind_success,
+    format_help_message,
+    format_media_stats,
     format_payment_message,
     format_ranking_message,
     format_registration_message,
@@ -28,8 +30,11 @@ from app.formatters.message_formatter import (
     format_result_message,
     format_search_detail,
     format_search_results,
+    format_start_menu,
     format_subscription_message,
     format_subscription_result_message,
+    make_main_menu_keyboard,
+    make_menu_back_keyboard,
     make_movie_detail_keyboard,
     make_tv_confirm_keyboard,
     make_tv_season_keyboard,
@@ -911,6 +916,179 @@ async def handle_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE) 
     asyncio.create_task(_delete_later(context.bot, sent.chat_id, sent.message_id, 30))
 
 
+async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """处理 /start 私聊引导、主菜单与 Deep-Link 一键绑定（/start bind_<code>）。"""
+    message = update.message
+    if message is None or message.from_user is None:
+        return
+
+    if message.chat.type != "private":
+        await message.reply_text(_private_only_tip())
+        return
+
+    args = context.args or []
+    if not args:
+        await message.reply_text(
+            format_start_menu(),
+            parse_mode="HTML",
+            reply_markup=make_main_menu_keyboard(),
+        )
+        return
+
+    payload = str(args[0]).strip()
+    if payload.startswith("bind_"):
+        code = payload[len("bind_"):]
+        if len(code) != 6 or not code.isdigit():
+            await message.reply_text(
+                "⚠️ 绑定链接中的验证码格式无效，请返回 Ember 控制台重新生成绑定验证码。\n\n"
+                + format_start_menu(),
+                parse_mode="HTML",
+                reply_markup=make_main_menu_keyboard(),
+            )
+            return
+
+        result = await api_client.verify_telegram_bind(message.from_user.id, code)
+        if result is None:
+            await message.reply_text("❌ 服务暂时不可用，请稍后重试")
+            return
+        if "error" in result:
+            await message.reply_text(f"❌ {escape(str(result['error']))}", parse_mode="HTML")
+            return
+
+        await message.reply_text(
+            format_bind_success(result),
+            parse_mode="HTML",
+            reply_markup=make_main_menu_keyboard(),
+        )
+        return
+
+    await message.reply_text(
+        "⚠️ 链接参数无效，请返回 Ember 控制台重新获取链接。\n\n" + format_start_menu(),
+        parse_mode="HTML",
+        reply_markup=make_main_menu_keyboard(),
+    )
+
+
+async def handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """处理 /help 私聊命令，按角色展示可用命令说明。"""
+    message = update.message
+    if message is None or message.from_user is None:
+        return
+
+    if message.chat.type != "private":
+        await message.reply_text(_private_only_tip())
+        return
+
+    is_admin, _ = await is_bot_admin(
+        context.bot,
+        chat_id=message.chat_id,
+        user_id=message.from_user.id,
+        allow_group_admin=False,
+    )
+    await message.reply_text(
+        format_help_message(is_admin=is_admin),
+        parse_mode="HTML",
+        reply_markup=make_menu_back_keyboard(),
+    )
+
+
+async def _edit_or_reply_menu(
+    query,
+    text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    """更新主菜单消息；当原消息无法编辑时优雅降级为发送新消息。"""
+    try:
+        await query.edit_message_text(
+            text,
+            parse_mode="HTML",
+            reply_markup=reply_markup,
+        )
+    except Exception as err:
+        if "message is not modified" in str(err).lower():
+            return
+        logger.warning("编辑主菜单消息失败，降级为新消息: err=%s", err)
+        if query.message is not None:
+            await query.message.reply_text(
+                text,
+                parse_mode="HTML",
+                reply_markup=reply_markup,
+            )
+
+
+async def handle_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """处理私聊主菜单按钮回调（menu:*）。"""
+    query = update.callback_query
+    if query is None or query.data is None or query.from_user is None:
+        return
+
+    if query.message is not None and query.message.chat.type != "private":
+        await query.answer("请在私聊中使用此功能", show_alert=True)
+        return
+
+    await query.answer()
+    action = query.data
+
+    if action == "menu:home":
+        await _edit_or_reply_menu(query, format_start_menu(), make_main_menu_keyboard())
+        return
+
+    if action == "menu:help":
+        chat_id = query.message.chat_id if query.message is not None else query.from_user.id
+        is_admin, _ = await is_bot_admin(
+            context.bot,
+            chat_id=chat_id,
+            user_id=query.from_user.id,
+            allow_group_admin=False,
+        )
+        await _edit_or_reply_menu(
+            query,
+            format_help_message(is_admin=is_admin),
+            make_menu_back_keyboard(),
+        )
+        return
+
+    if action == "menu:info":
+        result = await api_client.get_account_info(query.from_user.id)
+        if result is None:
+            text = "❌ 服务暂时不可用，请稍后重试"
+        elif "error" in result:
+            text = f"❌ {escape(str(result['error']))}"
+        else:
+            text = format_account_info(result)
+        await _edit_or_reply_menu(query, text, make_menu_back_keyboard())
+        return
+
+    if action == "menu:count":
+        result = await api_client.get_media_stats()
+        if result is None:
+            text = "❌ 媒体库统计暂不可用，请稍后重试"
+        elif not result.get("success") or "data" not in result:
+            error_text = str(result.get("error", "查询媒体库统计失败"))
+            text = f"❌ {escape(error_text)}"
+        else:
+            text = format_media_stats(result["data"])
+        await _edit_or_reply_menu(query, text, make_menu_back_keyboard())
+        return
+
+    if action == "menu:libraries":
+        result = await api_client.get_media_library_settings(query.from_user.id)
+        if result is None:
+            await _edit_or_reply_menu(query, "❌ 媒体库设置暂不可用，请稍后重试", make_menu_back_keyboard())
+            return
+        if "error" in result:
+            await _edit_or_reply_menu(
+                query,
+                f"❌ {escape(str(result['error']))}",
+                make_menu_back_keyboard(),
+            )
+            return
+
+        text, keyboard = _format_library_settings(_unwrap_payload_data(result))
+        await _edit_or_reply_menu(query, text, keyboard)
+        return
+
+
 async def handle_bind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     message = update.message
     if message is None or message.from_user is None:
@@ -981,16 +1159,8 @@ async def handle_count(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await message.reply_text(f"❌ {escape(error_text)}", parse_mode="HTML")
         return
 
-    stats = result["data"]
-    movie_count = int(stats.get("movieCount", 0) or 0)
-    series_count = int(stats.get("seriesCount", 0) or 0)
-    episode_count = int(stats.get("episodeCount", 0) or 0)
-
     await message.reply_text(
-        "🎬 <b>当前媒体库统计</b>\n\n"
-        f"电影：<b>{movie_count}</b>\n"
-        f"剧集：<b>{series_count}</b>\n"
-        f"总集数：<b>{episode_count}</b>",
+        format_media_stats(result["data"]),
         parse_mode="HTML",
     )
 

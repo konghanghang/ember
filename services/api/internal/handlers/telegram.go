@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	configpkg "github.com/konghang/ember/backend/internal/config"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	telegrampkg "github.com/konghang/ember/backend/internal/services/telegram"
@@ -26,6 +27,7 @@ type telegramHandlerService interface {
 
 type TelegramHandler struct {
 	telegramService telegramHandlerService
+	getBotUsername  func() string
 }
 
 const telegramBindGenericError = "绑定失败，请重新生成验证码后再试"
@@ -36,10 +38,20 @@ var peekPendingReject = telegrampkg.PeekPendingReject
 func NewTelegramHandler() *TelegramHandler {
 	return &TelegramHandler{
 		telegramService: telegrampkg.NewDefaultService(),
+		getBotUsername: func() string {
+			return configpkg.NewConfigService().GetString("TELEGRAM_BOT_USERNAME")
+		},
 	}
 }
 
-// GenerateBindCode 生成 Telegram 绑定码
+func (h *TelegramHandler) resolveTelegramBotUsername() (string, bool) {
+	if h.getBotUsername == nil {
+		return "", false
+	}
+	return configpkg.NormalizeTelegramBotUsername(h.getBotUsername())
+}
+
+// GenerateBindCode 生成 Telegram 绑定码，并在配置了合法 Bot 用户名时附带 Deep-Link 一键绑定地址。
 func (h *TelegramHandler) GenerateBindCode(c *gin.Context) {
 	userID, exists := c.Get("userID")
 	if !exists {
@@ -60,10 +72,16 @@ func (h *TelegramHandler) GenerateBindCode(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
+	resp := gin.H{
 		"code":      code,
 		"expiresAt": expiresAt,
-	})
+	}
+	if botUsername, ok := h.resolveTelegramBotUsername(); ok {
+		resp["botUsername"] = botUsername
+		resp["deepLink"] = "https://t.me/" + botUsername + "?start=bind_" + code
+	}
+
+	c.JSON(http.StatusOK, resp)
 }
 
 // Unbind 解绑 Telegram

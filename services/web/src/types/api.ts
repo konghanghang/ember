@@ -761,6 +761,8 @@ export interface RedeemCodeResponse {
 export interface TelegramBindCodeResponse {
   code: string
   expiresAt: string
+  botUsername?: string
+  deepLink?: string
 }
 
 export interface RegistrationModeResponse {

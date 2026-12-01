@@ -1,6 +1,6 @@
 # Bot 入口引导、Deep-Link 一键绑定与快捷菜单面板实现方案
 
-> 状态：待开发
+> 状态：已完成本地实现与验证（待提交后归档）
 > 负责人：Ember
 > 更新时间：2026-12-01
 
@@ -139,8 +139,12 @@
 
 ## 状态与推进清单
 
-- 已完成项：需求范围与现有绑定/配置契约核对完成，计划落稿。
-- 剩余项：API 配置与响应扩展、Web 按钮接入、Bot 命令与菜单回调实现、单测与文档同步。
+- 已完成项：
+  - API 新增 `TELEGRAM_BOT_USERNAME` 配置项与校验，扩展 `POST /api/v1/telegram/bindcode` 按需返回 `botUsername` 与 `deepLink`，并补齐单测。
+  - Web `AccountCenterView.vue` 在返回 `deepLink` 时展示 Ember 风格“在 Telegram 中一键绑定”按钮，并补齐 Vitest 单测。
+  - Bot 新增私聊 `/start`（含 `bind_<code>` Deep-Link 一键绑定）、`/help`（按角色分级）与 `menu:*` 主菜单面板回调，同步命令菜单并补齐 pytest 单测。
+  - 参考文档（`bot-architecture-reference.md`、`api-endpoint-catalog.md`、`configuration-reference.md`）已同步更新。
+- 剩余项：合入提交与线上真实 Telegram 客户端手工验测。
 - 归档条件：代码与单测合入 `master`、现行参考文档同步完成、本地编译/测试通过后可移入 `docs/archive/plan/bot-telegram/`。
 
 ## 落地后文档处理
