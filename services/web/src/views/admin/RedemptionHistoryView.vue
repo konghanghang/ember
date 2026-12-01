@@ -87,7 +87,7 @@ onMounted(() => {
       <EmberFilterPanel
         wrapper-class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]"
         content-class="grid grid-cols-1 gap-3 lg:grid-cols-[260px_320px]"
-        actions-class="flex items-center gap-2 self-end xl:ml-auto xl:shrink-0"
+        actions-class="flex items-center justify-end gap-2 self-end xl:ml-auto xl:shrink-0"
       >
         <EmberSearchInput
           v-model="queryParams.username"

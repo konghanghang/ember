@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { planEntitlementText, validateSinglePlan } from '@/utils/entitlements'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Plus, Delete, Refresh, EditPen, Goods, Search } from '@element-plus/icons-vue'
+import { Plus, Delete, EditPen, Goods, Search } from '@element-plus/icons-vue'
 import { createPlan, deletePlan, getPlanGroups, getPlans, updatePlan } from '@/api/admin'
 import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
 import EmberSelectField from '@/components/ember/filters/EmberSelectField.vue'
@@ -268,14 +268,7 @@ onMounted(async () => {
       <template #actions>
         <div class="flex flex-wrap items-center gap-3">
           <button
-            @click="fetchData"
-            class="inline-flex h-11 w-11 items-center justify-center cursor-pointer rounded-xl border border-gray-200 bg-white text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-900"
-            aria-label="刷新付费方案列表"
-            title="刷新列表"
-          >
-            <el-icon :size="20"><Refresh /></el-icon>
-          </button>
-          <button
+            type="button"
             @click="dialogVisible = true"
             class="btn-ember inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99]"
           >
@@ -288,7 +281,7 @@ onMounted(async () => {
       <EmberFilterPanel
         wrapper-class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]"
         content-class="grid grid-cols-1 gap-3 md:grid-cols-2"
-        actions-class="flex items-center gap-2 self-end xl:ml-auto xl:shrink-0"
+        actions-class="flex items-center justify-end gap-2 self-end xl:ml-auto xl:shrink-0"
       >
         <EmberSelectField
           v-model="queryParams.planGroup"
@@ -467,8 +460,9 @@ onMounted(async () => {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="dialogVisible = false"
-            class="cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -530,7 +524,7 @@ onMounted(async () => {
             <el-input-number v-model="editForm.days" :min="1" :precision="0" class="w-full !w-full form-number" />
           </el-form-item>
 
-          <div class="grid grid-cols-2 gap-6">
+          <div class="grid grid-cols-1 gap-6 sm:grid-cols-2">
             <el-form-item label="排序">
               <el-input-number v-model="editForm.sortOrder" :min="0" class="w-full !w-full form-number" />
             </el-form-item>
@@ -538,7 +532,7 @@ onMounted(async () => {
             <el-form-item label="状态">
               <div class="flex h-[42px] w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
                 <span class="text-sm text-gray-600">{{ editForm.isActive ? '启用' : '下架' }}</span>
-                <el-switch v-model="editForm.isActive" />
+                <el-switch v-model="editForm.isActive" aria-label="切换方案启用状态" />
               </div>
             </el-form-item>
           </div>
@@ -547,8 +541,9 @@ onMounted(async () => {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="editDialogVisible = false"
-            class="cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>

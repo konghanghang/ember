@@ -117,8 +117,9 @@ onBeforeUnmount(() => {
 
         <el-form v-if="step === 1" @submit.prevent="handleSendCode" size="large" class="space-y-6">
           <div class="space-y-1">
-            <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱</label>
+            <label for="forgot-email" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱</label>
             <el-input
+              id="forgot-email"
               v-model="form.email"
               placeholder="请输入注册邮箱"
               class="input-ember"
@@ -138,13 +139,13 @@ onBeforeUnmount(() => {
         <el-form v-else @submit.prevent="handleReset" size="large" class="space-y-6">
           <div class="space-y-4">
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱</label>
-              <el-input :model-value="form.email" disabled class="input-ember" :prefix-icon="Message" />
+              <label for="forgot-email-readonly" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱</label>
+              <el-input id="forgot-email-readonly" :model-value="form.email" disabled class="input-ember" :prefix-icon="Message" />
             </div>
 
             <div class="space-y-1">
               <div class="flex items-center justify-between ml-1 mr-1">
-                <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider">验证码</label>
+                <label for="forgot-code" class="text-xs font-semibold text-text-secondary uppercase tracking-wider">验证码</label>
                 <button
                   type="button"
                   class="text-xs text-ember hover:text-ember/80 transition-colors disabled:text-text-muted disabled:cursor-not-allowed cursor-pointer"
@@ -155,6 +156,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <el-input
+                id="forgot-code"
                 v-model="form.code"
                 placeholder="请输入 6 位验证码"
                 maxlength="6"
@@ -163,8 +165,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">新密码</label>
+              <label for="forgot-new-password" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">新密码</label>
               <el-input
+                id="forgot-new-password"
                 v-model="form.newPassword"
                 type="password"
                 placeholder="至少 6 位"
@@ -175,8 +178,9 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">确认密码</label>
+              <label for="forgot-confirm-password" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">确认密码</label>
               <el-input
+                id="forgot-confirm-password"
                 v-model="form.confirmPassword"
                 type="password"
                 placeholder="再次输入新密码"

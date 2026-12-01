@@ -850,7 +850,12 @@ async function saveRanks() {
             </el-form-item>
           </div>
 
-          <el-form-item label="观看保号"><el-switch v-model="createForm.watchRetentionEnabled" /></el-form-item>
+          <el-form-item label="观看保号">
+            <div class="flex h-[42px] w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
+              <span class="text-sm text-gray-600">{{ createForm.watchRetentionEnabled ? '开启' : '关闭' }}</span>
+              <el-switch v-model="createForm.watchRetentionEnabled" aria-label="开启观看保号" />
+            </div>
+          </el-form-item>
           <template v-if="createForm.watchRetentionEnabled">
             <el-form-item label="考核周期（天）"><el-input-number v-model="createForm.watchRetentionDays" :min="1" :max="3650" :precision="0" class="form-number w-full" /></el-form-item>
             <el-form-item label="最低观看分钟数"><el-input-number v-model="createForm.watchRetentionMinMinutes" :min="1" :max="5256000" :precision="0" class="form-number w-full" /></el-form-item>
@@ -903,8 +908,9 @@ async function saveRanks() {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="dialogVisible = false"
-            class="rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 cursor-pointer"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -950,7 +956,12 @@ async function saveRanks() {
             </el-form-item>
           </div>
 
-          <el-form-item label="观看保号"><el-switch v-model="editForm.watchRetentionEnabled" /></el-form-item>
+          <el-form-item label="观看保号">
+            <div class="flex h-[42px] w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
+              <span class="text-sm text-gray-600">{{ editForm.watchRetentionEnabled ? '开启' : '关闭' }}</span>
+              <el-switch v-model="editForm.watchRetentionEnabled" aria-label="开启观看保号" />
+            </div>
+          </el-form-item>
           <template v-if="editForm.watchRetentionEnabled">
             <el-form-item label="考核周期（天）"><el-input-number v-model="editForm.watchRetentionDays" :min="1" :max="3650" :precision="0" class="form-number w-full" /></el-form-item>
             <el-form-item label="最低观看分钟数"><el-input-number v-model="editForm.watchRetentionMinMinutes" :min="1" :max="5256000" :precision="0" class="form-number w-full" /></el-form-item>
@@ -1003,8 +1014,9 @@ async function saveRanks() {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="editDialogVisible = false"
-            class="rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 cursor-pointer"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -1060,8 +1072,9 @@ async function saveRanks() {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="mediaDialogVisible = false"
-            class="rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 cursor-pointer"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -1139,8 +1152,9 @@ async function saveRanks() {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="policyDialogVisible = false"
-            class="rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 cursor-pointer"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -1170,7 +1184,7 @@ async function saveRanks() {
           type="button"
           :disabled="rankSaving"
           @click="rankDialog = false"
-          class="cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900 disabled:opacity-70"
+          class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-70"
         >取消</button>
         <button
           type="button"

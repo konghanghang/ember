@@ -127,6 +127,13 @@ function rankBadgeClass(rank: number): string {
   return 'border-gray-200 bg-white text-gray-500'
 }
 
+/** 为榜单前三名提供克制的层级底色区分，强化头部条目的扫读辨识度。 */
+function rankRowClass(rank: number): string {
+  if (rank === 1) return 'border-amber-200/80 bg-gradient-to-r from-amber-50/50 via-white to-white hover:from-amber-50/80'
+  if (rank === 2 || rank === 3) return 'border-gray-200/80 bg-gray-50/40 hover:bg-gray-50/80'
+  return 'border-gray-100 bg-white hover:bg-stone-50/70'
+}
+
 function clearRankingState() {
   movies.value = []
   episodes.value = []
@@ -335,13 +342,15 @@ onMounted(() => {
     <EmberPageHeaderCard title="播放排行榜">
       <template #actions>
         <div class="flex w-full flex-col gap-3 md:w-auto md:flex-wrap md:items-center md:justify-end lg:flex-row">
-          <EmberSegmentTabs
-            v-model="period"
-            :tabs="periodTabs"
-            :full-width="false"
-            ariaLabel="排行周期切换"
-            @change="handlePeriodChange"
-          />
+          <div class="max-w-full overflow-x-auto">
+            <EmberSegmentTabs
+              v-model="period"
+              :tabs="periodTabs"
+              :full-width="false"
+              ariaLabel="排行周期切换"
+              @change="handlePeriodChange"
+            />
+          </div>
 
           <div class="w-full md:w-[172px]">
             <el-date-picker
@@ -457,7 +466,7 @@ onMounted(() => {
       v-if="authStore.isAdmin"
       v-model="allowlistDialogVisible"
       title="配置统计媒体库"
-      width="min(920px, calc(100vw - 24px))"
+      width="920px"
     >
       <div class="space-y-4">
         <div class="grid gap-3 md:grid-cols-3">
@@ -513,7 +522,9 @@ onMounted(() => {
             </div>
           </div>
 
-          <el-skeleton v-if="allowlistLoading" :rows="3" animated />
+          <div v-if="allowlistLoading" class="px-5 py-4">
+            <el-skeleton :rows="3" animated />
+          </div>
 
           <EmberEmptyStateCard
             v-else-if="allowlistLoadFailed"
@@ -674,7 +685,7 @@ onMounted(() => {
               </div>
               <div class="text-right">
                 <p class="text-xs font-semibold tracking-wide text-gray-400">榜内播放</p>
-                <p class="text-lg font-semibold text-gray-950">{{ movieTotalPlays }}</p>
+                <p class="text-lg font-semibold tabular-nums text-gray-950">{{ movieTotalPlays }}</p>
               </div>
             </div>
           </div>
@@ -692,7 +703,8 @@ onMounted(() => {
               <article
                 v-for="item in movies"
                 :key="`${item.itemKey || item.itemName}-${item.rank}`"
-                class="grid items-center gap-3 rounded-2xl border border-gray-100 px-4 py-3 transition-colors duration-200 hover:bg-stone-50/70 md:grid-cols-[52px_minmax(0,1fr)]"
+                class="grid items-center gap-3 rounded-2xl border px-4 py-3 transition-colors duration-200 md:grid-cols-[52px_minmax(0,1fr)]"
+                :class="rankRowClass(item.rank)"
               >
                 <div class="flex items-center justify-center md:justify-start">
                   <span
@@ -704,7 +716,7 @@ onMounted(() => {
                 </div>
                 <div class="min-w-0">
                   <h3 class="truncate text-sm font-semibold text-gray-900">{{ item.itemName }}</h3>
-                  <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                  <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-gray-500">
                     <span class="inline-flex items-center">
                       <el-icon :size="12" class="mr-1 text-gray-400"><Timer /></el-icon>
                       <span>{{ formatDuration(item.duration) }}</span>
@@ -733,7 +745,7 @@ onMounted(() => {
               </div>
               <div class="text-right">
                 <p class="text-xs font-semibold tracking-wide text-gray-400">榜内播放</p>
-                <p class="text-lg font-semibold text-gray-950">{{ episodeTotalPlays }}</p>
+                <p class="text-lg font-semibold tabular-nums text-gray-950">{{ episodeTotalPlays }}</p>
               </div>
             </div>
           </div>
@@ -751,7 +763,8 @@ onMounted(() => {
               <article
                 v-for="item in episodes"
                 :key="`${item.itemKey || item.itemName}-${item.rank}`"
-                class="grid items-center gap-3 rounded-2xl border border-gray-100 px-4 py-3 transition-colors duration-200 hover:bg-stone-50/70 md:grid-cols-[52px_minmax(0,1fr)]"
+                class="grid items-center gap-3 rounded-2xl border px-4 py-3 transition-colors duration-200 md:grid-cols-[52px_minmax(0,1fr)]"
+                :class="rankRowClass(item.rank)"
               >
                 <div class="flex items-center justify-center md:justify-start">
                   <span
@@ -763,7 +776,7 @@ onMounted(() => {
                 </div>
                 <div class="min-w-0">
                   <h3 class="truncate text-sm font-semibold text-gray-900">{{ item.itemName }}</h3>
-                  <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-500">
+                  <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-gray-500">
                     <span class="inline-flex items-center">
                       <el-icon :size="12" class="mr-1 text-gray-400"><Timer /></el-icon>
                       <span>{{ formatDuration(item.duration) }}</span>

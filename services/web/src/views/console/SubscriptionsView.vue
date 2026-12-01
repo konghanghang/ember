@@ -856,8 +856,7 @@ onMounted(fetchData)
     <EmberFormDialog
       v-model="showManualDialog"
       title="手动下载"
-      width="min(920px, calc(100vw - 2rem))"
-      :show-close="false"
+      width="920px"
       :close-on-click-modal="!manualSearching && !manualDispatching"
       :close-on-press-escape="!manualSearching && !manualDispatching"
     >
@@ -979,8 +978,7 @@ onMounted(fetchData)
     <EmberFormDialog
       v-model="showResubmitDialog"
       title="再次提交"
-      width="min(720px, calc(100vw - 2rem))"
-      :show-close="false"
+      width="720px"
       :close-on-click-modal="!resubmitting"
       :close-on-press-escape="!resubmitting"
     >

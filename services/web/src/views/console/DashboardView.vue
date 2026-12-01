@@ -156,7 +156,7 @@ watch(
 
 <template>
   <div class="space-y-6" v-loading="loading">
-    <section class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
+    <section class="overflow-hidden rounded-2xl border border-gray-100 border-t-2 border-t-ember/80 bg-white shadow-sm">
       <div class="grid gap-6 p-6 md:p-8 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <div class="rounded-2xl border border-gray-100 bg-gray-50 p-5">
           <div class="flex flex-col gap-5">
@@ -293,9 +293,9 @@ watch(
       </div>
 
       <div class="grid gap-4 p-4 md:grid-cols-3 md:p-6">
-        <EmberMetricCard title="电影收藏" :value="stats.movieCount" />
-        <EmberMetricCard title="剧集收藏" :value="stats.seriesCount" />
-        <EmberMetricCard title="总集数" :value="stats.episodeCount" />
+        <EmberMetricCard title="电影收藏" :value="stats.movieCount" value-class="mt-3 text-3xl font-bold tabular-nums text-gray-900" />
+        <EmberMetricCard title="剧集收藏" :value="stats.seriesCount" value-class="mt-3 text-3xl font-bold tabular-nums text-gray-900" />
+        <EmberMetricCard title="总集数" :value="stats.episodeCount" value-class="mt-3 text-3xl font-bold tabular-nums text-gray-900" />
       </div>
     </section>
 

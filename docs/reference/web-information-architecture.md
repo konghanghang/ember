@@ -84,7 +84,6 @@
   - Computed: `isAuthenticated`, `isAdmin`, `isUser`
   - Actions: `login`, `register`, `logout`, `setAuth`, `setSessionFromProfile`, `clearAuth`, `restoreAuth`, `initCrossTabSync`, `loadProtectionConfig`
 - `store/user.ts`：用户状态管理
-- `store/admin.ts`：管理员状态管理
 
 ### 2.2 API 层
 

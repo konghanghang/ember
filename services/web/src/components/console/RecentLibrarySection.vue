@@ -54,35 +54,59 @@ function cleanupPosterURLs(activeIDs: string[]) {
   }
 }
 
+const POSTER_PRELOAD_CONCURRENCY = 4
+
+/**
+ * 以有限并发批量预加载当前列表的海报 Blob，避免串行阻塞或瞬时并发过高；
+ * 切换标签或重新拉取时通过 requestToken 丢弃过期结果。
+ */
 async function preloadPosterURLs(nextItems: LatestMediaItem[], requestToken: number, mediaType: 'Movie' | 'Series') {
+  const pendingIDs: string[] = []
   for (const item of nextItems) {
     const id = item.id?.trim()
     if (!id || posterURLMap.value[id] || loadingPosterIDs.has(id)) {
       continue
     }
-
     loadingPosterIDs.add(id)
-    try {
-      const blob = await getMediaPoster(id, mediaType)
-      if (requestToken !== fetchLatestRequestToken || mediaType !== activeType.value) {
+    pendingIDs.push(id)
+  }
+
+  let cursor = 0
+  const workerCount = Math.min(POSTER_PRELOAD_CONCURRENCY, pendingIDs.length)
+  const runWorker = async () => {
+    while (cursor < pendingIDs.length) {
+      const id = pendingIDs[cursor++]
+      if (!id) {
         continue
       }
-      if (blob && blob.size > 0) {
-        const objectURL = URL.createObjectURL(blob)
-        objectURLs.add(objectURL)
-        posterURLMap.value[id] = objectURL
-      } else {
+      if (requestToken !== fetchLatestRequestToken || mediaType !== activeType.value) {
+        loadingPosterIDs.delete(id)
+        continue
+      }
+      try {
+        const blob = await getMediaPoster(id, mediaType)
+        if (requestToken !== fetchLatestRequestToken || mediaType !== activeType.value) {
+          continue
+        }
+        if (blob && blob.size > 0) {
+          const objectURL = URL.createObjectURL(blob)
+          objectURLs.add(objectURL)
+          posterURLMap.value[id] = objectURL
+        } else {
+          posterURLMap.value[id] = placeholderPoster
+        }
+      } catch {
+        if (requestToken !== fetchLatestRequestToken || mediaType !== activeType.value) {
+          continue
+        }
         posterURLMap.value[id] = placeholderPoster
+      } finally {
+        loadingPosterIDs.delete(id)
       }
-    } catch {
-      if (requestToken !== fetchLatestRequestToken || mediaType !== activeType.value) {
-        continue
-      }
-      posterURLMap.value[id] = placeholderPoster
-    } finally {
-      loadingPosterIDs.delete(id)
     }
   }
+
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
 }
 
 async function fetchLatest() {
@@ -210,7 +234,7 @@ onBeforeUnmount(() => {
     <div class="p-6">
       <div v-if="loading" class="overflow-x-auto pb-2 recent-library-scroller">
         <div class="flex min-w-max gap-4">
-          <div v-for="(_item, idx) in skeletonItems" :key="idx" class="w-[9.5rem] shrink-0 space-y-3 sm:w-[10.5rem] lg:w-[11rem]">
+          <div v-for="(_item, idx) in skeletonItems" :key="idx" class="w-[10rem] shrink-0 space-y-3 sm:w-[11rem] lg:w-[11.5rem]">
           <div class="aspect-[2/3] animate-pulse rounded-2xl bg-gray-100"></div>
           <div class="h-4 animate-pulse rounded-lg bg-gray-100"></div>
           <div class="h-3 w-3/4 animate-pulse rounded-lg bg-gray-100"></div>
@@ -256,7 +280,7 @@ onBeforeUnmount(() => {
         <article
           v-for="item in items"
           :key="item.id"
-          class="group w-[9.5rem] shrink-0 overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm transition-all hover:border-ember/30 hover:shadow-md snap-start sm:w-[10.5rem] lg:w-[11rem]"
+          class="group w-[10rem] shrink-0 overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:border-ember/30 hover:shadow-lg hover:shadow-gray-900/10 snap-start sm:w-[11rem] lg:w-[11.5rem]"
         >
           <div class="relative aspect-[2/3] overflow-hidden bg-gray-100">
             <img
@@ -266,16 +290,16 @@ onBeforeUnmount(() => {
               class="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
               @error="(event: Event) => (((event.target as HTMLImageElement).src = placeholderPoster))"
             />
-            <div class="absolute inset-0 bg-gradient-to-t from-black via-black/55 to-transparent opacity-90"></div>
+            <div class="absolute inset-0 bg-gradient-to-t from-black/90 via-black/35 to-transparent"></div>
 
-            <div class="absolute left-3 top-3 text-white/80">
-              <el-icon v-if="item.type === 'Movie'" :size="16"><Film /></el-icon>
-              <el-icon v-else :size="16"><VideoPlay /></el-icon>
+            <div class="absolute left-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full bg-black/35 text-white/90 backdrop-blur-sm">
+              <el-icon v-if="item.type === 'Movie'" :size="14"><Film /></el-icon>
+              <el-icon v-else :size="14"><VideoPlay /></el-icon>
             </div>
 
             <div
               v-if="item.type === 'Series' && item.childCount > 0"
-              class="absolute right-3 top-3 rounded-full bg-white/15 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm"
+              class="absolute right-2.5 top-2.5 rounded-full bg-black/45 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-white backdrop-blur-sm"
             >
               +{{ item.childCount }} 集
             </div>
@@ -285,12 +309,12 @@ onBeforeUnmount(() => {
                 {{ item.name }}
               </h3>
 
-              <div class="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-white/75">
+              <div class="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] tabular-nums text-white/80">
                 <span v-if="item.productionYear">{{ item.productionYear }}</span>
-                <span v-if="item.communityRating" class="font-semibold text-amber-200">
+                <span v-if="item.communityRating" class="font-semibold text-amber-300">
                   ★ {{ item.communityRating.toFixed(1) }}
                 </span>
-                <span v-if="item.officialRating" class="rounded-full bg-white/15 px-2 py-1 backdrop-blur-sm">
+                <span v-if="item.officialRating" class="rounded-full bg-white/15 px-2 py-0.5 backdrop-blur-sm">
                   {{ item.officialRating }}
                 </span>
               </div>

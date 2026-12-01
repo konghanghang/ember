@@ -537,7 +537,6 @@ onMounted(async () => {
       v-model="dialogVisible"
       title="生成兑换码"
       width="680px"
-      class="rounded-2xl"
     >
       <div>
         <el-form label-position="top" class="space-y-5">
@@ -624,8 +623,9 @@ onMounted(async () => {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="dialogVisible = false"
-            class="cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -644,7 +644,6 @@ onMounted(async () => {
       v-model="batchResultDialogVisible"
       title="批量生成结果"
       width="520px"
-      class="rounded-2xl"
     >
       <div class="space-y-4">
         <div class="flex items-center justify-between gap-4 rounded-xl border border-orange-100 bg-orange-50 px-4 py-3">
@@ -675,8 +674,9 @@ onMounted(async () => {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="batchResultDialogVisible = false"
-            class="cursor-pointer px-4 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors font-medium"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             关闭
           </button>
@@ -688,7 +688,6 @@ onMounted(async () => {
       v-model="editDialogVisible"
       title="编辑兑换码"
       width="520px"
-      class="rounded-2xl"
     >
       <div>
         <el-form label-position="top" class="space-y-4">
@@ -712,7 +711,10 @@ onMounted(async () => {
           </div>
 
           <el-form-item label="兑换码无截止时间">
-            <el-switch v-model="editForm.neverExpire" />
+            <div class="flex h-[42px] w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
+              <span class="text-sm text-gray-600">{{ editForm.neverExpire ? '永不过期' : '按截止时间' }}</span>
+              <el-switch v-model="editForm.neverExpire" aria-label="切换兑换码无截止时间" />
+            </div>
           </el-form-item>
 
           <el-form-item label="兑换截止时间">
@@ -770,8 +772,9 @@ onMounted(async () => {
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="editDialogVisible = false"
-            class="cursor-pointer px-4 py-2 text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors font-medium"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>

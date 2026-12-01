@@ -94,8 +94,9 @@ function personalAccount(overrides: Partial<PersonalP115Account> = {}): Personal
   }
 }
 
-function mountView() {
+function mountView(props: { embedded?: boolean } = {}) {
   return mount(P115AccountSection, {
+    props,
     global: {
       directives: {
         loading: {
@@ -357,5 +358,24 @@ describe('P115AccountSection', () => {
     expect(ElMessageBox.confirm).toHaveBeenCalled()
     expect(revokePersonalP115Account).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('绑定账号')
+  })
+
+  it('嵌入态未绑定时不渲染外层页头卡，且保留 Cookie 安全提示', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValueOnce({ response: { status: 404 } })
+    const wrapper = mountView({ embedded: true })
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'EmberPageHeaderCard' }).exists()).toBe(false)
+    expect(wrapper.text()).toContain('Cookie 只在提交时写入，保存后不会回显。')
+  })
+
+  it('嵌入态已绑定时不渲染外层页头卡，并在账号状态卡片内保留状态徽章', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValueOnce(personalAccount({ status: 'active', enabled: true }))
+    const wrapper = mountView({ embedded: true })
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'EmberPageHeaderCard' }).exists()).toBe(false)
+    expect(wrapper.text()).toContain('有效')
+    expect(wrapper.text()).toContain('已启用')
   })
 })

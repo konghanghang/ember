@@ -361,8 +361,7 @@ const isConfirmDisabled = () => {
     <EmberFormDialog
       v-model="showConfirmDialog"
       title="确认订阅"
-      width="min(780px, calc(100vw - 2rem))"
-      :show-close="false"
+      width="780px"
     >
       <div v-if="selectedItem" class="flex flex-col gap-5 sm:flex-row sm:items-start sm:gap-6">
         <div class="mx-auto w-44 flex-shrink-0 sm:mx-0 sm:w-48 md:w-52">

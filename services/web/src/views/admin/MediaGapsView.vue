@@ -1298,7 +1298,7 @@ watch(sortMode, () => {
         description="可以先触发全库扫描，或者调整筛选条件后再看。"
       />
 
-      <div class="flex justify-end rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+      <div class="flex flex-wrap justify-end rounded-2xl border border-gray-100 bg-white px-4 py-3.5 shadow-sm sm:px-5 sm:py-4">
         <el-pagination
           v-model:current-page="queryParams.page"
           v-model:page-size="queryParams.pageSize"

@@ -87,6 +87,7 @@ export const routes: RouteRecordRaw[] = [
         {
           path: 'renewal',
           name: 'console-renewal',
+          meta: { role: 'user' },
           component: () => import('../views/console/RenewalCenterView.vue'),
         },
         {

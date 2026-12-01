@@ -79,6 +79,8 @@ const displayName = computed(() => profile.value?.username || '当前用户')
 const displayEmail = computed(() => profile.value?.email || '未设置联系邮箱')
 const isTelegramBound = computed(() => !!profile.value?.telegramId)
 const isExpired = computed(() => {
+  if (authStore.isAdmin) return false
+  if (profile.value?.resourceAccessGranted === false || profile.value?.isExpired === true) return true
   if (!profile.value?.expiresAt) return false
   return new Date(profile.value.expiresAt) < new Date()
 })
@@ -102,6 +104,7 @@ const handleLogout = async () => {
         type="button"
         aria-label="打开导航菜单"
         aria-haspopup="dialog"
+        :aria-expanded="!collapsed"
         class="rounded-xl p-2 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 lg:hidden cursor-pointer"
         @click="$emit('toggle-sidebar')"
       >

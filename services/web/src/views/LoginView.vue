@@ -267,8 +267,9 @@ const handleLogin = async () => {
         <el-form :model="form" @submit.prevent="handleLogin" size="large" class="space-y-6">
           <div class="space-y-4">
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">用户名</label>
+              <label for="login-username" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">用户名</label>
               <el-input
+                id="login-username"
                 v-model="form.username"
                 placeholder="请输入用户名"
                 class="input-ember"
@@ -277,8 +278,9 @@ const handleLogin = async () => {
             </div>
 
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">密码</label>
+              <label for="login-password" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">密码</label>
               <el-input
+                id="login-password"
                 v-model="form.password"
                 type="password"
                 placeholder="••••••••"

@@ -646,8 +646,6 @@ onMounted(() => {
       </div>
     </EmberPageHeaderCard>
 
-    <UserEntitlementsPanel v-if="user.role === 'user' && !passwordResetRequired" :current-group="user.planGroup || undefined" />
-
     <section class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
       <div class="p-6 sm:p-8">
         <div v-if="activeTab === 'p115'" data-test="account-section-p115">
@@ -1012,8 +1010,8 @@ onMounted(() => {
                 v-for="library in mediaLibrarySettings?.libraries"
                 :key="library.id"
                 :data-library-id="library.id"
-                class="flex min-h-[4.75rem] cursor-pointer items-start gap-3 rounded-2xl border border-gray-200 bg-gray-50/60 p-4 transition-colors hover:border-ember/40 hover:bg-ember/5"
-                :class="!library.inGroupTemplate || mediaLibrarySyncing ? 'opacity-60' : ''"
+                class="flex min-h-[4.75rem] items-start gap-3 rounded-2xl border border-gray-200 bg-gray-50/60 p-4 transition-colors"
+                :class="!library.inGroupTemplate || mediaLibrarySyncing ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-ember/40 hover:bg-ember/5'"
                 @click="toggleMediaLibraryCard(library.id, library.inGroupTemplate)"
               >
                 <el-checkbox
@@ -1053,6 +1051,11 @@ onMounted(() => {
         </div>
       </div>
     </section>
+
+    <UserEntitlementsPanel
+      v-if="user.role === 'user' && !passwordResetRequired && activeTab === 'profile'"
+      :current-group="user.planGroup || undefined"
+    />
 
     <EmberFormDialog
       v-model="verifyDialogVisible"

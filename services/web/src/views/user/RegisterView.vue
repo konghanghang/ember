@@ -222,9 +222,10 @@ onBeforeUnmount(() => {
         <el-form :model="form" @submit.prevent="handleRegister" size="large" class="space-y-6">
           <div class="space-y-4">
             <div v-if="codeRequired" class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">兑换码</label>
+              <label for="register-code" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">兑换码</label>
               <div class="flex gap-2 w-full">
                 <el-input
+                  id="register-code"
                   v-model="form.code"
                   placeholder="请输入兑换码"
                   class="input-ember"
@@ -232,7 +233,7 @@ onBeforeUnmount(() => {
                   @input="resetCodeValidationState"
                 />
                 <el-button
-                  type="button"
+                  native-type="button"
                   :loading="codeValidating"
                   class="!h-[42px] !rounded-xl shrink-0"
                   @click="handleValidateCode"
@@ -241,13 +242,14 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">用户名</label>
-              <el-input v-model="form.username" placeholder="3-50位字母或数字" class="input-ember" :prefix-icon="User" />
+              <label for="register-username" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">用户名</label>
+              <el-input id="register-username" v-model="form.username" placeholder="3-50位字母或数字" class="input-ember" :prefix-icon="User" />
             </div>
 
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">密码</label>
+              <label for="register-password" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">密码</label>
               <el-input
+                id="register-password"
                 v-model="form.password"
                 type="password"
                 placeholder="至少6位"
@@ -258,10 +260,11 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱</label>
+              <label for="register-email" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱</label>
               <div class="w-full flex flex-col gap-1.5">
                 <div v-if="emailVerification" class="flex gap-2 w-full">
                   <el-input
+                    id="register-email"
                     v-model="form.email"
                     type="email"
                     placeholder="请输入邮箱"
@@ -271,7 +274,7 @@ onBeforeUnmount(() => {
                     @input="handleEmailInput"
                   />
                   <el-button
-                    type="button"
+                    native-type="button"
                     :loading="sendingCode"
                     :disabled="emailCodeCountdown > 0"
                     class="!h-[42px] !rounded-xl shrink-0"
@@ -282,6 +285,7 @@ onBeforeUnmount(() => {
                 </div>
                 <el-input
                   v-else
+                  id="register-email"
                   v-model="form.email"
                   type="email"
                   placeholder="请输入邮箱"
@@ -300,8 +304,8 @@ onBeforeUnmount(() => {
             </div>
 
             <div v-if="emailVerification" class="space-y-1">
-              <label class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱验证码</label>
-              <el-input v-model="form.emailCode" placeholder="请输入 6 位验证码" maxlength="6" class="input-ember" />
+              <label for="register-email-code" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">邮箱验证码</label>
+              <el-input id="register-email-code" v-model="form.emailCode" placeholder="请输入 6 位验证码" maxlength="6" class="input-ember" />
             </div>
           </div>
 

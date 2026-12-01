@@ -219,4 +219,19 @@ describe('兑换入口并入计费中心', () => {
     expect(router.currentRoute.value.name).toBe('console-dashboard')
     expect(warningMock).toHaveBeenCalledWith('当前账号无权访问该页面')
   })
+
+  it.each(['/console/renewal', '/console/pricing'])('%s 拒绝管理员直接访问并重定向到概览', async (path) => {
+    useAuthStore().setAuth('admin-test', buildUser({ role: 'admin' }))
+    const router = buildTestRouter()
+    await router.push(path)
+    expect(router.currentRoute.value.name).toBe('console-dashboard')
+    expect(warningMock).toHaveBeenCalledWith('当前账号无权访问该页面')
+  })
+
+  it('允许普通用户进入续费中心', async () => {
+    useAuthStore().setAuth('user-test', buildUser({ role: 'user' }))
+    const router = buildTestRouter()
+    await router.push('/console/renewal')
+    expect(router.currentRoute.value.name).toBe('console-renewal')
+  })
 })

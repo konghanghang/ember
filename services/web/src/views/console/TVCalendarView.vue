@@ -563,7 +563,7 @@ onMounted(() => {
   cursor: pointer;
 }
 
-.tv-status-chip:hover {
+.tv-status-chip:not(.tv-status-chip-active):hover {
   transform: translateY(-1px);
   border-color: rgba(148, 163, 184, 0.95);
   color: #0f172a;
@@ -575,16 +575,16 @@ onMounted(() => {
   color: #ffffff;
 }
 
+.tv-status-chip-active:hover {
+  transform: translateY(-1px);
+  border-color: var(--ember-red);
+  color: #ffffff;
+}
+
 .tv-picker-card {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-}
-
-.tv-picker-hint {
-  font-size: 0.72rem;
-  line-height: 1.45;
-  color: #64748b;
 }
 
 .tv-status-group {

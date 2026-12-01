@@ -239,8 +239,7 @@ onMounted(() => {
 <template>
   <div class="space-y-6">
     <EmberPageHeaderCard
-      v-if="!props.embedded || account"
-      :hide-title="props.embedded"
+      v-if="!props.embedded"
       title="115 网盘"
       description="Cookie 只在提交时写入，保存后不会回显。"
     >
@@ -276,6 +275,9 @@ onMounted(() => {
       <div v-else-if="!loading && !account" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
         <div class="max-w-2xl">
           <h2 class="text-lg font-semibold text-gray-900">绑定个人账号</h2>
+          <p v-if="props.embedded" class="mt-1 text-sm text-gray-500">
+            Cookie 只在提交时写入，保存后不会回显。
+          </p>
           <label class="mt-5 block space-y-2 text-sm font-medium text-gray-700">
             <span>Cookie</span>
             <el-input
@@ -331,14 +333,23 @@ onMounted(() => {
                 <h2 class="text-lg font-semibold text-gray-900">账号状态</h2>
                 <p class="mt-1 text-sm text-gray-500">{{ playbackModeLabel }}</p>
               </div>
-              <span
-                class="w-fit rounded-full border px-2.5 py-1 text-xs font-medium"
-                :class="account.enabled
-                  ? 'border-emerald-100 bg-emerald-50 text-emerald-700'
-                  : 'border-gray-200 bg-gray-50 text-gray-600'"
-              >
-                {{ account.enabled ? '已启用' : '已停用' }}
-              </span>
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  v-if="props.embedded"
+                  class="w-fit rounded-full border px-2.5 py-1 text-xs font-medium"
+                  :class="statusPresentation[account.status].className"
+                >
+                  {{ statusPresentation[account.status].label }}
+                </span>
+                <span
+                  class="w-fit rounded-full border px-2.5 py-1 text-xs font-medium"
+                  :class="account.enabled
+                    ? 'border-emerald-100 bg-emerald-50 text-emerald-700'
+                    : 'border-gray-200 bg-gray-50 text-gray-600'"
+                >
+                  {{ account.enabled ? '已启用' : '已停用' }}
+                </span>
+              </div>
             </div>
 
             <dl class="mt-5 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">

@@ -71,8 +71,4 @@ const handleChange = (value: [string, string] | [] | null | undefined) => {
   width: 0;
   margin: 0;
 }
-
-:deep(.ember-filter-date-range .el-range__close-icon) {
-  display: none !important;
-}
 </style>

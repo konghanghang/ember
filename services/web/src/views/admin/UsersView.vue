@@ -1107,7 +1107,6 @@ const entitlementUser = ref<UserInfo | null>(null)
       v-model="syncPreviewDialogVisible"
       title="历史用户媒体库同步"
       width="920px"
-      class="rounded-2xl"
     >
       <div v-if="syncPreview && syncPreviewGroup" class="space-y-5">
         <div class="grid gap-3 md:grid-cols-4">
@@ -1141,6 +1140,7 @@ const entitlementUser = ref<UserInfo | null>(null)
               v-for="(candidate, index) in syncPreview.candidates"
               :key="`${index}-${candidate.libraryIds.join(',')}`"
               type="button"
+              :aria-pressed="selectedSyncCandidateIndex === index"
               class="cursor-pointer rounded-2xl border bg-white p-4 text-left transition-colors hover:border-ember/40 hover:bg-ember/5"
               :class="selectedSyncCandidateIndex === index ? 'border-ember ring-4 ring-ember/10' : 'border-gray-200'"
               @click="handleSelectSyncCandidate(index)"
@@ -1220,8 +1220,9 @@ const entitlementUser = ref<UserInfo | null>(null)
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="syncPreviewDialogVisible = false"
-            class="cursor-pointer rounded-xl px-4 py-2.5 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-100 hover:text-gray-900"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -1240,7 +1241,6 @@ const entitlementUser = ref<UserInfo | null>(null)
       v-model="createDialogVisible"
       title="新建用户"
       width="560px"
-      class="rounded-2xl"
     >
       <div>
         <el-form label-position="top" class="space-y-4">
@@ -1320,8 +1320,9 @@ const entitlementUser = ref<UserInfo | null>(null)
       <template #footer>
         <div class="flex justify-end gap-3">
           <button
+            type="button"
             @click="createDialogVisible = false"
-            class="px-4 py-2.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-xl transition-colors font-medium cursor-pointer"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>
@@ -1341,7 +1342,6 @@ const entitlementUser = ref<UserInfo | null>(null)
       v-model="editDialogVisible" 
       title="编辑用户" 
       width="520px"
-      class="rounded-2xl"
     >
       <div>
         <el-form label-position="top" class="space-y-4">
@@ -1397,9 +1397,10 @@ const entitlementUser = ref<UserInfo | null>(null)
       </div>
       <template #footer>
         <div class="flex justify-end gap-3">
-          <button 
+          <button
+            type="button"
             @click="editDialogVisible = false"
-            class="px-4 py-2.5 text-sm text-gray-600 hover:text-gray-900 hover:bg-gray-100 rounded-xl transition-colors font-medium cursor-pointer"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-100"
           >
             取消
           </button>

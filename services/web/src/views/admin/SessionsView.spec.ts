@@ -1,0 +1,131 @@
+import { defineComponent, h } from 'vue'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import SessionsView from './SessionsView.vue'
+import { getActiveSessions } from '@/api/admin'
+
+vi.mock('@/api/admin', () => ({
+  getActiveSessions: vi.fn(),
+}))
+
+const pageHeaderStub = defineComponent({
+  name: 'EmberPageHeaderCard',
+  props: {
+    hideTitle: Boolean,
+    title: String,
+  },
+  setup(props, { slots }) {
+    return () => h('div', { 'data-test': 'page-header', 'data-hide-title': String(props.hideTitle) }, [
+      slots.titleSuffix?.(),
+      slots.actions?.(),
+      slots.default?.(),
+    ])
+  },
+})
+
+const emptyStateStub = defineComponent({
+  name: 'EmberEmptyStateCard',
+  props: {
+    title: String,
+    description: String,
+  },
+  setup(props, { slots }) {
+    return () => h('div', { 'data-test': 'empty-state' }, [
+      h('p', props.title),
+      slots.actions?.(),
+    ])
+  },
+})
+
+const passthroughStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h('div', slots.default?.())
+  },
+})
+
+function mountView(props: { embedded?: boolean } = {}) {
+  return mount(SessionsView, {
+    props,
+    global: {
+      stubs: {
+        EmberPageHeaderCard: pageHeaderStub,
+        EmberEmptyStateCard: emptyStateStub,
+        'el-icon': passthroughStub,
+        'el-switch': passthroughStub,
+      },
+    },
+  })
+}
+
+describe('SessionsView', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('嵌入态将 hideTitle 透传给页头卡，并展示活跃会话详情', async () => {
+    vi.mocked(getActiveSessions).mockResolvedValue({
+      data: [
+        {
+          id: 's1',
+          userId: 'u1',
+          userName: 'alice',
+          client: 'Infuse',
+          deviceId: 'dev-1',
+          deviceName: 'Apple TV',
+          remoteEndpoint: '127.0.0.1',
+          applicationVersion: '8.0',
+          lastActivityDate: '2026-10-20T10:00:00Z',
+          playState: {
+            isPaused: false,
+            isMuted: false,
+            playMethod: 'DirectPlay',
+            positionTicks: 300_0000000,
+          },
+          nowPlayingItem: {
+            id: 'm1',
+            name: 'Dune',
+            type: 'Movie',
+            mediaType: 'Video',
+            productionYear: 2021,
+            runTimeTicks: 600_0000000,
+          },
+        },
+      ],
+    })
+
+    const wrapper = mountView({ embedded: true })
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="page-header"]').attributes('data-hide-title')).toBe('true')
+    expect(wrapper.text()).toContain('alice')
+    expect(wrapper.text()).toContain('Dune (2021)')
+    expect(wrapper.text()).toContain('直接播放')
+    wrapper.unmount()
+  })
+
+  it('加载失败时展示可点击重试按钮并支持重新获取', async () => {
+    vi.mocked(getActiveSessions)
+      .mockRejectedValueOnce(new Error('network error'))
+      .mockResolvedValueOnce({ data: [] })
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    const retryButton = wrapper.findAll('button').find(btn => btn.text().includes('重新获取'))
+    expect(retryButton).toBeTruthy()
+    expect(retryButton!.classes()).toContain('cursor-pointer')
+
+    await retryButton!.trigger('click')
+    await flushPromises()
+
+    expect(getActiveSessions).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('当前没有活跃的播放会话')
+    wrapper.unmount()
+  })
+})

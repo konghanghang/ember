@@ -166,6 +166,7 @@ const handleCheckout = async (plan: Plan) => {
 }
 
 const handleContinuePayment = async (payment: Payment) => {
+  if (buyingPlanID.value) return
   await redirectToCheckout(payment.planId)
 }
 
@@ -242,7 +243,7 @@ onMounted(async () => {
           <div class="flex flex-col gap-6" v-loading="plansLoading">
             <div>
               <div class="mb-4 flex items-center justify-between gap-3">
-                <h4 class="text-base font-bold text-gray-900">可购买方案</h4>
+                <h2 class="text-base font-bold text-gray-900">可购买方案</h2>
                 <div class="hidden rounded-full bg-gray-100 px-3 py-1 text-xs font-semibold text-gray-500 md:inline-flex">
                   {{ plans.length }} 个方案
                 </div>
@@ -303,37 +304,36 @@ onMounted(async () => {
         </template>
 
         <template v-else>
-          <div class="flex flex-col gap-6">
-            <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
-              <div class="mb-4">
-                <h4 class="text-base font-bold text-gray-900">输入兑换码</h4>
-                <p class="mt-1 text-sm text-gray-500">每人每码仅可成功兑换一次，兑换后增加对应分组的有效期。</p>
-              </div>
+          <div class="flex flex-col gap-4">
+            <div>
+              <h2 class="text-base font-bold text-gray-900">输入兑换码</h2>
+              <p class="mt-1 text-sm text-gray-500">每人每码仅可成功兑换一次，兑换后增加对应分组的有效期。</p>
+            </div>
 
-              <div class="rounded-2xl border border-gray-200 bg-gray-50/60 p-5">
-                <div class="flex items-start gap-4">
-                  <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white text-ember shadow-sm ring-1 ring-ember/10">
-                    <el-icon :size="22"><Ticket /></el-icon>
-                  </div>
-
-                  <el-input
-                    v-model="redeemForm.code"
-                    aria-label="兑换码"
-                    placeholder="在此输入兑换码"
-                    class="input-ember"
-                    size="large"
-                  />
+            <div class="rounded-2xl border border-gray-200 bg-gray-50/60 p-5">
+              <div class="flex items-start gap-4">
+                <div class="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-white text-ember shadow-sm ring-1 ring-ember/10">
+                  <el-icon :size="22"><Ticket /></el-icon>
                 </div>
 
-                <button
-                  @click="handleRedeem"
-                  :disabled="redeeming"
-                  class="btn-ember mt-4 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3 font-bold disabled:opacity-70"
-                >
-                  <span v-if="redeeming" class="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"></span>
-                  <span>{{ redeeming ? '验证中...' : '确认兑换' }}</span>
-                </button>
+                <el-input
+                  v-model="redeemForm.code"
+                  aria-label="兑换码"
+                  placeholder="在此输入兑换码"
+                  class="input-ember"
+                  size="large"
+                />
               </div>
+
+              <button
+                type="button"
+                @click="handleRedeem"
+                :disabled="redeeming"
+                class="btn-ember mt-4 flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl py-3 font-bold disabled:opacity-70"
+              >
+                <span v-if="redeeming" class="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white"></span>
+                <span>{{ redeeming ? '验证中...' : '确认兑换' }}</span>
+              </button>
             </div>
           </div>
         </template>
@@ -371,7 +371,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
 
-        <el-table-column label="状态" width="120">
+        <el-table-column label="状态" width="150">
           <template #default="{ row }">
             <el-tag :type="paymentStatusMeta(row.status).type" effect="light" round size="small">
               {{ paymentStatusMeta(row.status).text }}
@@ -383,9 +383,10 @@ onMounted(async () => {
           <template #default="{ row }">
             <button
               v-if="row.status === 'pending'"
+              type="button"
               @click="handleContinuePayment(row)"
-              :disabled="buyingPlanID === row.planId"
-              class="inline-flex cursor-pointer items-center justify-center rounded-lg border border-ember/20 bg-ember/5 px-3 py-1.5 text-xs font-semibold text-ember transition-colors hover:bg-ember/10 disabled:opacity-60"
+              :disabled="!!buyingPlanID"
+              class="inline-flex cursor-pointer items-center justify-center rounded-lg border border-ember/20 bg-ember/5 px-3 py-1.5 text-xs font-semibold text-ember transition-colors hover:bg-ember/10 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {{ buyingPlanID === row.planId ? '跳转中...' : '继续支付' }}
             </button>

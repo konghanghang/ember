@@ -393,6 +393,7 @@ body {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
@@ -447,8 +448,19 @@ body {
   padding: 20px 24px;
 }
 
+.ember-form-dialog .el-dialog__header.show-close {
+  padding-right: 56px;
+}
+
+.ember-form-dialog .el-dialog__headerbtn {
+  top: 8px;
+  right: 8px;
+}
+
 .ember-form-dialog .el-dialog__body {
   padding: 20px 24px;
+  max-height: calc(100vh - 10rem);
+  overflow-y: auto;
 }
 
 .ember-form-dialog .el-dialog__footer {
@@ -461,4 +473,34 @@ body {
   justify-content: flex-end;
   row-gap: 0.5rem;
   max-width: 100%;
+}
+
+/* 默认 el-tag 保持信息蓝语义，避免随 --el-color-primary 变成危险红 */
+.el-tag.el-tag--primary {
+  --el-tag-bg-color: #f0f9ff;
+  --el-tag-border-color: #e0f2fe;
+  --el-tag-text-color: #0369a1;
+  --el-tag-hover-color: #0369a1;
+}
+
+.el-tag.el-tag--primary.el-tag--dark {
+  --el-tag-bg-color: #0284c7;
+  --el-tag-border-color: #0284c7;
+  --el-tag-text-color: #ffffff;
+}
+
+/* 后台表格适度提密度并沿用暖灰分割线 */
+.ember-table-card .el-table {
+  --el-table-row-hover-bg-color: #faf7f5;
+  --el-table-border-color: #f3eeeb;
+}
+
+.ember-table-card .el-table .el-table__cell {
+  padding: 10px 0;
+}
+
+.ember-table-card .el-table th.el-table__cell {
+  padding: 10px 0;
+  font-size: 0.75rem;
+  letter-spacing: 0.02em;
 }

@@ -12,7 +12,7 @@ const slots = useSlots()
 
 <template>
   <section
-    class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"
+    class="rounded-2xl border border-gray-100 bg-white px-5 py-4 shadow-sm sm:px-6 sm:py-5"
     :aria-label="props.hideTitle ? props.title : undefined"
   >
     <div
