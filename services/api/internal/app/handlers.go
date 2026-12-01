@@ -12,7 +12,23 @@ import (
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
+	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
+
+type multiCloser []io.Closer
+
+func (closers multiCloser) Close() error {
+	var firstErr error
+	for _, closer := range closers {
+		if closer == nil {
+			continue
+		}
+		if err := closer.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
 
 type appHandlers struct {
 	closer          io.Closer
@@ -69,8 +85,9 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		}
 		return nil, fmt.Errorf("初始化 115 账号服务失败: %w", err)
 	}
+	sourceStore, sourceCloser := playbacksource.NewRedisStoreFromURL(os.Getenv("REDIS_URL"))
 	return &appHandlers{
-		closer:          leaseCloser,
+		closer:          multiCloser{leaseCloser, sourceCloser},
 		auth:            handlers.NewAuthHandler(),
 		user:            handlers.NewUserHandler(),
 		redemptionCode:  handlers.NewRedemptionCodeHandler(),
@@ -82,7 +99,7 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		system:          handlers.NewSystemHandler(),
 		tmdb:            handlers.NewTMDBHandler(),
 		ranking:         handlers.NewRankingHandler(),
-		session:         handlers.NewSessionHandler(),
+		session:         handlers.NewSessionHandlerWithSourceStore(sourceStore),
 		device:          handlers.NewDeviceHandler(),
 		payment:         handlers.NewPaymentHandler(),
 		telegram:        handlers.NewTelegramHandler(),

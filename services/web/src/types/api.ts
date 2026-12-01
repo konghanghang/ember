@@ -1446,6 +1446,19 @@ export interface ActivePlayState {
   playMethod: string // "DirectPlay" | "DirectStream" | "Transcode"
 }
 
+export type ActivePlaybackSourceType =
+  | 'p115_transfer'
+  | 'p115_reuse'
+  | 'local'
+  | 'emby_strm'
+  | 'emby_direct'
+
+export interface ActivePlaybackSource {
+  type: ActivePlaybackSourceType | string
+  accountOwner?: 'personal' | 'system' | string
+  cacheHit?: boolean
+}
+
 export interface ActiveSession {
   id: string
   userId: string
@@ -1458,6 +1471,7 @@ export interface ActiveSession {
   lastActivityDate: string
   nowPlayingItem?: ActiveNowPlayingItem
   playState?: ActivePlayState
+  playbackSource?: ActivePlaybackSource
 }
 
 // ==================== 设备管理 ====================

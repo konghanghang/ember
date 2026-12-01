@@ -23,6 +23,7 @@ import (
 	"github.com/konghang/ember/backend/internal/services/embytoken"
 	"github.com/konghang/ember/backend/internal/services/p115account"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
+	"github.com/konghang/ember/backend/internal/services/playbacksource"
 	"gorm.io/gorm"
 )
 
@@ -103,8 +104,9 @@ type Runtime struct {
 	listen           listenFunction
 	logger           *log.Logger
 	shutdownTimeout  time.Duration
-	dependencyCloser io.Closer
-	ownedTransport   *http.Transport
+	dependencyCloser     io.Closer
+	playbackSourceCloser io.Closer
+	ownedTransport       *http.Transport
 	localMedia       *localMediaSource
 	closeOnce        sync.Once
 	closeErr         error
@@ -188,6 +190,7 @@ func NewProductionRuntime(
 	if logger == nil {
 		logger = log.Default()
 	}
+	playbackSourceStore, playbackSourceCloser := playbacksource.NewRedisStoreFromURL(config.redisURL)
 	gateway, err := New(Config{
 		Upstream:               upstream,
 		TokenService:           tokenService,
@@ -197,11 +200,15 @@ func NewProductionRuntime(
 		LogLevelPolicy:         dependencies.Settings,
 		TransferTriggerPolicy:  dependencies.Settings,
 		LocalMedia:             localMedia,
+		PlaybackSourceStore:    playbackSourceStore,
 		Transport:              transport,
 		Logger:                 logger,
 		DebugEnabled:           logpkg.DebugEnabled,
 	})
 	if err != nil {
+		if playbackSourceCloser != nil {
+			_ = playbackSourceCloser.Close()
+		}
 		return nil, ErrRuntimeConfig
 	}
 	mux := http.NewServeMux()
@@ -215,13 +222,14 @@ func NewProductionRuntime(
 			IdleTimeout:       runtimeIdleTimeout,
 			MaxHeaderBytes:    runtimeMaxHeaderBytes,
 		},
-		identity:         identity,
-		listen:           net.Listen,
-		logger:           logger,
-		shutdownTimeout:  runtimeShutdownTimeout,
-		dependencyCloser: dependencyCloser,
-		ownedTransport:   ownedTransport,
-		localMedia:       localMedia,
+		identity:             identity,
+		listen:               net.Listen,
+		logger:               logger,
+		shutdownTimeout:      runtimeShutdownTimeout,
+		dependencyCloser:     dependencyCloser,
+		playbackSourceCloser: playbackSourceCloser,
+		ownedTransport:       ownedTransport,
+		localMedia:           localMedia,
 	}
 	if ownedTransport != nil {
 		logger.Printf("[PlaybackGateway] code=emby_transport_ready ownership=runtime maxIdleConns=%d maxIdleConnsPerHost=%d dialTimeoutMs=%d tlsHandshakeTimeoutMs=%d",
@@ -348,6 +356,11 @@ func (runtime *Runtime) Close() error {
 		}
 		if runtime.dependencyCloser != nil {
 			runtime.closeErr = runtime.dependencyCloser.Close()
+		}
+		if runtime.playbackSourceCloser != nil {
+			if err := runtime.playbackSourceCloser.Close(); err != nil && runtime.closeErr == nil {
+				runtime.closeErr = err
+			}
 		}
 		if err := runtime.localMedia.Close(); err != nil && runtime.closeErr == nil {
 			runtime.closeErr = err

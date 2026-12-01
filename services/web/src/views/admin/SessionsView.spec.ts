@@ -95,6 +95,39 @@ describe('SessionsView', () => {
             productionYear: 2021,
             runTimeTicks: 600_0000000,
           },
+          playbackSource: {
+            type: 'p115_transfer',
+            accountOwner: 'personal',
+            cacheHit: true,
+          },
+        },
+        {
+          id: 's2',
+          userId: 'u2',
+          userName: 'bob',
+          client: 'SenPlayer',
+          deviceId: 'dev-2',
+          deviceName: 'iPad',
+          remoteEndpoint: '127.0.0.2',
+          applicationVersion: '1.0',
+          lastActivityDate: '2026-10-20T10:00:05Z',
+          playState: {
+            isPaused: false,
+            isMuted: false,
+            playMethod: 'DirectPlay',
+            positionTicks: 100_0000000,
+          },
+          nowPlayingItem: {
+            id: 'm2',
+            name: 'Arrival',
+            type: 'Movie',
+            mediaType: 'Video',
+            productionYear: 2016,
+            runTimeTicks: 600_0000000,
+          },
+          playbackSource: {
+            type: 'local',
+          },
         },
       ],
     })
@@ -106,6 +139,12 @@ describe('SessionsView', () => {
     expect(wrapper.text()).toContain('alice')
     expect(wrapper.text()).toContain('Dune (2021)')
     expect(wrapper.text()).toContain('直接播放')
+    const sourceBadges = wrapper.findAll('[data-test="playback-source-badge"]')
+    expect(sourceBadges).toHaveLength(2)
+    expect(sourceBadges[0].text()).toBe('115 首次转存')
+    expect(sourceBadges[0].attributes('title')).toContain('个人 115')
+    expect(sourceBadges[0].attributes('title')).toContain('命中直链缓存')
+    expect(sourceBadges[1].text()).toBe('本地硬盘')
     wrapper.unmount()
   })
 

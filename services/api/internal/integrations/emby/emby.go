@@ -936,6 +936,7 @@ type EmbyNowPlayingItem struct {
 	IndexNumber       int    `json:"IndexNumber,omitempty"`       // 集号（仅 Episode）
 	ParentIndexNumber int    `json:"ParentIndexNumber,omitempty"` // 季号（仅 Episode）
 	ProductionYear    int    `json:"ProductionYear,omitempty"`    // 年份
+	Path              string `json:"Path,omitempty"`              // Emby 条目路径（用于区分 .strm 与普通媒体）
 }
 
 // EmbyPlayState 播放状态

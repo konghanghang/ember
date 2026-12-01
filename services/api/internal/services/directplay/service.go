@@ -90,6 +90,11 @@ type RedirectCandidate struct {
 	Timing              TimingDiagnostics                  `json:"-"`
 }
 
+// DownloadCacheHit 报告本次 302 直链是否直接命中短期下载链接缓存。
+func (c RedirectCandidate) DownloadCacheHit() bool {
+	return c.downloadCacheHit
+}
+
 // RoutingDiagnostics contains only fixed modes and aggregate counts used by
 // the Gateway's single final decision log.
 type RoutingDiagnostics struct {

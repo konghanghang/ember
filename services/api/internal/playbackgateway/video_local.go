@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/konghang/ember/backend/internal/services/embytoken"
+	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
 
 // serveLocalOrFallback 在证明已核验且 115 未产生 302 时尝试本地媒体源，未命中再透明回退 Emby。
@@ -31,7 +32,7 @@ func (gateway *Gateway) serveLocalOrFallback(
 		return
 	}
 	defer file.Close()
-	gateway.serveLocalMedia(writer, request, decision, proof, file, info)
+	gateway.serveLocalMedia(writer, request, decision, principal, proof, file, info)
 }
 
 // serveLocalMedia 交给标准库处理 Range、HEAD 与条件请求，并写一条 decision=local 的最终日志。
@@ -40,6 +41,7 @@ func (gateway *Gateway) serveLocalMedia(
 	writer http.ResponseWriter,
 	request *http.Request,
 	decision videoDecision,
+	principal embytoken.Principal,
 	proof PlaybackProof,
 	file *os.File,
 	info fs.FileInfo,
@@ -49,6 +51,9 @@ func (gateway *Gateway) serveLocalMedia(
 	}
 	decision.Decision = "local"
 	decision.LocalSizeVerified = proof.Size > 0
+	gateway.recordPlaybackSource(request.Context(), principal, proof.ItemID, playbacksource.Record{
+		Source: playbacksource.SourceLocal,
+	})
 	writer.Header().Set("Content-Type", localMediaContentType(proof.Container))
 	writer.Header().Set("Cache-Control", "no-store")
 	recorder := &localMediaResponseWriter{ResponseWriter: writer}

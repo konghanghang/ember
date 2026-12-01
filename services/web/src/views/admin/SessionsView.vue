@@ -5,7 +5,7 @@ import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import { formatTimeWithSeconds } from '@/utils/date'
 import { getActiveSessions } from '@/api/admin'
-import type { ActiveNowPlayingItem, ActiveSession } from '@/types/api'
+import type { ActiveNowPlayingItem, ActivePlaybackSource, ActiveSession } from '@/types/api'
 
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
@@ -69,6 +69,59 @@ function playMethodLabel(method: string | undefined): string {
   if (method === 'DirectStream') return '直接串流'
   if (method === 'Transcode') return '转码'
   return method || '未知方式'
+}
+
+/** 映射播放来源主标签，区分 115 首次转存、115 复用、本地硬盘、STRM 与 Emby 原服。 */
+function playbackSourceLabel(source: ActivePlaybackSource | undefined): string {
+  switch (source?.type) {
+    case 'p115_transfer':
+      return '115 首次转存'
+    case 'p115_reuse':
+      return '115 复用'
+    case 'local':
+      return '本地硬盘'
+    case 'emby_strm':
+      return 'STRM'
+    case 'emby_direct':
+      return 'Emby 原服'
+    default:
+      return ''
+  }
+}
+
+function playbackSourceClass(source: ActivePlaybackSource | undefined): string {
+  switch (source?.type) {
+    case 'p115_transfer':
+      return 'border border-amber-200 bg-amber-50 text-amber-800'
+    case 'p115_reuse':
+      return 'border border-teal-200 bg-teal-50 text-teal-700'
+    case 'local':
+      return 'border border-indigo-200 bg-indigo-50 text-indigo-700'
+    case 'emby_strm':
+      return 'border border-violet-200 bg-violet-50 text-violet-700'
+    default:
+      return 'border border-gray-200 bg-gray-100 text-gray-600'
+  }
+}
+
+/** 拼装播放来源悬停详情，补充个人/共享 115 与直链缓存命中信息。 */
+function playbackSourceTitle(source: ActivePlaybackSource | undefined): string {
+  if (!source) return ''
+  if (source.type === 'p115_transfer' || source.type === 'p115_reuse') {
+    const parts: string[] = []
+    if (source.accountOwner === 'personal') parts.push('个人 115')
+    else if (source.accountOwner === 'system') parts.push('共享 115')
+    if (source.type === 'p115_transfer') {
+      parts.push(source.cacheHit ? '本次新转存 · 后续命中直链缓存' : '本次新转存')
+    } else {
+      parts.push(source.cacheHit ? '命中直链缓存' : '复用已有 115 文件')
+    }
+    return parts.join(' · ')
+  }
+  if (source.type === 'local') return 'Gateway 本地硬盘直出'
+  if (source.type === 'emby_strm') return 'Emby STRM 播放'
+  if (source.type === 'emby_direct') return 'Emby 原服播放'
+  return ''
 }
 
 function userDisplayName(session: ActiveSession): string {
@@ -233,12 +286,23 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <span
-            class="rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide"
-            :class="playMethodClass(session.playState?.playMethod)"
-          >
-            {{ playMethodLabel(session.playState?.playMethod) }}
-          </span>
+          <div class="flex flex-wrap items-center justify-end gap-1.5">
+            <span
+              v-if="playbackSourceLabel(session.playbackSource)"
+              data-test="playback-source-badge"
+              class="rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide"
+              :class="playbackSourceClass(session.playbackSource)"
+              :title="playbackSourceTitle(session.playbackSource)"
+            >
+              {{ playbackSourceLabel(session.playbackSource) }}
+            </span>
+            <span
+              class="rounded-full px-2.5 py-1 text-[11px] font-bold tracking-wide"
+              :class="playMethodClass(session.playState?.playMethod)"
+            >
+              {{ playMethodLabel(session.playState?.playMethod) }}
+            </span>
+          </div>
         </div>
 
         <div class="mt-4">

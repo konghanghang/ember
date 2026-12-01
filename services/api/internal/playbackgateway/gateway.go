@@ -21,6 +21,7 @@ import (
 	"github.com/andybalholm/brotli"
 	logpkg "github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/services/embytoken"
+	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
 
 const (
@@ -77,8 +78,10 @@ type Config struct {
 	LogLevelPolicy         LogLevelPolicy
 	TransferTriggerPolicy  TransferTriggerPolicy
 	// LocalMedia 为可选本地媒体源；nil 表示未启用，视频决策与现状一致。
-	LocalMedia    *localMediaSource
-	Transport     http.RoundTripper
+	LocalMedia *localMediaSource
+	// PlaybackSourceStore 为可选播放来源存储；nil 时静默跳过，不影响播放。
+	PlaybackSourceStore playbacksource.Store
+	Transport           http.RoundTripper
 	Logger        *log.Logger
 	Debug         bool
 	ApplyLogLevel func(string) error
@@ -99,6 +102,7 @@ type Gateway struct {
 	logLevelPolicy                 LogLevelPolicy
 	transferTriggerPolicy          TransferTriggerPolicy
 	localMedia                     *localMediaSource
+	playbackSourceStore            playbacksource.Store
 	applyLogLevel                  func(string) error
 	debugEnabled                   func() bool
 	logLevelRefreshFailed          atomic.Bool
@@ -194,6 +198,7 @@ func New(config Config) (*Gateway, error) {
 		logLevelPolicy:                 config.LogLevelPolicy,
 		transferTriggerPolicy:          config.TransferTriggerPolicy,
 		localMedia:                     config.LocalMedia,
+		playbackSourceStore:            config.PlaybackSourceStore,
 		applyLogLevel:                  applyLogLevel,
 		debugEnabled:                   debugEnabled,
 		logger:                         logger,

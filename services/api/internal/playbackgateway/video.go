@@ -13,6 +13,7 @@ import (
 	p115 "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/services/directplay"
 	"github.com/konghang/ember/backend/internal/services/embytoken"
+	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
 
 const maxVideoStreamFileNameBytes = 1024
@@ -268,6 +269,15 @@ func (gateway *Gateway) serveVideo(
 	}
 	decision.StatusCode = http.StatusFound
 	gateway.proofs.rememberPlaybackSession(proof, principal)
+	sourceType := playbacksource.SourceP115Transfer
+	if candidate.Preexisting {
+		sourceType = playbacksource.SourceP115Reuse
+	}
+	gateway.recordPlaybackSource(request.Context(), principal, proof.ItemID, playbacksource.Record{
+		Source:       sourceType,
+		AccountOwner: candidate.Routing.PlaybackAccountOwner,
+		CacheHit:     candidate.DownloadCacheHit(),
+	})
 	writer.Header().Set("Location", candidate.URL)
 	writer.Header().Set("Cache-Control", "no-store")
 	writer.WriteHeader(http.StatusFound)
@@ -304,6 +314,11 @@ func (gateway *Gateway) proxyVideoFallback(
 	decision.FallbackTarget = "emby"
 	decision.FallbackSource = fallbackSource
 	decision.FallbackStartedAt = time.Now()
+	if decision.ItemID != "" {
+		gateway.recordPlaybackSource(request.Context(), principal, decision.ItemID, playbacksource.Record{
+			Source: fallbackPlaybackSourceType(decision.MediaPath),
+		})
+	}
 	gateway.debugf("[PlaybackGateway] level=debug code=video_fallback_started requestId=%s sessionRef=%s reasonCode=%s", decision.RequestID, decision.SessionRef, decision.ReasonCode)
 	defer func() {
 		gateway.debugf("[PlaybackGateway] level=debug code=video_fallback_completed requestId=%s sessionRef=%s upstreamStatus=%d durationMs=%d", decision.RequestID, decision.SessionRef, decision.UpstreamStatus, time.Since(decision.FallbackStartedAt).Milliseconds())
