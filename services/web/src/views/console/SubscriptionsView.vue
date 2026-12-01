@@ -693,14 +693,14 @@ onMounted(fetchData)
     <div v-loading="loading" class="min-h-[300px] space-y-4">
       <div
         v-if="subscriptions.length > 0"
-        class="grid animate-fade-in-up grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
+        class="grid animate-fade-in-up grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6"
       >
         <article
           v-for="sub in subscriptions"
           :key="sub.id"
-          class="group overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm transition-all hover:border-ember/20 hover:shadow-md"
+          class="group flex flex-col overflow-hidden rounded-xl border border-gray-100 bg-white shadow-sm transition-all hover:border-ember/20 hover:shadow-md"
         >
-          <div class="aspect-[2/3] relative overflow-hidden bg-gray-100">
+          <div class="relative aspect-[2/3] overflow-hidden bg-gray-100">
             <img
               :src="getImageUrl(sub.posterPath)"
               :alt="`${formatSubscriptionTitle(sub)} 海报`"
@@ -708,11 +708,11 @@ onMounted(fetchData)
               loading="lazy"
             />
 
-            <div class="absolute inset-0 bg-gradient-to-t from-black via-black/70 via-black/15 to-transparent opacity-90"></div>
+            <div class="absolute inset-0 bg-gradient-to-t from-black via-black/65 via-black/10 to-transparent opacity-90"></div>
 
             <div class="absolute right-2 top-2">
               <span
-                class="inline-flex items-center gap-1.5 rounded bg-white/15 px-2 py-0.5 text-[10px] font-bold text-white shadow-sm backdrop-blur-md"
+                class="inline-flex items-center gap-1 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-sm backdrop-blur-md"
               >
                 <span class="h-1.5 w-1.5 rounded-full" :class="getStatusDotClass(sub.status)"></span>
                 {{ getStatusBadgeText(sub.status) }}
@@ -720,44 +720,44 @@ onMounted(fetchData)
             </div>
 
             <div class="absolute left-2 top-2 text-white/80">
-              <el-icon v-if="sub.type === 'MOVIE'" :size="16"><Film /></el-icon>
-              <el-icon v-else :size="16"><VideoPlay /></el-icon>
+              <el-icon v-if="sub.type === 'MOVIE'" :size="14"><Film /></el-icon>
+              <el-icon v-else :size="14"><VideoPlay /></el-icon>
             </div>
 
-            <div class="absolute inset-x-0 bottom-0 p-3 text-white">
-              <h3 class="line-clamp-2 text-sm font-bold leading-5 drop-shadow-sm" :title="formatSubscriptionTitle(sub)">
+            <div class="absolute inset-x-0 bottom-0 p-2.5 text-white">
+              <h3 class="line-clamp-2 text-[13px] font-bold leading-snug drop-shadow-sm" :title="formatSubscriptionTitle(sub)">
                 {{ formatSubscriptionTitle(sub) }}
               </h3>
-              <div class="mt-1 flex items-center gap-2 text-[11px] text-white/70">
+              <div class="mt-0.5 flex items-center gap-1.5 text-[10px] text-white/75">
                 <span>{{ formatDottedDate(sub.createdAt) }}</span>
-                <span v-if="isAdmin && sub.user" class="max-w-[88px] truncate" :title="sub.user.username">
+                <span v-if="isAdmin && sub.user" class="max-w-[80px] truncate" :title="sub.user.username">
                   {{ sub.user.username }}
                 </span>
               </div>
 
-              <div class="mt-2 flex flex-wrap gap-1.5">
+              <div class="mt-1.5 flex flex-wrap gap-1">
                 <span
                   v-if="sub.reviewedAt"
-                  class="inline-flex items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-medium text-white/90 backdrop-blur-sm"
+                  class="inline-flex items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-medium text-white/90 backdrop-blur-sm"
                   :title="formatTime(sub.reviewedAt)"
                 >
                   审核 {{ formatCompactDateTime(sub.reviewedAt) }}
                 </span>
                 <span
                   v-if="isAdmin && sub.reviewSource"
-                  class="inline-flex items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm"
+                  class="inline-flex items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm"
                 >
                   {{ getReviewSourceText(sub.reviewSource) }}
                 </span>
                 <span
                   v-if="sub.status === 'APPROVED'"
-                  class="inline-flex items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm"
+                  class="inline-flex items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm"
                 >
                   待入库
                 </span>
                 <span
                   v-if="sub.ingestedAt"
-                  class="inline-flex items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm"
+                  class="inline-flex items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm"
                   :title="formatTime(sub.ingestedAt)"
                 >
                   入库 {{ formatCompactDateTime(sub.ingestedAt) }}
@@ -768,7 +768,7 @@ onMounted(fetchData)
                   placement="top"
                   effect="light"
                 >
-                  <span class="inline-flex cursor-help items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm">
+                  <span class="inline-flex cursor-help items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
                     原因
                   </span>
                 </el-tooltip>
@@ -778,13 +778,13 @@ onMounted(fetchData)
                   placement="top"
                   effect="light"
                 >
-                  <span class="inline-flex cursor-help items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm">
+                  <span class="inline-flex cursor-help items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm">
                     异常
                   </span>
                 </el-tooltip>
                 <span
                   v-if="sub.season === 0 && sub.status === 'APPROVED' && sub.ingestProgress"
-                  class="inline-flex items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-semibold text-white backdrop-blur-sm"
+                  class="inline-flex items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm"
                   :title="`整剧入库进度 ${sub.ingestProgress}`"
                 >
                   入库 {{ sub.ingestProgress }}
@@ -795,7 +795,7 @@ onMounted(fetchData)
                   placement="top"
                   effect="light"
                 >
-                  <span class="inline-flex cursor-help items-center rounded-full bg-white/15 px-2 py-1 text-[10px] font-medium text-white/85 backdrop-blur-sm">
+                  <span class="inline-flex cursor-help items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-medium text-white/85 backdrop-blur-sm">
                     备注
                   </span>
                 </el-tooltip>
@@ -804,18 +804,18 @@ onMounted(fetchData)
 
           </div>
 
-          <div v-if="cardActionButtons(sub).length > 0" class="border-t border-gray-100 bg-gray-50/70 p-3">
-            <div class="grid gap-2" :class="actionPanelClass(cardActionButtons(sub).length)">
+          <div v-if="cardActionButtons(sub).length > 0" class="mt-auto border-t border-gray-100 bg-gray-50/70 p-2">
+            <div class="grid gap-1.5" :class="actionPanelClass(cardActionButtons(sub).length)">
               <button
                 v-for="(action, index) in cardActionButtons(sub)"
                 :key="action.key"
                 type="button"
-                class="inline-flex min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors"
+                class="inline-flex min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors"
                 :class="[actionButtonClass(action.tone), actionButtonSpanClass(cardActionButtons(sub).length, index)]"
                 :aria-label="`${action.label}${formatSubscriptionTitle(sub)}`"
                 @click="action.action()"
               >
-                <el-icon><component :is="action.icon" /></el-icon>
+                <el-icon :size="12"><component :is="action.icon" /></el-icon>
                 <span>{{ action.label }}</span>
               </button>
             </div>
