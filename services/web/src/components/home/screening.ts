@@ -5,9 +5,9 @@
  */
 
 export const HALL_WIDTH = 1000
-export const HALL_HEIGHT = 230
+export const HALL_HEIGHT = 250
 /** 前排之前的过道纵坐标（行人脚下的位置） */
-export const AISLE_Y = 222
+export const AISLE_Y = 240
 
 export interface SeatRowSpec {
   y: number
@@ -15,16 +15,20 @@ export interface SeatRowSpec {
   width: number
   height: number
   gap: number
+  /** 中轴过道宽度：把每排分成左右两区，并形成向银幕收拢的影厅透视 */
+  centerAisle: number
+  /** 两侧向银幕方向的微弧抬升量（px） */
+  arcLift: number
   colorTop: string
   colorBottom: string
 }
 
-/** 从后排到前排：越靠前座位越大、颜色越深，形成透视 */
+/** 从远排到近排：越靠前座位越宽大、排幅越宽、颜色越深，形成影院阶梯透视 */
 export const SEAT_ROWS: SeatRowSpec[] = [
-  { y: 18, count: 22, width: 26, height: 15, gap: 12, colorTop: '#eab1b3', colorBottom: '#dc8f93' },
-  { y: 54, count: 20, width: 31, height: 18, gap: 13, colorTop: '#e07c82', colorBottom: '#cc5e65' },
-  { y: 98, count: 18, width: 37, height: 21, gap: 14, colorTop: '#d0434c', colorBottom: '#ad2932' },
-  { y: 150, count: 16, width: 44, height: 26, gap: 15, colorTop: '#bb1a23', colorBottom: '#8d1018' },
+  { y: 28, count: 18, width: 26, height: 22, gap: 11, centerAisle: 52, arcLift: 10, colorTop: '#e7a9ac', colorBottom: '#d48288' },
+  { y: 68, count: 16, width: 32, height: 27, gap: 12, centerAisle: 64, arcLift: 12, colorTop: '#dc737a', colorBottom: '#c2515a' },
+  { y: 114, count: 14, width: 38, height: 32, gap: 14, centerAisle: 76, arcLift: 14, colorTop: '#cc3b45', colorBottom: '#9f202a' },
+  { y: 166, count: 14, width: 44, height: 37, gap: 14, centerAisle: 88, arcLift: 16, colorTop: '#b3141d', colorBottom: '#7e0d15' },
 ]
 
 /** 观众上衣颜色：低饱和的多色，避免整片红色 */
@@ -41,14 +45,24 @@ export interface Seat {
   height: number
 }
 
-/** 按行规格把每排座位水平居中排布，返回二维数组（外层为排，后排在前） */
+/** 按行规格把每排座位分左右两区居中排布，并施加影院微弧曲线（外层为排，远排在前） */
 export function layoutSeats(rows: SeatRowSpec[] = SEAT_ROWS, hallWidth = HALL_WIDTH): Seat[][] {
   return rows.map((row, rowIndex) => {
-    const total = row.count * row.width + (row.count - 1) * row.gap
+    const halfCount = Math.floor(row.count / 2)
+    const total =
+      row.count * row.width +
+      Math.max(0, row.count - 2) * row.gap +
+      (row.count > 1 ? row.centerAisle : 0)
     const startX = (hallWidth - total) / 2
+    const halfSpan = Math.max(1, total / 2)
+
     return Array.from({ length: row.count }, (_, index) => {
-      const x = startX + index * (row.width + row.gap)
-      return { row: rowIndex, index, x, cx: x + row.width / 2, y: row.y, width: row.width, height: row.height }
+      const extraAisle = index >= halfCount ? row.centerAisle - row.gap : 0
+      const x = startX + index * (row.width + row.gap) + extraAisle
+      const cx = x + row.width / 2
+      const normalized = (cx - hallWidth / 2) / halfSpan
+      const y = Number((row.y - normalized * normalized * row.arcLift).toFixed(2))
+      return { row: rowIndex, index, x, cx, y, width: row.width, height: row.height }
     })
   })
 }

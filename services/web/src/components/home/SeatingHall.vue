@@ -78,18 +78,49 @@ const schedule = (fn: () => void, delay: number) => {
   timers.add(timer)
 }
 
+/** 影院扶手椅轮廓：带弧顶靠背、柔和顶缘反光与两侧扶手 */
+const seatPath = (seat: (typeof frontSeats)[number]) => {
+  const { x, y, width: w, height: h } = seat
+  const r = Math.min(w * 0.24, 9)
+  const dome = Math.min(h * 0.16, 5)
+  const inset = w * 0.06
+  return `M ${x + inset} ${y + r} Q ${x + w / 2} ${y - dome} ${x + w - inset} ${y + r} L ${x + w - inset * 0.5} ${y + h - 3} Q ${x + w - inset * 0.5} ${y + h} ${x + w - inset * 0.5 - 3} ${y + h} L ${x + inset * 0.5 + 3} ${y + h} Q ${x + inset * 0.5} ${y + h} ${x + inset * 0.5} ${y + h - 3} Z`
+}
+
+const seatHighlightPath = (seat: (typeof frontSeats)[number]) => {
+  const { x, y, width: w, height: h } = seat
+  const inset = w * 0.2
+  const dome = Math.min(h * 0.11, 3.5)
+  return `M ${x + inset} ${y + 5} Q ${x + w / 2} ${y + 2 - dome} ${x + w - inset} ${y + 5}`
+}
+
+/** 中轴过道每排两侧的微弱阶梯地灯坐标 */
+const aisleLights = computed(() =>
+  SEAT_ROWS.map((row, index) => {
+    const half = row.centerAisle / 2 - 6
+    const y = row.y + row.height * 0.65
+    return {
+      key: index,
+      leftX: HALL_WIDTH / 2 - half,
+      rightX: HALL_WIDTH / 2 + half,
+      y,
+      r: 1.6 + index * 0.35,
+    }
+  }),
+)
+
 /** 观众剪影（头 + 肩），尺寸随座位大小缩放 */
 const personShape = (seat: (typeof frontSeats)[number]) => {
-  const shoulderWidth = seat.width * 0.62
+  const shoulderWidth = seat.width * 0.58
   return {
     shoulder: {
       x: seat.cx - shoulderWidth / 2,
-      y: seat.y - seat.height * 0.45,
+      y: seat.y - seat.height * 0.34,
       width: shoulderWidth,
-      height: seat.height * 0.7,
-      rx: shoulderWidth * 0.35,
+      height: seat.height * 0.55,
+      rx: shoulderWidth * 0.38,
     },
-    head: { cx: seat.cx, cy: seat.y - seat.height * 0.62, r: seat.width * 0.2 },
+    head: { cx: seat.cx, cy: seat.y - seat.height * 0.48, r: seat.width * 0.19 },
   }
 }
 
@@ -206,10 +237,25 @@ defineExpose({ target })
           <stop offset="0" :stop-color="row.colorTop" />
           <stop offset="1" :stop-color="row.colorBottom" />
         </linearGradient>
+        <linearGradient id="hall-aisle-carpet" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="rgba(179, 20, 29, 0.04)" />
+          <stop offset="1" stop-color="rgba(179, 20, 29, 0.14)" />
+        </linearGradient>
+        <linearGradient id="hall-floor-fade" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="rgba(120, 40, 44, 0)" />
+          <stop offset="1" stop-color="rgba(120, 40, 44, 0.07)" />
+        </linearGradient>
       </defs>
 
-      <!-- 前排前的过道 -->
-      <rect x="0" y="196" :width="HALL_WIDTH" height="34" rx="6" fill="rgba(160,60,50,.10)" />
+      <!-- 影厅地面透视与中轴过道地毯 -->
+      <polygon points="140,8 860,8 975,244 25,244" fill="url(#hall-floor-fade)" />
+      <polygon points="474,10 526,10 546,244 454,244" fill="url(#hall-aisle-carpet)" />
+
+      <!-- 过道两侧微弱阶梯地灯 -->
+      <g v-for="light in aisleLights" :key="light.key" opacity="0.72">
+        <circle :cx="light.leftX" :cy="light.y" :r="light.r" fill="#f5b864" />
+        <circle :cx="light.rightX" :cy="light.y" :r="light.r" fill="#f5b864" />
+      </g>
 
       <!-- 观众画在椅背之前，椅背会遮住肩膀下半部分 -->
       <g v-for="person in backAudience" :key="person.key">
@@ -229,8 +275,27 @@ defineExpose({ target })
 
       <template v-for="row in rows" :key="row[0].row">
         <g v-for="seat in row" :key="seat.index">
-          <rect :x="seat.x" :y="seat.y" :width="seat.width" :height="seat.height" :rx="seat.height / 3" :fill="`url(#seat-row-${seat.row})`" />
-          <rect :x="seat.x + 3" :y="seat.y + 2" :width="seat.width - 6" height="3" rx="1.5" fill="rgba(255,255,255,.25)" />
+          <!-- 弧顶靠背 -->
+          <path :d="seatPath(seat)" :fill="`url(#seat-row-${seat.row})`" />
+          <!-- 靠背顶部柔和丝绒反光 -->
+          <path :d="seatHighlightPath(seat)" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="1.8" stroke-linecap="round" />
+          <!-- 左右两侧扶手 -->
+          <rect
+            :x="seat.x - 1"
+            :y="seat.y + seat.height * 0.48"
+            :width="Math.max(3.5, seat.width * 0.13)"
+            :height="seat.height * 0.54"
+            rx="2"
+            :fill="SEAT_ROWS[seat.row].colorBottom"
+          />
+          <rect
+            :x="seat.x + seat.width - Math.max(3.5, seat.width * 0.13) + 1"
+            :y="seat.y + seat.height * 0.48"
+            :width="Math.max(3.5, seat.width * 0.13)"
+            :height="seat.height * 0.54"
+            rx="2"
+            :fill="SEAT_ROWS[seat.row].colorBottom"
+          />
         </g>
       </template>
     </svg>

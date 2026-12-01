@@ -66,6 +66,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="scrim" :style="{ opacity: scrim }" aria-hidden="true" data-testid="screen-scrim"></div>
+    <!-- 银幕两侧窄丝绒幕布，强化影院银幕而非显示器边框的视觉锚点 -->
+    <div class="curtain curtain-left" aria-hidden="true"></div>
+    <div class="curtain curtain-right" aria-hidden="true"></div>
     <div class="screen-copy">
       <slot />
     </div>
@@ -76,13 +79,55 @@ onBeforeUnmount(() => {
 .home-screen {
   position: relative;
   margin: 0 auto;
-  max-width: 840px;
-  aspect-ratio: 2.3 / 1;
+  max-width: 860px;
+  aspect-ratio: 2.35 / 1;
   min-height: 240px;
   overflow: hidden;
-  border-radius: 16px;
-  background: #141722;
-  box-shadow: 0 0 0 6px #fff, 0 0 0 7px rgba(31, 26, 26, 0.08), 0 50px 90px -40px rgba(80, 30, 30, 0.45);
+  border-radius: 14px;
+  background: #141115;
+  border: 1px solid rgba(43, 18, 24, 0.22);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 34px 72px -28px rgba(72, 18, 24, 0.45);
+}
+
+.curtain {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 24px;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.curtain-left {
+  left: 0;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      rgba(52, 6, 12, 0.96) 0 5px,
+      rgba(122, 16, 26, 0.92) 5px 10px,
+      rgba(68, 8, 15, 0.95) 10px 15px
+    );
+  box-shadow: 10px 0 20px -4px rgba(0, 0, 0, 0.55);
+}
+
+.curtain-right {
+  right: 0;
+  background:
+    repeating-linear-gradient(
+      270deg,
+      rgba(52, 6, 12, 0.96) 0 5px,
+      rgba(122, 16, 26, 0.92) 5px 10px,
+      rgba(68, 8, 15, 0.95) 10px 15px
+    );
+  box-shadow: -10px 0 20px -4px rgba(0, 0, 0, 0.55);
+}
+
+@media (max-width: 639px) {
+  .curtain {
+    width: 14px;
+  }
 }
 
 /* 慢推镜头：极慢推进并轻微平移，往返循环 */

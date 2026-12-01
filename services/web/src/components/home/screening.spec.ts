@@ -12,13 +12,21 @@ import {
 } from './screening'
 
 describe('screening', () => {
-  it('每排座位数量与规格一致，并在放映厅内水平居中', () => {
+  it('每排座位数量与规格一致，水平居中且包含中轴过道与微弧排布', () => {
     const rows = layoutSeats()
     rows.forEach((row, rowIndex) => {
-      expect(row).toHaveLength(SEAT_ROWS[rowIndex].count)
+      const spec = SEAT_ROWS[rowIndex]
+      expect(row).toHaveLength(spec.count)
       const left = row[0].x
       const right = HALL_WIDTH - (row[row.length - 1].x + row[row.length - 1].width)
       expect(Math.abs(left - right)).toBeLessThan(0.001)
+
+      const half = Math.floor(spec.count / 2)
+      const aisleGap = row[half].x - (row[half - 1].x + row[half - 1].width)
+      expect(Math.abs(aisleGap - spec.centerAisle)).toBeLessThan(0.001)
+      // 两侧座位比中间略微向银幕抬升，形成弧形影厅排布
+      expect(row[0].y).toBeLessThan(row[half - 1].y)
+      expect(row[0].y).toBe(row[row.length - 1].y)
     })
   })
 
