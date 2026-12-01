@@ -42,7 +42,7 @@ export default {
           teal: '#14B8A6',
         },
         text: {
-          primary: '#2F2826',
+          primary: '#1F1A1A',
           secondary: '#7B6F69',
           muted: '#A69A94',
         }

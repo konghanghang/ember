@@ -23,7 +23,7 @@ const handleOccupancy = (seatedCount: number, target: number) => {
 </script>
 
 <template>
-  <section class="relative overflow-hidden px-4 pb-16 pt-24 sm:px-6 lg:pb-20">
+  <section class="relative overflow-hidden px-4 pb-14 pt-16 sm:px-6 sm:pt-20 lg:pb-16">
     <!-- 放映机光束：从顶部柔和地打亮银幕 -->
     <div
       class="pointer-events-none absolute left-1/2 top-0 h-[640px] w-[120%] -translate-x-1/2 bg-[radial-gradient(ellipse_46%_100%_at_50%_0%,rgba(255,255,255,.95),rgba(255,255,255,0)_72%)]"
@@ -35,14 +35,14 @@ const handleOccupancy = (seatedCount: number, target: number) => {
         <h1 class="text-[2.25rem] font-black leading-[1.05] tracking-tight [text-shadow:0_4px_30px_rgba(0,0,0,.5)] sm:text-6xl lg:text-7xl">
           你的私人放映厅
         </h1>
-        <p class="mt-4 max-w-lg text-sm leading-7 text-white/90 [text-wrap:balance] sm:text-lg">
+        <p class="mt-4 max-w-lg text-sm leading-7 text-white/95 [text-shadow:0_2px_12px_rgba(0,0,0,.55)] [text-wrap:balance] sm:text-lg">
           Ember 是这台 Emby 服务器的会员入口。注册之后，续费、求片和追剧更新都在这里处理。
         </p>
       </HomeScreen>
 
       <SeatingHall @seated="handleSeated" @occupancy="handleOccupancy" />
 
-      <div class="mt-9">
+      <div class="mt-7">
         <HomeEntry />
       </div>
     </div>

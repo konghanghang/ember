@@ -16,9 +16,27 @@ const userStore = useUserStore()
 
 const sidebarOpen = ref(false)
 const searchOpen = ref(false)
+const drawerRef = ref<HTMLElement | null>(null)
 const drawerCloseRef = ref<HTMLButtonElement | null>(null)
 /** 抽屉关闭后把焦点还给打开它的按钮，键盘用户不会丢失位置 */
 let drawerReturnFocus: HTMLElement | null = null
+let desktopMediaQuery: MediaQueryList | null = null
+
+const getDrawerFocusableElements = () => {
+  if (!drawerRef.value) return []
+  return Array.from(
+    drawerRef.value.querySelectorAll<HTMLElement>(
+      'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+    ),
+  )
+}
+
+const handleDesktopBreakpointChange = (event: MediaQueryListEvent) => {
+  if (event.matches && sidebarOpen.value) {
+    sidebarOpen.value = false
+    drawerReturnFocus = null
+  }
+}
 
 const openSidebar = async () => {
   drawerReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -56,24 +74,51 @@ const isElementOverlayOpen = () =>
  * 快速跳转面板自己处理 Esc 并阻止冒泡，这里只在面板关闭时处理抽屉。
  */
 const handleGlobalKeydown = (event: KeyboardEvent) => {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+  if (
+    (event.metaKey || event.ctrlKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.isComposing &&
+    event.key.toLowerCase() === 'k'
+  ) {
     if (isElementOverlayOpen()) return
     event.preventDefault()
     searchOpen.value = !searchOpen.value
     return
   }
-  if (event.key === 'Escape' && sidebarOpen.value && !searchOpen.value) {
+  if (!sidebarOpen.value || searchOpen.value) return
+  if (event.key === 'Escape') {
     closeSidebar()
+    return
+  }
+  if (event.key === 'Tab') {
+    const focusables = getDrawerFocusableElements()
+    if (focusables.length === 0) return
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    const active = document.activeElement
+    if (event.shiftKey && (active === first || !drawerRef.value?.contains(active))) {
+      event.preventDefault()
+      last.focus()
+    } else if (!event.shiftKey && (active === last || !drawerRef.value?.contains(active))) {
+      event.preventDefault()
+      first.focus()
+    }
   }
 }
 
 onMounted(() => {
   void refreshConsoleProfile()
   window.addEventListener('keydown', handleGlobalKeydown)
+  if (typeof window.matchMedia === 'function') {
+    desktopMediaQuery = window.matchMedia('(min-width: 1024px)')
+    desktopMediaQuery.addEventListener?.('change', handleDesktopBreakpointChange)
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleGlobalKeydown)
+  desktopMediaQuery?.removeEventListener?.('change', handleDesktopBreakpointChange)
 })
 
 watch(
@@ -100,6 +145,7 @@ watch(
     <Transition name="drawer-slide">
       <div
         v-if="sidebarOpen"
+        ref="drawerRef"
         class="fixed inset-y-0 left-0 z-50 flex lg:hidden"
         role="dialog"
         aria-modal="true"

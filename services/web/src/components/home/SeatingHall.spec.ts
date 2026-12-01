@@ -65,6 +65,7 @@ describe('SeatingHall', () => {
     expect(wrapper.findAll('[data-testid="hall-walker"]')).toHaveLength(0)
     expect(visibleFrontCount(wrapper)).toBe(Math.ceil(FRONT_COUNT / 3))
     expect(wrapper.emitted('seated')).toBeUndefined()
+    expect(wrapper.emitted('occupancy')).toEqual([[Math.ceil(FRONT_COUNT / 3), TARGET]])
     expect(vi.getTimerCount()).toBe(0)
     wrapper.unmount()
   })

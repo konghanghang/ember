@@ -89,10 +89,23 @@ describe('CommandPalette', () => {
     expect(wrapper.emitted('update:open')).toBeUndefined()
   })
 
-  it('Esc 关闭面板', async () => {
+  it('Esc 关闭面板（含输入框失焦后的全局 Esc）', async () => {
     const wrapper = await mountPalette()
-    await wrapper.get('input').trigger('keydown', { key: 'Escape' })
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
     expect(pushMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('支持按英文路由关键词搜索页面', async () => {
+    authState.isAdmin = true
+    authState.role = 'admin'
+    const wrapper = await mountPalette()
+
+    await wrapper.get('input').setValue('settings')
+    await wrapper.get('input').trigger('keydown', { key: 'Enter' })
+
+    expect(pushMock).toHaveBeenCalledWith('/console/settings')
+    wrapper.unmount()
   })
 })

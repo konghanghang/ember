@@ -636,7 +636,7 @@ onMounted(() => {
     </div>
 
     <EmberPageHeaderCard title="账号中心">
-      <div data-test="account-section-nav" class="mt-4 w-full overflow-x-auto">
+      <div data-test="account-section-nav" class="mt-4 w-full">
         <EmberSegmentTabs
           v-model="activeTab"
           :tabs="[...accountTabs]"

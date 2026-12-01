@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { Component } from 'vue'
 import { useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
@@ -58,13 +58,29 @@ const results = computed(() => {
   const keyword = query.value.trim().toLowerCase()
   if (!keyword) return entries.value
   return entries.value.filter(
-    (entry) => entry.title.toLowerCase().includes(keyword) || entry.context.toLowerCase().includes(keyword),
+    (entry) =>
+      entry.title.toLowerCase().includes(keyword) ||
+      entry.context.toLowerCase().includes(keyword) ||
+      entry.to.toLowerCase().includes(keyword),
   )
 })
 
 watch(results, () => {
   activeIndex.value = 0
 })
+
+const handleWindowKeydown = (event: KeyboardEvent) => {
+  if (!props.open) return
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    close()
+  } else if (event.key === 'Tab') {
+    event.preventDefault()
+    inputRef.value?.focus()
+  }
+}
 
 watch(
   () => props.open,
@@ -73,19 +89,27 @@ watch(
       returnFocusTo = document.activeElement instanceof HTMLElement ? document.activeElement : null
       query.value = ''
       activeIndex.value = 0
+      window.addEventListener('keydown', handleWindowKeydown, true)
       await nextTick()
       inputRef.value?.focus()
     } else {
+      window.removeEventListener('keydown', handleWindowKeydown, true)
       returnFocusTo?.focus()
       returnFocusTo = null
     }
   },
 )
 
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', handleWindowKeydown, true)
+})
+
 const close = () => emit('update:open', false)
 
 const go = (entry: PaletteEntry | undefined) => {
   if (!entry) return
+  // 选中跳转时把焦点交给新页面，不再归还给打开面板前的旧按钮
+  returnFocusTo = null
   close()
   void router.push(entry.to)
 }

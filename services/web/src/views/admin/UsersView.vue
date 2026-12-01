@@ -835,9 +835,9 @@ const entitlementUser = ref<UserInfo | null>(null)
       </template>
 
       <EmberFilterPanel
-        wrapper-class="flex flex-col gap-3 xl:flex-row xl:items-end"
-        content-class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 flex-1"
-        actions-class="flex items-center gap-2 self-end xl:ml-auto xl:shrink-0"
+        wrapper-class="flex flex-col gap-3"
+        content-class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5"
+        actions-class="flex items-center justify-end gap-2 self-end"
       >
         <EmberSearchInput
           v-model="queryParams.search"

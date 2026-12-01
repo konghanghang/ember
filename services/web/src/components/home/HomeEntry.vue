@@ -32,21 +32,33 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="flex flex-col items-center gap-3.5 text-center">
-    <div class="flex gap-3">
+  <div class="flex flex-col items-center gap-3 text-center">
+    <div class="flex flex-wrap items-center justify-center gap-3">
+      <router-link
+        v-if="isAuthenticated"
+        to="/console/dashboard"
+        class="btn-ember inline-flex h-12 items-center justify-center rounded-xl px-7 text-base font-bold shadow-sm cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ember"
+      >
+        进入控制台
+      </router-link>
       <router-link
         :to="{ name: 'register' }"
-        class="inline-flex h-12 items-center justify-center rounded-xl bg-[#fde3d3] px-7 text-base font-bold text-[#8f2410] shadow-[0_10px_24px_-12px_rgba(200,80,40,.6),inset_0_0_0_1px_rgba(143,36,16,.15)] transition-colors hover:bg-[#f9cdb2] cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#8f2410]"
+        :class="isAuthenticated
+          ? 'inline-flex h-12 items-center justify-center rounded-xl bg-white px-7 text-base font-bold text-gray-800 ring-1 ring-gray-900/15 transition-shadow hover:ring-gray-900/40 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gray-800'
+          : 'btn-ember inline-flex h-12 items-center justify-center rounded-xl px-7 text-base font-bold shadow-sm cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ember'"
       >
         注册
       </router-link>
       <router-link
-        :to="isAuthenticated ? '/console/dashboard' : '/login'"
+        v-if="!isAuthenticated"
+        to="/login"
         class="inline-flex h-12 items-center justify-center rounded-xl bg-white px-7 text-base font-bold text-gray-800 ring-1 ring-gray-900/15 transition-shadow hover:ring-gray-900/40 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-gray-800"
       >
-        {{ isAuthenticated ? '进入控制台' : '登录' }}
+        登录
       </router-link>
     </div>
-    <p v-if="modeText" class="text-sm font-semibold text-gray-600" data-testid="registration-mode">{{ modeText }}</p>
+    <div class="min-h-[1.25rem]">
+      <p v-if="modeText" class="text-sm font-semibold text-gray-600" data-testid="registration-mode">{{ modeText }}</p>
+    </div>
   </div>
 </template>

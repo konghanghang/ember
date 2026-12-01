@@ -247,7 +247,7 @@ const handleClearSensitiveItem = async (item: AdminConfigItem) => {
   try {
     await updateConfig(item.key, { value: '' })
     ElMessage.success(`${item.label}已清空`)
-    await fetchConfigs()
+    await refetchConfigsKeepingDrafts(new Set([item.key]))
   } catch {
     // 请求层已经展示服务端错误，页面只接住异常并恢复按钮状态。
   } finally {

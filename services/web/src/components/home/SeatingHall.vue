@@ -107,11 +107,14 @@ const frontAudience = computed(() =>
 
 const emitOccupancy = () => emit('occupancy', seated.size, target)
 
+let roundId = 0
+
 /** 派一位行人走向前排空座；没有空座时什么都不做 */
 const spawnWalker = () => {
   const seat = pickEmptySeat(frontSeats, reserved)
   if (!seat) return
   reserved.add(seat.index)
+  const currentRound = roundId
 
   const targetPercent = (seat.cx / HALL_WIDTH) * 100
   const startPercent = walkStartPercent(targetPercent)
@@ -126,10 +129,12 @@ const spawnWalker = () => {
   walkers.value.push(walker)
 
   schedule(() => {
+    if (currentRound !== roundId) return
     walker.left = targetPercent
   }, WALK_START_DELAY_MS)
 
   schedule(() => {
+    if (currentRound !== roundId) return
     walker.sitting = true
     seated.add(seat.index)
     emit('seated')
@@ -142,16 +147,19 @@ const spawnWalker = () => {
 
 /** 清场：前排观众全部离席，银幕随之暗回去 */
 const resetFront = () => {
+  roundId += 1
   reserved.clear()
   seated.clear()
+  walkers.value = []
   fullTicks = 0
   emitOccupancy()
 }
 
-/** 派人节拍：坐满后停留 FULL_HOLD_TICKS 个周期再清场 */
+/** 派人节拍：目标人数全部落座后再停留 FULL_HOLD_TICKS 个周期清场 */
 const tick = () => {
   if (typeof document !== 'undefined' && document.hidden) return
   if (reserved.size >= target) {
+    if (seated.size < target) return
     fullTicks += 1
     if (fullTicks > FULL_HOLD_TICKS) resetFront()
     return
@@ -170,8 +178,9 @@ onMounted(() => {
   window.addEventListener('resize', syncScale)
 
   if (prefersReducedMotion()) {
-    // 不做动画：前排每隔两个座位固定坐一位观众
+    // 不做动画：前排每隔两个座位固定坐一位观众，并同步银幕亮度
     frontSeats.filter((_, k) => k % 3 === 0).forEach((seat) => seated.add(seat.index))
+    emitOccupancy()
     return
   }
 
@@ -230,18 +239,23 @@ defineExpose({ target })
       <div
         v-for="walker in walkers"
         :key="walker.id"
-        class="walker"
-        :class="{ sitting: walker.sitting }"
-        :style="{ left: `${walker.left}%`, top: `${aisleTopPercent}%`, transitionDuration: walker.sitting ? undefined : `${walker.duration}ms` }"
-        data-testid="hall-walker"
+        class="walker-track"
+        :style="{ transform: `translate3d(${walker.left}%, 0, 0)`, transitionDuration: walker.sitting ? '0ms' : `${walker.duration}ms` }"
       >
-        <div class="figure" :style="{ '--dir': walker.dir, '--shirt': walker.color }">
-          <span class="arm a"></span>
-          <span class="leg a"></span>
-          <span class="leg b"></span>
-          <span class="torso"></span>
-          <span class="head"></span>
-          <span class="arm b"></span>
+        <div
+          class="walker"
+          :class="{ sitting: walker.sitting }"
+          :style="{ top: `${aisleTopPercent}%` }"
+          data-testid="hall-walker"
+        >
+          <div class="figure" :style="{ '--dir': walker.dir, '--shirt': walker.color }">
+            <span class="arm a"></span>
+            <span class="leg a"></span>
+            <span class="leg b"></span>
+            <span class="torso"></span>
+            <span class="head"></span>
+            <span class="arm b"></span>
+          </div>
         </div>
       </div>
     </div>
@@ -251,7 +265,7 @@ defineExpose({ target })
 <style scoped>
 .hall {
   position: relative;
-  margin: 44px auto 0;
+  margin: 28px auto 0;
   max-width: 1000px;
 }
 
@@ -277,13 +291,20 @@ defineExpose({ target })
   pointer-events: none;
 }
 
-/* 行人：left 用 CSS 过渡走到座位前；坐下时上移缩小并淡出 */
+/* 行人轨道：外层通过 translate3d 走合成层平移，内层负责定位与坐下缩放 */
+.walker-track {
+  position: absolute;
+  inset: 0;
+  transition-property: transform;
+  transition-timing-function: linear;
+  will-change: transform;
+}
+
 .walker {
   position: absolute;
+  left: 0;
   transform: translate(-50%, -100%) scale(var(--walker-scale, 1));
   transform-origin: 50% 100%;
-  transition-property: left;
-  transition-timing-function: linear;
 }
 
 .walker.sitting {

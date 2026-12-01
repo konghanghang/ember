@@ -482,13 +482,13 @@ onMounted(() => {
   --tv-paper: #ffffff;
   --tv-ink: #1f1a1a;
   --tv-muted: #7b6f69;
-  --tv-line: rgba(148, 163, 184, 0.18);
-  --tv-shadow: 0 14px 34px rgba(15, 23, 42, 0.05);
-  --tv-shadow-soft: 0 8px 18px rgba(15, 23, 42, 0.035);
+  --tv-line: rgba(166, 154, 148, 0.22);
+  --tv-shadow: 0 14px 34px rgba(31, 26, 26, 0.05);
+  --tv-shadow-soft: 0 8px 18px rgba(31, 26, 26, 0.035);
 }
 
 .tv-panel {
-  border: 1px solid rgba(226, 232, 240, 0.88);
+  border: 1px solid rgba(232, 224, 219, 0.9);
   background: #ffffff;
   box-shadow: var(--tv-shadow);
 }
@@ -508,13 +508,13 @@ onMounted(() => {
   width: 280px;
   height: 280px;
   border-radius: 999px;
-  background: radial-gradient(circle, rgba(15, 23, 42, 0.08), transparent 68%);
+  background: radial-gradient(circle, rgba(31, 26, 26, 0.06), transparent 68%);
   pointer-events: none;
 }
 
 .tv-board {
-  border-top: 1px solid rgba(226, 232, 240, 0.88);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(249, 250, 251, 0.8));
+  border-top: 1px solid rgba(232, 224, 219, 0.9);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 247, 245, 0.85));
 }
 
 .tv-display {
@@ -553,20 +553,20 @@ onMounted(() => {
   align-items: center;
   justify-content: center;
   border-radius: 999px;
-  border: 1px solid rgba(203, 213, 225, 0.9);
+  border: 1px solid rgba(215, 205, 199, 0.95);
   background: #ffffff;
   padding: 0.5rem 0.9rem;
   font-size: 0.78rem;
   font-weight: 600;
-  color: #475569;
+  color: #605550;
   transition: transform 180ms ease, border-color 180ms ease, background 180ms ease, color 180ms ease;
   cursor: pointer;
 }
 
 .tv-status-chip:not(.tv-status-chip-active):hover {
   transform: translateY(-1px);
-  border-color: rgba(148, 163, 184, 0.95);
-  color: #0f172a;
+  border-color: rgba(166, 154, 148, 0.95);
+  color: #1f1a1a;
 }
 
 .tv-status-chip-active {
@@ -603,7 +603,7 @@ onMounted(() => {
   grid-template-columns: 108px minmax(0, 1fr);
   gap: 1rem;
   border-radius: 20px;
-  border: 1px solid rgba(226, 232, 240, 0.88);
+  border: 1px solid rgba(232, 224, 219, 0.9);
   background: #ffffff;
   padding: 0.9rem;
   box-shadow: var(--tv-shadow-soft);
@@ -626,7 +626,7 @@ onMounted(() => {
   justify-content: space-between;
   min-height: 100%;
   padding-right: 0.25rem;
-  border-right: 1px solid rgba(226, 232, 240, 0.8);
+  border-right: 1px solid rgba(232, 224, 219, 0.85);
 }
 
 .tv-day-row-track {
@@ -641,7 +641,7 @@ onMounted(() => {
 
 .tv-day-row-track::-webkit-scrollbar-thumb {
   border-radius: 999px;
-  background: rgba(203, 213, 225, 0.9);
+  background: rgba(215, 205, 199, 0.9);
 }
 
 .tv-day-row-track::-webkit-scrollbar-track {
@@ -664,24 +664,24 @@ onMounted(() => {
 
 .tv-mini-card {
   border-radius: 18px;
-  border: 1px solid rgba(226, 232, 240, 0.85);
+  border: 1px solid rgba(232, 224, 219, 0.88);
   background: rgba(255, 255, 255, 0.98);
   padding: 0.55rem;
-  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 6px 14px rgba(31, 26, 26, 0.04);
   transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
 }
 
 .tv-mini-card:hover {
   transform: translateY(-2px);
-  border-color: rgba(148, 163, 184, 0.5);
-  box-shadow: 0 12px 24px rgba(15, 23, 42, 0.08);
+  border-color: rgba(166, 154, 148, 0.55);
+  box-shadow: 0 12px 24px rgba(31, 26, 26, 0.08);
 }
 
 .tv-mini-poster-shell {
   position: relative;
   overflow: hidden;
   border-radius: 14px;
-  background: linear-gradient(180deg, rgba(15, 23, 42, 0.08), rgba(15, 23, 42, 0.32));
+  background: linear-gradient(180deg, rgba(31, 26, 26, 0.08), rgba(31, 26, 26, 0.32));
 }
 
 .tv-mini-poster {
@@ -699,14 +699,14 @@ onMounted(() => {
   align-items: flex-start;
   gap: 0.4rem;
   padding: 0.55rem;
-  background: linear-gradient(180deg, transparent 0%, rgba(15, 23, 42, 0.78) 100%);
+  background: linear-gradient(180deg, transparent 0%, rgba(20, 16, 16, 0.78) 100%);
 }
 
 .tv-mini-code {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.5);
+  background: rgba(20, 16, 16, 0.52);
   padding: 0.22rem 0.5rem;
   font-size: 0.58rem;
   font-weight: 700;
@@ -744,8 +744,8 @@ onMounted(() => {
 }
 
 .tv-status-badge-upcoming {
-  background: rgba(226, 232, 240, 0.95);
-  color: #475569;
+  background: rgba(243, 238, 235, 0.95);
+  color: #605550;
 }
 
 .tv-floating-alert :deep(.el-alert) {
@@ -753,7 +753,7 @@ onMounted(() => {
 }
 
 .tv-status-chip:focus-visible {
-  outline: 2px solid rgba(15, 23, 42, 0.85);
+  outline: 2px solid rgba(31, 26, 26, 0.85);
   outline-offset: 2px;
 }
 
@@ -792,7 +792,7 @@ onMounted(() => {
 
   .tv-day-row-head {
     border-right: 0;
-    border-bottom: 1px solid rgba(226, 232, 240, 0.8);
+    border-bottom: 1px solid rgba(232, 224, 219, 0.85);
     padding-right: 0;
     padding-bottom: 0.75rem;
   }

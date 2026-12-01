@@ -1596,9 +1596,9 @@ watch(sortMode, () => {
 }
 
 .compact-stat-neutral {
-  background: #f8fafc;
-  border-color: #e2e8f0;
-  color: #475569;
+  background: #faf7f5;
+  border-color: #e8e0db;
+  color: #605550;
 }
 
 .compact-stat-info {
@@ -1634,13 +1634,13 @@ watch(sortMode, () => {
 }
 
 .series-card {
-  border: 1px solid #eef2f7;
+  border: 1px solid #f3eeeb;
   border-radius: 1rem;
   background:
-    linear-gradient(180deg, rgba(248, 250, 252, 0.92), rgba(255, 255, 255, 1)),
+    linear-gradient(180deg, rgba(250, 247, 245, 0.92), rgba(255, 255, 255, 1)),
     #fff;
   padding: 1.25rem;
-  box-shadow: 0 16px 30px rgba(15, 23, 42, 0.06);
+  box-shadow: 0 16px 30px rgba(31, 26, 26, 0.06);
 }
 
 .series-total-highlight {
@@ -1662,7 +1662,7 @@ watch(sortMode, () => {
 
 .season-block {
   border-radius: 1rem;
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.78), rgba(255, 255, 255, 0.98));
+  background: linear-gradient(180deg, rgba(250, 247, 245, 0.78), rgba(255, 255, 255, 0.98));
   padding: 0.85rem;
 }
 
@@ -1684,12 +1684,12 @@ watch(sortMode, () => {
 
 .season-action-btn:hover {
   transform: translateY(-1px);
-  border-color: #cbd5e1;
+  border-color: #d6cbc5;
 }
 
 .season-action-btn-muted {
-  border-color: rgba(107, 114, 128, 0.16);
-  background: #f8fafc;
+  border-color: rgba(123, 111, 105, 0.18);
+  background: #faf7f5;
   color: #7b6f69;
 }
 
@@ -1765,8 +1765,8 @@ watch(sortMode, () => {
 
 .episode-chip-more {
   background: #fff;
-  border-color: #cbd5e1;
-  color: #334155;
+  border-color: #d6cbc5;
+  color: #4a403c;
 }
 
 .episode-chip-less {
@@ -1782,7 +1782,7 @@ watch(sortMode, () => {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  border-top: 1px solid #f1f5f9;
+  border-top: 1px solid #f3eeeb;
   padding-top: 1rem;
 }
 
@@ -1792,7 +1792,7 @@ watch(sortMode, () => {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
-  border-top: 1px dashed #e2e8f0;
+  border-top: 1px dashed #e8e0db;
   padding-top: 0.9rem;
 }
 
@@ -1896,7 +1896,7 @@ watch(sortMode, () => {
 
 .candidate-card:hover {
   border-color: rgba(179, 20, 29, 0.18);
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.08);
+  box-shadow: 0 12px 28px rgba(31, 26, 26, 0.08);
   transform: translateY(-1px);
 }
 

@@ -22,7 +22,7 @@ const isAuthenticated = computed(() => authStore.isAuthenticated)
         <ProjectSourceLink :show-commit="false" />
         <router-link
           :to="isAuthenticated ? '/console/dashboard' : '/login'"
-          class="inline-flex h-10 items-center rounded-xl border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-900 transition-colors hover:border-gray-900 cursor-pointer"
+          class="inline-flex h-10 items-center rounded-xl border border-gray-300 bg-white px-4 text-sm font-semibold text-gray-900 transition-colors hover:border-gray-900 cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ember"
         >
           {{ isAuthenticated ? '进入控制台' : '登录' }}
         </router-link>

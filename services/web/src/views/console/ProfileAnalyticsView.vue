@@ -155,6 +155,7 @@ const handleCustomRangeChange = (value: [string, string] | [] | null | undefined
 
   if (isRangeTooLarge(value[0], value[1])) {
     ElMessage.warning('自定义日期范围最多选择 3 个月')
+    syncCustomRangeFromRoute()
     return
   }
 

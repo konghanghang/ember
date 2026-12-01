@@ -231,6 +231,9 @@ const handleCustomRangeChange = (value: [string, string] | [] | null | undefined
 
   if (isRangeTooLarge(value[0], value[1])) {
     ElMessage.warning('自定义日期范围最多选择 3 个月')
+    customDateRange.value = queryParams.value.range === 'custom' && queryParams.value.startDate && queryParams.value.endDate
+      ? [queryParams.value.startDate, queryParams.value.endDate]
+      : buildPresetDateRange(queryParams.value.range && queryParams.value.range !== 'custom' ? queryParams.value.range : 'today')
     return
   }
 

@@ -58,16 +58,18 @@ describe('HomeEntry', () => {
     expect(wrapper.find('[data-testid="registration-mode"]').exists()).toBe(false)
   })
 
-  it('未登录时提供注册与登录入口', async () => {
+  it('未登录时提供注册为主按钮与登录为次按钮', async () => {
     getRegistrationModeMock.mockResolvedValue({ mode: 'invite' })
     const wrapper = await mountEntry()
     expect(links(wrapper)).toEqual([['注册', '/register'], ['登录', '/login']])
+    expect(wrapper.findAll('a')[0].classes()).toContain('btn-ember')
   })
 
-  it('已登录时把登录换成进入控制台', async () => {
+  it('已登录时将进入控制台升为主按钮，注册退为次按钮', async () => {
     authState.isAuthenticated = true
     getRegistrationModeMock.mockResolvedValue({ mode: 'open' })
     const wrapper = await mountEntry()
-    expect(links(wrapper)).toEqual([['注册', '/register'], ['进入控制台', '/console/dashboard']])
+    expect(links(wrapper)).toEqual([['进入控制台', '/console/dashboard'], ['注册', '/register']])
+    expect(wrapper.findAll('a')[0].classes()).toContain('btn-ember')
   })
 })

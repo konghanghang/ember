@@ -76,13 +76,13 @@ onBeforeUnmount(() => {
 .home-screen {
   position: relative;
   margin: 0 auto;
-  max-width: 880px;
-  aspect-ratio: 2.2 / 1;
-  min-height: 260px;
+  max-width: 840px;
+  aspect-ratio: 2.3 / 1;
+  min-height: 240px;
   overflow: hidden;
   border-radius: 16px;
   background: #141722;
-  box-shadow: 0 0 0 6px #fff, 0 0 0 7px rgba(17, 24, 39, 0.06), 0 50px 90px -40px rgba(80, 30, 30, 0.45);
+  box-shadow: 0 0 0 6px #fff, 0 0 0 7px rgba(31, 26, 26, 0.08), 0 50px 90px -40px rgba(80, 30, 30, 0.45);
 }
 
 /* 慢推镜头：极慢推进并轻微平移，往返循环 */
@@ -138,14 +138,14 @@ onBeforeUnmount(() => {
 .p2 { background: linear-gradient(180deg, #e9d9c4 0 58%, #3b2f2a 58%); }
 .p3 { background: linear-gradient(200deg, #6b2737, #2a0f17); }
 .p3::before { content: ''; position: absolute; left: 14%; right: 14%; bottom: 18%; height: 2px; background: rgba(255, 255, 255, 0.7); }
-.p4 { background: #e50914; }
+.p4 { background: #b3141d; }
 .p4::before { content: ''; position: absolute; inset: 22%; border: 3px solid #fff; border-radius: 50%; }
 .p5 { background: linear-gradient(170deg, #c9d3cf, #7d8f88); }
 .p6 { background: linear-gradient(180deg, #141a2e, #2f3a63); }
 .p6::before { content: ''; position: absolute; inset: 0; opacity: 0.6; background: radial-gradient(circle at 70% 25%, #fff 1px, transparent 2px) 0 0 / 22px 22px; }
 .p7 { background: linear-gradient(135deg, #d8a14a, #8a4b1d); }
 .p8 { background: linear-gradient(180deg, #f4f1ec, #d9d4cb); }
-.p8::before { content: ''; position: absolute; left: 20%; right: 20%; top: 24%; bottom: 40%; background: #111827; }
+.p8::before { content: ''; position: absolute; left: 20%; right: 20%; top: 24%; bottom: 40%; background: #1f1a1a; }
 
 /* 压暗层：中间最暗以承载白色标题；不透明度由入座比例驱动 */
 .scrim {

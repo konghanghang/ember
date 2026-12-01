@@ -131,7 +131,7 @@ function rankBadgeClass(rank: number): string {
 function rankRowClass(rank: number): string {
   if (rank === 1) return 'border-amber-200/80 bg-gradient-to-r from-amber-50/50 via-white to-white hover:from-amber-50/80'
   if (rank === 2 || rank === 3) return 'border-gray-200/80 bg-gray-50/40 hover:bg-gray-50/80'
-  return 'border-gray-100 bg-white hover:bg-stone-50/70'
+  return 'border-gray-100 bg-white hover:bg-gray-50/70'
 }
 
 function clearRankingState() {
@@ -342,15 +342,14 @@ onMounted(() => {
     <EmberPageHeaderCard title="播放排行榜">
       <template #actions>
         <div class="flex w-full flex-col gap-3 md:w-auto md:flex-wrap md:items-center md:justify-end lg:flex-row">
-          <div class="max-w-full overflow-x-auto">
-            <EmberSegmentTabs
-              v-model="period"
-              :tabs="periodTabs"
-              :full-width="false"
-              ariaLabel="排行周期切换"
-              @change="handlePeriodChange"
-            />
-          </div>
+          <EmberSegmentTabs
+            v-model="period"
+            :tabs="periodTabs"
+            :full-width="false"
+            field-height
+            ariaLabel="排行周期切换"
+            @change="handlePeriodChange"
+          />
 
           <div class="w-full md:w-[172px]">
             <el-date-picker
@@ -470,7 +469,7 @@ onMounted(() => {
     >
       <div class="space-y-4">
         <div class="grid gap-3 md:grid-cols-3">
-          <div class="rounded-2xl border border-gray-200 bg-stone-50 px-4 py-4">
+          <div class="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-4">
             <p class="text-xs font-semibold tracking-wide text-gray-400">当前设置</p>
             <p class="mt-2 text-base font-semibold text-gray-900">{{ allowlistSummary }}</p>
             <p class="mt-1 text-xs leading-5 text-gray-500">
@@ -478,7 +477,7 @@ onMounted(() => {
             </p>
           </div>
 
-          <div class="rounded-2xl border border-gray-200 bg-stone-50 px-4 py-4">
+          <div class="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-4">
             <p class="text-xs font-semibold tracking-wide text-gray-400">已选媒体库</p>
             <p class="mt-2 text-base font-semibold text-gray-900">
               {{ hasSelectedLibraries ? `${selectedLibraryIds.length} 个` : '全部媒体库' }}
@@ -488,7 +487,7 @@ onMounted(() => {
             </p>
           </div>
 
-          <div class="rounded-2xl border border-gray-200 bg-stone-50 px-4 py-4">
+          <div class="rounded-2xl border border-gray-200 bg-gray-50 px-4 py-4">
             <p class="text-xs font-semibold tracking-wide text-gray-400">影响范围</p>
             <p class="mt-2 text-base font-semibold text-gray-900">日榜、周榜、预览、推送</p>
             <p class="mt-1 text-xs leading-5 text-gray-500">
@@ -576,7 +575,7 @@ onMounted(() => {
                   class="flex cursor-pointer items-start gap-3 rounded-2xl border px-4 py-4 transition-colors duration-200"
                   :class="selectedLibrarySet.has(library.id)
                     ? 'border-ember/30 bg-ember/5'
-                    : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-stone-50/60'"
+                    : 'border-gray-200 bg-white hover:border-gray-300 hover:bg-gray-50/60'"
                 >
                   <el-checkbox
                     :value="library.id"
@@ -605,7 +604,7 @@ onMounted(() => {
                         class="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium"
                         :class="selectedLibrarySet.has(library.id)
                           ? 'bg-ember/10 text-ember'
-                          : 'bg-stone-100 text-gray-500'"
+                          : 'bg-gray-100 text-gray-500'"
                       >
                         {{ selectedLibrarySet.has(library.id) ? '已选择' : '未选择' }}
                       </span>

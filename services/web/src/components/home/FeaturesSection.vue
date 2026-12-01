@@ -18,7 +18,7 @@ const items = [
       <h2 id="home-after-entry" class="text-2xl font-bold text-gray-900">入场之后</h2>
       <ul class="mt-10 grid gap-x-12 gap-y-10 sm:grid-cols-2">
         <li v-for="item in items" :key="item.title" class="flex gap-4">
-          <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-gray-900 ring-1 ring-gray-300/80">
+          <span aria-hidden="true" class="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white text-gray-900 ring-1 ring-gray-300/80">
             <el-icon :size="18"><component :is="item.icon" /></el-icon>
           </span>
           <div>

@@ -42,7 +42,7 @@ const slots = useSlots()
 
       <div
         v-if="slots.actions"
-        :class="props.hideTitle ? 'self-end sm:ml-auto' : 'self-stretch lg:self-start'"
+        :class="props.hideTitle ? 'min-w-0 max-w-full self-end sm:ml-auto' : 'min-w-0 max-w-full self-stretch lg:self-start'"
       >
         <slot name="actions" />
       </div>

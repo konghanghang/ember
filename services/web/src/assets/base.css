@@ -78,7 +78,7 @@ body {
 }
 
 .btn-ember {
-  background: linear-gradient(135deg, var(--ember-red), #B20710);
+  background: linear-gradient(135deg, var(--ember-red), #8F1017);
   color: white;
   border: none;
   font-weight: 600;
@@ -408,7 +408,7 @@ body {
 .ember-range-picker-popper .el-picker-panel {
   border-radius: 1rem !important;
   border-color: #e8e0db !important;
-  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 20px 40px rgba(31, 26, 26, 0.12) !important;
 }
 
 .ember-range-picker-popper .el-date-range-picker__time-header {

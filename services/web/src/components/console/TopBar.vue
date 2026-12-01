@@ -114,10 +114,15 @@ const handleLogout = async () => {
       </button>
 
       <div class="min-w-0">
-        <nav v-if="breadcrumb" aria-label="面包屑" class="hidden items-center gap-1 text-xs text-gray-500 sm:flex">
-          <span>{{ breadcrumb.section }}</span>
+        <nav
+          v-if="breadcrumb"
+          aria-label="面包屑"
+          class="items-center gap-1 text-xs text-gray-500"
+          :class="breadcrumb.parent ? 'flex' : 'hidden sm:flex'"
+        >
+          <span class="hidden sm:inline">{{ breadcrumb.section }}</span>
           <template v-if="breadcrumb.parent">
-            <el-icon :size="10" aria-hidden="true"><ArrowRight /></el-icon>
+            <el-icon :size="10" class="hidden sm:inline-flex" aria-hidden="true"><ArrowRight /></el-icon>
             <router-link :to="breadcrumb.parent.path" class="hover:text-ember cursor-pointer">{{ breadcrumb.parent.title }}</router-link>
           </template>
         </nav>
