@@ -5,9 +5,9 @@
  */
 
 export const HALL_WIDTH = 1000
-export const HALL_HEIGHT = 276
+export const HALL_HEIGHT = 236
 /** 前排之前的过道纵坐标（行人脚下的位置） */
-export const AISLE_Y = 266
+export const AISLE_Y = 226
 
 export interface SeatRowSpec {
   y: number
@@ -23,12 +23,12 @@ export interface SeatRowSpec {
   colorBottom: string
 }
 
-/** 从远排到近排：越靠前座位越宽大、排幅越宽、颜色越深，行距预留足够头部空间避免与前排座椅重叠 */
+/** 从远排到近排：紧凑影院阶梯排距，同时为观众头顶留出不与上一排座椅重叠的间隙 */
 export const SEAT_ROWS: SeatRowSpec[] = [
-  { y: 34, count: 18, width: 26, height: 20, gap: 11, centerAisle: 52, arcLift: 8, colorTop: '#e7a9ac', colorBottom: '#d48288' },
-  { y: 82, count: 16, width: 32, height: 24, gap: 12, centerAisle: 64, arcLift: 10, colorTop: '#dc737a', colorBottom: '#c2515a' },
-  { y: 136, count: 14, width: 38, height: 29, gap: 14, centerAisle: 76, arcLift: 12, colorTop: '#cc3b45', colorBottom: '#9f202a' },
-  { y: 198, count: 14, width: 44, height: 34, gap: 14, centerAisle: 88, arcLift: 14, colorTop: '#b3141d', colorBottom: '#7e0d15' },
+  { y: 26, count: 18, width: 26, height: 20, gap: 11, centerAisle: 52, arcLift: 7, colorTop: '#e7a9ac', colorBottom: '#d48288' },
+  { y: 66, count: 16, width: 32, height: 24, gap: 12, centerAisle: 64, arcLift: 9, colorTop: '#dc737a', colorBottom: '#c2515a' },
+  { y: 112, count: 14, width: 38, height: 29, gap: 14, centerAisle: 76, arcLift: 10, colorTop: '#cc3b45', colorBottom: '#9f202a' },
+  { y: 166, count: 14, width: 44, height: 34, gap: 14, centerAisle: 88, arcLift: 12, colorTop: '#b3141d', colorBottom: '#7e0d15' },
 ]
 
 /** 观众上衣颜色：低饱和的多色，避免整片红色 */

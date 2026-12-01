@@ -25,6 +25,13 @@ import {
  * - 页面不可见时跳过派人，组件卸载时清理全部计时器。
  */
 
+const props = withDefaults(defineProps<{
+  /** 来自银幕的漫反射光晕强度（0.35 ~ 1），驱动影厅地坪与过道光感联动 */
+  screenGlow?: number
+}>(), {
+  screenGlow: 0.35,
+})
+
 const emit = defineEmits<{
   (e: 'seated'): void
   (e: 'occupancy', seatedCount: number, target: number): void
@@ -256,14 +263,33 @@ defineExpose({ target })
           <stop offset="0" stop-color="rgba(120, 40, 44, 0)" />
           <stop offset="1" stop-color="rgba(120, 40, 44, 0.07)" />
         </linearGradient>
+        <radialGradient id="hall-screen-bounce" cx="50%" cy="0%" r="65%">
+          <stop offset="0%" stop-color="rgba(245, 184, 100, 0.24)" />
+          <stop offset="55%" stop-color="rgba(179, 20, 29, 0.08)" />
+          <stop offset="100%" stop-color="rgba(179, 20, 29, 0)" />
+        </radialGradient>
       </defs>
 
-      <!-- 影厅地面透视与中轴过道地毯 -->
-      <polygon points="140,12 860,12 975,270 25,270" fill="url(#hall-floor-fade)" />
-      <polygon points="474,14 526,14 546,270 454,270" fill="url(#hall-aisle-carpet)" />
+      <!-- 影厅地面透视、银幕反射光斑与中轴过道地毯 -->
+      <polygon points="140,8 860,8 975,230 25,230" fill="url(#hall-floor-fade)" />
+      <ellipse
+        cx="500"
+        cy="28"
+        rx="360"
+        ry="96"
+        fill="url(#hall-screen-bounce)"
+        class="screen-bounce"
+        :style="{ opacity: props.screenGlow }"
+      />
+      <polygon points="474,10 526,10 546,230 454,230" fill="url(#hall-aisle-carpet)" />
 
       <!-- 过道两侧微弱阶梯地灯 -->
-      <g v-for="light in aisleLights" :key="light.key" opacity="0.72">
+      <g
+        v-for="light in aisleLights"
+        :key="light.key"
+        class="aisle-light"
+        :style="{ opacity: 0.52 + props.screenGlow * 0.36 }"
+      >
         <circle :cx="light.leftX" :cy="light.y" :r="light.r" fill="#f5b864" />
         <circle :cx="light.rightX" :cy="light.y" :r="light.r" fill="#f5b864" />
       </g>
@@ -336,7 +362,7 @@ defineExpose({ target })
 <style scoped>
 .hall {
   position: relative;
-  margin: 28px auto 0;
+  margin: 14px auto 0;
   max-width: 1000px;
 }
 
@@ -349,6 +375,11 @@ defineExpose({ target })
 
 .front-person {
   transition: opacity 0.5s ease, transform 0.5s ease;
+}
+
+.screen-bounce,
+.aisle-light {
+  transition: opacity 1.2s ease;
 }
 
 .front-person.hidden {
