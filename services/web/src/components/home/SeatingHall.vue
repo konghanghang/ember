@@ -82,7 +82,7 @@ const schedule = (fn: () => void, delay: number) => {
 const seatPath = (seat: (typeof frontSeats)[number]) => {
   const { x, y, width: w, height: h } = seat
   const r = Math.min(w * 0.24, 9)
-  const dome = Math.min(h * 0.16, 5)
+  const dome = Math.min(h * 0.14, 4.5)
   const inset = w * 0.06
   return `M ${x + inset} ${y + r} Q ${x + w / 2} ${y - dome} ${x + w - inset} ${y + r} L ${x + w - inset * 0.5} ${y + h - 3} Q ${x + w - inset * 0.5} ${y + h} ${x + w - inset * 0.5 - 3} ${y + h} L ${x + inset * 0.5 + 3} ${y + h} Q ${x + inset * 0.5} ${y + h} ${x + inset * 0.5} ${y + h - 3} Z`
 }
@@ -90,7 +90,7 @@ const seatPath = (seat: (typeof frontSeats)[number]) => {
 const seatHighlightPath = (seat: (typeof frontSeats)[number]) => {
   const { x, y, width: w, height: h } = seat
   const inset = w * 0.2
-  const dome = Math.min(h * 0.11, 3.5)
+  const dome = Math.min(h * 0.1, 3)
   return `M ${x + inset} ${y + 5} Q ${x + w / 2} ${y + 2 - dome} ${x + w - inset} ${y + 5}`
 }
 
@@ -109,31 +109,42 @@ const aisleLights = computed(() =>
   }),
 )
 
-/** 观众剪影（头 + 肩），尺寸随座位大小缩放 */
+/** 观众剪影（头 + 肩），尺寸随座位大小缩放且与上一排座椅留出清晰间距 */
 const personShape = (seat: (typeof frontSeats)[number]) => {
-  const shoulderWidth = seat.width * 0.58
+  const shoulderWidth = seat.width * 0.56
   return {
     shoulder: {
       x: seat.cx - shoulderWidth / 2,
-      y: seat.y - seat.height * 0.34,
+      y: seat.y - seat.height * 0.24,
       width: shoulderWidth,
-      height: seat.height * 0.55,
+      height: seat.height * 0.52,
       rx: shoulderWidth * 0.38,
     },
-    head: { cx: seat.cx, cy: seat.y - seat.height * 0.48, r: seat.width * 0.19 },
+    head: { cx: seat.cx, cy: seat.y - seat.height * 0.42, r: seat.width * 0.17 },
   }
 }
 
-const backAudience = computed(() =>
-  rows
-    .slice(0, frontRowIndex)
-    .flat()
-    .filter((seat) => isPreseated(seat.row, seat.index))
-    .map((seat) => ({ key: `${seat.row}-${seat.index}`, color: SHIRT_COLORS[(seat.index + seat.row) % SHIRT_COLORS.length], ...personShape(seat) })),
-)
-
-const frontAudience = computed(() =>
-  frontSeats.map((seat) => ({ key: seat.index, index: seat.index, color: SHIRT_COLORS[seat.index % SHIRT_COLORS.length], ...personShape(seat) })),
+/** 按排分组的观众数据，确保 SVG 按“远排到近排、先观众后椅背”的画家顺序分层渲染 */
+const rowRenderGroups = computed(() =>
+  rows.map((row, rowIndex) => {
+    const isFront = rowIndex === frontRowIndex
+    const audience = isFront
+      ? row.map((seat) => ({
+          key: `front-${seat.index}`,
+          index: seat.index,
+          color: SHIRT_COLORS[seat.index % SHIRT_COLORS.length],
+          ...personShape(seat),
+        }))
+      : row
+          .filter((seat) => isPreseated(seat.row, seat.index))
+          .map((seat) => ({
+            key: `back-${seat.row}-${seat.index}`,
+            index: seat.index,
+            color: SHIRT_COLORS[(seat.index + seat.row) % SHIRT_COLORS.length],
+            ...personShape(seat),
+          }))
+    return { rowIndex, isFront, seats: row, audience }
+  }),
 )
 
 const emitOccupancy = () => emit('occupancy', seated.size, target)
@@ -248,8 +259,8 @@ defineExpose({ target })
       </defs>
 
       <!-- 影厅地面透视与中轴过道地毯 -->
-      <polygon points="140,8 860,8 975,244 25,244" fill="url(#hall-floor-fade)" />
-      <polygon points="474,10 526,10 546,244 454,244" fill="url(#hall-aisle-carpet)" />
+      <polygon points="140,12 860,12 975,270 25,270" fill="url(#hall-floor-fade)" />
+      <polygon points="474,14 526,14 546,270 454,270" fill="url(#hall-aisle-carpet)" />
 
       <!-- 过道两侧微弱阶梯地灯 -->
       <g v-for="light in aisleLights" :key="light.key" opacity="0.72">
@@ -257,24 +268,19 @@ defineExpose({ target })
         <circle :cx="light.rightX" :cy="light.y" :r="light.r" fill="#f5b864" />
       </g>
 
-      <!-- 观众画在椅背之前，椅背会遮住肩膀下半部分 -->
-      <g v-for="person in backAudience" :key="person.key">
-        <rect v-bind="person.shoulder" :fill="person.color" />
-        <circle v-bind="person.head" fill="#2b1218" />
-      </g>
-      <g
-        v-for="person in frontAudience"
-        :key="person.key"
-        class="front-person"
-        :class="{ hidden: !seated.has(person.index) }"
-        :data-seat="person.index"
-      >
-        <rect v-bind="person.shoulder" :fill="person.color" />
-        <circle v-bind="person.head" fill="#2b1218" />
-      </g>
+      <!-- 按远排到近排逐排渲染：每排先画观众再画该排椅背，避免后排座椅压住前排观众 -->
+      <template v-for="group in rowRenderGroups" :key="group.rowIndex">
+        <g
+          v-for="person in group.audience"
+          :key="person.key"
+          :class="group.isFront ? ['front-person', { hidden: !seated.has(person.index) }] : undefined"
+          :data-seat="group.isFront ? person.index : undefined"
+        >
+          <rect v-bind="person.shoulder" :fill="person.color" />
+          <circle v-bind="person.head" fill="#2b1218" />
+        </g>
 
-      <template v-for="row in rows" :key="row[0].row">
-        <g v-for="seat in row" :key="seat.index">
+        <g v-for="seat in group.seats" :key="seat.index">
           <!-- 弧顶靠背 -->
           <path :d="seatPath(seat)" :fill="`url(#seat-row-${seat.row})`" />
           <!-- 靠背顶部柔和丝绒反光 -->

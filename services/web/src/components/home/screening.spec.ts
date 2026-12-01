@@ -27,6 +27,14 @@ describe('screening', () => {
       // 两侧座位比中间略微向银幕抬升，形成弧形影厅排布
       expect(row[0].y).toBeLessThan(row[half - 1].y)
       expect(row[0].y).toBe(row[row.length - 1].y)
+
+      // 相邻两排之间为观众头部留足垂直间距，避免后排座椅压住前排观众
+      if (rowIndex > 0) {
+        const prevRow = rows[rowIndex - 1]
+        const prevOuterBottom = prevRow[0].y + prevRow[0].height
+        const currOuterHeadTop = row[0].y - row[0].height * 0.42 - row[0].width * 0.17
+        expect(currOuterHeadTop).toBeGreaterThan(prevOuterBottom)
+      }
     })
   })
 
