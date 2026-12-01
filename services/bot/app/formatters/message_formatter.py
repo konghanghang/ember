@@ -724,9 +724,15 @@ def format_help_message(is_admin: bool = False) -> str:
         "• <code>/start</code> — 打开主菜单面板",
         "• <code>/bind 6位验证码</code> — 绑定 Ember 账号（支持控制台一键跳转）",
         "• <code>/info</code> — 查看账号信息与分组权益",
+        "• <code>/server</code> — 查看 Emby 服务器地址与 115 配额",
         "• <code>/libraries</code> — 管理个人媒体库显示偏好",
-        "• <code>/count</code> — 查看当前媒体库统计",
         "• <code>/search 关键词</code> — 搜索影视并提交求片",
+        "• <code>/mysubs</code> — 查看、取消或重提我的求片",
+        "• <code>/latest</code> — 查看媒体库最近入库",
+        "• <code>/stats</code> — 查看个人观看画像（近 7/30 天）",
+        "• <code>/rank</code> — 查看最新播放排行榜（日榜/周榜）",
+        "• <code>/count</code> — 查看当前媒体库统计",
+        "• <code>/buy</code> — 查看可购方案并快捷续费",
         "• <code>/redeem 兑换码</code> — 兑换续期码",
         "• <code>/resetpw 新密码</code> — 重置账号密码",
         "• <code>/help</code> — 查看本帮助",
@@ -754,12 +760,196 @@ def format_media_stats(stats: dict) -> str:
     )
 
 
+def format_user_subscriptions(payload: dict) -> str:
+    """格式化绑定用户的求片订阅分页列表。"""
+    items = payload.get("data") or []
+    total = int(payload.get("total", len(items)) or 0)
+    page = int(payload.get("page", 1) or 1)
+    total_pages = max(int(payload.get("totalPages", 1) or 1), 1)
+
+    if not items:
+        return "📋 <b>我的求片订阅</b>\n\n暂无求片记录，可发送 <code>/search 片名</code> 提交求片。"
+
+    status_labels = {
+        "PENDING": "⏳ 待审核",
+        "APPROVED": "✅ 已通过",
+        "REJECTED": "❌ 已拒绝",
+        "INGESTED": "🎉 已入库",
+    }
+    lines = [f"📋 <b>我的求片订阅</b>（共 {total} 条 · 第 {page}/{total_pages} 页）", ""]
+    for idx, item in enumerate(items, start=1):
+        name = escape(str(item.get("name") or "未命名"))
+        media_type = str(item.get("type") or "")
+        season = int(item.get("season", 0) or 0)
+        type_tag = "电视剧" if media_type == "tv" else "电影"
+        season_text = f" · 第 {season} 季" if media_type == "tv" and season > 0 else (" · 整剧" if media_type == "tv" else "")
+        status_raw = str(item.get("status") or "").upper()
+        status_text = status_labels.get(status_raw, escape(status_raw or "未知"))
+        lines.append(f"{idx}. <b>{name}</b>（{type_tag}{season_text}）— {status_text}")
+        reject_reason = str(item.get("rejectReason") or "").strip()
+        if status_raw == "REJECTED" and reject_reason:
+            lines.append(f"   拒绝原因：{escape(reject_reason)}")
+    return clamp_telegram_html("\n".join(lines))
+
+
+def format_latest_media(payload: dict) -> str:
+    """格式化最近入库条目列表。"""
+    if not payload.get("configured", True):
+        return "🆕 <b>最近入库</b>\n\nEmby 尚未配置。"
+    if not payload.get("bound", True):
+        return "🆕 <b>最近入库</b>\n\n当前账号尚未绑定 Emby，暂无法读取最近入库。"
+
+    media_type = str(payload.get("type") or "Movie")
+    label = "剧集" if media_type == "Series" else "电影"
+    items = payload.get("data") or []
+    if not items:
+        return f"🆕 <b>最近入库（{label}）</b>\n\n暂无入库记录。"
+
+    lines = [f"🆕 <b>最近入库（{label}）</b>", ""]
+    for idx, item in enumerate(items, start=1):
+        name = escape(str(item.get("name") or "未命名"))
+        year = item.get("productionYear")
+        year_text = f" ({year})" if year else ""
+        rating = item.get("communityRating")
+        rating_text = f" · ⭐ {float(rating):.1f}" if rating is not None else ""
+        lines.append(f"{idx}. <b>{name}</b>{year_text}{rating_text}")
+    return clamp_telegram_html("\n".join(lines))
+
+
+def format_profile_analytics(payload: dict) -> str:
+    """格式化个人观看画像摘要。"""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    range_key = str(data.get("range") or "30d")
+    range_label = "近 7 天" if range_key == "7d" else "近 30 天"
+    play_count = int(data.get("totalPlayCount", 0) or 0)
+    duration_text = escape(str(data.get("totalPlayDurationFormatted") or "0分钟"))
+    avg_text = escape(str(data.get("averagePlayDurationFormatted") or "0分钟"))
+    active_days = int(data.get("activeDays", 0) or 0)
+
+    lines = [
+        f"📊 <b>我的观看画像（{range_label}）</b>",
+        "",
+        f"播放次数：<b>{play_count}</b> 次",
+        f"累计时长：<b>{duration_text}</b>",
+        f"活跃天数：<b>{active_days}</b> 天",
+        f"场均时长：<b>{avg_text}</b>",
+    ]
+
+    clients = data.get("clientDistribution") or []
+    if clients:
+        top_clients = "、".join(
+            f"{escape(str(c.get('clientName') or '未知'))}({int(c.get('count', 0) or 0)})"
+            for c in clients[:3]
+        )
+        lines.append(f"常用客户端：{top_clients}")
+
+    badges = data.get("badges") or []
+    if badges:
+        badge_names = " · ".join(escape(str(b.get("name") or "")) for b in badges[:4] if b.get("name"))
+        if badge_names:
+            lines.append(f"观影标签：{badge_names}")
+
+    recent = data.get("recentRecords") or []
+    if recent:
+        lines.extend(["", "<b>最近观看</b>"])
+        for rec in recent[:3]:
+            item_name = escape(str(rec.get("itemName") or "未知条目"))
+            lines.append(f"• {item_name}")
+
+    return clamp_telegram_html("\n".join(lines))
+
+
+def _format_plan_price(price: int, currency: str) -> str:
+    code = (currency or "cny").upper()
+    amount = price / 100.0
+    if code == "CNY":
+        return f"¥{amount:.2f}"
+    if code == "USD":
+        return f"${amount:.2f}"
+    return f"{amount:.2f} {code}"
+
+
+def format_payment_plans(plans: list) -> str:
+    """格式化当前用户可购付费方案列表。"""
+    if not plans:
+        return "💳 <b>快捷续费</b>\n\n当前暂无可购买方案。"
+
+    lines = ["💳 <b>快捷续费 · 可选方案</b>", ""]
+    for idx, plan in enumerate(plans, start=1):
+        name = escape(str(plan.get("name") or "未命名方案"))
+        price_text = _format_plan_price(int(plan.get("price", 0) or 0), str(plan.get("currency") or "cny"))
+        validity = "永久" if plan.get("validityType") == "permanent" else f"{int(plan.get('days', 0) or 0)} 天"
+        purchasable = plan.get("purchasable", True)
+        status_note = ""
+        if not purchasable:
+            reason = str(plan.get("purchaseReason") or "暂不可购买").strip()
+            status_note = f"（{escape(reason)}）"
+        lines.append(f"{idx}. <b>{name}</b> — {price_text} / {validity}{status_note}")
+    lines.extend(["", "点击下方对应方案按钮生成 Stripe 支付链接："])
+    return clamp_telegram_html("\n".join(lines))
+
+
+def format_server_info(payload: dict) -> str:
+    """格式化 Emby 服务器连接入口与个人 115 安全摘要。"""
+    username = escape(str(payload.get("username") or "-"))
+    emby_disabled = bool(payload.get("embyDisabled"))
+    emby_configured = bool(payload.get("embyConfigured"))
+    emby_url = str(payload.get("embyUrl") or "").strip()
+    gateway_url = str(payload.get("gatewayUrl") or "").strip()
+
+    lines = [
+        "🖥 <b>服务器与连接信息</b>",
+        "",
+        f"用户名：<code>{username}</code>",
+        f"Emby 访问：{'🔒 已禁用' if emby_disabled else '✅ 正常'}",
+    ]
+    if not emby_configured:
+        lines.append("服务器地址：暂未配置")
+    else:
+        if gateway_url:
+            lines.append(f"推荐入口：<code>{escape(gateway_url)}</code>")
+        if emby_url:
+            lines.append(f"Emby 地址：<code>{escape(emby_url)}</code>")
+
+    p115 = payload.get("p115Summary")
+    if isinstance(p115, dict):
+        lines.extend(["", "<b>115 播放与转存配额</b>"])
+        if p115.get("configured"):
+            status_text = escape(str(p115.get("status") or "unknown"))
+            enabled_text = "已启用" if p115.get("enabled") else "未启用"
+            lines.append(f"个人 115 账号：{status_text}（{enabled_text}）")
+        if p115.get("usageAvailable"):
+            h_used = p115.get("hourlyUsed")
+            h_limit = int(p115.get("hourlyLimit", 0) or 0)
+            d_used = p115.get("dailyUsed")
+            d_limit = int(p115.get("dailyLimit", 0) or 0)
+            h_text = f"{h_used}/{h_limit}" if h_used is not None else f"未知/{h_limit}"
+            d_text = f"{d_used}/{d_limit}" if d_used is not None else f"未知/{d_limit}"
+            lines.append(f"小时转存：{h_text} · 当日转存：{d_text}")
+        elif p115.get("hourlyLimit") or p115.get("dailyLimit"):
+            lines.append("转存用量：暂不可用")
+
+    return clamp_telegram_html("\n".join(lines))
+
+
 def make_main_menu_keyboard() -> InlineKeyboardMarkup:
     """生成私聊主菜单快捷按钮面板。"""
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("👤 账号信息", callback_data="menu:info"),
+            InlineKeyboardButton("🖥 服务器信息", callback_data="menu:server"),
+        ],
+        [
+            InlineKeyboardButton("📋 我的求片", callback_data="menu:mysubs"),
+            InlineKeyboardButton("🆕 最近入库", callback_data="menu:latest"),
+        ],
+        [
+            InlineKeyboardButton("📊 观看画像", callback_data="menu:stats"),
+            InlineKeyboardButton("🏆 排行榜", callback_data="menu:rank"),
+        ],
+        [
             InlineKeyboardButton("📚 媒体库设置", callback_data="menu:libraries"),
+            InlineKeyboardButton("💳 快捷续费", callback_data="menu:buy"),
         ],
         [
             InlineKeyboardButton("🎬 媒体库统计", callback_data="menu:count"),

@@ -220,6 +220,15 @@
 | POST | `/api/v1/internal/telegram/redeem` | Bot 兑换续期码 |
 | POST | `/api/v1/internal/telegram/reset-password` | Bot 重置账号密码 |
 | POST | `/api/v1/internal/telegram/subscribe` | Bot 创建求片订阅 |
+| POST | `/api/v1/internal/telegram/subscriptions` | Bot 查询绑定用户的求片订阅分页列表 |
+| DELETE | `/api/v1/internal/telegram/subscriptions/:id` | Bot 原子取消绑定用户本人的 PENDING 订阅 |
+| POST | `/api/v1/internal/telegram/subscriptions/:id/resubmit` | Bot 为绑定用户本人的 REJECTED 订阅补备注重提 |
+| POST | `/api/v1/internal/telegram/media/latest` | Bot 查询最近入库条目（校验已绑定，支持 Movie/Series） |
+| POST | `/api/v1/internal/telegram/profile/analytics` | Bot 查询绑定用户近 7d/30d 观看画像 |
+| POST | `/api/v1/internal/telegram/rankings/latest` | Bot 主动查询最新一期日榜/周榜 |
+| POST | `/api/v1/internal/telegram/payments/plans` | Bot 查询绑定用户当前分组可购方案列表 |
+| POST | `/api/v1/internal/telegram/payments/checkout` | Bot 为绑定用户生成 Stripe Checkout 支付链接 |
+| POST | `/api/v1/internal/telegram/server-info` | Bot 查询 Emby 地址、用户名及个人 115 只读脱敏摘要 |
 | POST | `/api/v1/internal/telegram/media-libraries` | Bot 查询绑定用户媒体库偏好 |
 | PUT | `/api/v1/internal/telegram/media-libraries/:libraryId/toggle` | Bot 切换单个媒体库显示状态 |
 | DELETE | `/api/v1/internal/telegram/media-libraries/preferences` | Bot 恢复分组默认媒体库偏好 |

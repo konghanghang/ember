@@ -45,6 +45,19 @@ from app.config import (
     TELEGRAM_WEBHOOK_SECRET,
     WEBHOOK_URL,
 )
+from app.handlers.self_service_handler import (
+    handle_buy,
+    handle_buy_callback,
+    handle_latest,
+    handle_latest_callback,
+    handle_mysubs,
+    handle_mysubs_callback,
+    handle_rank,
+    handle_rank_callback,
+    handle_server,
+    handle_stats,
+    handle_stats_callback,
+)
 from app.handlers.telegram_handler import (
     handle_bind,
     handle_callback,
@@ -163,6 +176,11 @@ tg_app.add_handler(CallbackQueryHandler(handle_callback, pattern=r"^(approve|rej
 tg_app.add_handler(CallbackQueryHandler(handle_search_callback, pattern=r"^sub:"))
 tg_app.add_handler(CallbackQueryHandler(handle_libraries_callback, pattern=r"^lib:"))
 tg_app.add_handler(CallbackQueryHandler(handle_menu_callback, pattern=r"^menu:"))
+tg_app.add_handler(CallbackQueryHandler(handle_mysubs_callback, pattern=r"^mysub:"))
+tg_app.add_handler(CallbackQueryHandler(handle_latest_callback, pattern=r"^latest:"))
+tg_app.add_handler(CallbackQueryHandler(handle_stats_callback, pattern=r"^stats:"))
+tg_app.add_handler(CallbackQueryHandler(handle_rank_callback, pattern=r"^rank:"))
+tg_app.add_handler(CallbackQueryHandler(handle_buy_callback, pattern=r"^buy:"))
 tg_app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
 tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_pending_reject_reason))
 tg_app.add_handler(CommandHandler("start", handle_start))
@@ -170,7 +188,13 @@ tg_app.add_handler(CommandHandler("help", handle_help))
 tg_app.add_handler(CommandHandler("bind", handle_bind))
 tg_app.add_handler(CommandHandler("count", handle_count))
 tg_app.add_handler(CommandHandler("info", handle_info))
+tg_app.add_handler(CommandHandler("server", handle_server))
 tg_app.add_handler(CommandHandler("libraries", handle_libraries))
+tg_app.add_handler(CommandHandler("mysubs", handle_mysubs))
+tg_app.add_handler(CommandHandler("latest", handle_latest))
+tg_app.add_handler(CommandHandler("stats", handle_stats))
+tg_app.add_handler(CommandHandler("rank", handle_rank))
+tg_app.add_handler(CommandHandler("buy", handle_buy))
 tg_app.add_handler(CommandHandler("redeem", handle_redeem))
 tg_app.add_handler(CommandHandler("resetpw", handle_resetpw))
 tg_app.add_handler(CommandHandler("search", handle_search))
@@ -276,11 +300,17 @@ async def sync_bot_commands() -> None:
     commands = [
         BotCommand("start", "打开主菜单"),
         BotCommand("search", "搜索影视"),
-        BotCommand("bind", "绑定 Ember 账号"),
-        BotCommand("count", "查看媒体库统计"),
+        BotCommand("mysubs", "我的求片订阅"),
+        BotCommand("latest", "最近入库"),
+        BotCommand("stats", "我的观看画像"),
+        BotCommand("rank", "播放排行榜"),
         BotCommand("info", "查看账号信息"),
+        BotCommand("server", "服务器与 115 配额"),
         BotCommand("libraries", "管理媒体库显示"),
+        BotCommand("buy", "快捷续费"),
         BotCommand("redeem", "兑换续期码"),
+        BotCommand("count", "查看媒体库统计"),
+        BotCommand("bind", "绑定 Ember 账号"),
         BotCommand("resetpw", "重置密码"),
         BotCommand("help", "查看使用帮助"),
     ]

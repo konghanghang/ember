@@ -778,3 +778,127 @@ async def pop_pending_reject(chat_id: int, admin_user_id: str) -> Optional[dict]
     if response.status_code == 404:
         return None
     return None
+
+
+async def _post_telegram_self_service(
+    endpoint: str,
+    path: str,
+    payload: dict[str, Any],
+    default_error: str,
+    *,
+    method: str = "POST",
+    params: dict[str, Any] | None = None,
+) -> Optional[dict]:
+    """调用 Bot 用户自助 Internal API 并统一处理 JSON 响应与错误透传。"""
+    response, elapsed_ms = await _request(
+        endpoint,
+        method,
+        f"{API_URL}{path}",
+        timeout=_DEFAULT_TIMEOUT,
+        headers=_INTERNAL_HEADERS,
+        json=payload if method != "DELETE" else None,
+        params=params,
+        log_fields={"telegramId": payload.get("telegramId") if payload else (params or {}).get("telegramId")},
+    )
+    if response is None:
+        return None
+    body = _load_json(response, endpoint, method, elapsed_ms=elapsed_ms)
+    if not isinstance(body, dict):
+        return None
+    if response.status_code == 200:
+        return body
+    return {"error": body.get("error", default_error), "status": response.status_code}
+
+
+async def get_user_subscriptions(telegram_id: int, page: int = 1, page_size: int = 5) -> Optional[dict]:
+    """查询绑定用户的求片订阅列表。"""
+    return await _post_telegram_self_service(
+        "get_user_subscriptions",
+        "/api/v1/internal/telegram/subscriptions",
+        {"telegramId": telegram_id, "page": page, "pageSize": page_size},
+        "查询求片列表失败",
+    )
+
+
+async def delete_user_subscription(telegram_id: int, subscription_id: str) -> Optional[dict]:
+    """取消绑定用户本人的待审核求片订阅。"""
+    encoded_id = quote(subscription_id, safe="")
+    return await _post_telegram_self_service(
+        "delete_user_subscription",
+        f"/api/v1/internal/telegram/subscriptions/{encoded_id}",
+        {},
+        "取消求片失败",
+        method="DELETE",
+        params={"telegramId": telegram_id},
+    )
+
+
+async def resubmit_user_subscription(telegram_id: int, subscription_id: str, note: str) -> Optional[dict]:
+    """为已拒绝的求片订阅补充备注并重新提交。"""
+    encoded_id = quote(subscription_id, safe="")
+    return await _post_telegram_self_service(
+        "resubmit_user_subscription",
+        f"/api/v1/internal/telegram/subscriptions/{encoded_id}/resubmit",
+        {"telegramId": telegram_id, "note": note},
+        "重新提交求片失败",
+    )
+
+
+async def get_latest_media(telegram_id: int, media_type: str = "Movie", limit: int = 10) -> Optional[dict]:
+    """查询媒体库最近入库条目。"""
+    return await _post_telegram_self_service(
+        "get_latest_media",
+        "/api/v1/internal/telegram/media/latest",
+        {"telegramId": telegram_id, "type": media_type, "limit": limit},
+        "查询最近入库失败",
+    )
+
+
+async def get_profile_analytics(telegram_id: int, range_key: str = "30d") -> Optional[dict]:
+    """查询绑定用户近 7 天或 30 天观看画像。"""
+    return await _post_telegram_self_service(
+        "get_profile_analytics",
+        "/api/v1/internal/telegram/profile/analytics",
+        {"telegramId": telegram_id, "range": range_key},
+        "查询观看画像失败",
+    )
+
+
+async def get_latest_ranking(telegram_id: int, period: str = "daily") -> Optional[dict]:
+    """查询最新一期日榜或周榜。"""
+    return await _post_telegram_self_service(
+        "get_latest_ranking",
+        "/api/v1/internal/telegram/rankings/latest",
+        {"telegramId": telegram_id, "period": period},
+        "查询排行榜失败",
+    )
+
+
+async def get_payment_plans(telegram_id: int) -> Optional[dict]:
+    """查询绑定用户当前可购付费方案。"""
+    return await _post_telegram_self_service(
+        "get_payment_plans",
+        "/api/v1/internal/telegram/payments/plans",
+        {"telegramId": telegram_id},
+        "查询可购方案失败",
+    )
+
+
+async def create_payment_checkout(telegram_id: int, plan_id: str) -> Optional[dict]:
+    """为绑定用户生成指定方案的 Stripe Checkout 支付链接。"""
+    return await _post_telegram_self_service(
+        "create_payment_checkout",
+        "/api/v1/internal/telegram/payments/checkout",
+        {"telegramId": telegram_id, "planId": plan_id},
+        "创建支付链接失败",
+    )
+
+
+async def get_server_info(telegram_id: int) -> Optional[dict]:
+    """查询 Emby 服务器地址与个人 115 安全摘要。"""
+    return await _post_telegram_self_service(
+        "get_server_info",
+        "/api/v1/internal/telegram/server-info",
+        {"telegramId": telegram_id},
+        "查询服务器信息失败",
+    )

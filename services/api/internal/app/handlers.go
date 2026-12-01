@@ -45,9 +45,10 @@ type appHandlers struct {
 	ranking         *handlers.RankingHandler
 	session         *handlers.SessionHandler
 	device          *handlers.DeviceHandler
-	payment         *handlers.PaymentHandler
-	telegram        *handlers.TelegramHandler
-	tvCalendar      *handlers.TVCalendarHandler
+	payment             *handlers.PaymentHandler
+	telegram            *handlers.TelegramHandler
+	telegramSelfService *handlers.TelegramSelfServiceHandler
+	tvCalendar          *handlers.TVCalendarHandler
 	playbackHistory *handlers.PlaybackHistoryHandler
 	playbackProfile *handlers.UserPlaybackProfileHandler
 	mediaQuality    *handlers.MediaQualityHandler
@@ -101,9 +102,10 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		ranking:         handlers.NewRankingHandler(),
 		session:         handlers.NewSessionHandlerWithSourceStore(sourceStore),
 		device:          handlers.NewDeviceHandler(),
-		payment:         handlers.NewPaymentHandler(),
-		telegram:        handlers.NewTelegramHandler(),
-		tvCalendar:      handlers.NewTVCalendarHandler(),
+		payment:             handlers.NewPaymentHandler(),
+		telegram:            handlers.NewTelegramHandler(),
+		telegramSelfService: handlers.NewTelegramSelfServiceHandler(p115AccountService),
+		tvCalendar:          handlers.NewTVCalendarHandler(),
 		playbackHistory: handlers.NewPlaybackHistoryHandler(),
 		playbackProfile: handlers.NewUserPlaybackProfileHandler(),
 		mediaQuality:    handlers.NewMediaQualityHandler(),

@@ -45,9 +45,10 @@ if "telegram" not in sys.modules:
     telegram_stub = types.ModuleType("telegram")
 
     class InlineKeyboardButton:
-        def __init__(self, text: str, callback_data: str | None = None) -> None:
+        def __init__(self, text: str, callback_data: str | None = None, url: str | None = None) -> None:
             self.text = text
             self.callback_data = callback_data
+            self.url = url
 
     class InlineKeyboardMarkup:
         def __init__(self, inline_keyboard):

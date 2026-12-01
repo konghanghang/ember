@@ -85,9 +85,10 @@ class Update:
 
 
 class InlineKeyboardButton:
-    def __init__(self, text: str, callback_data: str | None = None) -> None:
+    def __init__(self, text: str, callback_data: str | None = None, url: str | None = None) -> None:
         self.text = text
         self.callback_data = callback_data
+        self.url = url
 
 
 class InlineKeyboardMarkup:
@@ -1131,7 +1132,21 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("欢迎使用 Ember Bot", text)
         markup = message.reply_text.await_args.kwargs["reply_markup"]
         callback_datas = [btn.callback_data for row in markup.inline_keyboard for btn in row]
-        self.assertEqual(callback_datas, ["menu:info", "menu:libraries", "menu:count", "menu:help"])
+        self.assertEqual(
+            callback_datas,
+            [
+                "menu:info",
+                "menu:server",
+                "menu:mysubs",
+                "menu:latest",
+                "menu:stats",
+                "menu:rank",
+                "menu:libraries",
+                "menu:buy",
+                "menu:count",
+                "menu:help",
+            ],
+        )
 
     async def test_handle_start_deep_link_binds_account_and_shows_menu(self) -> None:
         message = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")

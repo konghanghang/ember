@@ -45,6 +45,10 @@ from app.handlers.search_cache import (
     get_session,
     set_session,
 )
+from app.handlers.self_service_handler import (
+    render_menu_self_service,
+    try_handle_pending_resubmit,
+)
 from app.menu_sync import (
     force_chat_member_menu_cleanup,
     force_group_menu_sync,
@@ -788,7 +792,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def handle_pending_reject_reason(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """保留待输入上下文直到过期，按服务端最终状态安全重试并回写审批消息。"""
-    del context
+    if await try_handle_pending_resubmit(update, context):
+        return
+
     message = update.message
     if message is None or message.from_user is None or message.text is None:
         return
@@ -1087,6 +1093,8 @@ async def handle_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
         text, keyboard = _format_library_settings(_unwrap_payload_data(result))
         await _edit_or_reply_menu(query, text, keyboard)
         return
+
+    await render_menu_self_service(query, action)
 
 
 async def handle_bind(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
