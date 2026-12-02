@@ -1064,8 +1064,8 @@ func getConfigDefinitions() []ConfigDefinition {
 		},
 		{
 			Key:            "notify_group_link",
-			Group:          ConfigGroupBusiness,
-			GroupLabel:     "基础业务",
+			Group:          ConfigGroupNotification,
+			GroupLabel:     "通知与 Bot",
 			Label:          "通知群组链接",
 			Description:    "Telegram 欢迎消息中展示的群组链接",
 			Type:           ConfigValueURL,
@@ -1111,8 +1111,8 @@ func getConfigDefinitions() []ConfigDefinition {
 		},
 		{
 			Key:            "telegram_welcome_message_template",
-			Group:          ConfigGroupBusiness,
-			GroupLabel:     "基础业务",
+			Group:          ConfigGroupNotification,
+			GroupLabel:     "通知与 Bot",
 			Label:          "Telegram 欢迎语模板",
 			Description:    "Telegram 入群欢迎语模板，支持 {names} 和 {notifyGroupLink} 占位符",
 			Type:           ConfigValueString,
@@ -1203,8 +1203,8 @@ func getConfigDefinitions() []ConfigDefinition {
 		},
 		{
 			Key:            "stripe_allowed_payment_methods",
-			Group:          ConfigGroupBusiness,
-			GroupLabel:     "基础业务",
+			Group:          ConfigGroupPayment,
+			GroupLabel:     "支付",
 			Label:          "Stripe 支付方式",
 			Description:    "非空时仅允许选中的支付方式",
 			Type:           ConfigValueJSONList,

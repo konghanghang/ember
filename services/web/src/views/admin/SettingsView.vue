@@ -4,8 +4,7 @@ import type { ComponentPublicInstance } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useAuthStore } from '@/store/auth'
-import { CopyDocument, Key, Monitor, QuestionFilled, Setting } from '@element-plus/icons-vue'
-import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue'
+import { CopyDocument, Key, Monitor, QuestionFilled, Search, Setting } from '@element-plus/icons-vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import {
@@ -26,15 +25,14 @@ import {
   isConfigItemDirty,
   parseDraftValue
 } from './settings-center.utils'
-
-type ConfigGroupKey =
-  | 'business'
-  | 'media'
-  | 'email'
-  | 'payment'
-  | 'notification'
-  | 'schedule'
-  | 'deployment'
+import {
+  buildGroupSubSections,
+  GROUP_ORDER,
+  isDependentConfigDimmed,
+  isDependentConfigItem,
+  LOGIN_PROTECTION_AFFECTING_KEYS,
+  type ConfigGroupKey
+} from './settings-center.layout'
 
 interface ConfigGroupSection {
   key: ConfigGroupKey
@@ -42,25 +40,11 @@ interface ConfigGroupSection {
   items: AdminConfigItem[]
 }
 
-interface ConfigRiskSummary {
-  count: number
-  items: AdminConfigItem[]
-}
-
-const groupOrder: ConfigGroupKey[] = [
-  'business',
-  'media',
-  'email',
-  'payment',
-  'notification',
-  'schedule',
-  'deployment'
-]
-
 const authStore = useAuthStore()
 const loading = ref(false)
 const runningCron = ref(false)
 const activeGroup = ref<ConfigGroupKey>('business')
+const searchQuery = ref('')
 const configs = ref<AdminConfigItem[]>([])
 const draftValues = ref<Record<string, any>>({})
 const savingGroups = ref<Record<string, boolean>>({})
@@ -75,7 +59,7 @@ const apiKeyDialogVisible = ref(false)
 const groupSections = computed<ConfigGroupSection[]>(() => {
   const grouped = new Map<string, ConfigGroupSection>()
 
-  for (const groupKey of groupOrder) {
+  for (const groupKey of GROUP_ORDER) {
     const items = configs.value.filter(item => item.group === groupKey)
     if (items.length === 0) continue
     grouped.set(groupKey, {
@@ -85,7 +69,7 @@ const groupSections = computed<ConfigGroupSection[]>(() => {
     })
   }
 
-  return groupOrder
+  return GROUP_ORDER
     .map(key => grouped.get(key))
     .filter((group): group is ConfigGroupSection => Boolean(group))
 })
@@ -93,21 +77,68 @@ const groupSections = computed<ConfigGroupSection[]>(() => {
 const activeGroupSection = computed(() => groupSections.value.find(group => group.key === activeGroup.value) ?? null)
 const groupKeys = computed(() => groupSections.value.map(group => group.key))
 
-const configuredCount = computed(() => configs.value.filter(item => item.hasValue).length)
-const missingCount = computed(() => configs.value.filter(item => !item.hasValue && item.editable).length)
-const sensitiveCount = computed(() => configs.value.filter(item => item.sensitive && item.hasValue).length)
-const restartCount = computed(() => configs.value.filter(item => item.restartRequired).length)
+const normalizedSearch = computed(() => searchQuery.value.trim().toLowerCase())
+const isSearching = computed(() => normalizedSearch.value.length > 0)
+
+const searchResultGroups = computed<ConfigGroupSection[]>(() => {
+  const q = normalizedSearch.value
+  if (!q) return []
+  return groupSections.value
+    .map(group => ({
+      ...group,
+      items: group.items.filter(item =>
+        item.label.toLowerCase().includes(q)
+        || item.key.toLowerCase().includes(q)
+        || (item.description || '').toLowerCase().includes(q)
+        || group.label.toLowerCase().includes(q)
+      )
+    }))
+    .filter(group => group.items.length > 0)
+})
+
+const activeEditableItems = computed(() => {
+  if (!activeGroupSection.value) return []
+  if (activeGroupSection.value.key === 'deployment') {
+    return activeGroupSection.value.items.filter(item => item.editable)
+  }
+  return activeGroupSection.value.items
+})
+
+const activeReadOnlyDeploymentItems = computed(() => {
+  if (activeGroupSection.value?.key !== 'deployment') return []
+  return activeGroupSection.value.items.filter(item => !item.editable)
+})
+
+const activeSubSections = computed(() => {
+  if (!activeGroupSection.value) return []
+  return buildGroupSubSections(activeGroupSection.value.key, activeEditableItems.value)
+})
 
 const getCriticalMissingItems = (items: AdminConfigItem[]) =>
   items.filter(item => !item.hasValue && item.missingValueLevel === 'critical')
 
-const activeGroupRiskSummary = computed<ConfigRiskSummary>(() => {
-  const items = activeGroupSection.value ? getCriticalMissingItems(activeGroupSection.value.items) : []
-  return {
-    count: items.length,
-    items
-  }
-})
+const totalCriticalMissingCount = computed(() => getCriticalMissingItems(configs.value).length)
+
+const activeGroupRiskItems = computed(() =>
+  activeGroupSection.value ? getCriticalMissingItems(activeGroupSection.value.items) : []
+)
+
+const isItemDirty = (item: AdminConfigItem) => isConfigItemDirty(item, draftValues.value[item.key])
+
+const groupDirtyItems = (group: ConfigGroupSection) =>
+  group.items.filter(item => item.editable && isItemDirty(item))
+
+const groupHasChanges = (group: ConfigGroupSection) => groupDirtyItems(group).length > 0
+
+const totalDirtyCount = computed(() =>
+  configs.value.filter(item => item.editable && isItemDirty(item)).length
+)
+
+const hasUnsavedChanges = computed(() => totalDirtyCount.value > 0)
+
+const activeGroupDirtyCount = computed(() =>
+  activeGroupSection.value ? groupDirtyItems(activeGroupSection.value).length : 0
+)
 
 const resetDraftValues = (items: AdminConfigItem[]) => {
   draftValues.value = buildDraftValues(items)
@@ -135,34 +166,10 @@ const sourceLabelMap: Record<string, string> = {
   unset: '未设置'
 }
 
-const sourceClass = (source: string) => {
-  switch (source) {
-    case 'database':
-      return 'bg-emerald-50 text-emerald-700'
-    case 'env':
-      return 'bg-amber-50 text-amber-700'
-    case 'default':
-      return 'bg-sky-50 text-sky-700'
-    default:
-      return 'bg-gray-100 text-gray-600'
-  }
-}
-
-const restartClass = (restartRequired: boolean) =>
-  restartRequired ? 'bg-rose-50 text-rose-700' : 'bg-emerald-50 text-emerald-700'
-
 const canTestGroup = (group: ConfigGroupKey) => group === 'media' || group === 'email'
-
-const isItemDirty = (item: AdminConfigItem) => isConfigItemDirty(item, draftValues.value[item.key])
-
-const groupHasChanges = (group: ConfigGroupSection) =>
-  group.items.some(item => item.editable && isItemDirty(item))
-
-const hasUnsavedChanges = computed(() => groupSections.value.some(groupHasChanges))
 
 /**
  * 重新拉取配置，同时保留尚未提交成功的草稿。
- * 用于分组保存后（全部成功或中途失败）：已保存项回到服务端最新值，其余脏草稿（含其他分组）原样恢复。
  */
 const refetchConfigsKeepingDrafts = async (savedKeys: Set<string>) => {
   const pendingDrafts = configs.value
@@ -183,10 +190,9 @@ const buildUpdatePayload = (item: AdminConfigItem) =>
 
 /**
  * 逐项保存分组内变更；请求失败时保留未保存草稿并恢复操作状态，便于修正后重试。
- * 中途失败且已有项落库时，刷新生效值并提示「已保存 x/y 项」。
  */
 const handleSaveGroup = async (group: ConfigGroupSection) => {
-  const changedItems = group.items.filter(item => item.editable && isItemDirty(item))
+  const changedItems = groupDirtyItems(group)
   if (changedItems.length === 0) {
     ElMessage.info('当前分组没有未保存修改')
     return
@@ -204,12 +210,13 @@ const handleSaveGroup = async (group: ConfigGroupSection) => {
     }
     allSaved = true
 
+    if ([...savedKeys].some(key => LOGIN_PROTECTION_AFFECTING_KEYS.has(key))) {
+      authStore.invalidateProtectionConfig()
+    }
+
     ElMessage.success(`${group.label}保存成功`)
-    // 只把本组已保存项刷新为服务端值，其他分组的未保存草稿继续保留
     await refetchConfigsKeepingDrafts(savedKeys)
   } catch {
-    // 请求层已经展示服务端错误；一项都没保存时只保留草稿等待重试。
-    // 逐项保存中途失败时，前面的项已落库：刷新生效值并保留其余草稿，明确告知保存进度。
     if (!allSaved && savedKeys.size > 0) {
       await refetchConfigsKeepingDrafts(savedKeys).catch(() => undefined)
       ElMessage.warning(`${group.label}已保存 ${savedKeys.size}/${changedItems.length} 项，其余未保存`)
@@ -223,7 +230,6 @@ const handleResetGroup = (group: ConfigGroupSection) => {
   for (const item of group.items) {
     draftValues.value[item.key] = parseDraftValue(item)
   }
-
   ElMessage.success(`${group.label}已恢复到当前生效值`)
 }
 
@@ -249,7 +255,7 @@ const handleClearSensitiveItem = async (item: AdminConfigItem) => {
     ElMessage.success(`${item.label}已清空`)
     await refetchConfigsKeepingDrafts(new Set([item.key]))
   } catch {
-    // 请求层已经展示服务端错误，页面只接住异常并恢复按钮状态。
+    // 请求层已经展示服务端错误
   } finally {
     clearingItems.value[item.key] = false
   }
@@ -272,8 +278,6 @@ const handleTestGroup = async (group: ConfigGroupSection) => {
 const handleRunCron = async () => {
   runningCron.value = true
   try {
-    // 后端 /admin/cron/check-expired 不返回 message 字段（见 services/api handlers/system.go CheckExpiredUsers），
-    // 成功时固定展示该文案。
     await runCronJob()
     ElMessage.success('任务执行成功')
   } finally {
@@ -281,9 +285,16 @@ const handleRunCron = async () => {
   }
 }
 
+const jumpToFirstRiskGroup = () => {
+  const firstRiskGroup = groupSections.value.find(g => getCriticalMissingItems(g.items).length > 0)
+  if (firstRiskGroup) {
+    searchQuery.value = ''
+    activeGroup.value = firstRiskGroup.key
+  }
+}
+
 const copyApiKey = async () => {
   if (!generatedApiKey.value) return
-
   const ok = await copyTextToClipboard(generatedApiKey.value)
   if (ok) {
     ElMessage.success('复制成功')
@@ -365,52 +376,38 @@ const configStateHint = (item: AdminConfigItem) => {
 const editableHint = (item: AdminConfigItem) => {
   if (item.sensitive) {
     if (item.maskedValue) {
-      return `当前值以脱敏形式显示为 ${item.maskedValue}。只有输入新值时才会覆盖当前值。`
+      return `当前脱敏值：${item.maskedValue}，仅输入新值时覆盖。`
     }
-    return '敏感值不会回显。只有输入新值时才会覆盖当前值。'
+    return '敏感值不回显，仅输入新值时覆盖。'
   }
-
   if (hasExplicitEmptyDatabaseValue(item)) {
     return item.emptyValueHint
       ? `${item.emptyValueHint} 当前值来自数据库显式空值。`
       : '当前值来自数据库显式空值。'
   }
-
   if (item.allowEmpty && item.emptyValueHint) {
-    return `可保存为空值。${item.emptyValueHint}`
+    return `可留空。${item.emptyValueHint}`
   }
-
   if (item.source === 'env') {
-    return '当前正在跟随环境变量。保存后将切换为数据库托管；后续以设置中心为准。'
+    return '当前跟随环境变量；保存后将切换为数据库托管。'
   }
-
   if (item.restartRequired) {
-    return '该项属于启动期配置，当前页面仅展示状态，不会在线热生效。'
+    return '启动期配置，修改保存后需重启对应服务生效。'
   }
-
   return ''
 }
 
 const readOnlyHint = (item: AdminConfigItem) => {
-  if (item.editable) {
-    return ''
-  }
-
-  if (item.readOnlyHint) {
-    return item.readOnlyHint
-  }
-
+  if (item.editable) return ''
+  if (item.readOnlyHint) return item.readOnlyHint
   if (item.restartRequired) {
-    return '该项属于部署期或启动期边界配置，只做状态展示，修改需要通过部署环境完成并重启对应服务。'
+    return '部署期或启动期边界配置，需通过部署环境修改并重启服务。'
   }
-
-  return '该项当前只做状态展示，不支持在后台在线编辑。'
+  return '仅展示当前状态，不支持在线编辑。'
 }
 
 const riskBadgeText = (item: AdminConfigItem) => {
-  if (item.hasValue || item.missingValueLevel === 'none') {
-    return ''
-  }
+  if (item.hasValue || item.missingValueLevel === 'none') return ''
   switch (item.missingValueLevel) {
     case 'critical':
       return '高风险缺失'
@@ -430,48 +427,34 @@ const riskBadgeClass = (item: AdminConfigItem) => {
     case 'warning':
       return 'bg-amber-100 text-amber-700'
     case 'info':
-      return 'bg-sky-100 text-sky-700'
+      return 'bg-sky-50 text-sky-700'
     default:
       return 'bg-gray-100 text-gray-600'
   }
 }
 
-const shouldShowInlineStateHint = (item: AdminConfigItem) =>
-  Boolean(configStateHint(item) && !item.hasValue && item.missingValueLevel === 'critical')
-
-const itemTooltipSections = (item: AdminConfigItem) => {
+const itemExtraTooltipSections = (item: AdminConfigItem) => {
   const sections: Array<{ label: string; text: string }> = []
-
-  if (item.description) {
-    sections.push({
-      label: '字段说明',
-      text: item.description,
-    })
-  }
-
   const stateHint = configStateHint(item)
   if (stateHint && !shouldShowInlineStateHint(item)) {
-    sections.push({
-      label: '状态提示',
-      text: stateHint,
-    })
+    sections.push({ label: '状态提示', text: stateHint })
   }
-
   const modeHint = item.editable ? editableHint(item) : readOnlyHint(item)
   if (modeHint) {
-    sections.push({
-      label: item.editable ? '编辑提示' : '只读原因',
-      text: modeHint,
-    })
+    sections.push({ label: item.editable ? '编辑提示' : '只读原因', text: modeHint })
   }
-
   return sections
 }
 
-const compactReadOnlySummary = (item: AdminConfigItem) =>
-  item.restartRequired ? '仅展示当前状态' : '后台不可编辑'
+const shouldShowInlineStateHint = (item: AdminConfigItem) =>
+  Boolean(
+    configStateHint(item)
+    && (
+      (!item.hasValue && item.missingValueLevel === 'critical')
+      || hasExplicitEmptyDatabaseValue(item)
+    )
+  )
 
-// 模板 ref 回调拿到的可能是元素或组件实例；只保留真实按钮元素，其余置空。
 const setGroupTabRef = (groupKey: ConfigGroupKey, element: Element | ComponentPublicInstance | null) => {
   groupTabRefs.value[groupKey] = element instanceof HTMLButtonElement ? element : null
 }
@@ -483,6 +466,7 @@ const focusGroupTab = (groupKey: ConfigGroupKey) => {
 }
 
 const activateGroup = (groupKey: ConfigGroupKey, options?: { focus?: boolean }) => {
+  searchQuery.value = ''
   activeGroup.value = groupKey
   if (options?.focus) {
     focusGroupTab(groupKey)
@@ -528,8 +512,6 @@ const handleGroupTabKeydown = (event: KeyboardEvent, groupKey: ConfigGroupKey) =
   }
 }
 
-// 离开设置中心前拦截未保存草稿；确认框取消视为留在当前页。
-// 登出或 401 失效时会话已清空，必须直接放行，否则“留下”会把用户困在失效页面。
 onBeforeRouteLeave(async (to) => {
   if (!hasUnsavedChanges.value) return true
   if (to.name === 'login' || !authStore.isAuthenticated) return true
@@ -556,38 +538,64 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="space-y-6" v-loading="loading">
+  <div class="space-y-5" v-loading="loading">
     <EmberPageHeaderCard title="设置中心">
       <template #titleSuffix>
-        <span class="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-1 text-[11px] font-medium text-gray-600">
-          {{ groupSections.length }} 个分组
+        <span class="rounded-full border border-gray-200 bg-gray-50 px-2.5 py-0.5 text-xs font-medium text-gray-600">
+          {{ configs.length }} 项
         </span>
       </template>
 
-      <div class="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <EmberMetricCard title="已配置" :value="configuredCount" />
-        <EmberMetricCard title="缺失" :value="missingCount" />
-        <EmberMetricCard title="敏感项" :value="sensitiveCount" />
-        <EmberMetricCard title="需重启" :value="restartCount" />
-      </div>
+      <template #actions>
+        <div class="flex flex-wrap items-center gap-2">
+          <span
+            v-if="totalDirtyCount > 0"
+            class="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700"
+          >
+            {{ totalDirtyCount }} 项未保存
+          </span>
+          <button
+            v-if="totalCriticalMissingCount > 0"
+            type="button"
+            @click="jumpToFirstRiskGroup"
+            class="cursor-pointer rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-700 transition hover:bg-red-200"
+          >
+            {{ totalCriticalMissingCount }} 项高风险缺失
+          </button>
+          <div class="relative w-full sm:w-64 group">
+            <div class="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+              <el-icon class="text-gray-400 transition-colors group-focus-within:text-ember"><Search /></el-icon>
+            </div>
+            <input
+              v-model="searchQuery"
+              type="search"
+              inputmode="search"
+              autocomplete="off"
+              aria-label="搜索配置项"
+              placeholder="搜索名称、Key 或说明"
+              class="filter-input w-full pl-9 pr-3"
+            />
+          </div>
+        </div>
+      </template>
     </EmberPageHeaderCard>
 
     <div class="grid grid-cols-1 gap-5 xl:grid-cols-[208px_minmax(0,1fr)]">
-      <aside class="space-y-3 xl:sticky xl:top-6 xl:self-start">
+      <aside class="xl:sticky xl:top-6 xl:self-start">
         <div class="rounded-2xl border border-gray-100 bg-white p-3 shadow-sm">
-          <div class="mb-2 flex items-center gap-2 px-2 text-sm font-semibold text-gray-900">
+          <div class="mb-2 flex items-center gap-2 px-2 text-xs font-semibold uppercase tracking-wider text-gray-500">
             <el-icon><Setting /></el-icon>
             配置分组
           </div>
 
-          <div class="space-y-1.5" role="tablist" aria-label="设置分组" aria-orientation="vertical">
+          <div class="space-y-1" role="tablist" aria-label="设置分组" aria-orientation="vertical">
             <button
               v-for="group in groupSections"
               :key="group.key"
               :ref="(element) => setGroupTabRef(group.key, element)"
               type="button"
               :id="`settings-tab-${group.key}`"
-              :aria-selected="activeGroup === group.key"
+              :aria-selected="!isSearching && activeGroup === group.key"
               :aria-controls="`settings-panel-${group.key}`"
               :tabindex="activeGroup === group.key ? 0 : -1"
               role="tab"
@@ -595,140 +603,178 @@ onMounted(async () => {
               @keydown="handleGroupTabKeydown($event, group.key)"
               class="flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm font-medium transition"
               :class="
-                activeGroup === group.key
+                !isSearching && activeGroup === group.key
                   ? 'bg-ember/10 text-ember ring-1 ring-ember/20'
                   : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
               "
             >
               <span class="truncate">{{ group.label }}</span>
-              <div class="ml-3 flex items-center gap-2">
+              <div class="ml-2 flex items-center gap-1.5">
                 <span
                   v-if="groupHasChanges(group)"
-                  class="whitespace-nowrap rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700"
+                  class="whitespace-nowrap rounded-full bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700"
                 >
                   未保存
                 </span>
                 <span
                   v-if="getCriticalMissingItems(group.items).length > 0"
-                  class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                  class="rounded-full px-1.5 py-0.5 text-[11px] font-semibold"
                   :class="activeGroup === group.key ? 'bg-red-500/90 text-white' : 'bg-red-100 text-red-700'"
                 >
                   {{ getCriticalMissingItems(group.items).length }}
-                </span>
-                <span
-                  class="rounded-full px-2 py-0.5 text-[11px]"
-                  :class="activeGroup === group.key ? 'bg-ember/15 text-ember' : 'bg-gray-100 text-gray-500'"
-                >
-                  {{ group.items.length }}
                 </span>
               </div>
             </button>
           </div>
         </div>
-
-        <div class="rounded-2xl border border-gray-100 bg-white p-3.5 shadow-sm">
-          <div class="mb-2.5 flex items-center gap-2 text-sm font-semibold text-gray-900">
-            <el-icon><Monitor /></el-icon>
-            系统维护
-          </div>
-
-          <button
-            type="button"
-            @click="handleRunCron"
-            :disabled="runningCron"
-            class="w-full cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:opacity-70"
-          >
-            {{ runningCron ? '执行中...' : '立即执行过期检查' }}
-          </button>
-        </div>
       </aside>
 
-      <main>
+      <main class="space-y-4">
+        <!-- 全局搜索视图 -->
         <section
-          v-if="activeGroupSection"
+          v-if="isSearching"
+          class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm"
+          data-testid="settings-search-results"
+        >
+          <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+            <h2 class="text-lg font-bold text-gray-900">
+              搜索结果（{{ searchResultGroups.reduce((sum, g) => sum + g.items.length, 0) }} 项）
+            </h2>
+            <button
+              type="button"
+              @click="searchQuery = ''"
+              class="cursor-pointer rounded-xl border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 transition hover:bg-gray-50"
+            >
+              清空搜索
+            </button>
+          </div>
+
+          <div v-if="searchResultGroups.length === 0" class="py-10 text-center text-sm text-gray-500">
+            未找到匹配「{{ searchQuery }}」的配置项
+          </div>
+
+          <div v-else class="mt-4 space-y-5">
+            <div v-for="group in searchResultGroups" :key="group.key" class="space-y-2">
+              <div class="flex items-center justify-between">
+                <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">{{ group.label }}</h3>
+                <button
+                  type="button"
+                  @click="activateGroup(group.key)"
+                  class="cursor-pointer text-xs font-medium text-ember hover:underline"
+                >
+                  进入该分组
+                </button>
+              </div>
+              <div class="divide-y divide-gray-100 rounded-2xl border border-gray-100 bg-gray-50/40">
+                <div
+                  v-for="item in group.items"
+                  :key="item.key"
+                  class="flex flex-col gap-1 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-sm font-semibold text-gray-900">{{ item.label }}</span>
+                      <code class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-500">{{ item.key }}</code>
+                    </div>
+                    <p v-if="item.description" class="mt-0.5 text-xs text-gray-500">{{ item.description }}</p>
+                  </div>
+                  <button
+                    type="button"
+                    @click="activateGroup(group.key)"
+                    class="shrink-0 cursor-pointer self-start rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 sm:self-center"
+                  >
+                    去编辑
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 分组详情视图 -->
+        <section
+          v-else-if="activeGroupSection"
           :id="`settings-panel-${activeGroupSection.key}`"
           :aria-labelledby="`settings-tab-${activeGroupSection.key}`"
           role="tabpanel"
-          class="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-5"
+          class="space-y-4"
         >
-          <div class="flex flex-col gap-3 border-b border-gray-100 pb-3 lg:flex-row lg:items-start lg:justify-between">
-            <div>
+          <div class="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-5">
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div class="flex flex-wrap items-center gap-2">
                 <h2 class="text-xl font-bold text-gray-900">{{ activeGroupSection.label }}</h2>
-                <span class="rounded-full bg-gray-100 px-2.5 py-1 text-[11px] font-medium text-gray-600">
-                  {{ activeGroupSection.items.length }} 项
-                </span>
                 <span
-                  v-if="activeGroupRiskSummary.count > 0"
-                  class="rounded-full bg-red-100 px-2.5 py-1 text-[11px] font-medium text-red-700"
+                  v-if="activeGroupRiskItems.length > 0"
+                  class="rounded-full bg-red-100 px-2.5 py-0.5 text-xs font-medium text-red-700"
                 >
-                  {{ activeGroupRiskSummary.count }} 项高风险缺失
+                  {{ activeGroupRiskItems.length }} 项高风险缺失
                 </span>
               </div>
-              <p
-                v-if="activeGroupSection.key === 'deployment'"
-                class="mt-1 text-sm leading-6 text-gray-500"
-              >
-                部署期与安全边界配置只展示当前状态，不在后台直接编辑。
-              </p>
+
+              <div class="flex flex-wrap gap-2">
+                <button
+                  v-if="activeGroupSection.key === 'schedule'"
+                  type="button"
+                  @click="handleRunCron"
+                  :disabled="runningCron"
+                  class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+                >
+                  <el-icon><Monitor /></el-icon>
+                  {{ runningCron ? '执行中...' : '立即执行过期检查' }}
+                </button>
+
+                <button
+                  v-if="canTestGroup(activeGroupSection.key)"
+                  type="button"
+                  @click="handleTestGroup(activeGroupSection)"
+                  :disabled="testingGroups[activeGroupSection.key]"
+                  class="cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:opacity-60"
+                >
+                  {{ testingGroups[activeGroupSection.key] ? '测试中...' : '测试连接' }}
+                </button>
+
+                <button
+                  v-if="activeGroupSection.items.some(item => item.editable)"
+                  type="button"
+                  @click="handleResetGroup(activeGroupSection)"
+                  class="cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+                >
+                  重置未保存修改
+                </button>
+
+                <button
+                  v-if="activeGroupSection.items.some(item => item.editable)"
+                  type="button"
+                  @click="handleSaveGroup(activeGroupSection)"
+                  :disabled="savingGroups[activeGroupSection.key] || !groupHasChanges(activeGroupSection)"
+                  class="btn-ember cursor-pointer rounded-xl px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {{ savingGroups[activeGroupSection.key] ? '保存中...' : '保存本组配置' }}
+                </button>
+              </div>
             </div>
 
-            <div class="flex flex-wrap gap-2">
-              <button
-                v-if="canTestGroup(activeGroupSection.key)"
-                type="button"
-                @click="handleTestGroup(activeGroupSection)"
-                :disabled="testingGroups[activeGroupSection.key]"
-                class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:opacity-70"
-              >
-                {{ testingGroups[activeGroupSection.key] ? '测试中...' : '测试连接' }}
-              </button>
-
-              <button
-                v-if="activeGroupSection.items.some(item => item.editable)"
-                type="button"
-                @click="handleResetGroup(activeGroupSection)"
-                class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition hover:border-gray-300 hover:bg-gray-50"
-              >
-                重置未保存修改
-              </button>
-
-              <button
-                v-if="activeGroupSection.items.some(item => item.editable)"
-                type="button"
-                @click="handleSaveGroup(activeGroupSection)"
-                :disabled="savingGroups[activeGroupSection.key] || !groupHasChanges(activeGroupSection)"
-                class="btn-ember cursor-pointer rounded-xl px-4 py-2 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {{ savingGroups[activeGroupSection.key] ? '保存中...' : '保存本组配置' }}
-              </button>
+            <div
+              v-if="activeGroupRiskItems.length > 0"
+              class="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+            >
+              当前分组缺少 <span class="font-semibold">{{ activeGroupRiskItems.map(item => item.label).join('、') }}</span>，请通过部署环境补齐。
             </div>
           </div>
 
-          <div
-            v-if="activeGroupRiskSummary.count > 0"
-            class="mt-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
-          >
-            <p class="font-semibold text-red-800">高风险缺失</p>
-            <p class="mt-1 leading-6">
-              当前分组缺少 {{ activeGroupRiskSummary.items.map(item => item.label).join('、') }}，这些项通常需要通过部署环境补齐。
-            </p>
-          </div>
-
+          <!-- 部署组专属：Admin API Key 卡片 -->
           <div
             v-if="activeGroupSection.key === 'deployment'"
-            class="mt-4 border-b border-gray-100 pb-4"
+            class="rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:p-5"
           >
             <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div class="min-w-0">
-                <div class="flex flex-wrap items-center gap-2">
-                  <span class="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-ember/10 text-ember">
-                    <el-icon><Key /></el-icon>
-                  </span>
-                  <div>
-                    <h3 class="text-base font-bold text-gray-900">Admin API Key</h3>
-                    <p class="mt-0.5 text-sm text-gray-500">生成后只展示一次明文，请立即复制保存。</p>
-                  </div>
+              <div class="flex items-center gap-3">
+                <span class="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-ember/10 text-ember">
+                  <el-icon><Key /></el-icon>
+                </span>
+                <div>
+                  <h3 class="text-base font-bold text-gray-900">Admin API Key</h3>
+                  <p class="mt-0.5 text-xs text-gray-500">生成后只展示一次明文，请立即复制保存。</p>
                 </div>
               </div>
 
@@ -760,219 +806,312 @@ onMounted(async () => {
             </div>
           </div>
 
-          <div class="mt-4 overflow-hidden rounded-2xl border border-gray-100 bg-white">
+          <!-- 按子区块分组渲染可编辑配置 -->
+          <div
+            v-for="subSection in activeSubSections"
+            :key="subSection.id"
+            class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm"
+          >
             <div
-              v-for="item in activeGroupSection.items"
-              :key="item.key"
-              class="px-4 py-4 lg:px-5"
-              :class="[
-                item.error ? 'bg-red-50/20' : '',
-                activeGroupSection.items[activeGroupSection.items.length - 1]?.key !== item.key ? 'border-b border-gray-100' : ''
-              ]"
+              v-if="subSection.title"
+              class="border-b border-gray-100 bg-gray-50/60 px-5 py-3"
             >
-              <div class="flex flex-col gap-3 lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start lg:gap-4">
-                <div class="min-w-0 space-y-1.5">
-                  <div class="flex flex-wrap items-center gap-2">
-                    <label class="text-sm font-semibold text-gray-900">{{ item.label }}</label>
-                    <el-tooltip
-                      v-if="itemTooltipSections(item).length > 0"
-                      placement="top-start"
-                      effect="light"
-                      :show-after="150"
-                    >
-                      <template #content>
-                        <div class="max-w-[280px] space-y-2 text-xs leading-5">
-                          <div
-                            v-for="section in itemTooltipSections(item)"
-                            :key="`${item.key}-${section.label}`"
-                          >
-                            <p class="font-semibold text-gray-700">{{ section.label }}</p>
-                            <p class="mt-0.5 text-gray-600">{{ section.text }}</p>
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">{{ subSection.title }}</h3>
+            </div>
+
+            <div class="divide-y divide-gray-100">
+              <div
+                v-for="item in subSection.items"
+                :key="item.key"
+                class="px-4 py-4 transition lg:px-5"
+                :class="[
+                  item.error ? 'bg-red-50/20' : '',
+                  isDependentConfigDimmed(item.key, draftValues) ? 'opacity-60' : ''
+                ]"
+              >
+                <div
+                  class="flex flex-col gap-3 lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-5"
+                  :class="isDependentConfigItem(item.key) ? 'lg:border-l-2 lg:border-gray-100 lg:pl-3' : ''"
+                >
+                  <div class="min-w-0 space-y-1">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <label class="text-sm font-semibold text-gray-900">{{ item.label }}</label>
+
+                      <span
+                        v-if="item.editable && isItemDirty(item)"
+                        class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700"
+                      >
+                        已修改
+                      </span>
+                      <span
+                        v-if="riskBadgeText(item)"
+                        class="rounded-full px-2 py-0.5 text-[11px] font-medium"
+                        :class="riskBadgeClass(item)"
+                      >
+                        {{ riskBadgeText(item) }}
+                      </span>
+                      <span
+                        v-if="item.restartRequired"
+                        class="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700"
+                      >
+                        需重启
+                      </span>
+                      <span
+                        v-if="item.source === 'env'"
+                        class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700"
+                      >
+                        环境变量
+                      </span>
+                      <span
+                        v-if="hasExplicitEmptyDatabaseValue(item)"
+                        class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600"
+                      >
+                        显式空值
+                      </span>
+
+                      <el-tooltip
+                        v-if="itemExtraTooltipSections(item).length > 0"
+                        placement="top-start"
+                        effect="light"
+                        :show-after="150"
+                      >
+                        <template #content>
+                          <div class="max-w-[280px] space-y-2 text-xs leading-5">
+                            <div
+                              v-for="section in itemExtraTooltipSections(item)"
+                              :key="`${item.key}-${section.label}`"
+                            >
+                              <p class="font-semibold text-gray-700">{{ section.label }}</p>
+                              <p class="mt-0.5 text-gray-600">{{ section.text }}</p>
+                            </div>
                           </div>
-                        </div>
-                      </template>
-                      <button
-                        type="button"
-                        class="inline-flex h-5 w-5 cursor-help items-center justify-center rounded-full border border-gray-200 bg-white text-[11px] text-gray-400 transition hover:border-gray-300 hover:text-gray-600"
-                        :aria-label="`查看${item.label}说明`"
-                      >
-                        <el-icon><QuestionFilled /></el-icon>
-                      </button>
-                    </el-tooltip>
+                        </template>
+                        <button
+                          type="button"
+                          class="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full text-gray-400 transition hover:text-gray-600"
+                          :aria-label="`查看${item.label}说明`"
+                        >
+                          <el-icon><QuestionFilled /></el-icon>
+                        </button>
+                      </el-tooltip>
+                    </div>
+
+                    <p v-if="item.description" class="text-xs leading-5 text-gray-500">
+                      {{ item.description }}
+                    </p>
+
+                    <p
+                      v-if="shouldShowInlineStateHint(item)"
+                      class="text-xs leading-5"
+                      :class="!item.hasValue && item.missingValueLevel === 'critical' ? 'text-red-600' : 'text-gray-400'"
+                    >
+                      {{ configStateHint(item) }}
+                    </p>
                   </div>
 
-                  <div class="flex flex-wrap gap-2">
-                    <span
-                      v-if="!item.editable"
-                      class="rounded-full bg-slate-100 px-2.5 py-1 text-[11px] font-medium text-slate-700"
+                  <div class="min-w-0 w-full">
+                    <div
+                      v-if="item.error"
+                      class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
                     >
-                      只读
-                    </span>
-                    <span
-                      v-if="riskBadgeText(item)"
-                      class="rounded-full px-2.5 py-1 text-[11px] font-medium"
-                      :class="riskBadgeClass(item)"
-                    >
-                      {{ riskBadgeText(item) }}
-                    </span>
-                    <span
-                      class="rounded-full px-2.5 py-1 text-[11px] font-medium"
-                      :class="sourceClass(item.source)"
-                    >
-                      来源：{{ sourceLabelMap[item.source] }}
-                    </span>
-                    <span
-                      class="rounded-full px-2.5 py-1 text-[11px] font-medium"
-                      :class="restartClass(item.restartRequired)"
-                    >
-                      {{ item.restartRequired ? '需重启' : '立即生效' }}
-                    </span>
-                  </div>
+                      {{ item.error }}
+                    </div>
 
-                  <p
-                    v-if="shouldShowInlineStateHint(item)"
-                    class="text-xs leading-5"
-                    :class="!item.hasValue && item.missingValueLevel === 'critical' ? 'text-red-600' : 'text-gray-400'"
-                  >
-                    {{ configStateHint(item) }}
-                  </p>
-                </div>
-
-                <div class="min-w-0 w-full">
-                  <div
-                    v-if="item.error"
-                    class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-sm text-red-700"
-                  >
-                    {{ item.error }}
-                  </div>
-
-                  <div
-                    v-else-if="item.editable && item.type === 'enum'"
-                    role="group"
-                    :aria-label="item.label"
-                    class="rounded-xl border border-gray-200 bg-gray-50 p-1.5"
-                  >
-                    <div class="flex flex-wrap gap-1.5">
-                      <button
-                        v-for="option in item.options || []"
-                        :key="option.value"
-                        type="button"
-                        :aria-pressed="draftValues[item.key] === option.value"
-                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium leading-5 transition"
-                        :class="
-                          draftValues[item.key] === option.value
-                            ? 'border-ember/30 bg-white text-ember shadow-sm ring-2 ring-ember/10'
-                            : 'border-transparent bg-transparent text-gray-600 hover:border-gray-200 hover:bg-white hover:text-gray-900'
-                        "
-                        @click="draftValues[item.key] = option.value"
-                      >
-                        <span>{{ option.label }}</span>
-                        <span
-                          v-if="option.value !== option.label"
-                          class="rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                    <div
+                      v-else-if="item.editable && item.type === 'enum'"
+                      role="group"
+                      :aria-label="item.label"
+                      class="rounded-xl border border-gray-200 bg-gray-50 p-1.5"
+                    >
+                      <div class="flex flex-wrap gap-1.5">
+                        <button
+                          v-for="option in item.options || []"
+                          :key="option.value"
+                          type="button"
+                          :aria-pressed="draftValues[item.key] === option.value"
+                          class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium leading-5 transition"
                           :class="
                             draftValues[item.key] === option.value
-                              ? 'bg-ember/10 text-ember/80'
-                              : 'bg-gray-200/80 text-gray-400'
+                              ? 'border-ember/30 bg-white text-ember shadow-sm ring-2 ring-ember/10'
+                              : 'border-transparent bg-transparent text-gray-600 hover:border-gray-200 hover:bg-white hover:text-gray-900'
                           "
+                          @click="draftValues[item.key] = option.value"
                         >
-                          {{ option.value }}
-                        </span>
-                      </button>
+                          <span>{{ option.label }}</span>
+                          <span
+                            v-if="option.value !== option.label"
+                            class="rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                            :class="
+                              draftValues[item.key] === option.value
+                                ? 'bg-ember/10 text-ember/80'
+                                : 'bg-gray-200/80 text-gray-400'
+                            "
+                          >
+                            {{ option.value }}
+                          </span>
+                        </button>
+                      </div>
                     </div>
-                  </div>
 
-                  <div
-                    v-else-if="item.editable && item.type === 'boolean'"
-                    class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5"
-                  >
-                    <span class="text-sm font-medium text-gray-700">{{ draftValues[item.key] ? '已开启' : '未开启' }}</span>
-                    <el-switch
+                    <div
+                      v-else-if="item.editable && item.type === 'boolean'"
+                      class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2"
+                    >
+                      <span class="text-sm font-medium text-gray-700">{{ draftValues[item.key] ? '已开启' : '未开启' }}</span>
+                      <el-switch
+                        v-model="draftValues[item.key]"
+                        :aria-label="item.label"
+                        inline-prompt
+                        active-text="开"
+                        inactive-text="关"
+                      />
+                    </div>
+
+                    <el-checkbox-group
+                      v-else-if="item.editable && item.type === 'json_list'"
                       v-model="draftValues[item.key]"
                       :aria-label="item.label"
-                      inline-prompt
-                      active-text="开"
-                      inactive-text="关"
-                    />
-                  </div>
-
-                  <el-checkbox-group
-                    v-else-if="item.editable && item.type === 'json_list'"
-                    v-model="draftValues[item.key]"
-                    :aria-label="item.label"
-                    class="flex flex-wrap gap-2"
-                  >
-                    <el-checkbox
-                      v-for="option in item.options || []"
-                      :key="option.value"
-                      :value="option.value"
-                      class="!mr-0 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2"
+                      class="flex flex-wrap gap-2"
                     >
-                      {{ option.label }}
+                      <el-checkbox
+                        v-for="option in item.options || []"
+                        :key="option.value"
+                        :value="option.value"
+                        class="!mr-0 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2"
+                      >
+                        {{ option.label }}
                       </el-checkbox>
                     </el-checkbox-group>
 
-                  <el-input-number
-                    v-else-if="item.editable && item.type === 'integer'"
-                    v-model="draftValues[item.key]"
-                    :min="item.minValue"
-                    :max="item.maxValue"
-                    :aria-label="item.label"
-                    class="w-full !w-full form-number"
-                    controls-position="right"
-                  />
+                    <el-input-number
+                      v-else-if="item.editable && item.type === 'integer'"
+                      v-model="draftValues[item.key]"
+                      :min="item.minValue"
+                      :max="item.maxValue"
+                      :aria-label="item.label"
+                      class="w-full !w-full form-number"
+                      controls-position="right"
+                    />
 
-                  <div
-                    v-else-if="item.editable && item.sensitive"
-                    class="flex items-center gap-2"
-                  >
+                    <div
+                      v-else-if="item.editable && item.sensitive"
+                      class="flex items-center gap-2"
+                    >
+                      <el-input
+                        v-model="draftValues[item.key]"
+                        :aria-label="item.label"
+                        show-password
+                        :placeholder="item.hasValue ? (item.maskedValue ? `${item.maskedValue}（输入新值以覆盖）` : '已设置，输入新值以覆盖') : (item.placeholder || '请输入配置值')"
+                        clearable
+                        class="input-ember"
+                      />
+                      <button
+                        v-if="item.allowEmpty && item.hasValue"
+                        type="button"
+                        @click="handleClearSensitiveItem(item)"
+                        :disabled="clearingItems[item.key]"
+                        class="shrink-0 cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {{ clearingItems[item.key] ? '清空中...' : '清空' }}
+                      </button>
+                    </div>
+
                     <el-input
+                      v-else-if="item.editable && item.multiline"
+                      v-model="draftValues[item.key]"
+                      type="textarea"
+                      :aria-label="item.label"
+                      :rows="3"
+                      :placeholder="item.placeholder || '请输入配置值'"
+                      class="input-ember"
+                    />
+
+                    <el-input
+                      v-else-if="item.editable"
                       v-model="draftValues[item.key]"
                       :aria-label="item.label"
-                      show-password
-                      :placeholder="item.hasValue ? (item.maskedValue ? `${item.maskedValue}（输入新值以覆盖）` : '已设置，输入新值以覆盖') : (item.placeholder || '请输入配置值')"
+                      :placeholder="item.placeholder || '请输入配置值'"
                       clearable
                       class="input-ember"
                     />
-                    <button
-                      v-if="item.allowEmpty && item.hasValue"
-                      type="button"
-                      @click="handleClearSensitiveItem(item)"
-                      :disabled="clearingItems[item.key]"
-                      class="shrink-0 cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:border-gray-300 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+
+                    <div
+                      v-else
+                      class="rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2.5 text-xs text-gray-600"
                     >
-                      {{ clearingItems[item.key] ? '清空中...' : '清空' }}
-                    </button>
-                  </div>
-
-                  <el-input
-                    v-else-if="item.editable && item.multiline"
-                    v-model="draftValues[item.key]"
-                    type="textarea"
-                    :aria-label="item.label"
-                    :rows="3"
-                    :placeholder="item.placeholder || '请输入配置值'"
-                    class="input-ember"
-                  />
-
-                  <el-input
-                    v-else-if="item.editable"
-                    v-model="draftValues[item.key]"
-                    :aria-label="item.label"
-                    :placeholder="item.placeholder || '请输入配置值'"
-                    clearable
-                    class="input-ember"
-                  />
-
-                  <div
-                    v-else
-                    class="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-600"
-                  >
-                    <p class="text-[11px] font-semibold uppercase tracking-wide text-slate-500">只读边界</p>
-                    <p class="mt-0.5 leading-5">{{ compactReadOnlySummary(item) }}</p>
+                      <p class="leading-5">{{ readOnlyHint(item) }}</p>
+                    </div>
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- 部署期只读边界：紧凑双列状态卡片 -->
+          <div
+            v-if="activeReadOnlyDeploymentItems.length > 0"
+            class="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm"
+          >
+            <div class="border-b border-gray-100 bg-gray-50/60 px-5 py-3">
+              <h3 class="text-xs font-semibold uppercase tracking-wider text-gray-500">
+                部署期只读边界（仅展示状态，需在部署环境修改并重启）
+              </h3>
+            </div>
+            <div class="grid grid-cols-1 gap-3 p-4 md:grid-cols-2 md:p-5">
+              <div
+                v-for="item in activeReadOnlyDeploymentItems"
+                :key="item.key"
+                class="rounded-xl border border-gray-100 bg-gray-50/60 p-3.5"
+                :class="!item.hasValue && item.missingValueLevel === 'critical' ? 'border-red-200 bg-red-50/40' : ''"
+              >
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <p class="text-sm font-semibold text-gray-900">{{ item.label }}</p>
+                    <code class="text-[11px] text-gray-400">{{ item.key }}</code>
+                  </div>
+                  <span
+                    class="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                    :class="
+                      item.hasValue
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : (item.missingValueLevel === 'critical' ? 'bg-red-100 text-red-700' : 'bg-gray-200/70 text-gray-600')
+                    "
+                  >
+                    {{ item.hasValue ? `已配置（${sourceLabelMap[item.source]}）` : (riskBadgeText(item) || '未配置') }}
+                  </span>
+                </div>
+                <p class="mt-2 text-xs leading-5 text-gray-500">
+                  {{ !item.hasValue && item.missingValueHint ? item.missingValueHint : readOnlyHint(item) }}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <!-- 底部粘性保存栏：仅当前组存在未保存修改时浮现 -->
+          <div
+            v-if="activeGroupDirtyCount > 0"
+            class="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-ember/20 bg-white/95 px-4 py-3 shadow-lg backdrop-blur"
+            data-testid="settings-sticky-save-bar"
+          >
+            <p class="text-sm font-medium text-gray-800">
+              当前分组有 <span class="font-bold text-ember">{{ activeGroupDirtyCount }}</span> 项未保存修改
+            </p>
+            <div class="flex items-center gap-2">
+              <button
+                type="button"
+                @click="handleResetGroup(activeGroupSection)"
+                class="cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50"
+              >
+                重置
+              </button>
+              <button
+                type="button"
+                @click="handleSaveGroup(activeGroupSection)"
+                :disabled="savingGroups[activeGroupSection.key]"
+                class="btn-ember cursor-pointer rounded-xl px-4 py-2 text-sm font-semibold disabled:opacity-60"
+              >
+                {{ savingGroups[activeGroupSection.key] ? '保存中...' : '保存本组配置' }}
+              </button>
             </div>
           </div>
         </section>

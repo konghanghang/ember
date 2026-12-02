@@ -454,7 +454,7 @@ describe('SettingsView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('Gateway Emby 网页访问')
-    expect(wrapper.text()).toContain('立即生效')
+    expect(wrapper.text()).not.toContain('需重启')
     const toggle = wrapper.find('input[type="checkbox"]')
     expect((toggle.element as HTMLInputElement).checked).toBe(true)
     await toggle.setValue(false)
@@ -498,7 +498,7 @@ describe('SettingsView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('API / Gateway 日志级别')
-    expect(wrapper.text()).toContain('立即生效')
+    expect(wrapper.text()).not.toContain('需重启')
     await findButton(wrapper, '调试').trigger('click')
     await findButton(wrapper, '保存本组配置').trigger('click')
     await flushPromises()
@@ -539,7 +539,7 @@ describe('SettingsView', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('115 首次转存策略')
-    expect(wrapper.find('button[aria-label="查看115 首次转存策略说明"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('兼容模式下，视频预读也可能触发转存')
     expect(findButton(wrapper, '严格模式').attributes('aria-pressed')).toBe('true')
     expect(findButton(wrapper, '兼容模式').attributes('aria-pressed')).toBe('false')
 
@@ -722,9 +722,8 @@ describe('SettingsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(wrapper.text()).not.toContain('数据库显式空值')
-    expect(wrapper.text()).not.toContain('保存为空值后将关闭欢迎消息中的群组链接展示。')
-    expect(wrapper.find('button[aria-label="查看通知群组链接说明"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('显式空值')
+    expect(wrapper.text()).toContain('保存为空值后将关闭欢迎消息中的群组链接展示。')
   })
 
   it('切换到邮件服务分组后可触发测试连接并展示聚合失败信息', async () => {
@@ -797,12 +796,64 @@ describe('SettingsView', () => {
     await findButton(wrapper, '部署与密钥').trigger('click')
     await flushPromises()
 
-    expect(wrapper.text()).toContain('只读')
+    expect(wrapper.text()).toContain('部署期只读边界')
     expect(wrapper.text()).toContain('高风险缺失')
-    expect(wrapper.text()).not.toContain('Bot 启动时必须从部署环境读取该令牌')
-    expect(wrapper.find('button[aria-label="查看Telegram Bot Token说明"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('仅展示当前状态')
     expect(wrapper.text()).toContain('未设置时 Telegram Bot 无法启动，也无法接收或发送通知。')
-    expect(wrapper.text()).toContain('当前分组缺少 Telegram Bot Token，这些项通常需要通过部署环境补齐。')
+    expect(wrapper.text()).toContain('当前分组缺少 Telegram Bot Token，请通过部署环境补齐。')
+  })
+
+  it('支持跨分组全局搜索并一键定位，修改后浮现底部粘性保存栏', async () => {
+    const bizItem = createConfigItem({
+      key: 'registration_mode',
+      group: 'business',
+      groupLabel: '基础业务',
+      label: '注册模式',
+      description: '控制开放注册或邀请注册',
+      value: 'open',
+      source: 'database',
+    })
+    const reminderToggle = createConfigItem({
+      key: 'TELEGRAM_EXPIRY_REMINDER_ENABLED',
+      group: 'notification',
+      groupLabel: '通知与 Bot',
+      label: 'Telegram 到期预警开关',
+      description: '到期前私聊提醒',
+      type: 'boolean',
+      value: 'false',
+      source: 'default',
+    })
+    const reminderDays = createConfigItem({
+      key: 'TELEGRAM_EXPIRY_REMINDER_DAYS',
+      group: 'notification',
+      groupLabel: '通知与 Bot',
+      label: 'Telegram 到期预警提前天数',
+      description: '提前几天提醒',
+      value: '3,1',
+      source: 'default',
+    })
+
+    vi.mocked(getConfigs).mockResolvedValue({ data: [bizItem, reminderToggle, reminderDays] })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const searchInput = wrapper.find('input[aria-label="搜索配置项"]')
+    await searchInput.setValue('TELEGRAM_EXPIRY')
+    await flushPromises()
+
+    const searchPanel = wrapper.find('[data-testid="settings-search-results"]')
+    expect(searchPanel.exists()).toBe(true)
+    expect(searchPanel.text()).toContain('Telegram 到期预警开关')
+
+    await findButton(wrapper, '进入该分组').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="settings-search-results"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('主动预警提醒')
+
+    // 修改开关后浮现底部粘性保存栏
+    expect(wrapper.find('[data-testid="settings-sticky-save-bar"]').exists()).toBe(false)
+    const toggle = wrapper.find('input[type="checkbox"]')
+    await toggle.setValue(true)
+    await flushPromises()
+    expect(wrapper.find('[data-testid="settings-sticky-save-bar"]').exists()).toBe(true)
   })
 })
