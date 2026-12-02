@@ -121,8 +121,39 @@ class MessageFormatterTestCase(unittest.TestCase):
                     "periodStart": "2026-09-29", "periodEnd": "2026-09-29",
                     "snapshotAt": value, "cutoffAt": "20:00",
                 })
+                _assert_valid_html(text)
                 self.assertIn("截至 20:00", text)
                 self.assertNotIn("生成于", text)
+
+    def test_ranking_formats_blockquote_cards_with_top3_and_compact_rows(self) -> None:
+        text = format_ranking_message({
+            "period": "weekly",
+            "periodStart": "2026-11-23",
+            "periodEnd": "2026-11-29",
+            "snapshotAt": "2026-11-30T00:05:00+08:00",
+            "totalDuration": 18000,
+            "movies": [
+                {"rank": 1, "name": "Dune <Part 2>", "duration": 7200, "count": 4},
+                {"rank": 2, "name": "Oppenheimer & Co", "duration": 3600, "count": 2},
+                {"rank": 3, "name": "Interstellar", "duration": 1800, "count": 1},
+                {"rank": 4, "name": "Inception", "duration": 1200, "count": 3},
+            ],
+            "episodes": [
+                {"rank": 1, "name": "Three-Body", "duration": 4200, "count": 5},
+            ],
+        })
+
+        _assert_valid_html(text)
+        self.assertIn("🏆 <b>Ember 播放周榜</b>", text)
+        self.assertIn("<i>📅 2026-11-23 ~ 2026-11-29 · ⏱ 总时长 5h0m · 生成于 2026-11-30 00:05</i>", text)
+        self.assertEqual(text.count("<blockquote>"), 2)
+        self.assertEqual(text.count("</blockquote>"), 2)
+        self.assertIn("🥇 <b>Dune &lt;Part 2&gt;</b>\n    <code>2h0m</code> · <code>4次</code>", text)
+        self.assertIn("🥈 <b>Oppenheimer &amp; Co</b>\n    <code>1h0m</code> · <code>2次</code>", text)
+        self.assertIn("🥉 <b>Interstellar</b>\n    <code>30m</code> · <code>1次</code>", text)
+        self.assertIn("4. Inception · <code>20m</code> · <code>3次</code>", text)
+        self.assertIn("📺 <b>剧集 TOP 10</b>\n<blockquote>🥇 <b>Three-Body</b>\n    <code>1h10m</code> · <code>5次</code></blockquote>", text)
+        self.assertNotIn("暂无播放数据", text)
 
     def test_format_subscription_message_includes_season_and_note(self) -> None:
         text, keyboard = format_subscription_message(

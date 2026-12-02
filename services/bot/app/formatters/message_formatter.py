@@ -490,8 +490,25 @@ def _format_duration(seconds: int) -> str:
     return f"{minutes}m"
 
 
+def _format_ranking_section(heading: str, items: list[dict]) -> list[str]:
+    """将单个榜单分组渲染为标题加 blockquote 卡片；前三名两行突出，第四名起单行紧凑。"""
+    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
+    rows: list[str] = []
+    for item in items:
+        rank = int(item.get("rank", 0) or 0)
+        name = escape(str(item.get("name", "") or ""))
+        duration = escape(_format_duration(int(item.get("duration", 0) or 0)))
+        count = int(item.get("count", 0) or 0)
+        if rank in medals:
+            rows.append(f"{medals[rank]} <b>{name}</b>\n    <code>{duration}</code> · <code>{count}次</code>")
+        else:
+            rows.append(f"{rank}. {name} · <code>{duration}</code> · <code>{count}次</code>")
+    body = "\n".join(rows)
+    return [heading, f"<blockquote>{body}</blockquote>"]
+
+
 def format_ranking_message(data: dict) -> str:
-    """显示排行所属日期及 API 提供的业务时区生成时间；旧载荷保留原时间文案。"""
+    """格式化播放日榜/周榜为 Telegram HTML 卡片，保留业务时区生成时间与旧载荷时间兼容。"""
     period = data.get("period", "daily")
     title = "日榜" if period == "daily" else "周榜"
     period_start = str(data.get("periodStart", "") or "")
@@ -500,10 +517,10 @@ def format_ranking_message(data: dict) -> str:
     snapshot_at = str(data.get("snapshotAt", "") or "").strip()
     total_duration = int(data.get("totalDuration", 0) or 0)
 
-    date_line = (
-        f"📅 {escape(period_start)}"
+    date_text = (
+        escape(period_start)
         if period_start == period_end
-        else f"📅 {escape(period_start)} ~ {escape(period_end)}"
+        else f"{escape(period_start)} ~ {escape(period_end)}"
     )
     generated_at = ""
     if snapshot_at:
@@ -513,44 +530,34 @@ def format_ranking_message(data: dict) -> str:
                 generated_at = parsed.strftime("%Y-%m-%d %H:%M")
         except ValueError:
             pass
+
+    meta_parts: list[str] = []
+    if date_text:
+        meta_parts.append(f"📅 {date_text}")
+    meta_parts.append(f"⏱ 总时长 {escape(_format_duration(total_duration))}")
     if generated_at:
-        date_line = f"{date_line} · 生成于 {escape(generated_at)}"
+        meta_parts.append(f"生成于 {escape(generated_at)}")
     elif cutoff_at:
-        date_line = f"{date_line} 截至 {escape(cutoff_at)}"
+        meta_parts.append(f"截至 {escape(cutoff_at)}")
 
     lines: list[str] = [
         f"🏆 <b>Ember 播放{title}</b>",
-        date_line,
-        f"⏱ <b>总播放时长</b>：{escape(_format_duration(total_duration))}",
-        "",
+        f"<i>{' · '.join(meta_parts)}</i>",
     ]
 
-    medals = {1: "🥇", 2: "🥈", 3: "🥉"}
-
     movies = data.get("movies", []) or []
-    if movies:
-        lines.append("🎬 <b>电影 TOP 10</b>")
-        for item in movies:
-            rank = int(item.get("rank", 0) or 0)
-            medal = medals.get(rank, f"{rank}.")
-            name = escape(str(item.get("name", "") or ""))
-            duration = _format_duration(int(item.get("duration", 0) or 0))
-            count = int(item.get("count", 0) or 0)
-            lines.append(f"  {medal} {name}  ⏱{duration}  ▶{count}次")
-        lines.append("")
-
     episodes = data.get("episodes", []) or []
+
+    if movies:
+        lines.append("")
+        lines.extend(_format_ranking_section("🎬 <b>电影 TOP 10</b>", movies))
+
     if episodes:
-        lines.append("📺 <b>剧集 TOP 10</b>")
-        for item in episodes:
-            rank = int(item.get("rank", 0) or 0)
-            medal = medals.get(rank, f"{rank}.")
-            name = escape(str(item.get("name", "") or ""))
-            duration = _format_duration(int(item.get("duration", 0) or 0))
-            count = int(item.get("count", 0) or 0)
-            lines.append(f"  {medal} {name}  ⏱{duration}  ▶{count}次")
+        lines.append("")
+        lines.extend(_format_ranking_section("📺 <b>剧集 TOP 10</b>", episodes))
 
     if not movies and not episodes:
+        lines.append("")
         lines.append("📭 暂无播放数据")
 
     return clamp_telegram_html("\n".join(lines))
