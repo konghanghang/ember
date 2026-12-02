@@ -1044,3 +1044,169 @@ async def admin_logout_device(admin_telegram_id: int, device_id: str, risk_event
         "注销设备失败",
         payload={"adminTelegramId": admin_telegram_id, "riskEventId": risk_event_id},
     )
+
+
+async def _call_internal_moderation(
+    endpoint: str,
+    method: str,
+    path: str,
+    default_error: str,
+    payload: Optional[dict] = None,
+) -> Optional[dict]:
+    """统一调用 Go API 群管 Internal 端点。"""
+    url = f"{API_URL}{path}"
+    response, elapsed_ms = await _request(
+        endpoint,
+        method,
+        url,
+        timeout=_DEFAULT_TIMEOUT,
+        headers=_INTERNAL_HEADERS,
+        json=payload,
+    )
+    if response is None:
+        return None
+    body = _load_json(response, endpoint, method, elapsed_ms=elapsed_ms)
+    if body is None:
+        return None
+    if 200 <= response.status_code < 300:
+        return body
+    return {"error": body.get("error", default_error), "status": response.status_code}
+
+
+async def create_group_verification(
+    chat_id: int,
+    telegram_user_id: int,
+    username: str,
+    display_name: str,
+) -> Optional[dict]:
+    """为新入群成员创建待验证记录。"""
+    return await _call_internal_moderation(
+        "create_group_verification",
+        "POST",
+        "/api/v1/internal/telegram/group-verify/create",
+        "创建入群验证失败",
+        payload={
+            "chatId": chat_id,
+            "telegramUserId": telegram_user_id,
+            "telegramUsername": username,
+            "telegramDisplayName": display_name,
+        },
+    )
+
+
+async def attach_group_verification_message(verification_id: str, prompt_message_id: int) -> Optional[dict]:
+    """回填群内验证提示消息 ID。"""
+    return await _call_internal_moderation(
+        "attach_group_verification_message",
+        "POST",
+        "/api/v1/internal/telegram/group-verify/attach-message",
+        "回填验证消息 ID 失败",
+        payload={"id": verification_id, "promptMessageId": prompt_message_id},
+    )
+
+
+async def lookup_group_verification(token: str) -> Optional[dict]:
+    """根据一次性 token 查询验证单所属用户与状态。"""
+    return await _call_internal_moderation(
+        "lookup_group_verification",
+        "POST",
+        "/api/v1/internal/telegram/group-verify/lookup",
+        "查询验证单失败",
+        payload={"token": token},
+    )
+
+
+async def resolve_group_verification(
+    *,
+    status: str,
+    verification_id: str = "",
+    chat_id: int = 0,
+    telegram_user_id: int = 0,
+    resolved_by_telegram_id: Optional[int] = None,
+) -> Optional[dict]:
+    """回写管理员放行或退群等终态。"""
+    payload: dict = {"status": status}
+    if verification_id:
+        payload["id"] = verification_id
+    if chat_id:
+        payload["chatId"] = chat_id
+    if telegram_user_id:
+        payload["telegramUserId"] = telegram_user_id
+    if resolved_by_telegram_id is not None:
+        payload["resolvedByTelegramId"] = resolved_by_telegram_id
+    return await _call_internal_moderation(
+        "resolve_group_verification",
+        "POST",
+        "/api/v1/internal/telegram/group-verify/resolve",
+        "更新验证状态失败",
+        payload=payload,
+    )
+
+
+async def list_keyword_rules() -> Optional[dict]:
+    """拉取已启用的群关键词回复规则列表。"""
+    return await _call_internal_moderation(
+        "list_keyword_rules",
+        "GET",
+        "/api/v1/internal/telegram/keyword-rules",
+        "查询关键词规则失败",
+    )
+
+
+async def record_group_ban(
+    *,
+    chat_id: int,
+    telegram_user_id: int,
+    username: str,
+    display_name: str,
+    source: str,
+    reason: str = "",
+    operator_telegram_id: Optional[int] = None,
+    operator_name: str = "",
+    expires_at: Optional[str] = None,
+) -> Optional[dict]:
+    """记录群成员封禁状态。"""
+    payload: dict = {
+        "chatId": chat_id,
+        "telegramUserId": telegram_user_id,
+        "telegramUsername": username,
+        "telegramDisplayName": display_name,
+        "source": source,
+        "reason": reason,
+        "operatorName": operator_name,
+    }
+    if operator_telegram_id is not None:
+        payload["operatorTelegramId"] = operator_telegram_id
+    if expires_at is not None:
+        payload["expiresAt"] = expires_at
+    return await _call_internal_moderation(
+        "record_group_ban",
+        "POST",
+        "/api/v1/internal/telegram/group-bans/record",
+        "记录封禁失败",
+        payload=payload,
+    )
+
+
+async def mark_group_unbanned(
+    *,
+    ban_id: str = "",
+    chat_id: int = 0,
+    telegram_user_id: int = 0,
+    unbanned_by: str = "",
+) -> Optional[dict]:
+    """回写群成员解封状态。"""
+    payload: dict = {"unbannedBy": unbanned_by}
+    if ban_id:
+        payload["banId"] = ban_id
+    if chat_id:
+        payload["chatId"] = chat_id
+    if telegram_user_id:
+        payload["telegramUserId"] = telegram_user_id
+    return await _call_internal_moderation(
+        "mark_group_unbanned",
+        "POST",
+        "/api/v1/internal/telegram/group-bans/unban",
+        "记录解封失败",
+        payload=payload,
+    )

@@ -983,6 +983,8 @@ async def handle_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         return
 
     settings = await runtime_settings_service.get()
+    if settings.group_verify_enabled and settings.group_chat_id is not None and message.chat_id == settings.group_chat_id:
+        return
     template = settings.welcome_message_template.strip()
     if not template:
         return
@@ -1021,6 +1023,16 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     payload = str(args[0]).strip()
+    if payload.startswith("verify_"):
+        from app.handlers.group_moderation_handler import handle_start_group_verify
+
+        token = payload[len("verify_"):].strip()
+        if not token:
+            await message.reply_text("⚠️ 验证链接无效，请返回群聊重新点击验证按钮。")
+            return
+        await handle_start_group_verify(update, context, token)
+        return
+
     if payload.startswith("bind_"):
         code = payload[len("bind_"):]
         if len(code) != 6 or not code.isdigit():

@@ -479,3 +479,84 @@ type DeviceRiskNotification struct {
 func (n *BotNotifier) NotifyDeviceRisk(data DeviceRiskNotification) {
 	n.post("/notify/device-risk", data)
 }
+
+// GroupVerifyPassRequest 是网页验证通过后通知 Bot 解禁并清理验证消息的载荷。
+type GroupVerifyPassRequest struct {
+	VerificationID  string `json:"verificationId"`
+	ChatID          int64  `json:"chatId"`
+	TelegramUserID  int64  `json:"telegramUserId"`
+	DisplayName     string `json:"displayName"`
+	PromptMessageID *int64 `json:"promptMessageId,omitempty"`
+}
+
+// GroupVerifyExpireRequest 是入群验证超时后通知 Bot 处置并清理消息的载荷。
+type GroupVerifyExpireRequest struct {
+	VerificationID  string `json:"verificationId"`
+	ChatID          int64  `json:"chatId"`
+	TelegramUserID  int64  `json:"telegramUserId"`
+	PromptMessageID *int64 `json:"promptMessageId,omitempty"`
+	Action          string `json:"action"`
+	BanSeconds      int    `json:"banSeconds"`
+}
+
+// GroupBanUnbanRequest 是管理后台一键解封时通知 Bot 解除群黑名单的载荷。
+type GroupBanUnbanRequest struct {
+	BanID          string `json:"banId"`
+	ChatID         int64  `json:"chatId"`
+	TelegramUserID int64  `json:"telegramUserId"`
+}
+
+type botActionResult struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error,omitempty"`
+}
+
+// NotifyGroupVerifyPass 通知 Bot 解除新成员禁言、清理验证提示并顺延发送欢迎语。
+func (n *BotNotifier) NotifyGroupVerifyPass(data GroupVerifyPassRequest) error {
+	if !n.IsConfigured() {
+		return fmt.Errorf("bot_not_configured")
+	}
+	var resp botActionResult
+	if err := n.postAndDecode("/internal/group-verify/pass", data, &resp); err != nil {
+		return err
+	}
+	if !resp.OK {
+		return fmt.Errorf("bot group-verify pass failed: %s", resp.Error)
+	}
+	return nil
+}
+
+// NotifyGroupVerifyExpire 通知 Bot 对超时未验证成员执行移出或封禁并清理验证提示。
+func (n *BotNotifier) NotifyGroupVerifyExpire(data GroupVerifyExpireRequest) error {
+	if !n.IsConfigured() {
+		return fmt.Errorf("bot_not_configured")
+	}
+	var resp botActionResult
+	if err := n.postAndDecode("/internal/group-verify/expire", data, &resp); err != nil {
+		return err
+	}
+	if !resp.OK {
+		return fmt.Errorf("bot group-verify expire failed: %s", resp.Error)
+	}
+	return nil
+}
+
+// NotifyGroupBanUnban 通知 Bot 对指定群成员执行 unban_chat_member。
+func (n *BotNotifier) NotifyGroupBanUnban(data GroupBanUnbanRequest) error {
+	if !n.IsConfigured() {
+		return fmt.Errorf("bot_not_configured")
+	}
+	var resp botActionResult
+	if err := n.postAndDecode("/internal/group-bans/unban", data, &resp); err != nil {
+		return err
+	}
+	if !resp.OK {
+		return fmt.Errorf("bot group-ban unban failed: %s", resp.Error)
+	}
+	return nil
+}
+
+// NotifyKeywordRulesRefresh 异步通知 Bot 刷新本地关键词规则缓存（fire-and-forget）。
+func (n *BotNotifier) NotifyKeywordRulesRefresh() {
+	n.post("/internal/keyword-rules/refresh", map[string]any{})
+}

@@ -47,6 +47,7 @@ type appHandlers struct {
 	device          *handlers.DeviceHandler
 	payment             *handlers.PaymentHandler
 	telegram            *handlers.TelegramHandler
+	telegramModeration  *handlers.TelegramModerationHandler
 	telegramSelfService *handlers.TelegramSelfServiceHandler
 	internalAdmin       *handlers.InternalAdminHandler
 	tvCalendar          *handlers.TVCalendarHandler
@@ -105,6 +106,7 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		device:          handlers.NewDeviceHandler(),
 		payment:             handlers.NewPaymentHandler(),
 		telegram:            handlers.NewTelegramHandler(),
+		telegramModeration:  handlers.NewTelegramModerationHandler(),
 		telegramSelfService: handlers.NewTelegramSelfServiceHandler(p115AccountService),
 		internalAdmin:       handlers.NewInternalAdminHandler(),
 		tvCalendar:          handlers.NewTVCalendarHandler(),

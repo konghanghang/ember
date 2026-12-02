@@ -116,6 +116,7 @@ export const consoleNavSections: ConsoleNavSection[] = [
         items: [
           { title: '设备管理', path: '/console/devices', icon: Iphone },
           { title: '115 账号', path: '/console/p115-accounts', icon: Key },
+          { title: 'Telegram 群管', path: '/console/telegram-moderation', icon: Document },
           { title: '系统设置', path: '/console/settings', icon: Setting },
         ],
       },

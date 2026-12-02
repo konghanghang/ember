@@ -29,6 +29,11 @@ export const routes: RouteRecordRaw[] = [
       name: 'forgot-password',
       component: () => import('../views/ForgotPasswordView.vue'),
     },
+    {
+      path: '/verify-group',
+      name: 'group-verify',
+      component: () => import('../views/GroupVerifyView.vue'),
+    },
 
     // Unified Console Routes
     {
@@ -172,6 +177,12 @@ export const routes: RouteRecordRaw[] = [
           name: 'console-settings',
           meta: adminRouteMeta,
           component: () => import('../views/admin/SettingsView.vue'),
+        },
+        {
+          path: 'telegram-moderation',
+          name: 'console-telegram-moderation',
+          meta: adminRouteMeta,
+          component: () => import('../views/admin/TelegramModerationView.vue'),
         },
         {
           path: 'p115-accounts',

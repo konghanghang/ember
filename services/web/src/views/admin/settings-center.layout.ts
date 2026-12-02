@@ -134,6 +134,16 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
         id: 'bot-group',
         title: '群组与欢迎语',
         keys: ['TELEGRAM_GROUP_CHAT_ID', 'notify_group_link', 'telegram_welcome_message_template']
+      },
+      {
+        id: 'bot-group-verify',
+        title: '入群网页验证',
+        keys: [
+          'telegram_group_verify_enabled',
+          'telegram_group_verify_timeout_seconds',
+          'telegram_group_verify_timeout_action',
+          'telegram_group_verify_ban_seconds'
+        ]
       }
     ]
   },
@@ -245,7 +255,10 @@ const DEPENDENT_ITEM_RULES: Record<string, { parentKey: string; expectedValue: b
   RANKING_DAILY_SCHEDULE: { parentKey: 'RANKING_CRON_ENABLED', expectedValue: true },
   RANKING_WEEKLY_SCHEDULE: { parentKey: 'RANKING_CRON_ENABLED', expectedValue: true },
   TELEGRAM_EXPIRY_REMINDER_DAYS: { parentKey: 'TELEGRAM_EXPIRY_REMINDER_ENABLED', expectedValue: true },
-  TELEGRAM_RETENTION_REMINDER_LEAD_DAYS: { parentKey: 'TELEGRAM_RETENTION_REMINDER_ENABLED', expectedValue: true }
+  TELEGRAM_RETENTION_REMINDER_LEAD_DAYS: { parentKey: 'TELEGRAM_RETENTION_REMINDER_ENABLED', expectedValue: true },
+  telegram_group_verify_timeout_seconds: { parentKey: 'telegram_group_verify_enabled', expectedValue: true },
+  telegram_group_verify_timeout_action: { parentKey: 'telegram_group_verify_enabled', expectedValue: true },
+  telegram_group_verify_ban_seconds: { parentKey: 'telegram_group_verify_enabled', expectedValue: true }
 }
 
 export const LOGIN_PROTECTION_AFFECTING_KEYS = new Set([

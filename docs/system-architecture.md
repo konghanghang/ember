@@ -32,7 +32,7 @@ Ember 是一个 Emby 媒体服务器的用户管理系统，提供：
 - 付费方案与 Stripe 一次性支付
 - 求片订阅（TMDB 搜索 → 管理员审批 → MoviePilot 自动下载）
 - 播放排行榜（日榜 / 周榜，从 Emby PlaybackActivity 生成）
-- Telegram Bot（订阅审批、新用户通知、排行榜推送、欢迎消息、账号绑定/查询/续期、媒体库统计、媒体库显示偏好）
+- Telegram Bot（订阅审批、新用户通知、排行榜推送、欢迎消息、账号绑定/查询/续期、媒体库统计、媒体库显示偏好、群管网页 Turnstile 入群验证、关键词回复与 `/ban` / `/unban` 封禁管理）
 - 定时任务（过期检查、验证码清理、排行榜生成、Emby Policy 同步）
 
 ## 2. 技术栈
@@ -336,6 +336,7 @@ Web 共享组件层、状态管理、路由守卫、关键页面职责与兼容�
 ### 4.1 核心模型分组
 
 - 账号与认证：`users`、`email_verifications`、`telegram_bind_codes`、`p115_accounts`、`emby_access_tokens`
+- Telegram 群管：`telegram_group_verifications`、`telegram_keyword_rules`、`telegram_group_bans`
 - 兑换与支付：`redemption_codes`、`redemptions`、`plans`、`plan_groups`、`payments`、`stripe_webhook_events`
 - 内容与行为：`subscriptions`、`subscription_admin_notifications`、`playback_ranking_batches`、`playback_rankings`、`client_blacklists`、`device_actions`
 - 追剧与媒体：`tv_calendar_sources`、`tv_calendar_items`、`tv_calendar_subscriptions`、`tmdb_cache`

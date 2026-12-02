@@ -836,3 +836,90 @@ export function unbindAdminEmbyAccount(): Promise<{ message: string }> {
     method: 'delete'
   })
 }
+
+// ==================== Telegram 群管 ====================
+export function getPublicGroupVerification(token: string): Promise<{ data: import('@/types/api').PublicGroupVerificationInfo }> {
+  return request({
+    url: `/telegram/group-verify/${encodeURIComponent(token)}`,
+    method: 'get'
+  })
+}
+
+export function submitPublicGroupVerification(
+  token: string,
+  data: { turnstileToken: string; initData?: string }
+): Promise<{ data: { status: string } }> {
+  return request({
+    url: `/telegram/group-verify/${encodeURIComponent(token)}/submit`,
+    method: 'post',
+    data
+  })
+}
+
+export function getTelegramKeywordRules(): Promise<{ data: import('@/types/api').TelegramKeywordRule[]; total: number }> {
+  return request({
+    url: '/admin/telegram/keyword-rules',
+    method: 'get'
+  })
+}
+
+export function createTelegramKeywordRule(
+  data: import('@/types/api').UpsertTelegramKeywordRulePayload
+): Promise<{ data: import('@/types/api').TelegramKeywordRule }> {
+  return request({
+    url: '/admin/telegram/keyword-rules',
+    method: 'post',
+    data
+  })
+}
+
+export function updateTelegramKeywordRule(
+  id: string,
+  data: import('@/types/api').UpsertTelegramKeywordRulePayload
+): Promise<{ data: import('@/types/api').TelegramKeywordRule }> {
+  return request({
+    url: `/admin/telegram/keyword-rules/${encodeURIComponent(id)}`,
+    method: 'put',
+    data
+  })
+}
+
+export function deleteTelegramKeywordRule(id: string): Promise<{ message: string }> {
+  return request({
+    url: `/admin/telegram/keyword-rules/${encodeURIComponent(id)}`,
+    method: 'delete'
+  })
+}
+
+export function getTelegramGroupVerifications(params?: {
+  page?: number
+  pageSize?: number
+  status?: string
+  keyword?: string
+}): Promise<{ data: import('@/types/api').TelegramGroupVerification[]; total: number; page: number; pageSize: number }> {
+  return request({
+    url: '/admin/telegram/verifications',
+    method: 'get',
+    params
+  })
+}
+
+export function getTelegramGroupBans(params?: {
+  page?: number
+  pageSize?: number
+  status?: string
+  keyword?: string
+}): Promise<{ data: import('@/types/api').TelegramGroupBan[]; total: number; page: number; pageSize: number }> {
+  return request({
+    url: '/admin/telegram/group-bans',
+    method: 'get',
+    params
+  })
+}
+
+export function unbanTelegramGroupMember(id: string): Promise<{ data: import('@/types/api').TelegramGroupBan }> {
+  return request({
+    url: `/admin/telegram/group-bans/${encodeURIComponent(id)}/unban`,
+    method: 'post'
+  })
+}

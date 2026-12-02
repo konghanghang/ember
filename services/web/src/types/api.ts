@@ -1547,3 +1547,76 @@ export interface DeviceStats {
   blacklistedClientCount: number
   activeSessionCount: number
 }
+
+export interface PublicGroupVerificationInfo {
+  status: string
+  displayName: string
+  expiresAt: string
+  turnstileSiteKey: string
+  requireInitData: boolean
+}
+
+export interface TelegramKeywordReplyButton {
+  text: string
+  url: string
+}
+
+export type TelegramKeywordMatchType = 'exact' | 'contains' | 'regex'
+
+export interface TelegramKeywordRule {
+  id: string
+  name: string
+  matchType: TelegramKeywordMatchType
+  pattern: string
+  replyText: string
+  replyButtons: TelegramKeywordReplyButton[]
+  cooldownSeconds: number
+  deleteAfterSeconds: number
+  priority: number
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface UpsertTelegramKeywordRulePayload {
+  name: string
+  matchType: TelegramKeywordMatchType
+  pattern: string
+  replyText: string
+  replyButtons: TelegramKeywordReplyButton[]
+  cooldownSeconds: number
+  deleteAfterSeconds: number
+  priority: number
+  enabled: boolean
+}
+
+export interface TelegramGroupVerification {
+  id: string
+  chatId: number
+  telegramUserId: number
+  telegramUsername: string
+  telegramDisplayName: string
+  promptMessageId?: number | null
+  status: string
+  resolvedByTelegramId?: number | null
+  expiresAt: string
+  resolvedAt?: string | null
+  createdAt: string
+}
+
+export interface TelegramGroupBan {
+  id: string
+  chatId: number
+  telegramUserId: number
+  telegramUsername: string
+  telegramDisplayName: string
+  source: string
+  reason: string
+  operatorTelegramId?: number | null
+  operatorName: string
+  expiresAt?: string | null
+  status: string
+  unbannedAt?: string | null
+  unbannedBy: string
+  createdAt: string
+}

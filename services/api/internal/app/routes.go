@@ -36,6 +36,8 @@ func registerPublicRoutes(api *gin.RouterGroup, h *appHandlers) {
 	api.GET("/register/code/:code/validate", h.redemptionCode.ValidateRegistrationCode)
 	api.POST("/webhooks/stripe", h.payment.HandleStripeWebhook)
 	api.POST("/webhooks/emby", h.tvCalendar.HandleEmbyWebhook)
+	api.GET("/telegram/group-verify/:token", h.telegramModeration.GetPublicGroupVerification)
+	api.POST("/telegram/group-verify/:token/submit", h.telegramModeration.SubmitPublicGroupVerification)
 }
 
 func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
@@ -155,6 +157,14 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	admin.POST("/rankings/preview", h.ranking.PreviewRanking)
 	admin.GET("/rankings/library-allowlist", h.ranking.GetRankingLibraryAllowlist)
 	admin.PUT("/rankings/library-allowlist", h.ranking.UpdateRankingLibraryAllowlist)
+
+	admin.GET("/telegram/keyword-rules", h.telegramModeration.ListAdminKeywordRules)
+	admin.POST("/telegram/keyword-rules", h.telegramModeration.CreateAdminKeywordRule)
+	admin.PUT("/telegram/keyword-rules/:id", h.telegramModeration.UpdateAdminKeywordRule)
+	admin.DELETE("/telegram/keyword-rules/:id", h.telegramModeration.DeleteAdminKeywordRule)
+	admin.GET("/telegram/verifications", h.telegramModeration.ListAdminGroupVerifications)
+	admin.GET("/telegram/group-bans", h.telegramModeration.ListAdminGroupBans)
+	admin.POST("/telegram/group-bans/:id/unban", h.telegramModeration.AdminUnbanGroupMember)
 }
 
 func registerInternalRoutes(api *gin.RouterGroup, h *appHandlers) {
@@ -191,6 +201,13 @@ func registerInternalRoutes(api *gin.RouterGroup, h *appHandlers) {
 	internal.POST("/telegram/polling-lock/acquire", h.telegram.AcquirePollingLock)
 	internal.POST("/telegram/polling-lock/renew", h.telegram.RenewPollingLock)
 	internal.POST("/telegram/polling-lock/release", h.telegram.ReleasePollingLock)
+	internal.POST("/telegram/group-verify/create", h.telegramModeration.InternalCreateGroupVerification)
+	internal.POST("/telegram/group-verify/attach-message", h.telegramModeration.InternalAttachVerificationMessage)
+	internal.POST("/telegram/group-verify/lookup", h.telegramModeration.InternalLookupGroupVerification)
+	internal.POST("/telegram/group-verify/resolve", h.telegramModeration.InternalResolveGroupVerification)
+	internal.GET("/telegram/keyword-rules", h.telegramModeration.InternalListKeywordRules)
+	internal.POST("/telegram/group-bans/record", h.telegramModeration.InternalRecordGroupBan)
+	internal.POST("/telegram/group-bans/unban", h.telegramModeration.InternalMarkGroupUnbanned)
 	internal.GET("/admin/sessions", h.internalAdmin.GetSessions)
 	internal.GET("/admin/status", h.internalAdmin.GetStatus)
 	internal.POST("/admin/users/search", h.internalAdmin.SearchUsers)

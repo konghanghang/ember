@@ -13,10 +13,13 @@ runtime_settings_keys = [
     "TELEGRAM_ADMIN_CHAT_ID",
     "telegram_approval_admin_ids",
     "TELEGRAM_GROUP_CHAT_ID",
+    "TELEGRAM_BOT_USERNAME",
     "notify_group_link",
     "telegram_welcome_message_template",
     "TELEGRAM_MINI_APP_ENABLED",
     "TELEGRAM_MINI_APP_URL",
+    "telegram_group_verify_enabled",
+    "turnstile_expected_hostname",
 ]
 
 
@@ -76,6 +79,9 @@ class RuntimeSettings:
     welcome_message_template: str
     mini_app_enabled: bool = False
     mini_app_url: str = ""
+    bot_username: str = ""
+    group_verify_enabled: bool = False
+    turnstile_expected_hostname: str = ""
 
 
 class RuntimeSettingsService:
@@ -154,6 +160,21 @@ class RuntimeSettingsService:
                         _normalize_mini_app_url(settings["TELEGRAM_MINI_APP_URL"])
                         if "TELEGRAM_MINI_APP_URL" in settings
                         else current.mini_app_url
+                    ),
+                    bot_username=(
+                        settings["TELEGRAM_BOT_USERNAME"].strip().lstrip("@")
+                        if "TELEGRAM_BOT_USERNAME" in settings
+                        else current.bot_username
+                    ),
+                    group_verify_enabled=(
+                        settings["telegram_group_verify_enabled"].strip().lower() == "true"
+                        if "telegram_group_verify_enabled" in settings
+                        else current.group_verify_enabled
+                    ),
+                    turnstile_expected_hostname=(
+                        settings["turnstile_expected_hostname"].strip()
+                        if "turnstile_expected_hostname" in settings
+                        else current.turnstile_expected_hostname
                     ),
                 )
                 self._expires_at = time.monotonic() + self._ttl_seconds

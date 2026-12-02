@@ -100,9 +100,25 @@ class BotCommand:
 
 
 class InlineKeyboardButton:
-    def __init__(self, text: str, callback_data: str | None = None) -> None:
+    def __init__(self, text: str, callback_data: str | None = None, url: str | None = None, web_app=None) -> None:
         self.text = text
         self.callback_data = callback_data
+        self.url = url
+        self.web_app = web_app
+
+
+class ChatMember:
+    ADMINISTRATOR = "administrator"
+    OWNER = "creator"
+    MEMBER = "member"
+    RESTRICTED = "restricted"
+    LEFT = "left"
+    BANNED = "kicked"
+
+
+class ChatPermissions:
+    def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
 
 
 class InlineKeyboardMarkup:
@@ -134,6 +150,8 @@ telegram_stub.InputMediaPhoto = getattr(telegram_stub, "InputMediaPhoto", InputM
 telegram_stub.Update = getattr(telegram_stub, "Update", Update)
 telegram_stub.BotCommand = getattr(telegram_stub, "BotCommand", BotCommand)
 telegram_stub.InlineKeyboardButton = getattr(telegram_stub, "InlineKeyboardButton", InlineKeyboardButton)
+telegram_stub.ChatMember = getattr(telegram_stub, "ChatMember", ChatMember)
+telegram_stub.ChatPermissions = getattr(telegram_stub, "ChatPermissions", ChatPermissions)
 telegram_stub.InlineKeyboardMarkup = getattr(telegram_stub, "InlineKeyboardMarkup", InlineKeyboardMarkup)
 telegram_stub.WebAppInfo = getattr(telegram_stub, "WebAppInfo", WebAppInfo)
 telegram_stub.MenuButtonCommands = getattr(telegram_stub, "MenuButtonCommands", MenuButtonCommands)
@@ -222,7 +240,12 @@ class _Filters:
 telegram_ext_stub.Application = getattr(telegram_ext_stub, "Application", Application)
 telegram_ext_stub.CallbackQueryHandler = getattr(telegram_ext_stub, "CallbackQueryHandler", _Handler)
 telegram_ext_stub.CommandHandler = getattr(telegram_ext_stub, "CommandHandler", _Handler)
+class _ChatMemberHandler(_Handler):
+    CHAT_MEMBER = 1
+
+
 telegram_ext_stub.ContextTypes = getattr(telegram_ext_stub, "ContextTypes", _ContextTypes)
+telegram_ext_stub.ChatMemberHandler = getattr(telegram_ext_stub, "ChatMemberHandler", _ChatMemberHandler)
 telegram_ext_stub.MessageHandler = getattr(telegram_ext_stub, "MessageHandler", _Handler)
 telegram_ext_stub.TypeHandler = getattr(telegram_ext_stub, "TypeHandler", _Handler)
 telegram_ext_stub.filters = getattr(telegram_ext_stub, "filters", _Filters)

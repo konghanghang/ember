@@ -391,6 +391,19 @@ func initCronJobs() func() {
 		log.Printf("定时任务注册失败（bot-pending-reject-cleanup）：%v", err)
 	}
 
+	// telegram-group-verify-expire（每 30 秒扫描并清理超时的入群网页验证记录）
+	groupModerationService := telegrampkg.NewGroupModerationService()
+	if _, err := c.AddFunc("@every 30s", func() {
+		processed, err := groupModerationService.ProcessExpiredGroupVerifications(context.Background())
+		if err != nil {
+			log.Printf("[Cron] telegram-group-verify-expire 失败：%v", err)
+		} else if processed > 0 {
+			log.Printf("[Cron] telegram-group-verify-expire：处理 %d 条超时验证", processed)
+		}
+	}); err != nil {
+		log.Printf("定时任务注册失败（telegram-group-verify-expire）：%v", err)
+	}
+
 	c.Start()
 	if rankingCronEnabled {
 		log.Printf(

@@ -49,6 +49,7 @@ const routeMeta: Record<string, { title: string }> = {
   'console-media-quality': { title: '媒体质量' },
   'console-media-gaps': { title: '缺集管理' },
   'console-devices': { title: '设备管理' },
+  'console-telegram-moderation': { title: 'Telegram 群管' },
   'console-billing': { title: '计费中心' }
 }
 

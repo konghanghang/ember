@@ -1,6 +1,6 @@
 # Telegram 群管能力（网页入群验证、关键词回复与封禁管理）实现方案
 
-> 状态：待开发
+> 状态：本地实现与单测已完成，待测试群真实验收
 > 负责人：Ember
 > 更新时间：2026-12-02
 
@@ -254,13 +254,15 @@
 
 ## 实施状态与收口条件
 
-- **已完成项**：需求澄清、现有 Turnstile / Mini App / Bot 架构核对、方案定稿。
+- **已完成项**：
+  1. 需求澄清、方案定稿与幂等 SQL migration（`infrastructure/database/20261202_02_telegram_group_moderation.sql`）及 `VerifySchema` 注册。
+  2. Go API 数据模型、4 项运行期配置与前置校验、`GroupModerationService`、`TelegramModerationHandler`、`BotNotifier` 回调、30 秒超时清理 Cron 及单元测试。
+  3. Python Bot `group_moderation_handler.py`、`allowed_updates` 显式启用 `chat_member`、`/ban` & `/unban` 群管理员命令、4 个 FastAPI 内部回调端点及全量 `pytest` 通过。
+  4. Web 公开验证页 `/verify-group`、设置中心入群验证配置区、管理后台「Telegram 群管」3 Tab 页面（关键词回复、验证记录、封禁名单与一键解封）、Vitest 单测与生产构建通过。
+  5. `docs/system-architecture.md` 与 `docs/reference/configuration-reference.md` 同步完成。
 - **剩余项**：
-  1. SQL migration 与 Go 数据模型、配置项、Service、Handler、Cron 及单元测试。
-  2. Python Bot 群管 Handler、Internal API 适配、FastAPI 回调端点及 `pytest` 单测。
-  3. Web 公开验证页、设置中心扩展、Telegram 群管后台页及 `Vitest` 测试。
-  4. 测试群真实权限与端到端联调、现行架构/配置文档同步。
-- **归档条件**：上述代码、迁移、单测、文档同步均完成并验收通过后，更新状态并迁入 `docs/archive/plan/bot-telegram/telegram-group-moderation.md`。
+  1. 在真实测试群确认 Bot 管理员权限（限制成员、删除消息）并完成端到端手工联调。
+- **归档条件**：测试群端到端验收通过后，更新状态并迁入 `docs/archive/plan/bot-telegram/telegram-group-moderation.md`。
 
 ## 验证方式
 

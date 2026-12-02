@@ -359,6 +359,40 @@ func (s *ConfigService) IsTelegramRetentionReminderEnabled() bool {
 	return s.GetString("TELEGRAM_RETENTION_REMINDER_ENABLED") == "true"
 }
 
+// IsTelegramGroupVerifyEnabled 返回是否启用 Telegram 群入群网页验证。
+func (s *ConfigService) IsTelegramGroupVerifyEnabled() bool {
+	return s.GetString("telegram_group_verify_enabled") == "true"
+}
+
+// GetTelegramGroupVerifyTimeoutSeconds 返回入群验证超时时长（秒，范围 30-600，默认 120）。
+func (s *ConfigService) GetTelegramGroupVerifyTimeoutSeconds() int {
+	raw := strings.TrimSpace(s.GetString("telegram_group_verify_timeout_seconds"))
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 30 || n > 600 {
+		return 120
+	}
+	return n
+}
+
+// GetTelegramGroupVerifyTimeoutAction 返回入群验证超时动作（kick 或 ban，默认 kick）。
+func (s *ConfigService) GetTelegramGroupVerifyTimeoutAction() string {
+	val := strings.ToLower(strings.TrimSpace(s.GetString("telegram_group_verify_timeout_action")))
+	if val == "ban" {
+		return "ban"
+	}
+	return "kick"
+}
+
+// GetTelegramGroupVerifyBanSeconds 返回超时封禁时长（秒，0 表示永久封禁）。
+func (s *ConfigService) GetTelegramGroupVerifyBanSeconds() int {
+	raw := strings.TrimSpace(s.GetString("telegram_group_verify_ban_seconds"))
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
+}
+
 // GetTelegramRetentionReminderLeadDays 返回保号临检提前预警天数（1..30，默认 3）。
 func (s *ConfigService) GetTelegramRetentionReminderLeadDays() int {
 	raw := strings.TrimSpace(s.GetString("TELEGRAM_RETENTION_REMINDER_LEAD_DAYS"))
@@ -510,6 +544,12 @@ func (s *ConfigService) Update(key string, req UpdateConfigRequest, updatedByUse
 
 	if def.Validate != nil {
 		if err := def.Validate(value); err != nil {
+			return nil, wrapConfigValidationError(err)
+		}
+	}
+
+	if key == "telegram_group_verify_enabled" && value == "true" {
+		if err := s.validateTelegramGroupVerifyPrerequisites(); err != nil {
 			return nil, wrapConfigValidationError(err)
 		}
 	}
@@ -1145,6 +1185,62 @@ func getConfigDefinitions() []ConfigDefinition {
 			EmptyValueHint: "保存为空值后将关闭入群欢迎消息发送。",
 			Validate:       validateTelegramWelcomeMessageTemplate,
 			Normalize:      normalizeTelegramWelcomeMessageTemplate,
+		},
+		{
+			Key:                "telegram_group_verify_enabled",
+			DisableEnvFallback: true,
+			Group:              ConfigGroupNotification,
+			GroupLabel:         "通知与 Bot",
+			Label:              "入群网页验证开关",
+			Description:        "开启后新成员加入目标群会先禁言，需通过网页 Cloudflare Turnstile 验证后解禁并发送欢迎语",
+			Type:               ConfigValueBoolean,
+			DefaultValue:       "false",
+			Editable:           true,
+			Validate:           validateBoolean,
+			Normalize:          normalizeBoolean,
+		},
+		{
+			Key:                "telegram_group_verify_timeout_seconds",
+			DisableEnvFallback: true,
+			Group:              ConfigGroupNotification,
+			GroupLabel:         "通知与 Bot",
+			Label:              "入群验证超时（秒）",
+			Description:        "新成员完成网页验证的最长等待时间（30–600 秒）",
+			Type:               ConfigValueInteger,
+			DefaultValue:       "120",
+			Editable:           true,
+			Validate:           validateIntRange(30, 600),
+			Normalize:          normalizeTrimmedString,
+		},
+		{
+			Key:                "telegram_group_verify_timeout_action",
+			DisableEnvFallback: true,
+			Group:              ConfigGroupNotification,
+			GroupLabel:         "通知与 Bot",
+			Label:              "验证超时处理方式",
+			Description:        "未在超时时间内完成验证时的群组处置动作",
+			Type:               ConfigValueEnum,
+			DefaultValue:       "kick",
+			Editable:           true,
+			Options: []ConfigOption{
+				{Label: "仅移出（允许重新加群）", Value: "kick"},
+				{Label: "封禁（加入群黑名单）", Value: "ban"},
+			},
+			Validate:  validateEnum("kick", "ban"),
+			Normalize: normalizeLowerTrimmedString,
+		},
+		{
+			Key:                "telegram_group_verify_ban_seconds",
+			DisableEnvFallback: true,
+			Group:              ConfigGroupNotification,
+			GroupLabel:         "通知与 Bot",
+			Label:              "验证超时封禁时长（秒）",
+			Description:        "仅在超时处理方式为封禁时生效；0 表示永久封禁",
+			Type:               ConfigValueInteger,
+			DefaultValue:       "0",
+			Editable:           true,
+			Validate:           validateIntRange(0, 31536000),
+			Normalize:          normalizeTrimmedString,
 		},
 		{
 			Key:          "email_verification",
@@ -2182,6 +2278,24 @@ func normalizeTrimmedURLAllowEmpty(value string) (string, error) {
 
 func normalizeTrimmedString(value string) (string, error) {
 	return strings.TrimSpace(value), nil
+}
+
+func normalizeLowerTrimmedString(value string) (string, error) {
+	return strings.ToLower(strings.TrimSpace(value)), nil
+}
+
+// validateTelegramGroupVerifyPrerequisites 校验开启入群网页验证前必需的目标群与 Turnstile 配置。
+func (s *ConfigService) validateTelegramGroupVerifyPrerequisites() error {
+	if strings.TrimSpace(s.GetString("TELEGRAM_GROUP_CHAT_ID")) == "" {
+		return errors.New("开启入群网页验证前请先配置 TELEGRAM_GROUP_CHAT_ID")
+	}
+	if strings.TrimSpace(s.GetString("turnstile_site_key")) == "" {
+		return errors.New("开启入群网页验证前请先配置 Turnstile Site Key")
+	}
+	if strings.TrimSpace(os.Getenv("TURNSTILE_SECRET_KEY")) == "" {
+		return errors.New("开启入群网页验证前请先在环境变量中配置 TURNSTILE_SECRET_KEY")
+	}
+	return nil
 }
 
 func normalizeLogLevel(value string) (string, error) {

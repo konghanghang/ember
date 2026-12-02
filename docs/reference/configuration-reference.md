@@ -48,6 +48,10 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 | `default_trial_days` | 否 | 否 | 开放注册时默认试用天数 |
 | `notify_group_link` | 否 | 否 | Telegram 欢迎消息中的群组链接 |
 | `telegram_welcome_message_template` | 否 | 否 | Telegram 入群欢迎语模板，支持 `{names}` 和 `{notifyGroupLink}` 占位符 |
+| `telegram_group_verify_enabled` | 否 | 否 | 是否开启群入群网页 Turnstile 验证（默认 `false`；开启前需配置 `TELEGRAM_GROUP_CHAT_ID`、`turnstile_site_key` 与 `TURNSTILE_SECRET_KEY`） |
+| `telegram_group_verify_timeout_seconds` | 否 | 否 | 入群网页验证超时时长（秒，范围 30–600，默认 `120`） |
+| `telegram_group_verify_timeout_action` | 否 | 否 | 入群验证超时处置动作：`kick`（仅移出，允许重进）或 `ban`（封禁） |
+| `telegram_group_verify_ban_seconds` | 否 | 否 | 超时动作选择 `ban` 时的封禁秒数，`0` 表示永久封禁 |
 | `email_verification` | 否 | 否 | 是否启用注册邮箱验证码 |
 | `registration_allowed_email_domains` | 否 | 否 | 注册邮箱域名白名单（multiline，每行一个域名，精确匹配，不做后缀匹配）；留空表示不限制 |
 | `turnstile_login_enabled` | 否 | 否 | 是否启用登录 Turnstile 人机校验 |

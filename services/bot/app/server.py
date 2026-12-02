@@ -28,6 +28,7 @@ from telegram import (
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
+    ChatMemberHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -58,6 +59,18 @@ from app.handlers.admin_ops_handler import (
     handle_admin_user_callback,
     send_device_risk_notification,
     send_media_gap_summary_notification,
+)
+from app.handlers.group_moderation_handler import (
+    apply_group_ban_unban,
+    apply_group_verify_expire,
+    apply_group_verify_pass,
+    handle_ban_command,
+    handle_group_ban_unban_callback,
+    handle_group_chat_member,
+    handle_group_keyword_message,
+    handle_group_verify_approve_callback,
+    handle_unban_command,
+    keyword_rules_cache,
 )
 from app.handlers.self_service_handler import (
     handle_buy,
@@ -200,8 +213,14 @@ tg_app.add_handler(CallbackQueryHandler(handle_buy_callback, pattern=r"^buy:"))
 tg_app.add_handler(CallbackQueryHandler(handle_admin_user_callback, pattern=r"^adm_user:"))
 tg_app.add_handler(CallbackQueryHandler(handle_admin_gencode_callback, pattern=r"^adm_gc:"))
 tg_app.add_handler(CallbackQueryHandler(handle_admin_device_callback, pattern=r"^adm_dev:"))
+tg_app.add_handler(CallbackQueryHandler(handle_group_verify_approve_callback, pattern=r"^gv:approve:"))
+tg_app.add_handler(CallbackQueryHandler(handle_group_ban_unban_callback, pattern=r"^gb:unban:"))
+tg_app.add_handler(ChatMemberHandler(handle_group_chat_member, ChatMemberHandler.CHAT_MEMBER))
 tg_app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
 tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_pending_reject_reason))
+tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_group_keyword_message), group=1)
+tg_app.add_handler(CommandHandler("ban", handle_ban_command))
+tg_app.add_handler(CommandHandler("unban", handle_unban_command))
 tg_app.add_handler(CommandHandler("start", handle_start))
 tg_app.add_handler(CommandHandler("help", handle_help))
 tg_app.add_handler(CommandHandler("bind", handle_bind))
@@ -240,6 +259,7 @@ async def register_webhook_with_retry(stop_event: asyncio.Event) -> bool:
             await tg_app.bot.set_webhook(
                 url=webhook_url,
                 secret_token=TELEGRAM_WEBHOOK_SECRET,
+                allowed_updates=["message", "callback_query", "chat_member"],
             )
             _webhook_registration_state["registered"] = True
             _webhook_registration_state["lastError"] = ""
@@ -304,7 +324,10 @@ async def start_polling_updates(stop_event: asyncio.Event) -> tuple[str, asyncio
 
     logger.info("Telegram 更新模式为 polling，开始清理旧 webhook")
     await tg_app.bot.delete_webhook(drop_pending_updates=False)
-    await tg_app.updater.start_polling(drop_pending_updates=False)
+    await tg_app.updater.start_polling(
+        drop_pending_updates=False,
+        allowed_updates=["message", "callback_query", "chat_member"],
+    )
     renew_task = asyncio.create_task(renew_polling_lock_loop(owner_id, stop_event))
     logger.info("Telegram polling 已启动 ownerId=%s", owner_id)
     return owner_id, renew_task
@@ -366,7 +389,6 @@ async def sync_bot_commands() -> None:
         scopes_to_clear.append(BotCommandScopeChat(chat_id=admin_chat_id))
     if group_chat_id is not None:
         scopes_to_clear.append(BotCommandScopeChat(chat_id=group_chat_id))
-        scopes_to_clear.append(BotCommandScopeChatAdministrators(chat_id=group_chat_id))
 
     cleared_scopes: list[str] = []
     for scope in scopes_to_clear:
@@ -375,6 +397,18 @@ async def sync_bot_commands() -> None:
             cleared_scopes.append(type(scope).__name__)
         except Exception as err:
             logger.warning("清理旧命令作用域失败 scope=%s: %s", type(scope).__name__, err)
+
+    if group_chat_id is not None:
+        try:
+            await tg_app.bot.set_my_commands(
+                [
+                    BotCommand("ban", "封禁违规群成员"),
+                    BotCommand("unban", "解除群成员封禁"),
+                ],
+                scope=BotCommandScopeChatAdministrators(chat_id=group_chat_id),
+            )
+        except Exception as err:
+            logger.warning("同步群管理员命令菜单失败 group_chat_id=%s: %s", group_chat_id, err)
 
     mini_app_url = await runtime_settings_service.get_mini_app_url()
     try:
@@ -662,6 +696,61 @@ async def notify_device_risk(request: Request):
 
     data = await request.json()
     return await send_device_risk_notification(tg_app.bot, data)
+
+
+@app.post("/internal/group-verify/pass")
+async def internal_group_verify_pass(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    try:
+        await apply_group_verify_pass(tg_app.bot, data)
+        return {"ok": True}
+    except Exception as err:
+        logger.warning("执行入群验证通过回调失败 err=%s", err)
+        return JSONResponse(status_code=500, content={"ok": False, "error": str(err)})
+
+
+@app.post("/internal/group-verify/expire")
+async def internal_group_verify_expire(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    try:
+        await apply_group_verify_expire(tg_app.bot, data)
+        return {"ok": True}
+    except Exception as err:
+        logger.warning("执行入群验证超时清理失败 err=%s", err)
+        return JSONResponse(status_code=500, content={"ok": False, "error": str(err)})
+
+
+@app.post("/internal/group-bans/unban")
+async def internal_group_ban_unban(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    try:
+        await apply_group_ban_unban(tg_app.bot, data)
+        return {"ok": True}
+    except Exception as err:
+        logger.warning("执行管理后台一键解封失败 err=%s", err)
+        return JSONResponse(status_code=500, content={"ok": False, "error": str(err)})
+
+
+@app.post("/internal/keyword-rules/refresh")
+async def internal_keyword_rules_refresh(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    keyword_rules_cache.invalidate()
+    return {"ok": True}
 
 
 def run() -> None:

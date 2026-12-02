@@ -1,0 +1,211 @@
+import asyncio
+import sys
+import types
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+_tg = sys.modules.get("telegram")
+if _tg is not None:
+    if not hasattr(_tg, "ChatMember"):
+        class _ChatMember:
+            ADMINISTRATOR = "administrator"
+            OWNER = "creator"
+            MEMBER = "member"
+            RESTRICTED = "restricted"
+            LEFT = "left"
+            BANNED = "kicked"
+        _tg.ChatMember = _ChatMember
+    if not hasattr(_tg, "ChatPermissions"):
+        class _ChatPermissions:
+            def __init__(self, **kwargs):
+                self.kwargs = kwargs
+        _tg.ChatPermissions = _ChatPermissions
+    if not hasattr(_tg, "WebAppInfo"):
+        class _WebAppInfo:
+            def __init__(self, url: str):
+                self.url = url
+        _tg.WebAppInfo = _WebAppInfo
+
+from app.handlers import group_moderation_handler as mod
+from app.runtime_settings import RuntimeSettings
+
+
+def _make_settings(**overrides):
+    defaults = dict(
+        admin_chat_id=100,
+        approval_admin_ids=(100,),
+        group_chat_id=-100123456,
+        notify_group_link="https://t.me/notify_channel",
+        welcome_message_template="欢迎 {names}",
+        mini_app_enabled=True,
+        mini_app_url="https://ember.example.com",
+        bot_username="ember_test_bot",
+        group_verify_enabled=True,
+        turnstile_expected_hostname="ember.example.com",
+    )
+    defaults.update(overrides)
+    return RuntimeSettings(**defaults)
+
+
+def test_parse_ban_duration_seconds():
+    assert mod.parse_ban_duration_seconds("10m") == 600
+    assert mod.parse_ban_duration_seconds("2h") == 7200
+    assert mod.parse_ban_duration_seconds("7d") == 604800
+    assert mod.parse_ban_duration_seconds("0d") is None
+    assert mod.parse_ban_duration_seconds("spam") is None
+
+
+def test_match_keyword_rule_modes():
+    assert mod.match_keyword_rule("怎么续费", {"matchType": "exact", "pattern": "续费\n怎么续费"})
+    assert not mod.match_keyword_rule("请问怎么续费", {"matchType": "exact", "pattern": "怎么续费"})
+    assert mod.match_keyword_rule("请问怎么续费", {"matchType": "contains", "pattern": "续费"})
+    assert mod.match_keyword_rule("求片 沙丘", {"matchType": "regex", "pattern": r"求片\s+.+"})
+    assert not mod.match_keyword_rule("hello", {"matchType": "regex", "pattern": "[broken"})
+
+
+def test_handle_group_keyword_message_replies_and_respects_cooldown(monkeypatch):
+    async def run():
+        cache = mod.KeywordRulesCache(ttl_seconds=60)
+        monkeypatch.setattr(mod, "keyword_rules_cache", cache)
+        monkeypatch.setattr(
+            mod.runtime_settings_service,
+            "get",
+            AsyncMock(return_value=_make_settings()),
+        )
+        monkeypatch.setattr(
+            mod.api_client,
+            "list_keyword_rules",
+            AsyncMock(
+                return_value={
+                    "data": [
+                        {
+                            "id": "rule_1",
+                            "matchType": "contains",
+                            "pattern": "续费",
+                            "replyText": "请私聊使用 /buy",
+                            "replyButtons": [{"text": "官网", "url": "https://ember.example.com"}],
+                            "cooldownSeconds": 60,
+                            "deleteAfterSeconds": 0,
+                            "enabled": True,
+                        }
+                    ]
+                }
+            ),
+        )
+
+        reply_text = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=99))
+        update = SimpleNamespace(
+            message=SimpleNamespace(
+                chat_id=-100123456,
+                chat=SimpleNamespace(type="supergroup"),
+                from_user=SimpleNamespace(id=55, is_bot=False),
+                text="怎么续费啊",
+                reply_text=reply_text,
+            )
+        )
+        context = SimpleNamespace(bot=SimpleNamespace())
+
+        await mod.handle_group_keyword_message(update, context)
+        await mod.handle_group_keyword_message(update, context)
+
+        assert reply_text.await_count == 1
+        assert "请私聊使用 /buy" in reply_text.await_args.args[0]
+
+    asyncio.run(run())
+
+
+def test_handle_start_group_verify_rejects_other_user_and_sends_webapp_for_owner(monkeypatch):
+    async def run():
+        monkeypatch.setattr(
+            mod.runtime_settings_service,
+            "get",
+            AsyncMock(return_value=_make_settings()),
+        )
+        monkeypatch.setattr(
+            mod.api_client,
+            "lookup_group_verification",
+            AsyncMock(return_value={"data": {"id": "ver_1", "telegramUserId": 777, "status": "pending"}}),
+        )
+
+        other_reply = AsyncMock()
+        other_update = SimpleNamespace(
+            message=SimpleNamespace(from_user=SimpleNamespace(id=888), reply_text=other_reply)
+        )
+        await mod.handle_start_group_verify(other_update, SimpleNamespace(), "tok123")
+        assert "仅限入群本人使用" in other_reply.await_args.args[0]
+
+        owner_reply = AsyncMock()
+        owner_update = SimpleNamespace(
+            message=SimpleNamespace(from_user=SimpleNamespace(id=777), reply_text=owner_reply)
+        )
+        await mod.handle_start_group_verify(owner_update, SimpleNamespace(), "tok123")
+        markup = owner_reply.await_args.kwargs["reply_markup"]
+        button = markup.inline_keyboard[0][0]
+        assert button.web_app is not None
+        assert button.web_app.url == "https://ember.example.com/verify-group?token=tok123"
+
+    asyncio.run(run())
+
+
+def test_handle_ban_and_unban_protect_admins_and_execute_api(monkeypatch):
+    async def run():
+        monkeypatch.setattr(
+            mod.runtime_settings_service,
+            "get",
+            AsyncMock(return_value=_make_settings()),
+        )
+        monkeypatch.setattr(mod, "is_bot_admin", AsyncMock(return_value=True))
+        record_ban_mock = AsyncMock(return_value={"data": {"id": "ban_1"}})
+        unban_record_mock = AsyncMock(return_value={"data": {"id": "ban_1"}})
+        monkeypatch.setattr(mod.api_client, "record_group_ban", record_ban_mock)
+        monkeypatch.setattr(mod.api_client, "mark_group_unbanned", unban_record_mock)
+
+        bot = SimpleNamespace(
+            id=999,
+            get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+            ban_chat_member=AsyncMock(),
+            unban_chat_member=AsyncMock(),
+            delete_message=AsyncMock(),
+        )
+
+        # 封禁普通成员
+        reply_text = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=201))
+        ban_update = SimpleNamespace(
+            message=SimpleNamespace(
+                chat_id=-100123456,
+                message_id=200,
+                chat=SimpleNamespace(type="supergroup"),
+                from_user=SimpleNamespace(id=100, full_name="Admin"),
+                reply_to_message=SimpleNamespace(
+                    message_id=199,
+                    from_user=SimpleNamespace(id=300, username="spammer", full_name="Spammer"),
+                ),
+                reply_text=reply_text,
+            )
+        )
+        await mod.handle_ban_command(ban_update, SimpleNamespace(bot=bot, args=["7d", "发广告"]))
+        bot.ban_chat_member.assert_awaited_once()
+        bot.delete_message.assert_awaited_once_with(chat_id=-100123456, message_id=199)
+        record_ban_mock.assert_awaited_once()
+
+        # 解封使用 only_if_banned=True
+        unban_reply = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=203))
+        unban_update = SimpleNamespace(
+            message=SimpleNamespace(
+                chat_id=-100123456,
+                message_id=202,
+                chat=SimpleNamespace(type="supergroup"),
+                from_user=SimpleNamespace(id=100, full_name="Admin"),
+                reply_to_message=None,
+                reply_text=unban_reply,
+            )
+        )
+        await mod.handle_unban_command(unban_update, SimpleNamespace(bot=bot, args=["300"]))
+        bot.unban_chat_member.assert_awaited_once_with(
+            chat_id=-100123456,
+            user_id=300,
+            only_if_banned=True,
+        )
+        unban_record_mock.assert_awaited_once()
+
+    asyncio.run(run())
