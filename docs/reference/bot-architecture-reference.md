@@ -32,6 +32,8 @@ Telegram 用户操作 → Telegram → Bot Polling → Bot 处理 → 调用 Go 
 | `POST /notify/registration` | 接收新注册通知 |
 | `POST /notify/payment` | 接收支付成功通知 |
 | `POST /notify/ranking` | 接收排行榜通知 |
+| `POST /notify/expiry-reminder` | 接收限时权益到期预警私聊通知（返回 `{ok, sent, errorCode?}`） |
+| `POST /notify/retention-reminder` | 接收观看保号临检预警私聊通知（返回 `{ok, sent, errorCode?}`） |
 
 排行榜载荷的 `snapshotAt` 为 API 按 `CRON_TIMEZONE` 输出的带 offset RFC3339，Bot 按该时区分量显示“生成于”，不再次套用进程本地时区。日期范围已由 API 转成实际覆盖日期；旧载荷兼容与清理条件见 [Playback Reporting 合同](./playback-reporting-api-contract.md#61-ember-快照存储与展示合同)。可选 `batchId` 用于关联 API / Bot 日志，旧 API 缺失该字段仍可发送。
 

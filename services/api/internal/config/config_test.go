@@ -673,6 +673,27 @@ func TestValidateTelegramBotUsername(t *testing.T) {
 	if !loginDef.Editable || loginDef.RestartRequired || loginDef.Type != ConfigValueBoolean || loginDef.DefaultValue != "false" || loginDef.Group != ConfigGroupNotification {
 		t.Fatalf("unexpected TELEGRAM_LOGIN_ENABLED definition: %+v", loginDef)
 	}
+
+	for _, key := range []string{
+		"TELEGRAM_EXPIRY_REMINDER_ENABLED",
+		"TELEGRAM_EXPIRY_REMINDER_DAYS",
+		"TELEGRAM_RETENTION_REMINDER_ENABLED",
+		"TELEGRAM_RETENTION_REMINDER_LEAD_DAYS",
+	} {
+		d, exists := getConfigDefinitionMap()[key]
+		if !exists || !d.Editable || d.RestartRequired || d.Group != ConfigGroupNotification {
+			t.Fatalf("unexpected reminder config definition %s: %+v", key, d)
+		}
+	}
+	normalizedDays, err := normalizeTelegramExpiryReminderDays(" 1, 3, 1, 7 ")
+	if err != nil || normalizedDays != "7,3,1" {
+		t.Fatalf("expected normalized reminder days 7,3,1, got %q err=%v", normalizedDays, err)
+	}
+	for _, bad := range []string{"", "0", "-1", "3,abc", "366", "3,"} {
+		if err := validateTelegramExpiryReminderDays(bad); err == nil {
+			t.Fatalf("expected %q to fail reminder days validation", bad)
+		}
+	}
 }
 
 func TestTurnstileConfigDefinitions(t *testing.T) {

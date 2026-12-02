@@ -395,6 +395,22 @@
 | ExpiresAt | time.Time | expiresAt | 过期时间（默认 5 分钟） |
 | CreatedAt | time.Time | createdAt | 自动 |
 
+### 2.13.1 TelegramReminderLog（Telegram 主动预警去重审计）
+
+**表名**: `telegram_reminder_logs` | **文件**: `models/telegram_reminder_log.go` | **迁移**: `infrastructure/database/20261202_01_add_telegram_reminder_logs.sql`
+
+| 字段 | 类型 | 列名 | 说明 |
+|------|------|------|------|
+| ID | string(64) | id | 主键 |
+| UserID | string(25) | user_id | 用户 ID（外键级联删除，联合时间索引） |
+| EntitlementID | string(120) | entitlement_id | 关联权益标识（`<userId>:<planGroup>`） |
+| ReminderType | string(50) | reminder_type | `entitlement_expiring_soon` / `watch_retention_warning` |
+| DedupeKey | string(200) | dedupe_key | 幂等去重键（与 `reminder_type` 组成唯一索引 `uq_telegram_reminder_logs_type_dedupe`） |
+| Status | string(20) | status | `sent` / `failed` / `skipped` |
+| ErrorCode | *string(80) | error_code | 脱敏错误码（可选） |
+| SentAt | *time.Time | sent_at | 成功发送时间（可选） |
+| CreatedAt | time.Time | created_at | 创建时间 |
+
 ### 2.14 TVCalendar（追剧日历）
 
 **表名**: `tv_calendar_sources` | **文件**: `models/tv_calendar.go`

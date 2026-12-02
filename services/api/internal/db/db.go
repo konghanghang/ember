@@ -122,6 +122,7 @@ func VerifySchema() error {
 		{"email_verifications", &models.EmailVerification{}},
 		{"emby_access_tokens", &models.EmbyAccessToken{}},
 		{"telegram_bind_codes", &models.TelegramBindCode{}},
+		{"telegram_reminder_logs", &models.TelegramReminderLog{}},
 		{"tv_calendar_sources", &models.TVCalendarSource{}},
 		{"tv_calendar_items", &models.TVCalendarItem{}},
 		{"tv_calendar_subscriptions", &models.TVCalendarSubscription{}},
@@ -204,6 +205,7 @@ type schemaFingerprintIndex struct {
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"在已有表上 ADD COLUMN"
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
+	{"telegram_reminder_logs", "dedupe_key", "20261202_01_add_telegram_reminder_logs"},
 	{"watch_retention_scan_states", "last_attempt_at", "20261011_01_watch_retention_scan_progress"},
 	{"plan_groups", "watch_retention_enabled", "20261008_01_watch_retention"},
 	{"user_entitlements", "watch_retention_invalidated_at", "20261008_01_watch_retention"},
@@ -260,6 +262,7 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"CREATE [UNIQUE] INDEX"
 // 的代表性索引追加到这里；尤其是带业务约束（partial unique / 复合唯一）的索引必须列入。
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
+	{"telegram_reminder_logs", "uq_telegram_reminder_logs_type_dedupe", "20261202_01_add_telegram_reminder_logs"},
 	{"plan_groups", "uq_plan_groups_entitlement_rank", "20261004_01_plan_group_entitlements"},
 	{"user_entitlements", "idx_user_entitlements_expires_at", "20261004_01_plan_group_entitlements"},
 	{"media_gaps", "uk_media_gap_episode", "20260418_01_media_gaps"},

@@ -21,6 +21,7 @@ from app.formatters.message_formatter import (
     format_account_info,
     format_auto_approved_subscription_message,
     format_bind_success,
+    format_expiry_reminder_message,
     format_help_message,
     format_media_stats,
     format_payment_message,
@@ -28,14 +29,17 @@ from app.formatters.message_formatter import (
     format_registration_message,
     format_redeem_success,
     format_result_message,
+    format_retention_reminder_message,
     format_search_detail,
     format_search_results,
     format_start_menu,
     format_subscription_message,
     format_subscription_result_message,
+    make_expiry_reminder_keyboard,
     make_main_menu_keyboard,
     make_menu_back_keyboard,
     make_movie_detail_keyboard,
+    make_retention_reminder_keyboard,
     make_tv_confirm_keyboard,
     make_tv_season_keyboard,
 )
@@ -665,6 +669,71 @@ async def send_subscription_result_notification(bot, data: dict) -> None:
         )
     except Exception:
         logger.exception("发送订阅结果消息失败 telegramId=%s subscriptionId=%s", telegram_id, data.get("subscriptionId"))
+
+
+def _classify_telegram_send_error(err: Exception) -> str:
+    """将 Telegram 发送异常归类为脱敏错误码，避免暴露原始响应或用户信息。"""
+    name = type(err).__name__.lower()
+    detail = str(err).lower()
+    if "forbidden" in name or "forbidden" in detail or "blocked" in detail:
+        return "telegram_forbidden"
+    if "badrequest" in name or "chat not found" in detail:
+        return "telegram_bad_request"
+    return "telegram_send_failed"
+
+
+async def send_expiry_reminder_notification(bot, data: dict) -> dict:
+    """向绑定用户发送限时权益到期预警私聊消息并返回投递结果。"""
+    telegram_id = int(data.get("telegramId", 0) or 0)
+    if telegram_id <= 0:
+        return {"ok": False, "sent": False, "error": "invalid_telegram_id", "errorCode": "invalid_telegram_id"}
+
+    text = format_expiry_reminder_message(data)
+    try:
+        await bot.send_message(
+            chat_id=telegram_id,
+            text=text,
+            parse_mode="HTML",
+            reply_markup=make_expiry_reminder_keyboard(),
+            disable_web_page_preview=True,
+        )
+        return {"ok": True, "sent": True}
+    except Exception as err:
+        error_code = _classify_telegram_send_error(err)
+        logger.warning(
+            "发送到期预警失败 telegramId=%s errorType=%s errorCode=%s",
+            telegram_id,
+            type(err).__name__,
+            error_code,
+        )
+        return {"ok": False, "sent": False, "error": error_code, "errorCode": error_code}
+
+
+async def send_retention_reminder_notification(bot, data: dict) -> dict:
+    """向绑定用户发送观看保号临检预警私聊消息并返回投递结果。"""
+    telegram_id = int(data.get("telegramId", 0) or 0)
+    if telegram_id <= 0:
+        return {"ok": False, "sent": False, "error": "invalid_telegram_id", "errorCode": "invalid_telegram_id"}
+
+    text = format_retention_reminder_message(data)
+    try:
+        await bot.send_message(
+            chat_id=telegram_id,
+            text=text,
+            parse_mode="HTML",
+            reply_markup=make_retention_reminder_keyboard(),
+            disable_web_page_preview=True,
+        )
+        return {"ok": True, "sent": True}
+    except Exception as err:
+        error_code = _classify_telegram_send_error(err)
+        logger.warning(
+            "发送保号临检预警失败 telegramId=%s errorType=%s errorCode=%s",
+            telegram_id,
+            type(err).__name__,
+            error_code,
+        )
+        return {"ok": False, "sent": False, "error": error_code, "errorCode": error_code}
 
 
 async def send_registration_notification(bot, data: dict) -> None:

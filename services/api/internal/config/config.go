@@ -319,6 +319,35 @@ func (s *ConfigService) IsTelegramLoginReady() bool {
 		strings.TrimSpace(s.GetString("TELEGRAM_BOT_TOKEN")) != ""
 }
 
+// IsTelegramExpiryReminderEnabled 返回是否启用限时权益到期私聊预警。
+func (s *ConfigService) IsTelegramExpiryReminderEnabled() bool {
+	return s.GetString("TELEGRAM_EXPIRY_REMINDER_ENABLED") == "true"
+}
+
+// GetTelegramExpiryReminderDays 返回到期提前预警天数档位（降序去重，无效时回退 [3, 1]）。
+func (s *ConfigService) GetTelegramExpiryReminderDays() []int {
+	days, err := ParseTelegramExpiryReminderDays(s.GetString("TELEGRAM_EXPIRY_REMINDER_DAYS"))
+	if err != nil || len(days) == 0 {
+		return []int{3, 1}
+	}
+	return days
+}
+
+// IsTelegramRetentionReminderEnabled 返回是否启用观看保号临检私聊预警。
+func (s *ConfigService) IsTelegramRetentionReminderEnabled() bool {
+	return s.GetString("TELEGRAM_RETENTION_REMINDER_ENABLED") == "true"
+}
+
+// GetTelegramRetentionReminderLeadDays 返回保号临检提前预警天数（1..30，默认 3）。
+func (s *ConfigService) GetTelegramRetentionReminderLeadDays() int {
+	raw := strings.TrimSpace(s.GetString("TELEGRAM_RETENTION_REMINDER_LEAD_DAYS"))
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 1 || days > 30 {
+		return 3
+	}
+	return days
+}
+
 // PlaybackGatewayWebEnabled reads the database-backed Web Surface switch
 // through the short runtime cache so bursts of Web assets do not query the
 // database per request. The separate Gateway observes updates within the
@@ -1895,6 +1924,64 @@ func getConfigDefinitions() []ConfigDefinition {
 			Normalize:       normalizeBoolean,
 		},
 		{
+			Key:             "TELEGRAM_EXPIRY_REMINDER_ENABLED",
+			EnvKey:          "TELEGRAM_EXPIRY_REMINDER_ENABLED",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram 到期预警开关",
+			Description:     "控制是否向已绑定 Telegram 的用户发送限时权益到期前私聊提醒（默认关闭）",
+			Type:            ConfigValueBoolean,
+			DefaultValue:    "false",
+			Editable:        true,
+			RestartRequired: false,
+			Validate:        validateBoolean,
+			Normalize:       normalizeBoolean,
+		},
+		{
+			Key:             "TELEGRAM_EXPIRY_REMINDER_DAYS",
+			EnvKey:          "TELEGRAM_EXPIRY_REMINDER_DAYS",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram 到期预警提前天数",
+			Description:     "逗号分隔的正整数（1..365），例如 3,1 表示到期前 3 天和 1 天各提醒一次",
+			Type:            ConfigValueString,
+			DefaultValue:    "3,1",
+			Placeholder:     "3,1",
+			Editable:        true,
+			RestartRequired: false,
+			Validate:        validateTelegramExpiryReminderDays,
+			Normalize:       normalizeTelegramExpiryReminderDays,
+		},
+		{
+			Key:             "TELEGRAM_RETENTION_REMINDER_ENABLED",
+			EnvKey:          "TELEGRAM_RETENTION_REMINDER_ENABLED",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram 保号临检提醒开关",
+			Description:     "控制是否在保号考核临近且尚未达标时向已绑定 Telegram 的用户发送私聊提醒（默认关闭）",
+			Type:            ConfigValueBoolean,
+			DefaultValue:    "false",
+			Editable:        true,
+			RestartRequired: false,
+			Validate:        validateBoolean,
+			Normalize:       normalizeBoolean,
+		},
+		{
+			Key:             "TELEGRAM_RETENTION_REMINDER_LEAD_DAYS",
+			EnvKey:          "TELEGRAM_RETENTION_REMINDER_LEAD_DAYS",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram 保号临检提前天数",
+			Description:     "距离首次或下次保号检查前 N 天（1..30）触发未达标私聊提醒",
+			Type:            ConfigValueInteger,
+			DefaultValue:    "3",
+			MinValue:        intPtr(1),
+			MaxValue:        intPtr(30),
+			Editable:        true,
+			RestartRequired: false,
+			Validate:        validateIntRange(1, 30),
+		},
+		{
 			Key:               "TELEGRAM_WEBHOOK_SECRET",
 			EnvKey:            "TELEGRAM_WEBHOOK_SECRET",
 			Group:             ConfigGroupDeployment,
@@ -2206,6 +2293,49 @@ func validateTelegramBotUsernameAllowEmpty(value string) error {
 		return errors.New("Telegram Bot 用户名仅支持 3-64 位字母、数字和下划线")
 	}
 	return nil
+}
+
+// ParseTelegramExpiryReminderDays 解析并去重降序排列到期预警提前天数（1..365）。
+func ParseTelegramExpiryReminderDays(raw string) ([]int, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, errors.New("到期预警提前天数不能为空，须为逗号分隔的正整数（如 3,1）")
+	}
+	seen := make(map[int]struct{})
+	days := make([]int, 0, 4)
+	for _, token := range strings.Split(trimmed, ",") {
+		part := strings.TrimSpace(token)
+		if part == "" {
+			return nil, errors.New("到期预警提前天数包含空项，请使用英文逗号分隔正整数（如 3,1）")
+		}
+		v, err := strconv.Atoi(part)
+		if err != nil || v < 1 || v > 365 {
+			return nil, errors.New("到期预警提前天数须为 1..365 之间的正整数")
+		}
+		if _, exists := seen[v]; !exists {
+			seen[v] = struct{}{}
+			days = append(days, v)
+		}
+	}
+	slices.SortFunc(days, func(a, b int) int { return b - a })
+	return days, nil
+}
+
+func validateTelegramExpiryReminderDays(value string) error {
+	_, err := ParseTelegramExpiryReminderDays(value)
+	return err
+}
+
+func normalizeTelegramExpiryReminderDays(value string) (string, error) {
+	days, err := ParseTelegramExpiryReminderDays(value)
+	if err != nil {
+		return "", err
+	}
+	parts := make([]string, len(days))
+	for i, d := range days {
+		parts[i] = strconv.Itoa(d)
+	}
+	return strings.Join(parts, ","), nil
 }
 
 func validateCronExpression(value string) error {

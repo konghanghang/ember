@@ -963,3 +963,83 @@ def make_menu_back_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup([
         [InlineKeyboardButton("↩ 返回主菜单", callback_data="menu:home")],
     ])
+
+
+def _format_reminder_timestamp(raw: object) -> str:
+    """按 API 传入的业务时区 RFC3339 文本格式化为 YYYY-MM-DD HH:MM，不二次转换进程本地时区。"""
+    text = str(raw or "").strip()
+    if not text:
+        return "未知"
+    normalized = text[:-1] + "+00:00" if text.endswith("Z") else text
+    try:
+        dt = datetime.fromisoformat(normalized)
+        return dt.strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return text
+
+
+def format_expiry_reminder_message(data: dict) -> str:
+    """格式化限时权益到期预警私聊消息。"""
+    group_name = escape(str(data.get("planGroupName") or "当前分组"))
+    expires_text = escape(_format_reminder_timestamp(data.get("expiresAt")))
+    remaining_days = int(data.get("remainingDays", 0) or 0)
+    lines = [
+        "⏰ <b>权益即将到期提醒</b>",
+        "",
+        f"当前分组：<b>{group_name}</b>",
+        f"到期时间：<code>{expires_text}</code>",
+        f"剩余天数：<b>{remaining_days}</b> 天",
+        "",
+        "如需续期，可点击下方「快捷续费」或发送 <code>/redeem 兑换码</code>。",
+    ]
+    return clamp_telegram_html("\n".join(lines))
+
+
+def make_expiry_reminder_keyboard() -> InlineKeyboardMarkup:
+    """生成到期预警消息的快捷续费按钮。"""
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("💳 快捷续费", callback_data="menu:buy"),
+            InlineKeyboardButton("👤 账号信息", callback_data="menu:info"),
+        ],
+    ])
+
+
+def format_retention_reminder_message(data: dict) -> str:
+    """格式化观看保号临检预警私聊消息。"""
+    group_name = escape(str(data.get("planGroupName") or "当前分组"))
+    check_text = escape(_format_reminder_timestamp(data.get("checkAt")))
+    measured_text = escape(_format_reminder_timestamp(data.get("watchMeasuredAt")))
+    period_days = int(data.get("periodDays", 0) or 0)
+    required_minutes = int(data.get("requiredWatchMinutes", 0) or 0)
+    watched_minutes = int(data.get("watchedMinutes", 0) or 0)
+    gap_minutes = max(required_minutes - watched_minutes, 0)
+
+    lines = [
+        "👀 <b>保号临检提醒</b>",
+        "",
+        f"当前分组：<b>{group_name}</b>",
+        f"保号规则：最近 <b>{period_days}</b> 天观看满 <b>{required_minutes}</b> 分钟",
+        f"当前进度：已观看 <b>{watched_minutes}</b> 分钟（还差 <b>{gap_minutes}</b> 分钟）",
+        f"统计截至：<code>{measured_text}</code>",
+        f"下次检查：<code>{check_text}</code>",
+    ]
+    required_checkin = data.get("requiredCheckinDays")
+    checkin_days = data.get("checkinDays")
+    if required_checkin is not None and int(required_checkin or 0) > 0:
+        lines.append(f"签到进度：<b>{int(checkin_days or 0)}</b> / {int(required_checkin)} 天")
+    lines.extend([
+        "",
+        "请在检查前完成观看达标，避免当前分组权益失效。",
+    ])
+    return clamp_telegram_html("\n".join(lines))
+
+
+def make_retention_reminder_keyboard() -> InlineKeyboardMarkup:
+    """生成保号临检消息的快捷操作按钮。"""
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("👤 账号信息", callback_data="menu:info"),
+            InlineKeyboardButton("🖥 服务器信息", callback_data="menu:server"),
+        ],
+    ])

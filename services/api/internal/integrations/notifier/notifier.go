@@ -389,3 +389,60 @@ func (n *BotNotifier) SyncSubscriptionAdminMessages(data SubscriptionAdminSyncRe
 	}
 	return resp.Results, nil
 }
+
+// ExpiryReminderNotification 到期预警私聊通知载荷。
+type ExpiryReminderNotification struct {
+	TelegramID       int64  `json:"telegramId"`
+	Username         string `json:"username"`
+	PlanGroupName    string `json:"planGroupName"`
+	ExpiresAt        string `json:"expiresAt"`
+	RemainingDays    int    `json:"remainingDays"`
+	BusinessTimezone string `json:"businessTimezone"`
+}
+
+// RetentionReminderNotification 保号临检预警私聊通知载荷。
+type RetentionReminderNotification struct {
+	TelegramID           int64  `json:"telegramId"`
+	Username             string `json:"username"`
+	PlanGroupName        string `json:"planGroupName"`
+	CheckAt              string `json:"checkAt"`
+	PeriodDays           int    `json:"periodDays"`
+	RequiredWatchMinutes int    `json:"requiredWatchMinutes"`
+	WatchedMinutes       int    `json:"watchedMinutes"`
+	WatchMeasuredAt      string `json:"watchMeasuredAt"`
+	RequiredCheckinDays  *int   `json:"requiredCheckinDays,omitempty"`
+	CheckinDays          *int   `json:"checkinDays,omitempty"`
+	BusinessTimezone     string `json:"businessTimezone"`
+}
+
+// ReminderDeliveryResult 是 Bot 返回的单条私聊预警投递结果。
+type ReminderDeliveryResult struct {
+	OK        bool   `json:"ok"`
+	Sent      bool   `json:"sent"`
+	Error     string `json:"error,omitempty"`
+	ErrorCode string `json:"errorCode,omitempty"`
+}
+
+// NotifyExpiryReminder 向指定用户发送限时权益到期预警私聊通知。
+func (n *BotNotifier) NotifyExpiryReminder(data ExpiryReminderNotification) (*ReminderDeliveryResult, error) {
+	if !n.IsConfigured() {
+		return &ReminderDeliveryResult{OK: false, Sent: false, ErrorCode: "bot_not_configured"}, nil
+	}
+	var resp ReminderDeliveryResult
+	if err := n.postAndDecode("/notify/expiry-reminder", data, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}
+
+// NotifyRetentionReminder 向指定用户发送观看保号临检预警私聊通知。
+func (n *BotNotifier) NotifyRetentionReminder(data RetentionReminderNotification) (*ReminderDeliveryResult, error) {
+	if !n.IsConfigured() {
+		return &ReminderDeliveryResult{OK: false, Sent: false, ErrorCode: "bot_not_configured"}, nil
+	}
+	var resp ReminderDeliveryResult
+	if err := n.postAndDecode("/notify/retention-reminder", data, &resp); err != nil {
+		return nil, err
+	}
+	return &resp, nil
+}

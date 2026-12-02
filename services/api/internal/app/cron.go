@@ -9,6 +9,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	devicepkg "github.com/konghang/ember/backend/internal/services/device"
@@ -161,6 +162,28 @@ func initCronJobs() func() {
 		log.Printf("[Cron] 完成，封禁 %d/%d 个用户", result.DisabledCount, result.TotalExpired)
 	}); err != nil {
 		log.Printf("定时任务注册失败（过期检查）：%v", err)
+	} else {
+		taskRegistered = true
+	}
+
+	reminderWorker := &telegrampkg.ProactiveReminderWorker{
+		DB:                db.DB,
+		Config:            configService,
+		Notifier:          notifierint.GetSharedBotNotifier(),
+		WatchQuery:        embyint.GetSharedService().WatchRetentionSeconds,
+		Location:          tz,
+		TimezoneName:      tzName,
+		RetentionSchedule: retentionSchedule,
+		RateLimitDelay:    50 * time.Millisecond,
+	}
+	if _, err := c.AddFunc("0 10 * * *", func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		if _, err := reminderWorker.Run(ctx, time.Now()); err != nil {
+			log.Printf("[Cron] Telegram 主动预警扫描失败：%v", err)
+		}
+	}); err != nil {
+		log.Printf("定时任务注册失败（Telegram 主动预警）：%v", err)
 	} else {
 		taskRegistered = true
 	}

@@ -76,8 +76,10 @@ from app.handlers.telegram_handler import (
     handle_search,
     handle_search_callback,
     handle_start,
+    send_expiry_reminder_notification,
     send_payment_notification,
     send_registration_notification,
+    send_retention_reminder_notification,
     send_auto_approved_subscription_notification,
     send_ranking_notification,
     send_subscription_notification,
@@ -577,6 +579,26 @@ async def notify_ranking(request: Request):
     if not sent:
         return {"ok": True, "sent": False, "reason": "chat_not_configured"}
     return {"ok": True, "sent": True}
+
+
+@app.post("/notify/expiry-reminder")
+async def notify_expiry_reminder(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    return await send_expiry_reminder_notification(tg_app.bot, data)
+
+
+@app.post("/notify/retention-reminder")
+async def notify_retention_reminder(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    return await send_retention_reminder_notification(tg_app.bot, data)
 
 
 def run() -> None:
