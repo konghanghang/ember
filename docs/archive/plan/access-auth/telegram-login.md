@@ -1,6 +1,6 @@
 # Telegram Login Widget 一键登录实现方案
 
-> 状态：已完成本地实现与验证（待提交后归档）
+> 状态：已归档（随 `v2.5.2` 发布）
 > 负责人：Ember
 > 更新时间：2026-12-02
 
@@ -38,7 +38,7 @@
   - `docs/reference/api-endpoint-catalog.md`
   - `docs/reference/configuration-reference.md`
   - `docs/reference/web-design-guide.md`
-  - `docs/plan/bot-telegram/bot-onboarding-and-menu.md`（共享 `TELEGRAM_BOT_USERNAME` 配置项）
+  - `docs/archive/plan/bot-telegram/bot-onboarding-and-menu.md`（共享 `TELEGRAM_BOT_USERNAME` 配置项）
 - 相关服务/页面/模型：
   - `services/api/internal/handlers/auth.go`
   - `services/api/internal/services/auth/login.go`
@@ -150,8 +150,8 @@
   - API 新增 `POST /api/v1/login/telegram` 与 `VerifyTelegramLoginHash` / `LoginWithTelegram`，严格执行 HMAC-SHA256 常量时间验签、`auth_date` 时效校验、仅已绑定活跃账号登录并复用统一 JWT 签发；补齐配置、Service、Handler 单测。
   - Web 新增 `TelegramLoginWidget.vue`、`loginWithTelegram` API/Store 并在 `LoginView.vue` 按配置开关挂载，脚本异常优雅降级不阻塞密码登录；补齐组件与页面 Vitest 单测并通过构建。
   - 已同步更新 `api-endpoint-catalog.md`、`configuration-reference.md` 与 `deployment.md`。
-- 剩余项：合入提交，以及在配置好 HTTPS 域名与 `@BotFather` `/setdomain` 的真实环境手测。
-- 归档条件：代码与单测合入 `master`、现行参考文档与部署说明同步完成并通过编译与测试后，移入 `docs/archive/plan/access-auth/`。
+- 剩余项：无（已合入 `master` 并随 `v2.5.2` 发布）。
+- 归档说明：接口、配置与 `@BotFather /setdomain` 部署说明已沉淀至 `docs/reference/api-endpoint-catalog.md`、`docs/reference/configuration-reference.md` 与 `docs/runbooks/deployment.md`，本文件仅保留历史追溯价值，已移入 `docs/archive/plan/access-auth/telegram-login.md`。
 
 ## 落地后文档处理
 

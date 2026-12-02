@@ -12,7 +12,8 @@
 
 当前 `plan/` 目录按 Ember 现有职责边界分类，而不是按历史来源分类：
 
-- `access-auth/`：注册、登录保护、邮箱验证、找回密码
+- `access-auth/`：注册、登录保护、邮箱验证、找回密码、Telegram 一键登录
+  - [Telegram Login Widget 一键登录](./plan/access-auth/telegram-login.md)（2026-12-02：代码、单测、参考文档与部署说明收口并随 `v2.5.2` 发布）
   - 例如：[管理员 API Key 实现方案](./plan/access-auth/admin-api-key.md)
 - `billing-redemption/`：Stripe、套餐分组、兑换码、一人一码、兑换目录重构、注册码绑定套餐分组
   - [分组观看保号](./plan/billing-redemption/watch-activity-renewal.md)（2026-12-01：代码、迁移、专用 PostgreSQL 与管理端复验收口并上线；线上观察由[观看保号运行手册](../runbooks/watch-retention.md)承接）
@@ -28,7 +29,11 @@
   - 例如：[用户侧媒体库入口收口方案](./plan/media-subscription/library-entry-consolidation.md)
   - 例如：[订阅拒绝后重新发起实现方案](./plan/media-subscription/subscription-resubmission-after-rejection.md)
   - 例如：[用户媒体库管理实现方案](./plan/media-subscription/user-media-library-management.md)
-- `bot-telegram/`：Telegram 绑定、Bot 菜单、搜索订阅、通知、Polling、通知与信息泄露加固、多管理员审批消息同步
+- `bot-telegram/`：Telegram 绑定、Bot 菜单、搜索订阅、通知、Polling、通知与信息泄露加固、多管理员审批消息同步、引导与自助服务、主动提醒、管理员移动端运维
+  - [Bot 入口引导、Deep-Link 一键绑定与快捷菜单面板](./plan/bot-telegram/bot-onboarding-and-menu.md)（2026-12-02：随 `v2.5.2` 发布归档）
+  - [Bot 用户自助查询、求片闭环与快捷续费](./plan/bot-telegram/bot-user-self-service.md)（2026-12-02：随 `v2.5.2` 发布归档）
+  - [Bot 用户到期预警与保号临检提醒](./plan/bot-telegram/bot-proactive-reminders.md)（2026-12-02：随 `v2.5.2` 发布归档）
+  - [Bot 管理员移动端快捷运维与异常告警](./plan/bot-telegram/bot-admin-mobile-ops.md)（2026-12-02：随 `v2.5.2` 发布归档）
   - 例如：[Bot 通知与信息泄露加固方案](./plan/bot-telegram/bot-notification-and-info-leak-hardening.md)
   - 例如：[多管理员订阅通知消息同步方案](./plan/bot-telegram/subscription-admin-message-sync.md)
 - `console-admin/`：活跃会话、统一控制台、设备管理、头像、权限模板、后台创建用户、管理员 Emby 账号绑定、后台组件基建收口、后台 UI 一致性收口、播放观察与设备链路加固、播放分析菜单合并、控制台概览与账号中心布局改造

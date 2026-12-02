@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-01（归档 Gateway 本地媒体源、Gateway 只读路径优化与分组观看保号三份实施稿，现行实施稿 10 份）
+> 更新时间：2026-12-02（归档 Bot 扩展与 Telegram 一键登录 5 份实施稿并随 `v2.5.2` 发布，现行实施稿 10 份）
 
 本清单只回答三件事：
 
@@ -90,6 +90,11 @@
 | `archive/plan/console-admin/admin-emby-binding.md` | 已落地 | `GET /api/v1/admin/emby-users`、`PUT/DELETE /api/v1/admin/current/emby-binding`、账号中心 Emby 用户选择器、API 端点目录和系统架构文档均已落地；提交 `362ff23` 已进入 `v1.5.1`，真实环境日志已有 list / bind / unbind 成功记录 | 已提炼后归档到 `docs/archive/plan/console-admin/` |
 | `archive/plan/media-subscription/user-media-library-management.md` | 已落地 | `plan_group_media_libraries`、`plan_group_emby_policy_templates`、`user_media_library_preferences`、`emby_policy_sync_batches`、`emby_policy_sync_tasks` 与 `users.emby_access_disabled` 已落地；用户 Web / Telegram 媒体库偏好、分组模板、Emby Policy 同步 worker、API 目录、数据模型参考、系统架构和前端信息架构均已同步 | 已提炼后归档到 `docs/archive/plan/media-subscription/` |
 | `archive/plan/console-admin/console-overview-account-layout-redesign.md` | 已落地 | `DashboardView.vue` 已按服务状态、Emby 入口、片库数字和最近入库重排；`AccountCenterView.vue` 已收口连接与绑定、媒体库偏好和账号设置布局；本次无 API / schema 变化 | 已归档到 `docs/archive/plan/console-admin/` |
+| `archive/plan/bot-telegram/bot-onboarding-and-menu.md` | 已落地 | `TELEGRAM_BOT_USERNAME`、Deep-Link 绑定、`/start` / `/help` 与 `menu:*` 私聊主菜单已随 `v2.5.2` 发布，契约已沉淀至现行参考文档 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
+| `archive/plan/bot-telegram/bot-user-self-service.md` | 已落地 | `TelegramSelfServiceHandler`、9 个 `/api/v1/internal/telegram/*` 路由与 Bot `/mysubs`、`/latest`、`/stats`、`/rank`、`/buy`、`/server` 已随 `v2.5.2` 发布 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
+| `archive/plan/access-auth/telegram-login.md` | 已落地 | `TELEGRAM_LOGIN_ENABLED`、`POST /api/v1/login/telegram`、`TelegramLoginWidget.vue` 与部署说明已随 `v2.5.2` 发布 | 已提炼后归档到 `docs/archive/plan/access-auth/` |
+| `archive/plan/bot-telegram/bot-proactive-reminders.md` | 已落地 | `20261202_01_add_telegram_reminder_logs.sql`、`ProactiveReminderWorker`、5 项提醒配置与 Bot 提醒端点已随 `v2.5.2` 发布 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
+| `archive/plan/bot-telegram/bot-admin-mobile-ops.md` | 已落地 | `InternalAdminHandler`、9 个 `/api/v1/internal/admin/*` 路由、Bot 管理员命令与告警端点已随 `v2.5.2` 发布；设备风控检测侧仍由 `device-risk-automation.md` 独立跟踪 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
 
 ## B. 当前 `docs/plan/` 状态复核
 

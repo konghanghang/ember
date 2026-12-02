@@ -19,6 +19,8 @@
 - 10 份现行实施稿：3 份继续推进实现或验收、6 份待开发、1 份观察期
 - 功能方案模板与后续新增实施稿入口
 
+2026-12-02 归档随 `v2.5.2` 发布的 5 份实施稿：[Bot 入口引导、Deep-Link 一键绑定与快捷菜单面板](../archive/plan/bot-telegram/bot-onboarding-and-menu.md)、[Bot 用户自助查询、求片闭环与快捷续费](../archive/plan/bot-telegram/bot-user-self-service.md)、[Telegram Login Widget 一键登录](../archive/plan/access-auth/telegram-login.md)、[Bot 用户到期预警与保号临检提醒](../archive/plan/bot-telegram/bot-proactive-reminders.md)、[Bot 管理员移动端快捷运维与异常告警](../archive/plan/bot-telegram/bot-admin-mobile-ops.md)；设备风控自动检测侧继续由[设备风控自动化](../plan/console-admin/device-risk-automation.md)独立跟踪。
+
 2026-12-01 归档三份代码与文档已收口并上线的计划：[Gateway 本地媒体源（硬盘优先）](../archive/plan/architecture/gateway-local-media-source.md)、[Gateway 只读路径优化](../archive/plan/architecture/gateway-read-path-optimization.md)、[分组观看保号](../archive/plan/billing-redemption/watch-activity-renewal.md)；线上播放与业务观察边界分别保留在现行 runbook 与 reference，不因归档改写为已实测通过。
 
 2026-10-25 完成计划复核和四份归档：套餐权益、个人 115/Redis 的实施已收尾；起播许可和 SenPlayer 旧专项由客户端兼容主计划接替。未完成业务/外部验收分别保留在[权益升级手册](../runbooks/entitlements-upgrade.md)、[115 端到端参考](../reference/p115-playback-end-to-end-flow.md)和[客户端兼容主计划](../plan/architecture/gateway-client-compatibility.md)，不因归档改写为通过。现行数量与逐项状态见[计划盘点](./plan-inventory.md#当前结论)。

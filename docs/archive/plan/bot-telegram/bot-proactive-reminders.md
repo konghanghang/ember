@@ -1,6 +1,6 @@
 # Bot 用户到期预警与保号临检提醒实现方案
 
-> 状态：已完成本地实现与验证（待提交后归档）
+> 状态：已归档（随 `v2.5.2` 发布）
 > 负责人：Ember
 > 更新时间：2026-12-02
 
@@ -140,12 +140,12 @@
 
 - 已完成项：
   - 新增幂等 SQL migration `infrastructure/database/20261202_01_add_telegram_reminder_logs.sql`、`TelegramReminderLog` 模型与 `VerifySchema` 注册。
-  - 新增 4 项运行期配置开关/天数参数（默认关闭）及校验规范化函数。
-  - API 新增 `ProactiveReminderWorker`、`BotNotifier` 预警方法与 `cron.go` 每日上午 `CRON_TIMEZONE` 定时任务，支持 advisory lock、自然日窗口、幂等去重与 Emby 失败跳过；补齐配置、迁移契约与 Worker 单元测试。
+  - 新增 5 项运行期配置开关/天数/调度参数（`TELEGRAM_EXPIRY_REMINDER_ENABLED`、`TELEGRAM_EXPIRY_REMINDER_DAYS`、`TELEGRAM_RETENTION_REMINDER_ENABLED`、`TELEGRAM_RETENTION_REMINDER_LEAD_DAYS`、`TELEGRAM_REMINDER_SCHEDULE`，默认关闭且默认调度 `30 19 * * *`）及校验规范化函数。
+  - API 新增 `ProactiveReminderWorker`、`BotNotifier` 预警方法与 `cron.go` 可配置 `CRON_TIMEZONE` 定时任务，支持 advisory lock、自然日窗口、幂等去重与 Emby 失败跳过；补齐配置、迁移契约与 Worker 单元测试。
   - Bot 新增 `POST /notify/expiry-reminder`、`POST /notify/retention-reminder` 端点、私聊模板、快捷按钮与脱敏错误码归类，补齐 pytest 单元测试。
   - 已同步更新 `bot-architecture-reference.md`、`configuration-reference.md` 与 `data-model-reference.md`。
-- 剩余项：合入提交、本地/测试 PostgreSQL 迁移实跑验证与真实 Telegram 客户端手工验测。
-- 归档条件：代码、迁移脚本与单测合入 `master`，现行参考文档同步完成并通过验证后，移入 `docs/archive/plan/bot-telegram/`。
+- 剩余项：无（已合入 `master`、完成目标 PostgreSQL 迁移记账并随 `v2.5.2` 发布）。
+- 归档说明：数据表、配置项与内部通知端点已沉淀至 `docs/reference/data-model-reference.md`、`docs/reference/configuration-reference.md` 与 `docs/reference/bot-architecture-reference.md`，本文件仅保留历史追溯价值，已移入 `docs/archive/plan/bot-telegram/bot-proactive-reminders.md`。
 
 ## 落地后文档处理
 

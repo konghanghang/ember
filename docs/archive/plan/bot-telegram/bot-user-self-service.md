@@ -1,8 +1,8 @@
 # Bot 用户自助查询、求片闭环与快捷续费实现方案
 
-> 状态：已完成本地实现与验证（待提交后归档）
+> 状态：已归档（随 `v2.5.2` 发布）
 > 负责人：Ember
-> 更新时间：2026-12-01
+> 更新时间：2026-12-02
 
 ## 背景
 
@@ -139,8 +139,8 @@
   - API 新增 `TelegramSelfServiceHandler` 及 9 个 `/api/v1/internal/telegram/*` 内部路由，复用现有订阅、媒体、画像、排行、支付与 115 摘要 Service，补齐全链路单测。
   - Bot 新增 `self_service_handler.py`、对应 `api_client` 方法与格式化模板，接入 `/mysubs`、`/latest`、`/stats`、`/rank`、`/buy`、`/server` 命令、回调与主菜单快捷入口，补齐 pytest 单测。
   - 参考文档（`bot-architecture-reference.md`、`api-endpoint-catalog.md`）已同步更新。
-- 剩余项：合入提交与线上真实 Telegram 客户端手工验测。
-- 归档条件：全部 6 组命令与单测合入 `master`、参考文档同步完成并通过编译与测试后，移入 `docs/archive/plan/bot-telegram/`。
+- 剩余项：无（已合入 `master` 并随 `v2.5.2` 发布）。
+- 归档说明：稳定命令、回调与内部路由契约已沉淀至 `docs/reference/bot-architecture-reference.md` 与 `docs/reference/api-endpoint-catalog.md`，本文件仅保留历史追溯价值，已移入 `docs/archive/plan/bot-telegram/bot-user-self-service.md`。
 
 ## 落地后文档处理
 

@@ -1,6 +1,6 @@
 # Bot 管理员移动端快捷运维与异常告警实现方案
 
-> 状态：已完成本地实现与验证（待提交后归档）
+> 状态：已归档（随 `v2.5.2` 发布）
 > 负责人：Ember
 > 更新时间：2026-12-02
 
@@ -143,8 +143,8 @@
   - API 新增 `InternalAdminHandler` 与 9 个 `/api/v1/internal/admin/*` 双层鉴权内部路由（校验 `InternalAuth` + `adminTelegramId`），禁止通过 Bot 重置管理员密码并记录 `source=telegram_bot` 审计日志；`mediagap` 扫描新增缺集时触发管理员摘要通知；补齐单测。
   - Bot 新增独立模块 `admin_ops_handler.py`、对应 `api_client` 方法与格式化模板，接入 `/sessions`、`/status`、`/user`（含二次确认写操作）、`/gencode`、`/notify/media-gap-summary` 与 `/notify/device-risk`（短 token 控制 `callback_data <= 64` 字节），补齐 pytest 单测。
   - 已同步更新 `bot-architecture-reference.md` 与 `api-endpoint-catalog.md`。
-- 剩余项：合入提交及真实管理员私聊手工验测。
-- 归档条件：代码与单测合入 `master`、现行参考文档同步完成并通过编译与测试后，移入 `docs/archive/plan/bot-telegram/`（设备风控检测侧若尚未落地，告警端点与回调需通过 mock 测试锁定合同后再归档本计划）。
+- 剩余项：无（已合入 `master` 并随 `v2.5.2` 发布；设备风控自动检测侧仍由 `docs/plan/console-admin/device-risk-automation.md` 独立跟踪）。
+- 归档说明：管理员私聊命令、告警端点、`adm_*` 回调与 `/api/v1/internal/admin/*` 路由表已沉淀至 `docs/reference/bot-architecture-reference.md` 与 `docs/reference/api-endpoint-catalog.md`，本文件仅保留历史追溯价值，已移入 `docs/archive/plan/bot-telegram/bot-admin-mobile-ops.md`。
 
 ## 落地后文档处理
 
