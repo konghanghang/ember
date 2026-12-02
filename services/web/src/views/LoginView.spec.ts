@@ -9,6 +9,8 @@ import type { UserInfo } from '@/types/api'
 
 const getProfileMock = vi.fn()
 const getLoginProtectionConfigMock = vi.fn()
+const loginMock = vi.fn()
+const loginWithTelegramMock = vi.fn()
 const warningMock = vi.fn()
 const errorMock = vi.fn()
 const successMock = vi.fn()
@@ -18,7 +20,8 @@ vi.mock('@/api/console', () => ({
 }))
 
 vi.mock('@/api/auth', () => ({
-  login: vi.fn(),
+  login: (...args: unknown[]) => loginMock(...args),
+  loginWithTelegram: (...args: unknown[]) => loginWithTelegramMock(...args),
   logout: vi.fn(),
   register: vi.fn(),
   getLoginProtectionConfig: (...args: unknown[]) => getLoginProtectionConfigMock(...args),
@@ -67,6 +70,12 @@ async function mountLoginAt(path: string) {
           template: '<button type="button" :disabled="disabled || loading"><slot /></button>',
         },
         TurnstileWidget: true,
+        TelegramLoginWidget: {
+          name: 'TelegramLoginWidget',
+          props: ['botUsername'],
+          emits: ['auth', 'error'],
+          template: '<div data-testid="telegram-widget-stub" :data-bot="botUsername"></div>',
+        },
       },
     },
   })
@@ -165,5 +174,79 @@ describe('LoginView session recovery', () => {
     })
     expect(useAuthStore().token).toBeNull()
     expect(warningMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('LoginView Telegram Login Widget', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    getProfileMock.mockReset()
+    loginMock.mockReset()
+    loginWithTelegramMock.mockReset()
+    warningMock.mockReset()
+    errorMock.mockReset()
+    successMock.mockReset()
+  })
+
+  it('hides telegram login section when disabled', async () => {
+    getLoginProtectionConfigMock.mockResolvedValue({
+      turnstileLoginEnabled: false,
+      turnstileSiteKey: '',
+      telegramLoginEnabled: false,
+    })
+
+    const { wrapper } = await mountLoginAt('/login')
+    expect(wrapper.find('[data-testid="telegram-login-section"]').exists()).toBe(false)
+  })
+
+  it('mounts telegram widget when enabled and logs in on auth callback', async () => {
+    getLoginProtectionConfigMock.mockResolvedValue({
+      turnstileLoginEnabled: false,
+      turnstileSiteKey: '',
+      telegramLoginEnabled: true,
+      telegramBotUsername: 'ember_demo_bot',
+    })
+    loginWithTelegramMock.mockResolvedValue({
+      token: 'tg-jwt-token',
+      user: buildUser({ id: 'u_tg', username: 'alice' }),
+      isExpired: false,
+    })
+
+    const { wrapper, router } = await mountLoginAt('/login?redirect=/console/dashboard')
+    const section = wrapper.find('[data-testid="telegram-login-section"]')
+    expect(section.exists()).toBe(true)
+
+    const widget = wrapper.findComponent({ name: 'TelegramLoginWidget' })
+    expect(widget.exists()).toBe(true)
+    expect(widget.attributes('data-bot')).toBe('ember_demo_bot')
+
+    const payload = { id: 1001, firstName: 'Alice', authDate: 1764600000, hash: 'deadbeef' }
+    widget.vm.$emit('auth', payload)
+    await flushPromises()
+
+    expect(loginWithTelegramMock).toHaveBeenCalledWith(payload)
+    expect(successMock).toHaveBeenCalledWith('登录成功')
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.name).toBe('console-dashboard')
+    })
+  })
+
+  it('shows fallback hint on widget error without blocking password login button', async () => {
+    getLoginProtectionConfigMock.mockResolvedValue({
+      turnstileLoginEnabled: false,
+      turnstileSiteKey: '',
+      telegramLoginEnabled: true,
+      telegramBotUsername: 'ember_demo_bot',
+    })
+
+    const { wrapper } = await mountLoginAt('/login')
+    const widget = wrapper.findComponent({ name: 'TelegramLoginWidget' })
+    widget.vm.$emit('error', 'Telegram 登录组件加载失败，请使用账号密码登录')
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Telegram 登录组件加载失败，请使用账号密码登录')
+    const loginButton = wrapper.findAll('button').find((btn) => btn.text().includes('登 录'))
+    expect(loginButton).toBeTruthy()
+    expect(loginButton!.attributes('disabled')).toBeUndefined()
   })
 })

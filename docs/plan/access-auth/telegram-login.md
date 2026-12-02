@@ -1,8 +1,8 @@
 # Telegram Login Widget 一键登录实现方案
 
-> 状态：待开发
+> 状态：已完成本地实现与验证（待提交后归档）
 > 负责人：Ember
-> 更新时间：2026-12-01
+> 更新时间：2026-12-02
 
 ## 背景
 
@@ -145,8 +145,12 @@
 
 ## 状态与推进清单
 
-- 已完成项：现有登录链路、保护配置接口与用户绑定模型核对完成，确定采用官方 Telegram Login Widget 方案并落稿。
-- 剩余项：配置项定义、API 验签与登录接口、Web Widget 组件与登录页接入、单测与文档同步。
+- 已完成项：
+  - API 新增 `TELEGRAM_LOGIN_ENABLED` 运行期配置与 `IsTelegramLoginReady()`，扩展 `GET /api/v1/login/protection-config` 输出 `telegramLoginEnabled` / `telegramBotUsername`。
+  - API 新增 `POST /api/v1/login/telegram` 与 `VerifyTelegramLoginHash` / `LoginWithTelegram`，严格执行 HMAC-SHA256 常量时间验签、`auth_date` 时效校验、仅已绑定活跃账号登录并复用统一 JWT 签发；补齐配置、Service、Handler 单测。
+  - Web 新增 `TelegramLoginWidget.vue`、`loginWithTelegram` API/Store 并在 `LoginView.vue` 按配置开关挂载，脚本异常优雅降级不阻塞密码登录；补齐组件与页面 Vitest 单测并通过构建。
+  - 已同步更新 `api-endpoint-catalog.md`、`configuration-reference.md` 与 `deployment.md`。
+- 剩余项：合入提交，以及在配置好 HTTPS 域名与 `@BotFather` `/setdomain` 的真实环境手测。
 - 归档条件：代码与单测合入 `master`、现行参考文档与部署说明同步完成并通过编译与测试后，移入 `docs/archive/plan/access-auth/`。
 
 ## 落地后文档处理

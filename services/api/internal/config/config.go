@@ -302,6 +302,23 @@ func (s *ConfigService) IsTurnstileLoginEnabled() bool {
 	return s.GetString("turnstile_login_enabled") == "true"
 }
 
+// IsTelegramLoginEnabled 返回管理员是否开启了 Telegram Login Widget 登录开关。
+func (s *ConfigService) IsTelegramLoginEnabled() bool {
+	return s.GetString("TELEGRAM_LOGIN_ENABLED") == "true"
+}
+
+// GetTelegramBotUsername 返回已规范化的 Telegram Bot 用户名（不含 @）。
+func (s *ConfigService) GetTelegramBotUsername() string {
+	return strings.TrimSpace(s.GetString("TELEGRAM_BOT_USERNAME"))
+}
+
+// IsTelegramLoginReady 返回 Telegram 一键登录是否满足对外开放的全部前置条件。
+func (s *ConfigService) IsTelegramLoginReady() bool {
+	return s.IsTelegramLoginEnabled() &&
+		s.GetTelegramBotUsername() != "" &&
+		strings.TrimSpace(s.GetString("TELEGRAM_BOT_TOKEN")) != ""
+}
+
 // PlaybackGatewayWebEnabled reads the database-backed Web Surface switch
 // through the short runtime cache so bursts of Web assets do not query the
 // database per request. The separate Gateway observes updates within the
@@ -1853,7 +1870,7 @@ func getConfigDefinitions() []ConfigDefinition {
 			Group:           ConfigGroupNotification,
 			GroupLabel:      "通知与 Bot",
 			Label:           "Telegram Bot 用户名",
-			Description:     "用于生成 Web 端一键绑定跳转链接（不含 @），留空时仅展示手动 /bind 验证码",
+			Description:     "用于生成 Web 端一键绑定跳转链接与 Telegram 一键登录（不含 @），留空时仅展示手动 /bind 验证码并隐藏 Telegram 登录",
 			Type:            ConfigValueString,
 			DefaultValue:    "",
 			Placeholder:     "my_ember_bot",
@@ -1862,6 +1879,20 @@ func getConfigDefinitions() []ConfigDefinition {
 			AllowEmpty:      true,
 			Validate:        validateTelegramBotUsernameAllowEmpty,
 			Normalize:       normalizeTelegramBotUsername,
+		},
+		{
+			Key:             "TELEGRAM_LOGIN_ENABLED",
+			EnvKey:          "TELEGRAM_LOGIN_ENABLED",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram 一键登录开关",
+			Description:     "控制 Web 登录页是否启用 Telegram Login Widget 一键登录（启用前需配置 TELEGRAM_BOT_USERNAME、TELEGRAM_BOT_TOKEN，并在 @BotFather 执行 /setdomain 绑定站点 HTTPS 域名）",
+			Type:            ConfigValueBoolean,
+			DefaultValue:    "false",
+			Editable:        true,
+			RestartRequired: false,
+			Validate:        validateBoolean,
+			Normalize:       normalizeBoolean,
 		},
 		{
 			Key:               "TELEGRAM_WEBHOOK_SECRET",

@@ -63,6 +63,8 @@ type AuthServiceDeps struct {
 	IsRegistrationEmailAllowed func(email string) error
 	ValidateRegistrationCode   func(code string) (*models.RedemptionCode, error)
 	FindLoginUser              func(username string) (*models.User, error)
+	FindUserByTelegramID       func(telegramID int64) (*models.User, error)
+	Now                        func() time.Time
 	Compensation               *accountpkg.EmbyCompensation
 	NewCompensation            func() *accountpkg.EmbyCompensation
 	RevokeUserTokens           func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
@@ -82,6 +84,8 @@ type AuthService struct {
 	isRegistrationEmailAllowed func(email string) error
 	validateRegistrationCode   func(code string) (*models.RedemptionCode, error)
 	findLoginUserFn            func(username string) (*models.User, error)
+	findUserByTelegramIDFn     func(telegramID int64) (*models.User, error)
+	nowFn                      func() time.Time
 	compensation               *accountpkg.EmbyCompensation
 	newCompensation            func() *accountpkg.EmbyCompensation
 	revokeUserTokensFn         func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
@@ -97,6 +101,9 @@ var (
 	ErrAuthInvalidCredentials     = errors.New("用户名或密码错误")
 	ErrRegisterEmailCodeRequired  = errors.New("请先获取邮箱验证码")
 	ErrRegisterInviteCodeRequired = errors.New("当前为邀请注册模式，请提供兑换码")
+	ErrTelegramLoginDisabled      = errors.New("未启用 Telegram 登录")
+	ErrTelegramAuthInvalid        = errors.New("Telegram 认证失败，请重新授权")
+	ErrTelegramAccountNotBound    = errors.New("该 Telegram 账号尚未绑定 Ember 账号，请先使用账号密码登录后在账号中心绑定")
 )
 
 // NewAuthService 创建认证服务
@@ -121,6 +128,8 @@ func NewAuthServiceWithDeps(deps AuthServiceDeps) *AuthService {
 		isRegistrationEmailAllowed: deps.IsRegistrationEmailAllowed,
 		validateRegistrationCode:   deps.ValidateRegistrationCode,
 		findLoginUserFn:            deps.FindLoginUser,
+		findUserByTelegramIDFn:     deps.FindUserByTelegramID,
+		nowFn:                      deps.Now,
 		compensation:               deps.Compensation,
 		newCompensation:            deps.NewCompensation,
 		revokeUserTokensFn:         deps.RevokeUserTokens,
@@ -179,6 +188,12 @@ func NewAuthServiceWithDeps(deps AuthServiceDeps) *AuthService {
 	}
 	if service.findLoginUserFn == nil {
 		service.findLoginUserFn = service.findLoginUserFromDB
+	}
+	if service.findUserByTelegramIDFn == nil {
+		service.findUserByTelegramIDFn = service.findUserByTelegramIDFromDB
+	}
+	if service.nowFn == nil {
+		service.nowFn = time.Now
 	}
 	if service.newCompensation == nil {
 		service.newCompensation = func() *accountpkg.EmbyCompensation {

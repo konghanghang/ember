@@ -7,13 +7,23 @@ import type {
   RedemptionCode,
   RegistrationModeResponse,
   RegisterRequest,
-  RegisterResponse
+  RegisterResponse,
+  TelegramLoginPayload
 } from '@/types/api'
 
 // 统一登录
 export function login(data: LoginCredentials): Promise<LoginResponse> {
   return request({
     url: '/login',
+    method: 'post',
+    data
+  })
+}
+
+// Telegram Login Widget 一键登录
+export function loginWithTelegram(data: TelegramLoginPayload): Promise<LoginResponse> {
+  return request({
+    url: '/login/telegram',
     method: 'post',
     data
   })

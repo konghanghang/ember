@@ -83,6 +83,48 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// LoginWithTelegram 使用 Telegram Login Widget 授权数据登录
+// @Summary Telegram 一键登录
+// @Tags 认证
+// @Accept json
+// @Produce json
+// @Param body body auth.TelegramLoginRequest true "Telegram 授权信息"
+// @Success 200 {object} auth.LoginResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /api/v1/login/telegram [post]
+func (h *AuthHandler) LoginWithTelegram(c *gin.Context) {
+	var req authpkg.TelegramLoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "请求参数错误",
+		})
+		return
+	}
+
+	resp, err := h.authService.LoginWithTelegram(&req)
+	if err != nil {
+		switch {
+		case errors.Is(err, authpkg.ErrTelegramLoginDisabled):
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": err.Error(),
+			})
+		case errors.Is(err, authpkg.ErrTelegramAuthInvalid),
+			errors.Is(err, authpkg.ErrTelegramAccountNotBound),
+			isAuthLoginUnauthorizedError(err):
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": err.Error(),
+			})
+		default:
+			httpx.InternalError(c, err)
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, resp)
+}
+
 // GetCurrentUser 获取当前用户信息
 // @Summary 获取当前用户信息
 // @Tags 认证

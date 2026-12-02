@@ -106,7 +106,8 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 | `TELEGRAM_ADMIN_CHAT_ID` | 否 | 否 | 管理员通知 Chat ID |
 | `telegram_approval_admin_ids` | 否 | 否 | 订阅审批消息接收与操作人员的 Telegram user_id 列表，多个 ID 用英文逗号分隔；为空时回退 `TELEGRAM_ADMIN_CHAT_ID` |
 | `TELEGRAM_GROUP_CHAT_ID` | 否 | 否 | 群推送 Chat ID，允许置空后回退到管理员 Chat ID |
-| `TELEGRAM_BOT_USERNAME` | 否 | 否 | Telegram Bot 用户名（不含 `@`），用于生成 Web 端 Deep-Link 一键绑定链接；留空时仅展示手动 `/bind` 验证码 |
+| `TELEGRAM_BOT_USERNAME` | 否 | 否 | Telegram Bot 用户名（不含 `@`），用于生成 Web 端 Deep-Link 一键绑定链接与 Telegram Login Widget；留空时仅展示手动 `/bind` 验证码并隐藏 Telegram 登录 |
+| `TELEGRAM_LOGIN_ENABLED` | 否 | 否 | Web 登录页 Telegram Login Widget 一键登录开关（默认 `false`；开启前需配置 `TELEGRAM_BOT_USERNAME`、`TELEGRAM_BOT_TOKEN` 并在 `@BotFather` 执行 `/setdomain` 绑定 HTTPS 域名） |
 | `STRIPE_SECRET_KEY` | 是 | 否 | Stripe 服务端密钥 |
 | `STRIPE_SUCCESS_URL` | 否 | 否 | Stripe 支付成功跳转地址 |
 | `STRIPE_CANCEL_URL` | 否 | 否 | Stripe 支付取消跳转地址 |

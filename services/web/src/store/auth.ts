@@ -4,7 +4,15 @@ import * as authApi from '@/api/auth'
 import { useConsoleStore } from '@/store/console'
 import { useUserStore } from '@/store/user'
 import { resetAllStores } from '@/store/reset'
-import type { LoginCredentials, RegisterRequest, LoginResponse, RegisterResponse, LoginProtectionConfig, UserInfo } from '@/types/api'
+import type {
+  LoginCredentials,
+  RegisterRequest,
+  LoginResponse,
+  RegisterResponse,
+  LoginProtectionConfig,
+  TelegramLoginPayload,
+  UserInfo
+} from '@/types/api'
 
 const AUTH_TOKEN_KEY = 'token'
 const LEGACY_AUTH_ROLE_KEY = 'role'
@@ -127,6 +135,18 @@ export const useAuthStore = defineStore('auth', () => {
     // 重置全部用户态 store，确保新会话不被旧数据污染。
     resetAllStores()
     const res: LoginResponse = await authApi.login(credentials)
+    token.value = res.token
+    writeStorageItem(AUTH_TOKEN_KEY, res.token)
+    userStore.setProfile(res.user)
+    return res
+  }
+
+  /**
+   * 使用 Telegram Login Widget 授权数据登录，并沿用统一会话写入逻辑。
+   */
+  const loginWithTelegram = async (payload: TelegramLoginPayload) => {
+    resetAllStores()
+    const res: LoginResponse = await authApi.loginWithTelegram(payload)
     token.value = res.token
     writeStorageItem(AUTH_TOKEN_KEY, res.token)
     userStore.setProfile(res.user)
@@ -301,6 +321,7 @@ export const useAuthStore = defineStore('auth', () => {
     isUser,
     passwordResetRequired,
     login,
+    loginWithTelegram,
     register,
     logout,
     setAuth,

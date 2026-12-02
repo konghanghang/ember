@@ -5,9 +5,11 @@ import { ElMessage } from 'element-plus'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import type { Tone } from '@/components/ember/tokens'
 import TurnstileWidget from '@/components/TurnstileWidget.vue'
+import TelegramLoginWidget from '@/components/TelegramLoginWidget.vue'
 import { useAuthStore } from '@/store/auth'
 import { useUserStore } from '@/store/user'
 import { resetAllStores } from '@/store/reset'
+import type { TelegramLoginPayload } from '@/types/api'
 import { User, Lock, ArrowLeft, RefreshRight } from '@element-plus/icons-vue'
 
 const router = useRouter()
@@ -19,6 +21,8 @@ const form = ref({
   password: ''
 })
 const loading = ref(false)
+const telegramLoading = ref(false)
+const telegramWidgetError = ref('')
 const recoveryLoading = ref(false)
 const redirectTarget = ref('/console/dashboard')
 const turnstileToken = ref('')
@@ -51,6 +55,13 @@ const isTurnstileEnabled = computed(() => {
 })
 
 const turnstileSiteKey = computed(() => authStore.protectionConfig?.turnstileSiteKey?.trim() ?? '')
+
+const isTelegramLoginEnabled = computed(() => {
+  const config = authStore.protectionConfig
+  return Boolean(config?.telegramLoginEnabled && config.telegramBotUsername?.trim())
+})
+
+const telegramBotUsername = computed(() => authStore.protectionConfig?.telegramBotUsername?.trim() ?? '')
 
 const turnstileHint = computed(() => {
   if (!isTurnstileEnabled.value) {
@@ -217,6 +228,33 @@ const handleLogin = async () => {
     loading.value = false
   }
 }
+
+const handleTelegramWidgetError = (message: string) => {
+  telegramWidgetError.value = message
+}
+
+const handleTelegramAuth = async (payload: TelegramLoginPayload) => {
+  if (loading.value || telegramLoading.value) {
+    return
+  }
+
+  telegramLoading.value = true
+  telegramWidgetError.value = ''
+  try {
+    const result = await authStore.loginWithTelegram(payload)
+    ElMessage.success('登录成功')
+    if (result.user.passwordResetRequired) {
+      ElMessage.warning('当前账号必须先修改密码')
+      await router.replace({ name: 'console-account' })
+      return
+    }
+    await router.replace(redirectTarget.value)
+  } catch {
+    // 错误提示由全局请求拦截器统一处理，避免重复弹窗
+  } finally {
+    telegramLoading.value = false
+  }
+}
 </script>
 
 <template>
@@ -325,6 +363,31 @@ const handleLogin = async () => {
             登 录
           </el-button>
         </el-form>
+
+        <div
+          v-if="!configLoading && !configError && isTelegramLoginEnabled"
+          class="mt-6 space-y-3"
+          data-testid="telegram-login-section"
+        >
+          <div class="relative flex items-center">
+            <div class="flex-grow border-t border-gray-100"></div>
+            <span class="mx-3 text-xs text-text-secondary">或使用快捷登录</span>
+            <div class="flex-grow border-t border-gray-100"></div>
+          </div>
+
+          <TelegramLoginWidget
+            :bot-username="telegramBotUsername"
+            @auth="handleTelegramAuth"
+            @error="handleTelegramWidgetError"
+          />
+
+          <p v-if="telegramLoading" class="text-center text-xs text-text-secondary">
+            正在验证 Telegram 授权...
+          </p>
+          <p v-else-if="telegramWidgetError" class="text-center text-xs text-text-secondary">
+            {{ telegramWidgetError }}
+          </p>
+        </div>
 
         <div class="mt-8 pt-6 border-t border-gray-100">
           <div class="flex items-center justify-center gap-6 text-sm">

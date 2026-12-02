@@ -53,11 +53,17 @@ func (h *SettingHandler) GetConsoleAccountLinks(c *gin.Context) {
 // GetLoginProtectionConfig 获取登录页公开配置
 // GET /api/v1/login/protection-config
 func (h *SettingHandler) GetLoginProtectionConfig(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
+	telegramLoginEnabled := h.configService.IsTelegramLoginReady()
+	resp := gin.H{
 		"turnstileLoginEnabled":     h.configService.IsTurnstileLoginEnabled(),
 		"turnstileSiteKey":          h.configService.GetTurnstileSiteKey(),
 		"turnstileExpectedHostname": h.configService.GetTurnstileExpectedHostname(),
-	})
+		"telegramLoginEnabled":      telegramLoginEnabled,
+	}
+	if telegramLoginEnabled {
+		resp["telegramBotUsername"] = h.configService.GetTelegramBotUsername()
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // GetSettingByKey 获取单个配置值（内部服务调用）

@@ -239,6 +239,18 @@ export interface LoginProtectionConfig {
   turnstileLoginEnabled: boolean
   turnstileSiteKey: string
   turnstileExpectedHostname: string
+  telegramLoginEnabled?: boolean
+  telegramBotUsername?: string
+}
+
+export interface TelegramLoginPayload {
+  id: number
+  firstName?: string
+  lastName?: string
+  username?: string
+  photoUrl?: string
+  authDate: number
+  hash: string
 }
 
 export interface RegisterResponse {

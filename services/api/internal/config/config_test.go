@@ -665,6 +665,14 @@ func TestValidateTelegramBotUsername(t *testing.T) {
 	if !def.Editable || !def.AllowEmpty || def.RestartRequired || def.Group != ConfigGroupNotification {
 		t.Fatalf("unexpected TELEGRAM_BOT_USERNAME definition: %+v", def)
 	}
+
+	loginDef, ok := getConfigDefinitionMap()["TELEGRAM_LOGIN_ENABLED"]
+	if !ok {
+		t.Fatalf("expected TELEGRAM_LOGIN_ENABLED to be registered")
+	}
+	if !loginDef.Editable || loginDef.RestartRequired || loginDef.Type != ConfigValueBoolean || loginDef.DefaultValue != "false" || loginDef.Group != ConfigGroupNotification {
+		t.Fatalf("unexpected TELEGRAM_LOGIN_ENABLED definition: %+v", loginDef)
+	}
 }
 
 func TestTurnstileConfigDefinitions(t *testing.T) {

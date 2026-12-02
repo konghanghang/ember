@@ -8,7 +8,8 @@
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | POST | `/api/v1/login` | 登录 |
-| GET | `/api/v1/login/protection-config` | 登录页公开保护配置（Turnstile 开关 / Site Key / Hostname） |
+| POST | `/api/v1/login/telegram` | Telegram Login Widget 一键登录（校验 HMAC-SHA256 签名与 `auth_date` 有效期，仅允许已绑定账号登录，不自动注册） |
+| GET | `/api/v1/login/protection-config` | 登录页公开保护配置（Turnstile 开关 / Site Key / Hostname，以及 `telegramLoginEnabled` / `telegramBotUsername`） |
 | POST | `/api/v1/user/register` | 注册（code/emailCode 可选）|
 | POST | `/api/v1/register/send-code` | 发送邮箱验证码 |
 | POST | `/api/v1/forgot-password/send-code` | 发送密码重置验证码 |
