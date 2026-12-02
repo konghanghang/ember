@@ -4,12 +4,14 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	authpkg "github.com/konghang/ember/backend/internal/services/auth"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	telegrampkg "github.com/konghang/ember/backend/internal/services/telegram"
@@ -19,6 +21,7 @@ type telegramHandlerService interface {
 	GenerateBindCode(userID string) (string, time.Time, error)
 	Unbind(userID string) error
 	VerifyBind(telegramID int64, code string) (*telegrampkg.BindResult, error)
+	BindByWebApp(userID string, telegramID int64) (*telegrampkg.BindResult, error)
 	GetAccountInfo(telegramID int64) (*telegrampkg.AccountInfoResponse, error)
 	RedeemByTelegram(telegramID int64, code string) (*telegrampkg.TelegramRedeemResponse, error)
 	ResetPassword(telegramID int64, newPassword string) error
@@ -26,8 +29,11 @@ type telegramHandlerService interface {
 }
 
 type TelegramHandler struct {
-	telegramService telegramHandlerService
-	getBotUsername  func() string
+	telegramService   telegramHandlerService
+	getBotUsername    func() string
+	getMiniAppEnabled func() bool
+	getBotToken       func() string
+	now               func() time.Time
 }
 
 const telegramBindGenericError = "绑定失败，请重新生成验证码后再试"
@@ -36,11 +42,19 @@ var popPendingReject = telegrampkg.PopPendingReject
 var peekPendingReject = telegrampkg.PeekPendingReject
 
 func NewTelegramHandler() *TelegramHandler {
+	cfg := configpkg.NewConfigService()
 	return &TelegramHandler{
 		telegramService: telegrampkg.NewDefaultService(),
 		getBotUsername: func() string {
-			return configpkg.NewConfigService().GetString("TELEGRAM_BOT_USERNAME")
+			return cfg.GetString("TELEGRAM_BOT_USERNAME")
 		},
+		getMiniAppEnabled: func() bool {
+			return cfg.IsTelegramMiniAppEnabled()
+		},
+		getBotToken: func() string {
+			return cfg.GetString("TELEGRAM_BOT_TOKEN")
+		},
+		now: time.Now,
 	}
 }
 
@@ -105,6 +119,69 @@ func (h *TelegramHandler) Unbind(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "已解除 Telegram 绑定"})
+}
+
+// BindByWebApp 通过 Telegram Mini App initData 为当前已登录用户直接绑定 Telegram 账号。
+func (h *TelegramHandler) BindByWebApp(c *gin.Context) {
+	userID, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
+		return
+	}
+
+	var req authpkg.TelegramWebAppLoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		return
+	}
+
+	miniAppEnabled := h.getMiniAppEnabled != nil && h.getMiniAppEnabled()
+	botToken := ""
+	if h.getBotToken != nil {
+		botToken = strings.TrimSpace(h.getBotToken())
+	}
+	if !miniAppEnabled || botToken == "" {
+		c.JSON(http.StatusForbidden, gin.H{
+			"error": authpkg.ErrTelegramMiniAppDisabled.Error(),
+			"code":  "telegram_mini_app_disabled",
+		})
+		return
+	}
+
+	nowFn := h.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	tgUser, err := authpkg.VerifyTelegramWebAppInitData(req.InitData, botToken, nowFn())
+	if err != nil {
+		c.JSON(http.StatusUnauthorized, gin.H{
+			"error": authpkg.ErrTelegramAuthInvalid.Error(),
+			"code":  "telegram_auth_invalid",
+		})
+		return
+	}
+
+	result, err := h.telegramService.BindByWebApp(userID.(string), tgUser.ID)
+	if err != nil {
+		switch {
+		case errors.Is(err, telegrampkg.ErrTelegramAlreadyBound):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "telegram_already_bound"})
+		case errors.Is(err, telegrampkg.ErrUserAlreadyBoundTelegram):
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "user_already_bound_telegram"})
+		case errors.Is(err, telegrampkg.ErrTelegramUserNotFound):
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		default:
+			httpx.InternalError(c, err)
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"bound":      true,
+		"userId":     result.UserID,
+		"username":   result.Username,
+		"telegramId": strconv.FormatInt(tgUser.ID, 10),
+	})
 }
 
 // VerifyBind Bot 验证绑定码

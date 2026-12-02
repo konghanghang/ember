@@ -253,6 +253,54 @@ func (s *TelegramService) VerifyBind(telegramID int64, code string) (*BindResult
 	}, nil
 }
 
+// BindByWebApp 在 Mini App 登录后通过已验签的 Telegram ID 为当前用户直接完成绑定。
+// 若当前用户已绑定同一 Telegram ID 则幂等返回成功；已被其他用户占用则返回 ErrTelegramAlreadyBound。
+func (s *TelegramService) BindByWebApp(userID string, telegramID int64) (*BindResult, error) {
+	if strings.TrimSpace(userID) == "" || telegramID <= 0 {
+		return nil, errors.New("绑定参数无效")
+	}
+
+	user, err := s.findUserByID(userID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTelegramUserNotFound
+		}
+		return nil, errors.New("绑定失败，请稍后重试")
+	}
+
+	if user.TelegramID != nil {
+		if *user.TelegramID == telegramID {
+			return &BindResult{
+				UserID:   user.ID,
+				Username: user.Username,
+			}, nil
+		}
+		return nil, ErrUserAlreadyBoundTelegram
+	}
+
+	if existing, err := s.findUserByTelegramID(telegramID); err == nil {
+		if existing.ID != userID {
+			return nil, ErrTelegramAlreadyBound
+		}
+		return &BindResult{
+			UserID:   existing.ID,
+			Username: existing.Username,
+		}, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, errors.New("绑定失败，请稍后重试")
+	}
+
+	bound, err := s.bindTelegramID(userID, telegramID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &BindResult{
+		UserID:   bound.ID,
+		Username: bound.Username,
+	}, nil
+}
+
 func bindTelegramIDTx(userID string, telegramID int64) (*models.User, error) {
 	tx := db.DB.Begin()
 	if tx.Error != nil {

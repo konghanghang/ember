@@ -4,6 +4,7 @@ import * as authApi from '@/api/auth'
 import { useConsoleStore } from '@/store/console'
 import { useUserStore } from '@/store/user'
 import { resetAllStores } from '@/store/reset'
+import { getTelegramWebAppInitData, getTelegramWebAppUserId } from '@/utils/telegram-webapp'
 import type {
   LoginCredentials,
   RegisterRequest,
@@ -103,6 +104,11 @@ export const useAuthStore = defineStore('auth', () => {
   // protectionConfig 的写入时间戳；0 表示当前为「未加载或已失效」状态。
   let protectionConfigLoadedAt = 0
 
+  // Telegram Mini App 静默鉴权状态：仅用于登录页展示未绑定/过期提示，不持久化。
+  const telegramWebAppUnbound = ref(false)
+  const telegramWebAppAuthError = ref('')
+  const telegramWebAppAttempted = ref(false)
+
   /**
    * 拉取登录保护配置（Turnstile 等）。
    *
@@ -151,6 +157,81 @@ export const useAuthStore = defineStore('auth', () => {
     writeStorageItem(AUTH_TOKEN_KEY, res.token)
     userStore.setProfile(res.user)
     return res
+  }
+
+  /**
+   * 使用 Telegram Mini App initData 静默登录，并写入统一会话。
+   */
+  const loginWithTelegramWebApp = async (initData: string) => {
+    const res: LoginResponse = await authApi.loginWithTelegramWebApp(initData)
+    resetAllStores()
+    token.value = res.token
+    writeStorageItem(AUTH_TOKEN_KEY, res.token)
+    userStore.setProfile(res.user)
+    telegramWebAppUnbound.value = false
+    telegramWebAppAuthError.value = ''
+    return res
+  }
+
+  /**
+   * 在 Mini App 登录后复用当前 initData 直接绑定 Telegram 账号。
+   */
+  const bindTelegramByWebApp = async (initData: string) => {
+    const res = await authApi.bindTelegramByWebApp(initData)
+    telegramWebAppUnbound.value = false
+    telegramWebAppAuthError.value = ''
+    if (userStore.profile) {
+      const parsedId = Number(res.telegramId)
+      if (Number.isFinite(parsedId) && parsedId > 0) {
+        userStore.setProfile({
+          ...userStore.profile,
+          telegramId: parsedId
+        })
+      }
+    }
+    return res
+  }
+
+  /**
+   * 在 Telegram Mini App 宿主内尝试一次静默登录；已登录且 TG 账号不一致时先清场防串号。
+   */
+  const trySilentTelegramWebAppLogin = async (): Promise<'not-mini-app' | 'authenticated' | 'unbound' | 'invalid' | 'skipped' | 'failed'> => {
+    const initData = getTelegramWebAppInitData()
+    if (!initData) {
+      return 'not-mini-app'
+    }
+
+    const currentTgId = getTelegramWebAppUserId()
+    const cachedTgId = userStore.profile?.telegramId ? Number(userStore.profile.telegramId) : null
+    if (token.value && currentTgId && cachedTgId && cachedTgId !== currentTgId) {
+      resetAllStores()
+      telegramWebAppAttempted.value = false
+    }
+
+    if (token.value) {
+      return 'authenticated'
+    }
+    if (telegramWebAppAttempted.value) {
+      return 'skipped'
+    }
+
+    telegramWebAppAttempted.value = true
+    try {
+      await loginWithTelegramWebApp(initData)
+      return 'authenticated'
+    } catch (error: unknown) {
+      const code = (error as { response?: { data?: { code?: string } } })?.response?.data?.code
+      if (code === 'telegram_not_bound') {
+        telegramWebAppUnbound.value = true
+        telegramWebAppAuthError.value = ''
+        return 'unbound'
+      }
+      if (code === 'telegram_auth_invalid') {
+        telegramWebAppAuthError.value = 'Telegram 授权已过期，请重新打开小程序或使用账号密码登录'
+        return 'invalid'
+      }
+      return 'failed'
+    }
   }
 
   const register = async (data: RegisterRequest) => {
@@ -322,6 +403,11 @@ export const useAuthStore = defineStore('auth', () => {
     passwordResetRequired,
     login,
     loginWithTelegram,
+    loginWithTelegramWebApp,
+    bindTelegramByWebApp,
+    trySilentTelegramWebAppLogin,
+    telegramWebAppUnbound,
+    telegramWebAppAuthError,
     register,
     logout,
     setAuth,

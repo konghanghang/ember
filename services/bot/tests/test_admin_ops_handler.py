@@ -22,11 +22,27 @@ if tg_stub is None:
 
 if not hasattr(tg_stub, "InlineKeyboardButton"):
     class InlineKeyboardButton:
-        def __init__(self, text: str, callback_data: str | None = None, url: str | None = None) -> None:
+        def __init__(self, text: str, callback_data: str | None = None, url: str | None = None, web_app=None) -> None:
             self.text = text
             self.callback_data = callback_data
             self.url = url
+            self.web_app = web_app
     tg_stub.InlineKeyboardButton = InlineKeyboardButton
+if not hasattr(tg_stub, "WebAppInfo"):
+    class WebAppInfo:
+        def __init__(self, url: str) -> None:
+            self.url = url
+    tg_stub.WebAppInfo = WebAppInfo
+if not hasattr(tg_stub, "MenuButtonCommands"):
+    class MenuButtonCommands:
+        pass
+    tg_stub.MenuButtonCommands = MenuButtonCommands
+if not hasattr(tg_stub, "MenuButtonWebApp"):
+    class MenuButtonWebApp:
+        def __init__(self, text: str, web_app) -> None:
+            self.text = text
+            self.web_app = web_app
+    tg_stub.MenuButtonWebApp = MenuButtonWebApp
 if not hasattr(tg_stub, "InlineKeyboardMarkup"):
     class InlineKeyboardMarkup:
         def __init__(self, inline_keyboard: list) -> None:

@@ -9,6 +9,7 @@
 |------|------|------|
 | POST | `/api/v1/login` | 登录 |
 | POST | `/api/v1/login/telegram` | Telegram Login Widget 一键登录（校验 HMAC-SHA256 签名与 `auth_date` 有效期，仅允许已绑定账号登录，不自动注册） |
+| POST | `/api/v1/login/telegram-webapp` | Telegram Mini App `initData` 静默登录（按 `HMAC-SHA256("WebAppData", bot_token)` 验签；未绑定返回 `401` + `code=telegram_not_bound` 供前端平滑回落登录页） |
 | GET | `/api/v1/login/protection-config` | 登录页公开保护配置（Turnstile 开关 / Site Key / Hostname，以及 `telegramLoginEnabled` / `telegramBotUsername`） |
 | POST | `/api/v1/user/register` | 注册（code/emailCode 可选）|
 | POST | `/api/v1/register/send-code` | 发送邮箱验证码 |
@@ -39,6 +40,7 @@
 | GET | `/api/v1/redeem/:code/validate` | 续期兑换码可用性预验证；实际兑换只续 `registrationPlanGroup` 指定组，拒绝迁移失效码 |
 | GET | `/api/v1/redemptions` | 当前登录账号的兑换历史 |
 | POST | `/api/v1/telegram/bindcode` | 生成 Telegram 绑定验证码（配置了合法 `TELEGRAM_BOT_USERNAME` 时额外返回 `botUsername` 与 `deepLink`） |
+| POST | `/api/v1/telegram/bind-webapp` | Telegram Mini App 登录后复用 `initData` 直接绑定当前用户 Telegram 账号（已绑定同账号幂等成功，冲突返回 `409`） |
 | DELETE | `/api/v1/telegram/unbind` | 解除 Telegram 绑定 |
 | GET | `/api/v1/emby/config` | Emby 配置 |
 | GET | `/api/v1/media/stats` | 媒体统计（`data` 字段使用 `movieCount/seriesCount/episodeCount`） |

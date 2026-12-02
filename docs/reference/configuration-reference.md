@@ -108,6 +108,8 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 | `TELEGRAM_GROUP_CHAT_ID` | 否 | 否 | 群推送 Chat ID，允许置空后回退到管理员 Chat ID |
 | `TELEGRAM_BOT_USERNAME` | 否 | 否 | Telegram Bot 用户名（不含 `@`），用于生成 Web 端 Deep-Link 一键绑定链接与 Telegram Login Widget；留空时仅展示手动 `/bind` 验证码并隐藏 Telegram 登录 |
 | `TELEGRAM_LOGIN_ENABLED` | 否 | 否 | Web 登录页 Telegram Login Widget 一键登录开关（默认 `false`；开启前需配置 `TELEGRAM_BOT_USERNAME`、`TELEGRAM_BOT_TOKEN` 并在 `@BotFather` 执行 `/setdomain` 绑定 HTTPS 域名） |
+| `TELEGRAM_MINI_APP_ENABLED` | 否 | 否 | Telegram Mini App 总开关（默认 `false`；启用后开放 `initData` 静默登录/顺手绑定，并在 Bot 主菜单、提醒卡片与左下角菜单按钮挂载小程序入口；关闭时恢复左下角 `/` 命令按钮） |
+| `TELEGRAM_MINI_APP_URL` | 否 | 否 | Telegram Mini App 公开 HTTPS 根地址（如 `https://ember.example.com`），用于 Bot 生成 `web_app` 入口与续费直达按钮 |
 | `TELEGRAM_EXPIRY_REMINDER_ENABLED` | 否 | 否 | 限时权益到期前私聊预警开关（默认 `false`） |
 | `TELEGRAM_EXPIRY_REMINDER_DAYS` | 否 | 否 | 到期预警提前天数（逗号分隔正整数 `1..365`，默认 `3,1`） |
 | `TELEGRAM_RETENTION_REMINDER_ENABLED` | 否 | 否 | 观看保号临检未达标私聊预警开关（默认 `false`） |

@@ -682,6 +682,13 @@ def _classify_telegram_send_error(err: Exception) -> str:
     return "telegram_send_failed"
 
 
+async def _resolve_mini_app_url() -> str:
+    try:
+        return await runtime_settings_service.get_mini_app_url()
+    except Exception:
+        return ""
+
+
 async def send_expiry_reminder_notification(bot, data: dict) -> dict:
     """向绑定用户发送限时权益到期预警私聊消息并返回投递结果。"""
     telegram_id = int(data.get("telegramId", 0) or 0)
@@ -689,12 +696,13 @@ async def send_expiry_reminder_notification(bot, data: dict) -> dict:
         return {"ok": False, "sent": False, "error": "invalid_telegram_id", "errorCode": "invalid_telegram_id"}
 
     text = format_expiry_reminder_message(data)
+    mini_app_url = await _resolve_mini_app_url()
     try:
         await bot.send_message(
             chat_id=telegram_id,
             text=text,
             parse_mode="HTML",
-            reply_markup=make_expiry_reminder_keyboard(),
+            reply_markup=make_expiry_reminder_keyboard(mini_app_url),
             disable_web_page_preview=True,
         )
         return {"ok": True, "sent": True}
@@ -716,12 +724,13 @@ async def send_retention_reminder_notification(bot, data: dict) -> dict:
         return {"ok": False, "sent": False, "error": "invalid_telegram_id", "errorCode": "invalid_telegram_id"}
 
     text = format_retention_reminder_message(data)
+    mini_app_url = await _resolve_mini_app_url()
     try:
         await bot.send_message(
             chat_id=telegram_id,
             text=text,
             parse_mode="HTML",
-            reply_markup=make_retention_reminder_keyboard(),
+            reply_markup=make_retention_reminder_keyboard(mini_app_url),
             disable_web_page_preview=True,
         )
         return {"ok": True, "sent": True}
@@ -1002,11 +1011,12 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         return
 
     args = context.args or []
+    mini_app_url = await _resolve_mini_app_url()
     if not args:
         await message.reply_text(
             format_start_menu(),
             parse_mode="HTML",
-            reply_markup=make_main_menu_keyboard(),
+            reply_markup=make_main_menu_keyboard(mini_app_url),
         )
         return
 
@@ -1018,7 +1028,7 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 "⚠️ 绑定链接中的验证码格式无效，请返回 Ember 控制台重新生成绑定验证码。\n\n"
                 + format_start_menu(),
                 parse_mode="HTML",
-                reply_markup=make_main_menu_keyboard(),
+                reply_markup=make_main_menu_keyboard(mini_app_url),
             )
             return
 
@@ -1033,14 +1043,14 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         await message.reply_text(
             format_bind_success(result),
             parse_mode="HTML",
-            reply_markup=make_main_menu_keyboard(),
+            reply_markup=make_main_menu_keyboard(mini_app_url),
         )
         return
 
     await message.reply_text(
         "⚠️ 链接参数无效，请返回 Ember 控制台重新获取链接。\n\n" + format_start_menu(),
         parse_mode="HTML",
-        reply_markup=make_main_menu_keyboard(),
+        reply_markup=make_main_menu_keyboard(mini_app_url),
     )
 
 
@@ -1105,7 +1115,8 @@ async def handle_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     action = query.data
 
     if action == "menu:home":
-        await _edit_or_reply_menu(query, format_start_menu(), make_main_menu_keyboard())
+        mini_app_url = await _resolve_mini_app_url()
+        await _edit_or_reply_menu(query, format_start_menu(), make_main_menu_keyboard(mini_app_url))
         return
 
     if action == "menu:help":

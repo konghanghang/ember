@@ -2,6 +2,7 @@
 import { computed, inject, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { openExternalLink } from '@/utils/telegram-webapp'
 import { CreditCard, Money, Ticket, Clock } from '@element-plus/icons-vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
@@ -149,7 +150,7 @@ const redirectToCheckout = async (planID: string) => {
       return
     }
     redirectStarted = true
-    window.location.assign(res.url)
+    openExternalLink(res.url)
   } catch {
     // 创建支付链接失败由 request 拦截器统一弹后端 error 文案，这里只复位按钮状态。
   } finally {

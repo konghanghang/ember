@@ -15,7 +15,16 @@ runtime_settings_keys = [
     "TELEGRAM_GROUP_CHAT_ID",
     "notify_group_link",
     "telegram_welcome_message_template",
+    "TELEGRAM_MINI_APP_ENABLED",
+    "TELEGRAM_MINI_APP_URL",
 ]
+
+
+def _normalize_mini_app_url(raw: str) -> str:
+    value = raw.strip().rstrip("/")
+    if not value or not value.lower().startswith("https://"):
+        return ""
+    return value
 
 
 def _parse_chat_id(raw: str, fallback: Optional[int], *, empty_clears: bool = False) -> Optional[int]:
@@ -65,6 +74,8 @@ class RuntimeSettings:
     group_chat_id: Optional[int]
     notify_group_link: str
     welcome_message_template: str
+    mini_app_enabled: bool = False
+    mini_app_url: str = ""
 
 
 class RuntimeSettingsService:
@@ -124,6 +135,16 @@ class RuntimeSettingsService:
                         "telegram_welcome_message_template",
                         current.welcome_message_template,
                     ).strip(),
+                    mini_app_enabled=(
+                        settings["TELEGRAM_MINI_APP_ENABLED"].strip().lower() == "true"
+                        if "TELEGRAM_MINI_APP_ENABLED" in settings
+                        else current.mini_app_enabled
+                    ),
+                    mini_app_url=(
+                        _normalize_mini_app_url(settings["TELEGRAM_MINI_APP_URL"])
+                        if "TELEGRAM_MINI_APP_URL" in settings
+                        else current.mini_app_url
+                    ),
                 )
                 self._expires_at = time.monotonic() + self._ttl_seconds
             except Exception as err:
@@ -148,6 +169,13 @@ class RuntimeSettingsService:
     async def get_welcome_message_template(self) -> str:
         settings = await self.get()
         return settings.welcome_message_template
+
+    async def get_mini_app_url(self) -> str:
+        """返回启用且合法的 Telegram Mini App HTTPS 根地址；未启用或无效时返回空字符串。"""
+        settings = await self.get()
+        if not settings.mini_app_enabled:
+            return ""
+        return _normalize_mini_app_url(settings.mini_app_url)
 
 
 runtime_settings_service = RuntimeSettingsService()

@@ -9,6 +9,7 @@ import { useAuthStore } from './store/auth'
 import { useConsoleStore } from './store/console'
 import { useUserStore } from './store/user'
 import { resetAllStores } from './store/reset'
+import { ensureTelegramWebAppReady, syncTelegramBackButton } from './utils/telegram-webapp'
 import './style.css'
 import './assets/base.css'
 
@@ -58,6 +59,8 @@ void consoleStore
 void userStore
 
 authStore.restoreAuth()
+ensureTelegramWebAppReady()
+syncTelegramBackButton(router)
 authStore.initCrossTabSync((reason) => {
   const currentPath = router.currentRoute.value.path
   if (reason === 'signed-out') {

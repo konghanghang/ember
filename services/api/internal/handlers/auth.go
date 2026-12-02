@@ -125,6 +125,58 @@ func (h *AuthHandler) LoginWithTelegram(c *gin.Context) {
 	c.JSON(http.StatusOK, resp)
 }
 
+// LoginWithTelegramWebApp 使用 Telegram Mini App initData 静默登录
+// @Summary Telegram Mini App 静默登录
+// @Tags 认证
+// @Accept json
+// @Produce json
+// @Param body body auth.TelegramWebAppLoginRequest true "Telegram WebApp initData"
+// @Success 200 {object} auth.LoginResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Router /api/v1/login/telegram-webapp [post]
+func (h *AuthHandler) LoginWithTelegramWebApp(c *gin.Context) {
+	var req authpkg.TelegramWebAppLoginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "请求参数错误",
+		})
+		return
+	}
+
+	resp, err := h.authService.LoginWithTelegramWebApp(req.InitData)
+	if err != nil {
+		switch {
+		case errors.Is(err, authpkg.ErrTelegramMiniAppDisabled):
+			c.JSON(http.StatusForbidden, gin.H{
+				"error": err.Error(),
+				"code":  "telegram_mini_app_disabled",
+			})
+		case errors.Is(err, authpkg.ErrTelegramAccountNotBound):
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": err.Error(),
+				"code":  "telegram_not_bound",
+			})
+		case errors.Is(err, authpkg.ErrTelegramAuthInvalid):
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": err.Error(),
+				"code":  "telegram_auth_invalid",
+			})
+		case isAuthLoginUnauthorizedError(err):
+			c.JSON(http.StatusUnauthorized, gin.H{
+				"error": err.Error(),
+				"code":  "account_disabled",
+			})
+		default:
+			httpx.InternalError(c, err)
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, resp)
+}
+
 // GetCurrentUser 获取当前用户信息
 // @Summary 获取当前用户信息
 // @Tags 认证

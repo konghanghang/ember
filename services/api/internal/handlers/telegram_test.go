@@ -20,7 +20,15 @@ type stubTelegramService struct {
 	generateBindCodeFn    func(userID string) (string, time.Time, error)
 	unbindFn              func(userID string) error
 	verifyBindFn          func(telegramID int64, code string) (*telegrampkg.BindResult, error)
+	bindByWebAppFn        func(userID string, telegramID int64) (*telegrampkg.BindResult, error)
 	subscribeByTelegramFn func(req telegrampkg.TelegramSubscribeRequest) error
+}
+
+func (s *stubTelegramService) BindByWebApp(userID string, telegramID int64) (*telegrampkg.BindResult, error) {
+	if s.bindByWebAppFn == nil {
+		return nil, nil
+	}
+	return s.bindByWebAppFn(userID, telegramID)
 }
 
 func (s *stubTelegramService) GenerateBindCode(userID string) (string, time.Time, error) {

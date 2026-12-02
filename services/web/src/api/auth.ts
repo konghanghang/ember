@@ -29,6 +29,26 @@ export function loginWithTelegram(data: TelegramLoginPayload): Promise<LoginResp
   })
 }
 
+// Telegram Mini App initData 静默登录（静默模式，未绑定时交由登录页友好提示）
+export function loginWithTelegramWebApp(initData: string): Promise<LoginResponse> {
+  return request({
+    url: '/login/telegram-webapp',
+    method: 'post',
+    data: { initData },
+    silent: true
+  })
+}
+
+// Telegram Mini App 登录后顺手绑定当前 Telegram 账号
+export function bindTelegramByWebApp(initData: string): Promise<{ bound: boolean; userId: string; username: string; telegramId: string }> {
+  return request({
+    url: '/telegram/bind-webapp',
+    method: 'post',
+    data: { initData },
+    silent: true
+  })
+}
+
 export function getLoginProtectionConfig(): Promise<LoginProtectionConfig> {
   return request({
     url: '/login/protection-config',

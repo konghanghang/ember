@@ -102,6 +102,7 @@ var (
 	ErrRegisterEmailCodeRequired  = errors.New("请先获取邮箱验证码")
 	ErrRegisterInviteCodeRequired = errors.New("当前为邀请注册模式，请提供兑换码")
 	ErrTelegramLoginDisabled      = errors.New("未启用 Telegram 登录")
+	ErrTelegramMiniAppDisabled    = errors.New("未启用 Telegram Mini App")
 	ErrTelegramAuthInvalid        = errors.New("Telegram 认证失败，请重新授权")
 	ErrTelegramAccountNotBound    = errors.New("该 Telegram 账号尚未绑定 Ember 账号，请先使用账号密码登录后在账号中心绑定")
 )

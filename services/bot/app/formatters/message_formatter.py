@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from html import escape, unescape
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 TELEGRAM_TEXT_LIMIT = 4096
 TELEGRAM_CAPTION_LIMIT = 1024
@@ -936,9 +936,15 @@ def format_server_info(payload: dict) -> str:
     return clamp_telegram_html("\n".join(lines))
 
 
-def make_main_menu_keyboard() -> InlineKeyboardMarkup:
-    """生成私聊主菜单快捷按钮面板。"""
-    return InlineKeyboardMarkup([
+def make_main_menu_keyboard(mini_app_url: str = "") -> InlineKeyboardMarkup:
+    """生成私聊主菜单快捷按钮面板；启用 Mini App 时在顶部挂载一键打开小程序按钮。"""
+    rows: list[list[InlineKeyboardButton]] = []
+    clean_url = mini_app_url.strip().rstrip("/")
+    if clean_url.lower().startswith("https://"):
+        rows.append([
+            InlineKeyboardButton("📱 打开 Ember", web_app=WebAppInfo(url=clean_url)),
+        ])
+    rows.extend([
         [
             InlineKeyboardButton("👤 账号信息", callback_data="menu:info"),
             InlineKeyboardButton("🖥 服务器信息", callback_data="menu:server"),
@@ -960,6 +966,7 @@ def make_main_menu_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("❓ 使用帮助", callback_data="menu:help"),
         ],
     ])
+    return InlineKeyboardMarkup(rows)
 
 
 def make_menu_back_keyboard() -> InlineKeyboardMarkup:
@@ -999,8 +1006,16 @@ def format_expiry_reminder_message(data: dict) -> str:
     return clamp_telegram_html("\n".join(lines))
 
 
-def make_expiry_reminder_keyboard() -> InlineKeyboardMarkup:
-    """生成到期预警消息的快捷续费按钮。"""
+def make_expiry_reminder_keyboard(mini_app_url: str = "") -> InlineKeyboardMarkup:
+    """生成到期预警消息的快捷续费按钮；启用 Mini App 时支持直达续费页。"""
+    clean_url = mini_app_url.strip().rstrip("/")
+    if clean_url.lower().startswith("https://"):
+        return InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("💳 立即续费", web_app=WebAppInfo(url=f"{clean_url}/console/renewal")),
+                InlineKeyboardButton("👤 账号信息", callback_data="menu:info"),
+            ],
+        ])
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton("💳 快捷续费", callback_data="menu:buy"),
@@ -1039,14 +1054,20 @@ def format_retention_reminder_message(data: dict) -> str:
     return clamp_telegram_html("\n".join(lines))
 
 
-def make_retention_reminder_keyboard() -> InlineKeyboardMarkup:
-    """生成保号临检消息的快捷操作按钮。"""
-    return InlineKeyboardMarkup([
+def make_retention_reminder_keyboard(mini_app_url: str = "") -> InlineKeyboardMarkup:
+    """生成保号临检消息的快捷操作按钮；启用 Mini App 时附带小程序入口。"""
+    rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton("👤 账号信息", callback_data="menu:info"),
             InlineKeyboardButton("🖥 服务器信息", callback_data="menu:server"),
         ],
-    ])
+    ]
+    clean_url = mini_app_url.strip().rstrip("/")
+    if clean_url.lower().startswith("https://"):
+        rows.append([
+            InlineKeyboardButton("📱 打开 Ember", web_app=WebAppInfo(url=clean_url)),
+        ])
+    return InlineKeyboardMarkup(rows)
 
 
 def format_admin_sessions(payload: dict) -> str:

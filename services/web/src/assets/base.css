@@ -203,6 +203,11 @@ body {
   height: var(--ember-field-height);
 }
 
+/* Telegram Mini App 视口底部安全区适配（仅在 Mini App 宿主内生效） */
+html.ember-tg-mini-app body {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 .ember-filter-input {
   background-color: var(--ember-field-bg);
   border: 1px solid var(--border-subtle);

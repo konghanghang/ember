@@ -126,6 +126,11 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
         keys: ['BOT_NOTIFY_URL', 'TELEGRAM_BOT_USERNAME', 'TELEGRAM_ADMIN_CHAT_ID', 'telegram_approval_admin_ids']
       },
       {
+        id: 'bot-mini-app',
+        title: 'Telegram Mini App',
+        keys: ['TELEGRAM_MINI_APP_ENABLED', 'TELEGRAM_MINI_APP_URL']
+      },
+      {
         id: 'bot-group',
         title: '群组与欢迎语',
         keys: ['TELEGRAM_GROUP_CHAT_ID', 'notify_group_link', 'telegram_welcome_message_template']

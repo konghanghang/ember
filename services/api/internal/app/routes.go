@@ -25,6 +25,7 @@ func registerRoutes(r *gin.Engine, h *appHandlers) {
 func registerPublicRoutes(api *gin.RouterGroup, h *appHandlers) {
 	api.POST("/login", h.auth.Login)
 	api.POST("/login/telegram", h.auth.LoginWithTelegram)
+	api.POST("/login/telegram-webapp", h.auth.LoginWithTelegramWebApp)
 	api.GET("/login/protection-config", h.setting.GetLoginProtectionConfig)
 	api.POST("/logout", middleware.JWTAuth(), h.auth.Logout)
 	api.POST("/user/register", h.auth.RegisterUser)
@@ -223,6 +224,7 @@ func registerAuthenticatedRoutes(api *gin.RouterGroup, h *appHandlers) {
 	authenticated.GET("/redeem/:code/validate", h.user.ValidateRedeemCode)
 	authenticated.GET("/redemptions", h.user.GetRedemptions)
 	authenticated.POST("/telegram/bindcode", h.telegram.GenerateBindCode)
+	authenticated.POST("/telegram/bind-webapp", h.telegram.BindByWebApp)
 	authenticated.DELETE("/telegram/unbind", h.telegram.Unbind)
 
 	authenticated.GET("/emby/config", h.media.GetEmbyConfig)

@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/store/auth'
 import { useUserStore } from '@/store/user'
 import { resetAllStores } from '@/store/reset'
+import { isTelegramMiniApp } from '@/utils/telegram-webapp'
 
 const adminRouteMeta = { role: 'admin' } as const
 
@@ -297,6 +298,21 @@ export function installAuthGuards(targetRouter: Router) {
     const authStore = useAuthStore()
     const userStore = useUserStore()
     authStore.restoreAuth()
+
+    // Telegram Mini App 内首次进入时尝试静默登录，并跳过公开落地页直接进入控制台或登录页
+    const inMiniApp = isTelegramMiniApp()
+    if (inMiniApp) {
+      await authStore.trySilentTelegramWebAppLogin()
+      if (to.name === 'home') {
+        if (authStore.isAuthenticated) {
+          next({ name: authStore.passwordResetRequired ? 'console-account' : 'console-dashboard' })
+        } else {
+          next({ name: 'login' })
+        }
+        return
+      }
+    }
+
     const requiresAuth = to.matched.some((record) => record.meta.requiresAuth === true)
     const requiredRole = to.matched.find((record) => typeof record.meta.role === 'string')?.meta.role
 

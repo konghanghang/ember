@@ -20,7 +20,10 @@ from telegram import (
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeDefault,
+    MenuButtonCommands,
+    MenuButtonWebApp,
     Update,
+    WebAppInfo,
 )
 from telegram.ext import (
     Application,
@@ -360,12 +363,27 @@ async def sync_bot_commands() -> None:
         except Exception as err:
             logger.warning("清理旧命令作用域失败 scope=%s: %s", type(scope).__name__, err)
 
+    mini_app_url = await runtime_settings_service.get_mini_app_url()
+    try:
+        if mini_app_url:
+            await tg_app.bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(
+                    text="打开 Ember",
+                    web_app=WebAppInfo(url=mini_app_url),
+                )
+            )
+        else:
+            await tg_app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    except Exception as err:
+        logger.warning("同步 Bot 左下角菜单按钮失败: %s", err)
+
     logger.info(
-        "Bot 命令菜单已同步: cleared=%s private_count=%d admin_chat_id=%s group_chat_id=%s",
+        "Bot 命令菜单已同步: cleared=%s private_count=%d admin_chat_id=%s group_chat_id=%s mini_app_enabled=%s",
         cleared_scopes,
         len(commands),
         admin_chat_id,
         group_chat_id,
+        bool(mini_app_url),
     )
 
 

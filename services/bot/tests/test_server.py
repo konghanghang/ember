@@ -115,11 +115,29 @@ class _ScopeBase:
         pass
 
 
+class WebAppInfo:
+    def __init__(self, url: str) -> None:
+        self.url = url
+
+
+class MenuButtonCommands:
+    pass
+
+
+class MenuButtonWebApp:
+    def __init__(self, text: str, web_app) -> None:
+        self.text = text
+        self.web_app = web_app
+
+
 telegram_stub.InputMediaPhoto = getattr(telegram_stub, "InputMediaPhoto", InputMediaPhoto)
 telegram_stub.Update = getattr(telegram_stub, "Update", Update)
 telegram_stub.BotCommand = getattr(telegram_stub, "BotCommand", BotCommand)
 telegram_stub.InlineKeyboardButton = getattr(telegram_stub, "InlineKeyboardButton", InlineKeyboardButton)
 telegram_stub.InlineKeyboardMarkup = getattr(telegram_stub, "InlineKeyboardMarkup", InlineKeyboardMarkup)
+telegram_stub.WebAppInfo = getattr(telegram_stub, "WebAppInfo", WebAppInfo)
+telegram_stub.MenuButtonCommands = getattr(telegram_stub, "MenuButtonCommands", MenuButtonCommands)
+telegram_stub.MenuButtonWebApp = getattr(telegram_stub, "MenuButtonWebApp", MenuButtonWebApp)
 telegram_stub.BotCommandScopeChat = getattr(telegram_stub, "BotCommandScopeChat", _ScopeBase)
 telegram_stub.BotCommandScopeChatAdministrators = getattr(telegram_stub, "BotCommandScopeChatAdministrators", _ScopeBase)
 telegram_stub.BotCommandScopeAllGroupChats = getattr(telegram_stub, "BotCommandScopeAllGroupChats", _ScopeBase)
@@ -402,3 +420,37 @@ class ServerWebhookRetryTestCase(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(response, {"ok": True})
         notify_mock.assert_awaited_once_with(server.tg_app.bot, payload)
+
+    async def test_sync_bot_commands_toggles_chat_menu_button(self) -> None:
+        fake_bot = AsyncMock()
+        fake_app = types.SimpleNamespace(bot=fake_bot)
+
+        with (
+            patch.object(server, "tg_app", fake_app),
+            patch.object(server, "resolve_command_scope_chat_ids", AsyncMock(return_value=(10001, None))),
+            patch.object(
+                server.runtime_settings_service,
+                "get_mini_app_url",
+                AsyncMock(return_value="https://ember.example.com"),
+            ),
+        ):
+            await server.sync_bot_commands()
+
+        menu_btn = fake_bot.set_chat_menu_button.call_args.kwargs["menu_button"]
+        self.assertIsInstance(menu_btn, server.MenuButtonWebApp)
+        self.assertEqual(menu_btn.web_app.url, "https://ember.example.com")
+
+        fake_bot.reset_mock()
+        with (
+            patch.object(server, "tg_app", fake_app),
+            patch.object(server, "resolve_command_scope_chat_ids", AsyncMock(return_value=(10001, None))),
+            patch.object(
+                server.runtime_settings_service,
+                "get_mini_app_url",
+                AsyncMock(return_value=""),
+            ),
+        ):
+            await server.sync_bot_commands()
+
+        restored_btn = fake_bot.set_chat_menu_button.call_args.kwargs["menu_button"]
+        self.assertIsInstance(restored_btn, server.MenuButtonCommands)

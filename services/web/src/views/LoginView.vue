@@ -9,6 +9,7 @@ import TelegramLoginWidget from '@/components/TelegramLoginWidget.vue'
 import { useAuthStore } from '@/store/auth'
 import { useUserStore } from '@/store/user'
 import { resetAllStores } from '@/store/reset'
+import { getTelegramWebAppInitData, isTelegramMiniApp } from '@/utils/telegram-webapp'
 import type { TelegramLoginPayload } from '@/types/api'
 import { User, Lock, ArrowLeft, RefreshRight } from '@element-plus/icons-vue'
 
@@ -23,6 +24,8 @@ const form = ref({
 const loading = ref(false)
 const telegramLoading = ref(false)
 const telegramWidgetError = ref('')
+const inTelegramMiniApp = computed(() => isTelegramMiniApp())
+const autoBindTelegramWebApp = ref(true)
 const recoveryLoading = ref(false)
 const redirectTarget = ref('/console/dashboard')
 const turnstileToken = ref('')
@@ -57,6 +60,9 @@ const isTurnstileEnabled = computed(() => {
 const turnstileSiteKey = computed(() => authStore.protectionConfig?.turnstileSiteKey?.trim() ?? '')
 
 const isTelegramLoginEnabled = computed(() => {
+  if (inTelegramMiniApp.value) {
+    return false
+  }
   const config = authStore.protectionConfig
   return Boolean(config?.telegramLoginEnabled && config.telegramBotUsername?.trim())
 })
@@ -211,7 +217,19 @@ const handleLogin = async () => {
       ...(turnstileToken.value ? { turnstileToken: turnstileToken.value } : {})
     }
     const result = await authStore.login(payload)
-    ElMessage.success('登录成功')
+    const miniAppInitData = inTelegramMiniApp.value && autoBindTelegramWebApp.value
+      ? getTelegramWebAppInitData()
+      : ''
+    if (miniAppInitData) {
+      try {
+        await authStore.bindTelegramByWebApp(miniAppInitData)
+        ElMessage.success('登录成功，已自动绑定当前 Telegram')
+      } catch {
+        ElMessage.warning('登录成功，但自动绑定 Telegram 失败，可在账号中心重试')
+      }
+    } else {
+      ElMessage.success('登录成功')
+    }
     if (result.user.passwordResetRequired) {
       ElMessage.warning('当前账号必须先修改密码')
       await router.replace({ name: 'console-account' })
@@ -303,6 +321,14 @@ const handleTelegramAuth = async (payload: TelegramLoginPayload) => {
         </EmberEmptyStateCard>
 
         <el-form :model="form" @submit.prevent="handleLogin" size="large" class="space-y-6">
+          <div
+            v-if="inTelegramMiniApp && (authStore.telegramWebAppUnbound || authStore.telegramWebAppAuthError)"
+            class="rounded-xl border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 text-xs text-amber-900"
+            data-testid="telegram-mini-app-notice"
+          >
+            {{ authStore.telegramWebAppAuthError || '当前 Telegram 账号尚未绑定 Ember 账号，请登录或注册。' }}
+          </div>
+
           <div class="space-y-4">
             <div class="space-y-1">
               <label for="login-username" class="text-xs font-semibold text-text-secondary uppercase tracking-wider ml-1">用户名</label>
@@ -326,6 +352,11 @@ const handleTelegramAuth = async (payload: TelegramLoginPayload) => {
                 :prefix-icon="Lock"
                 show-password
               />
+            </div>
+            <div v-if="inTelegramMiniApp && authStore.telegramWebAppUnbound" class="pt-1">
+              <el-checkbox v-model="autoBindTelegramWebApp" data-testid="telegram-auto-bind-checkbox">
+                登录后自动绑定当前 Telegram
+              </el-checkbox>
             </div>
           </div>
 

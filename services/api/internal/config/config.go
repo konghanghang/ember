@@ -319,6 +319,27 @@ func (s *ConfigService) IsTelegramLoginReady() bool {
 		strings.TrimSpace(s.GetString("TELEGRAM_BOT_TOKEN")) != ""
 }
 
+// IsTelegramMiniAppEnabled 返回是否启用 Telegram Mini App 开关。
+func (s *ConfigService) IsTelegramMiniAppEnabled() bool {
+	return s.GetString("TELEGRAM_MINI_APP_ENABLED") == "true"
+}
+
+// GetTelegramMiniAppURL 返回已规范化的 Telegram Mini App HTTPS 根地址（无末尾斜杠）。
+func (s *ConfigService) GetTelegramMiniAppURL() string {
+	normalized, err := normalizeTelegramMiniAppURL(s.GetString("TELEGRAM_MINI_APP_URL"))
+	if err != nil {
+		return ""
+	}
+	return normalized
+}
+
+// IsTelegramMiniAppReady 返回 Telegram Mini App 是否满足启用、HTTPS 地址与 Bot Token 全部前提。
+func (s *ConfigService) IsTelegramMiniAppReady() bool {
+	return s.IsTelegramMiniAppEnabled() &&
+		s.GetTelegramMiniAppURL() != "" &&
+		strings.TrimSpace(s.GetString("TELEGRAM_BOT_TOKEN")) != ""
+}
+
 // IsTelegramExpiryReminderEnabled 返回是否启用限时权益到期私聊预警。
 func (s *ConfigService) IsTelegramExpiryReminderEnabled() bool {
 	return s.GetString("TELEGRAM_EXPIRY_REMINDER_ENABLED") == "true"
@@ -1924,6 +1945,36 @@ func getConfigDefinitions() []ConfigDefinition {
 			Normalize:       normalizeBoolean,
 		},
 		{
+			Key:             "TELEGRAM_MINI_APP_ENABLED",
+			EnvKey:          "TELEGRAM_MINI_APP_ENABLED",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram Mini App 开关",
+			Description:     "启用后在 Bot 主菜单、提醒卡片与左下角菜单按钮挂载小程序入口，并开放 WebApp 免密登录与顺手绑定（关闭时自动恢复左下角 / 命令按钮）",
+			Type:            ConfigValueBoolean,
+			DefaultValue:    "false",
+			Editable:        true,
+			RestartRequired: false,
+			Validate:        validateBoolean,
+			Normalize:       normalizeBoolean,
+		},
+		{
+			Key:             "TELEGRAM_MINI_APP_URL",
+			EnvKey:          "TELEGRAM_MINI_APP_URL",
+			Group:           ConfigGroupNotification,
+			GroupLabel:      "通知与 Bot",
+			Label:           "Telegram Mini App 地址",
+			Description:     "Ember Web 公开 HTTPS 根地址（如 https://ember.example.com），用于 Bot 生成小程序入口与续费直达按钮",
+			Type:            ConfigValueString,
+			DefaultValue:    "",
+			Placeholder:     "https://ember.example.com",
+			Editable:        true,
+			RestartRequired: false,
+			AllowEmpty:      true,
+			Validate:        validateTelegramMiniAppURLAllowEmpty,
+			Normalize:       normalizeTelegramMiniAppURL,
+		},
+		{
 			Key:             "TELEGRAM_EXPIRY_REMINDER_ENABLED",
 			EnvKey:          "TELEGRAM_EXPIRY_REMINDER_ENABLED",
 			Group:           ConfigGroupNotification,
@@ -2306,6 +2357,26 @@ func validateTelegramBotUsernameAllowEmpty(value string) error {
 	}
 	if _, ok := NormalizeTelegramBotUsername(trimmed); !ok {
 		return errors.New("Telegram Bot 用户名仅支持 3-64 位字母、数字和下划线")
+	}
+	return nil
+}
+
+func normalizeTelegramMiniAppURL(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", nil
+	}
+	return strings.TrimRight(trimmed, "/"), nil
+}
+
+func validateTelegramMiniAppURLAllowEmpty(value string) error {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return nil
+	}
+	parsed, err := neturl.Parse(trimmed)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || strings.TrimSpace(parsed.Host) == "" {
+		return errors.New("Telegram Mini App 地址必须为有效的 https:// URL")
 	}
 	return nil
 }
