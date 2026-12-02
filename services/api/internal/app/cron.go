@@ -166,6 +166,10 @@ func initCronJobs() func() {
 		taskRegistered = true
 	}
 
+	reminderSchedule := configService.GetString("TELEGRAM_REMINDER_SCHEDULE")
+	if reminderSchedule == "" {
+		reminderSchedule = "30 19 * * *"
+	}
 	reminderWorker := &telegrampkg.ProactiveReminderWorker{
 		DB:                db.DB,
 		Config:            configService,
@@ -176,14 +180,14 @@ func initCronJobs() func() {
 		RetentionSchedule: retentionSchedule,
 		RateLimitDelay:    50 * time.Millisecond,
 	}
-	if _, err := c.AddFunc("0 10 * * *", func() {
+	if _, err := c.AddFunc(reminderSchedule, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
 		if _, err := reminderWorker.Run(ctx, time.Now()); err != nil {
 			log.Printf("[Cron] Telegram 主动预警扫描失败：%v", err)
 		}
 	}); err != nil {
-		log.Printf("定时任务注册失败（Telegram 主动预警）：%v", err)
+		log.Printf("定时任务注册失败（Telegram 主动预警 schedule=%q）：%v", reminderSchedule, err)
 	} else {
 		taskRegistered = true
 	}

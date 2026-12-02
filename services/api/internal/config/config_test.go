@@ -694,6 +694,11 @@ func TestValidateTelegramBotUsername(t *testing.T) {
 			t.Fatalf("expected %q to fail reminder days validation", bad)
 		}
 	}
+
+	schedDef, exists := getConfigDefinitionMap()["TELEGRAM_REMINDER_SCHEDULE"]
+	if !exists || !schedDef.Editable || !schedDef.RestartRequired || schedDef.DefaultValue != "30 19 * * *" || schedDef.Group != ConfigGroupNotification {
+		t.Fatalf("unexpected TELEGRAM_REMINDER_SCHEDULE definition: %+v", schedDef)
+	}
 }
 
 func TestTurnstileConfigDefinitions(t *testing.T) {

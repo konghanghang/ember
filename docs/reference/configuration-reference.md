@@ -112,6 +112,7 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 | `TELEGRAM_EXPIRY_REMINDER_DAYS` | 否 | 否 | 到期预警提前天数（逗号分隔正整数 `1..365`，默认 `3,1`） |
 | `TELEGRAM_RETENTION_REMINDER_ENABLED` | 否 | 否 | 观看保号临检未达标私聊预警开关（默认 `false`） |
 | `TELEGRAM_RETENTION_REMINDER_LEAD_DAYS` | 否 | 否 | 观看保号临检提前预警天数（`1..30`，默认 `3`） |
+| `TELEGRAM_REMINDER_SCHEDULE` | 否 | 是 | 到期预警与保号临检提醒的 cron 调度表达式（按 `CRON_TIMEZONE` 执行，默认 `30 19 * * *`） |
 | `STRIPE_SECRET_KEY` | 是 | 否 | Stripe 服务端密钥 |
 | `STRIPE_SUCCESS_URL` | 否 | 否 | Stripe 支付成功跳转地址 |
 | `STRIPE_CANCEL_URL` | 否 | 否 | Stripe 支付取消跳转地址 |
