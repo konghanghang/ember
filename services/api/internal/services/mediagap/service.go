@@ -18,6 +18,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	moviepilotint "github.com/konghang/ember/backend/internal/integrations/moviepilot"
+	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/models"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	"gorm.io/gorm"
@@ -137,6 +138,7 @@ type Service struct {
 	moviepilot          gapMoviePilotClient
 	httpClient          *http.Client
 	tmdbAPIKey          string
+	notifySummaryFn     func(notifierint.MediaGapSummaryNotification)
 
 	tmdbCache *tmdbcache.Store
 }
@@ -382,7 +384,49 @@ func (s *Service) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error
 
 	log.Printf("[MediaGap] 扫描完成 tmdbId=%s scannedSeries=%d skippedSeries=%d examined=%d created=%d updated=%d ingested=%d",
 		strings.TrimSpace(req.TMDBID), result.ScannedSeries, result.SkippedSeries, result.ExaminedEpisodes, result.Created, result.Updated, result.Ingested)
+	if result.Created > 0 {
+		s.notifyNewGapSummary(ctx, result)
+	}
 	return result, nil
+}
+
+// notifyNewGapSummary 在缺集扫描存在新增工单时向管理员推送精简摘要（零新增静默）。
+func (s *Service) notifyNewGapSummary(ctx context.Context, result *ScanResult) {
+	if result == nil || result.Created <= 0 {
+		return
+	}
+	var totalOpen int64
+	var sampleShows []string
+	if db.DB != nil {
+		openStatuses := []models.MediaGapStatus{
+			models.MediaGapStatusMissing,
+			models.MediaGapStatusSearched,
+			models.MediaGapStatusRequested,
+			models.MediaGapStatusDispatchFailed,
+		}
+		_ = db.DB.WithContext(ctx).Model(&models.MediaGap{}).
+			Where("status IN ?", openStatuses).Count(&totalOpen).Error
+		_ = db.DB.WithContext(ctx).Model(&models.MediaGap{}).
+			Distinct("series_name").
+			Where("status IN ?", openStatuses).
+			Order("series_name ASC").
+			Limit(5).
+			Pluck("series_name", &sampleShows).Error
+	}
+
+	loc := configpkg.LoadConfiguredTimezone()
+	payload := notifierint.MediaGapSummaryNotification{
+		ScannedSeries: result.ScannedSeries,
+		NewGapCount:   result.Created,
+		TotalOpenGaps: totalOpen,
+		SampleShows:   sampleShows,
+		ScannedAt:     result.ScannedAt.In(loc).Format(time.RFC3339),
+	}
+	if s.notifySummaryFn != nil {
+		s.notifySummaryFn(payload)
+		return
+	}
+	go notifierint.GetSharedBotNotifier().NotifyMediaGapSummary(payload)
 }
 
 func (s *Service) ScanMediaGaps(ctx context.Context, tmdbID *string) (*ScanResult, error) {

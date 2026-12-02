@@ -1,8 +1,8 @@
 # Bot 管理员移动端快捷运维与异常告警实现方案
 
-> 状态：待开发
+> 状态：已完成本地实现与验证（待提交后归档）
 > 负责人：Ember
-> 更新时间：2026-12-01
+> 更新时间：2026-12-02
 
 ## 背景
 
@@ -139,8 +139,11 @@
 
 ## 状态与推进清单
 
-- 已完成项：后端既有管理 Service、Bot 管理员判定及与 `device-risk-automation.md` 的衔接边界核对完成，计划落稿。
-- 剩余项：API 内部管理路由与双层鉴权、缺集摘要与设备告警通知接入、Bot 管理员命令与回调拆分实现、全链路 mock 单测、文档同步。
+- 已完成项：
+  - API 新增 `InternalAdminHandler` 与 9 个 `/api/v1/internal/admin/*` 双层鉴权内部路由（校验 `InternalAuth` + `adminTelegramId`），禁止通过 Bot 重置管理员密码并记录 `source=telegram_bot` 审计日志；`mediagap` 扫描新增缺集时触发管理员摘要通知；补齐单测。
+  - Bot 新增独立模块 `admin_ops_handler.py`、对应 `api_client` 方法与格式化模板，接入 `/sessions`、`/status`、`/user`（含二次确认写操作）、`/gencode`、`/notify/media-gap-summary` 与 `/notify/device-risk`（短 token 控制 `callback_data <= 64` 字节），补齐 pytest 单测。
+  - 已同步更新 `bot-architecture-reference.md` 与 `api-endpoint-catalog.md`。
+- 剩余项：合入提交及真实管理员私聊手工验测。
 - 归档条件：代码与单测合入 `master`、现行参考文档同步完成并通过编译与测试后，移入 `docs/archive/plan/bot-telegram/`（设备风控检测侧若尚未落地，告警端点与回调需通过 mock 测试锁定合同后再归档本计划）。
 
 ## 落地后文档处理

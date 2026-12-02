@@ -237,6 +237,15 @@
 | POST | `/api/v1/internal/telegram/reject-request/peek` | 非破坏读取同一 `chatId + adminUserId` 最近点击的未过期记录，直接返回现有记录字段；无记录 404 |
 | POST | `/api/v1/internal/telegram/reject-request/complete` | 提交 `pendingRequestId/chatId/adminUserId/reason`，事务内完成拒绝；返回 `subscriptionId/status/changed/rejectReason`，终态重放不重复通知 |
 | POST | `/api/v1/internal/telegram/reject-request/pop` | 旧 Bot 升级过渡入口，仍弹出并删除记录；所有旧 Bot 退出且无需回滚后移除，新 Bot 禁止调用 |
+| GET | `/api/v1/internal/admin/sessions` | Bot 管理员查询当前 Emby 实时播放会话（校验 `adminTelegramId`） |
+| GET | `/api/v1/internal/admin/status` | Bot 管理员查询系统概览、待审核订阅与 Emby 连通性（校验 `adminTelegramId`） |
+| POST | `/api/v1/internal/admin/users/search` | Bot 管理员按关键词查询用户脱敏摘要（最多 5 条） |
+| POST | `/api/v1/internal/admin/users/:id/extend` | Bot 管理员延长指定用户有效期并记录审计日志 |
+| PUT | `/api/v1/internal/admin/users/:id/emby-access` | Bot 管理员禁用或恢复指定用户 Emby 访问权限 |
+| POST | `/api/v1/internal/admin/users/:id/reset-password` | Bot 管理员重置普通用户密码并返回一次性临时密码（禁止重置管理员） |
+| GET | `/api/v1/internal/admin/plan-groups` | Bot 管理员查询可选套餐分组列表（供 `/gencode` 使用） |
+| POST | `/api/v1/internal/admin/redemption-codes` | Bot 管理员生成单张兑换码（`maxUses=1`） |
+| POST | `/api/v1/internal/admin/devices/logout/:deviceId` | Bot 管理员强制注销设备并写入 `device_actions` 审计（已离线按幂等成功返回） |
 
 ## 6. API 响应格式约定
 

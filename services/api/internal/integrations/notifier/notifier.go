@@ -446,3 +446,36 @@ func (n *BotNotifier) NotifyRetentionReminder(data RetentionReminderNotification
 	}
 	return &resp, nil
 }
+
+// MediaGapSummaryNotification 是缺集扫描新增缺集时推送给管理员的摘要载荷。
+type MediaGapSummaryNotification struct {
+	ScanID        string   `json:"scanId,omitempty"`
+	ScannedSeries int      `json:"scannedSeries"`
+	NewGapCount   int      `json:"newGapCount"`
+	TotalOpenGaps int64    `json:"totalOpenGaps"`
+	SampleShows   []string `json:"sampleShows,omitempty"`
+	ScannedAt     string   `json:"scannedAt"`
+}
+
+// NotifyMediaGapSummary 向管理员推送缺集扫描新增摘要（fire-and-forget）。
+func (n *BotNotifier) NotifyMediaGapSummary(data MediaGapSummaryNotification) {
+	n.post("/notify/media-gap-summary", data)
+}
+
+// DeviceRiskNotification 是设备风控异常告警推送给管理员的载荷。
+type DeviceRiskNotification struct {
+	RiskEventID string `json:"riskEventId,omitempty"`
+	UserID      string `json:"userId,omitempty"`
+	Username    string `json:"username"`
+	DeviceID    string `json:"deviceId"`
+	DeviceName  string `json:"deviceName"`
+	ClientName  string `json:"clientName"`
+	RiskType    string `json:"riskType"`
+	Reason      string `json:"reason,omitempty"`
+	DetectedAt  string `json:"detectedAt"`
+}
+
+// NotifyDeviceRisk 向管理员推送设备风险告警及一键注销入口（fire-and-forget）。
+func (n *BotNotifier) NotifyDeviceRisk(data DeviceRiskNotification) {
+	n.post("/notify/device-risk", data)
+}

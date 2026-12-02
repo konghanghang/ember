@@ -45,6 +45,17 @@ from app.config import (
     TELEGRAM_WEBHOOK_SECRET,
     WEBHOOK_URL,
 )
+from app.handlers.admin_ops_handler import (
+    handle_admin_device_callback,
+    handle_admin_gencode,
+    handle_admin_gencode_callback,
+    handle_admin_sessions,
+    handle_admin_status,
+    handle_admin_user,
+    handle_admin_user_callback,
+    send_device_risk_notification,
+    send_media_gap_summary_notification,
+)
 from app.handlers.self_service_handler import (
     handle_buy,
     handle_buy_callback,
@@ -183,6 +194,9 @@ tg_app.add_handler(CallbackQueryHandler(handle_latest_callback, pattern=r"^lates
 tg_app.add_handler(CallbackQueryHandler(handle_stats_callback, pattern=r"^stats:"))
 tg_app.add_handler(CallbackQueryHandler(handle_rank_callback, pattern=r"^rank:"))
 tg_app.add_handler(CallbackQueryHandler(handle_buy_callback, pattern=r"^buy:"))
+tg_app.add_handler(CallbackQueryHandler(handle_admin_user_callback, pattern=r"^adm_user:"))
+tg_app.add_handler(CallbackQueryHandler(handle_admin_gencode_callback, pattern=r"^adm_gc:"))
+tg_app.add_handler(CallbackQueryHandler(handle_admin_device_callback, pattern=r"^adm_dev:"))
 tg_app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
 tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_pending_reject_reason))
 tg_app.add_handler(CommandHandler("start", handle_start))
@@ -202,6 +216,10 @@ tg_app.add_handler(CommandHandler("resetpw", handle_resetpw))
 tg_app.add_handler(CommandHandler("search", handle_search))
 tg_app.add_handler(CommandHandler("refresh_menu", handle_refresh_menu))
 tg_app.add_handler(CommandHandler("refresh_menu_chat", handle_refresh_menu_chat))
+tg_app.add_handler(CommandHandler("sessions", handle_admin_sessions))
+tg_app.add_handler(CommandHandler("status", handle_admin_status))
+tg_app.add_handler(CommandHandler("user", handle_admin_user))
+tg_app.add_handler(CommandHandler("gencode", handle_admin_gencode))
 
 
 async def register_webhook_with_retry(stop_event: asyncio.Event) -> bool:
@@ -599,6 +617,26 @@ async def notify_retention_reminder(request: Request):
 
     data = await request.json()
     return await send_retention_reminder_notification(tg_app.bot, data)
+
+
+@app.post("/notify/media-gap-summary")
+async def notify_media_gap_summary(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    return await send_media_gap_summary_notification(tg_app.bot, data)
+
+
+@app.post("/notify/device-risk")
+async def notify_device_risk(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    return await send_device_risk_notification(tg_app.bot, data)
 
 
 def run() -> None:

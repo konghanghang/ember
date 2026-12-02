@@ -902,3 +902,145 @@ async def get_server_info(telegram_id: int) -> Optional[dict]:
         {"telegramId": telegram_id},
         "查询服务器信息失败",
     )
+
+
+async def _call_internal_admin(
+    endpoint: str,
+    method: str,
+    path: str,
+    default_error: str,
+    *,
+    payload: dict[str, Any] | None = None,
+    params: dict[str, Any] | None = None,
+) -> Optional[dict]:
+    """调用管理员 Internal API 并统一处理响应与错误透传。"""
+    response, elapsed_ms = await _request(
+        endpoint,
+        method,
+        f"{API_URL}{path}",
+        timeout=_DEFAULT_TIMEOUT,
+        headers=_INTERNAL_HEADERS,
+        json=payload,
+        params=params,
+    )
+    if response is None:
+        return None
+    body = _load_json(response, endpoint, method, elapsed_ms=elapsed_ms)
+    if not isinstance(body, dict):
+        return None
+    if response.status_code == 200:
+        return body
+    return {"error": body.get("error", default_error), "status": response.status_code}
+
+
+async def admin_get_sessions(admin_telegram_id: int) -> Optional[dict]:
+    """管理员查询当前在线播放会话。"""
+    return await _call_internal_admin(
+        "admin_get_sessions",
+        "GET",
+        "/api/v1/internal/admin/sessions",
+        "查询在线会话失败",
+        params={"adminTelegramId": admin_telegram_id},
+    )
+
+
+async def admin_get_status(admin_telegram_id: int) -> Optional[dict]:
+    """管理员查询系统状态与 Emby 连通性。"""
+    return await _call_internal_admin(
+        "admin_get_status",
+        "GET",
+        "/api/v1/internal/admin/status",
+        "查询系统状态失败",
+        params={"adminTelegramId": admin_telegram_id},
+    )
+
+
+async def admin_search_users(admin_telegram_id: int, keyword: str, limit: int = 5) -> Optional[dict]:
+    """管理员按用户名或邮箱查询用户摘要。"""
+    return await _call_internal_admin(
+        "admin_search_users",
+        "POST",
+        "/api/v1/internal/admin/users/search",
+        "查询用户失败",
+        payload={"adminTelegramId": admin_telegram_id, "keyword": keyword, "limit": limit},
+    )
+
+
+async def admin_extend_user(admin_telegram_id: int, user_id: str, days: int) -> Optional[dict]:
+    """管理员为指定用户延长有效期。"""
+    encoded_id = quote(user_id, safe="")
+    return await _call_internal_admin(
+        "admin_extend_user",
+        "POST",
+        f"/api/v1/internal/admin/users/{encoded_id}/extend",
+        "延期失败",
+        payload={"adminTelegramId": admin_telegram_id, "days": days},
+    )
+
+
+async def admin_update_user_emby_access(admin_telegram_id: int, user_id: str, disabled: bool) -> Optional[dict]:
+    """管理员禁用或恢复指定用户 Emby 访问权限。"""
+    encoded_id = quote(user_id, safe="")
+    return await _call_internal_admin(
+        "admin_update_user_emby_access",
+        "PUT",
+        f"/api/v1/internal/admin/users/{encoded_id}/emby-access",
+        "更新 Emby 访问状态失败",
+        payload={"adminTelegramId": admin_telegram_id, "disabled": disabled},
+    )
+
+
+async def admin_reset_user_password(admin_telegram_id: int, user_id: str) -> Optional[dict]:
+    """管理员重置普通用户密码并获取一次性临时密码。"""
+    encoded_id = quote(user_id, safe="")
+    return await _call_internal_admin(
+        "admin_reset_user_password",
+        "POST",
+        f"/api/v1/internal/admin/users/{encoded_id}/reset-password",
+        "重置密码失败",
+        payload={"adminTelegramId": admin_telegram_id},
+    )
+
+
+async def admin_get_plan_groups(admin_telegram_id: int) -> Optional[dict]:
+    """管理员查询可选套餐分组列表。"""
+    return await _call_internal_admin(
+        "admin_get_plan_groups",
+        "GET",
+        "/api/v1/internal/admin/plan-groups",
+        "查询分组列表失败",
+        params={"adminTelegramId": admin_telegram_id},
+    )
+
+
+async def admin_create_redemption_code(
+    admin_telegram_id: int,
+    group_key: str,
+    validity_type: str,
+    default_days: int,
+) -> Optional[dict]:
+    """管理员生成单张兑换码。"""
+    return await _call_internal_admin(
+        "admin_create_redemption_code",
+        "POST",
+        "/api/v1/internal/admin/redemption-codes",
+        "生成兑换码失败",
+        payload={
+            "adminTelegramId": admin_telegram_id,
+            "registrationPlanGroup": group_key,
+            "validityType": validity_type,
+            "defaultDays": default_days,
+        },
+    )
+
+
+async def admin_logout_device(admin_telegram_id: int, device_id: str, risk_event_id: str = "") -> Optional[dict]:
+    """管理员强制注销指定 Emby 设备。"""
+    encoded_id = quote(device_id, safe="")
+    return await _call_internal_admin(
+        "admin_logout_device",
+        "POST",
+        f"/api/v1/internal/admin/devices/logout/{encoded_id}",
+        "注销设备失败",
+        payload={"adminTelegramId": admin_telegram_id, "riskEventId": risk_event_id},
+    )

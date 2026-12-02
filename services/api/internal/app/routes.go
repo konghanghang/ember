@@ -190,6 +190,15 @@ func registerInternalRoutes(api *gin.RouterGroup, h *appHandlers) {
 	internal.POST("/telegram/polling-lock/acquire", h.telegram.AcquirePollingLock)
 	internal.POST("/telegram/polling-lock/renew", h.telegram.RenewPollingLock)
 	internal.POST("/telegram/polling-lock/release", h.telegram.ReleasePollingLock)
+	internal.GET("/admin/sessions", h.internalAdmin.GetSessions)
+	internal.GET("/admin/status", h.internalAdmin.GetStatus)
+	internal.POST("/admin/users/search", h.internalAdmin.SearchUsers)
+	internal.POST("/admin/users/:id/extend", h.internalAdmin.ExtendUserExpiry)
+	internal.PUT("/admin/users/:id/emby-access", h.internalAdmin.UpdateUserEmbyAccess)
+	internal.POST("/admin/users/:id/reset-password", h.internalAdmin.ResetUserPassword)
+	internal.GET("/admin/plan-groups", h.internalAdmin.GetPlanGroups)
+	internal.POST("/admin/redemption-codes", h.internalAdmin.CreateRedemptionCode)
+	internal.POST("/admin/devices/logout/:deviceId", h.internalAdmin.LogoutDevice)
 }
 
 func registerAuthenticatedRoutes(api *gin.RouterGroup, h *appHandlers) {

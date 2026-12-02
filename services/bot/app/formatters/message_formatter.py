@@ -741,6 +741,10 @@ def format_help_message(is_admin: bool = False) -> str:
         lines.extend([
             "",
             "<b>管理员命令</b>",
+            "• <code>/sessions</code> — 查看实时在线播放会话（私聊）",
+            "• <code>/status</code> — 查看系统概览与 Emby 连通性（私聊）",
+            "• <code>/user 关键词</code> — 查询用户并快捷延期/控权/重置密码（私聊）",
+            "• <code>/gencode [分组] [天数|permanent]</code> — 快捷生成单张兑换码（私聊）",
             "• <code>/refresh_menu</code> — 强制刷新当前群菜单（群聊）",
             "• <code>/refresh_menu_chat chatId userId</code> — 定向清理群成员旧菜单",
         ])
@@ -1043,3 +1047,130 @@ def make_retention_reminder_keyboard() -> InlineKeyboardMarkup:
             InlineKeyboardButton("🖥 服务器信息", callback_data="menu:server"),
         ],
     ])
+
+
+def format_admin_sessions(payload: dict) -> str:
+    """格式化管理员 /sessions 实时在线播放会话列表。"""
+    sessions = payload.get("data") or []
+    total = int(payload.get("total", len(sessions)) or 0)
+    if not sessions:
+        return "📺 <b>实时播放会话</b>\n\n当前无活跃播放。"
+
+    lines = [f"📺 <b>实时播放会话</b>（当前在线：{total}）", ""]
+    for idx, item in enumerate(sessions[:20], start=1):
+        user_name = escape(str(item.get("userName") or "未知用户"))
+        client = escape(str(item.get("client") or "未知客户端"))
+        device = escape(str(item.get("deviceName") or ""))
+        series_name = str(item.get("seriesName") or "").strip()
+        item_name = str(item.get("itemName") or "未知内容").strip()
+        title = escape(f"{series_name} - {item_name}" if series_name else item_name)
+        play_method = escape(str(item.get("playMethod") or ""))
+        paused = "⏸" if item.get("isPaused") else "▶️"
+        runtime = int(item.get("runTimeTicks", 0) or 0)
+        pos = int(item.get("positionTicks", 0) or 0)
+        progress = f" {int(pos * 100 / runtime)}%" if runtime > 0 else ""
+        device_part = f" / {device}" if device else ""
+        method_part = f" · {play_method}" if play_method else ""
+        lines.append(f"{idx}. {paused} <b>{user_name}</b> — {title}")
+        lines.append(f"   {client}{device_part}{method_part}{progress}")
+    return clamp_telegram_html("\n".join(lines))
+
+
+def format_admin_status(payload: dict) -> str:
+    """格式化管理员 /status 系统概览与 Emby 连通性。"""
+    emby_ok = bool(payload.get("embyConnected"))
+    emby_text = "✅ 正常" if emby_ok else f"❌ 异常（{escape(str(payload.get('embyError') or '不可达'))}）"
+    user_count = int(payload.get("userCount", 0) or 0)
+    active_users = int(payload.get("activeUserCount", 0) or 0)
+    pending_subs = int(payload.get("pendingSubscriptions", 0) or 0)
+    checked_at = escape(_format_reminder_timestamp(payload.get("checkedAt")))
+    tz_name = escape(str(payload.get("businessTimezone") or "Asia/Shanghai"))
+
+    lines = [
+        "🩺 <b>系统状态概览</b>",
+        "",
+        f"Emby 连通性：{emby_text}",
+        f"用户统计：总计 <b>{user_count}</b> · 有效 <b>{active_users}</b>",
+        f"待审核订阅：<b>{pending_subs}</b>",
+    ]
+    media_stats = payload.get("mediaStats")
+    if isinstance(media_stats, dict):
+        movies = int(media_stats.get("movieCount", 0) or 0)
+        series = int(media_stats.get("seriesCount", 0) or 0)
+        episodes = int(media_stats.get("episodeCount", 0) or 0)
+        lines.append(f"媒体库：电影 <b>{movies}</b> · 剧集 <b>{series}</b> · 总集数 <b>{episodes}</b>")
+    lines.append(f"检查时间：<code>{checked_at}</code>（{tz_name}）")
+    return clamp_telegram_html("\n".join(lines))
+
+
+def format_admin_user_detail(user: dict) -> str:
+    """格式化管理员 /user 用户详情卡片。"""
+    username = escape(str(user.get("username") or "未知"))
+    email = escape(str(user.get("email") or "未设置"))
+    role = "管理员" if str(user.get("role") or "") == "admin" else "普通用户"
+    active_text = "✅ 启用" if user.get("isActive") else "🚫 已禁用"
+    emby_text = "🔒 已禁用" if user.get("embyAccessDisabled") else "✅ 正常"
+    tg_text = "✅ 已绑定" if user.get("telegramBound") else "未绑定"
+    group_name = escape(str(user.get("effectivePlanGroupName") or user.get("effectivePlanGroup") or "默认组"))
+    expires_raw = user.get("expiresAt")
+    expires_text = escape(_format_reminder_timestamp(expires_raw)) if expires_raw else "永久 / 未设置"
+
+    lines = [
+        f"👤 <b>用户详情：{username}</b>",
+        "",
+        f"角色：{role} · 账号状态：{active_text}",
+        f"邮箱：<code>{email}</code>",
+        f"当前分组：<b>{group_name}</b>",
+        f"到期时间：<code>{expires_text}</code>",
+        f"Emby 访问：{emby_text} · Telegram：{tg_text}",
+    ]
+    return clamp_telegram_html("\n".join(lines))
+
+
+def format_media_gap_summary(data: dict) -> str:
+    """格式化缺集扫描新增摘要管理员通知。"""
+    scanned = int(data.get("scannedSeries", 0) or 0)
+    new_gaps = int(data.get("newGapCount", 0) or 0)
+    total_open = int(data.get("totalOpenGaps", 0) or 0)
+    scanned_at = escape(_format_reminder_timestamp(data.get("scannedAt")))
+    samples = data.get("sampleShows") or []
+
+    lines = [
+        "🧩 <b>缺集扫描新增摘要</b>",
+        "",
+        f"本次新增缺集：<b>{new_gaps}</b> 集（扫描剧集 {scanned} 部）",
+        f"当前待处理总缺集：<b>{total_open}</b> 集",
+        f"扫描时间：<code>{scanned_at}</code>",
+    ]
+    if samples:
+        lines.append("")
+        lines.append("涉及剧集示例：")
+        for show in samples[:5]:
+            lines.append(f"• {escape(str(show))}")
+    lines.append("")
+    lines.append("请前往 Ember 管理后台「缺集管理」处理。")
+    return clamp_telegram_html("\n".join(lines))
+
+
+def format_device_risk_alert(data: dict, *, resolved_text: str | None = None) -> str:
+    """格式化设备风控异常告警管理员通知。"""
+    username = escape(str(data.get("username") or "未知用户"))
+    device_name = escape(str(data.get("deviceName") or "未知设备"))
+    client_name = escape(str(data.get("clientName") or "未知客户端"))
+    risk_type = escape(str(data.get("riskType") or "设备异常"))
+    reason = str(data.get("reason") or "").strip()
+    detected_at = escape(_format_reminder_timestamp(data.get("detectedAt")))
+
+    lines = [
+        "🚨 <b>设备异常告警</b>",
+        "",
+        f"用户：<b>{username}</b>",
+        f"设备：{device_name}（{client_name}）",
+        f"风险类型：<b>{risk_type}</b>",
+    ]
+    if reason:
+        lines.append(f"说明：{escape(reason)}")
+    lines.append(f"检测时间：<code>{detected_at}</code>")
+    if resolved_text:
+        lines.extend(["", f"处置结果：{escape(resolved_text)}"])
+    return clamp_telegram_html("\n".join(lines))

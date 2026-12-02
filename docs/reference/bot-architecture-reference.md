@@ -34,6 +34,8 @@ Telegram 用户操作 → Telegram → Bot Polling → Bot 处理 → 调用 Go 
 | `POST /notify/ranking` | 接收排行榜通知 |
 | `POST /notify/expiry-reminder` | 接收限时权益到期预警私聊通知（返回 `{ok, sent, errorCode?}`） |
 | `POST /notify/retention-reminder` | 接收观看保号临检预警私聊通知（返回 `{ok, sent, errorCode?}`） |
+| `POST /notify/media-gap-summary` | 接收缺集扫描新增摘要并推送管理员（零新增静默） |
+| `POST /notify/device-risk` | 接收设备异常告警并向管理员推送带短 token 一键注销按钮卡片 |
 
 排行榜载荷的 `snapshotAt` 为 API 按 `CRON_TIMEZONE` 输出的带 offset RFC3339，Bot 按该时区分量显示“生成于”，不再次套用进程本地时区。日期范围已由 API 转成实际覆盖日期；旧载荷兼容与清理条件见 [Playback Reporting 合同](./playback-reporting-api-contract.md#61-ember-快照存储与展示合同)。可选 `batchId` 用于关联 API / Bot 日志，旧 API 缺失该字段仍可发送。
 
@@ -53,9 +55,9 @@ Telegram 用户操作 → Telegram → Bot Polling → Bot 处理 → 调用 Go 
 
 ## 4. 命令与处理器
 
-- **CallbackQuery**：订阅审批按钮（approve/reject → 调用 Internal API）；reject 上下文持久化在 API，Bot 先按 `chatId + adminUserId` peek 最近点击记录，再以固定记录 ID complete；两步间不删除记录，失败可重试，终态只回放不重复触发通知。普通文本只对应最近一次点击，处理其他订阅需重新点击；完成记录保留到现有五分钟 TTL，不能过滤终态后误消费旧请求。私聊主菜单按钮统一使用 `menu:` 前缀，用户自助交互使用 `mysub:`（分页/取消/重提）、`latest:`（电影/剧集切换）、`stats:`（7d/30d 切换）、`rank:`（日榜/周榜切换）、`buy:`（生成 Stripe 支付链接），编辑失败时降级为发送新消息
+- **CallbackQuery**：订阅审批按钮（approve/reject → 调用 Internal API）；reject 上下文持久化在 API，Bot 先按 `chatId + adminUserId` peek 最近点击记录，再以固定记录 ID complete；两步间不删除记录，失败可重试，终态只回放不重复触发通知。普通文本只对应最近一次点击，处理其他订阅需重新点击；完成记录保留到现有五分钟 TTL，不能过滤终态后误消费旧请求。私聊主菜单按钮统一使用 `menu:` 前缀，用户自助交互使用 `mysub:`（分页/取消/重提）、`latest:`（电影/剧集切换）、`stats:`（7d/30d 切换）、`rank:`（日榜/周榜切换）、`buy:`（生成 Stripe 支付链接），管理员移动端运维使用 `adm_user:`（用户候选与二次确认写操作）、`adm_gc:`（快捷发码）、`adm_dev:`（设备风控短 token 一键注销），编辑失败时降级为发送新消息
 - **NewChatMembers**：群组欢迎消息（读取 `notify_group_link` 与 `telegram_welcome_message_template` 配置）
-- **Commands**：`/start`（私聊欢迎引导、主菜单面板，并支持 `/start bind_<code>` Deep-Link 一键绑定）、`/help`（按角色展示命令说明，仅配置管理员可见管理员命令）、`/search`（搜索影视并订阅；电影直接确认，电视剧先选季再确认）、`/mysubs`（查看我的求片、取消待审核、被拒补备注重提）、`/latest`（最近入库）、`/stats`（个人观看画像）、`/rank`（主动查榜）、`/buy`（快捷续费）、`/server`（Emby 地址与个人 115 配额摘要）、`/bind`（绑定账号）、`/count`（媒体库统计）、`/info`（查看账号信息）、`/libraries`（媒体库显示偏好）、`/redeem`（兑换续期码）、`/resetpw`（重置密码）、`/refresh_menu`（管理员强制刷新当前群菜单）
+- **Commands**：`/start`（私聊欢迎引导、主菜单面板，并支持 `/start bind_<code>` Deep-Link 一键绑定）、`/help`（按角色展示命令说明，仅配置管理员可见管理员命令）、`/search`（搜索影视并订阅；电影直接确认，电视剧先选季再确认）、`/mysubs`（查看我的求片、取消待审核、被拒补备注重提）、`/latest`（最近入库）、`/stats`（个人观看画像）、`/rank`（主动查榜）、`/buy`（快捷续费）、`/server`（Emby 地址与个人 115 配额摘要）、`/bind`（绑定账号）、`/count`（媒体库统计）、`/info`（查看账号信息）、`/libraries`（媒体库显示偏好）、`/redeem`（兑换续期码）、`/resetpw`（重置密码）、管理员私聊专属 `/sessions`（实时播放）、`/status`（系统与 Emby 连通状态）、`/user`（用户查询与二次确认处置）、`/gencode`（快捷生成单张兑换码），以及群聊管理员 `/refresh_menu`（强制刷新当前群菜单）
 - **群菜单策略**：仅私聊作用域写入命令菜单；default/group scope 保持为空，群聊默认不展示命令菜单，首次收到群消息时按群清理旧作用域菜单，并在当前 Bot 进程内缓存已同步群；`/refresh_menu` 强刷会额外重试清理 default / all-group 作用域
 - **Bot 管理员判定**：统一由 `app.bot_admin.is_bot_admin` 收口；订阅审批、拒绝原因提交和跨群菜单清理只认配置管理员，当前群 `/refresh_menu` 显式允许群管理员
 - **通知格式化**：`message_formatter.py` 统一格式化 Telegram 消息（HTML 模式）；`format_payment_message` 不再渲染 `email` / `stripeSessionId`，admin 通知载荷已在 API 侧脱敏（详见 `docs/system-architecture.md` §5.14）
