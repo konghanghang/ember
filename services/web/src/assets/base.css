@@ -103,6 +103,8 @@ body {
 
 .form-number.el-input-number {
   width: 100%;
+  height: var(--ember-field-height);
+  line-height: calc(var(--ember-field-height) - 2px);
 }
 
 .form-number .el-input__wrapper {

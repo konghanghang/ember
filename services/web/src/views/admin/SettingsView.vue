@@ -791,17 +791,17 @@ onMounted(async () => {
               <div
                 v-for="item in subSection.items"
                 :key="item.key"
-                class="px-4 py-4 transition lg:px-5"
+                class="px-4 py-3.5 transition lg:px-5"
                 :class="[
                   item.error ? 'bg-red-50/20' : '',
                   isDependentConfigDimmed(item.key, draftValues) ? 'opacity-60' : ''
                 ]"
               >
-                <div
-                  class="flex flex-col gap-3 lg:grid lg:grid-cols-[260px_minmax(0,1fr)] lg:items-start lg:gap-5"
-                  :class="isDependentConfigItem(item.key) ? 'lg:border-l-2 lg:border-gray-100 lg:pl-3' : ''"
-                >
-                  <div class="min-w-0 space-y-1">
+                <div class="flex flex-col gap-2 lg:grid lg:grid-cols-[210px_minmax(0,1fr)] lg:items-start lg:gap-4">
+                  <div
+                    class="min-w-0 lg:pt-2"
+                    :class="isDependentConfigItem(item.key) ? 'lg:border-l-2 lg:border-gray-200 lg:pl-2.5' : ''"
+                  >
                     <div class="flex flex-wrap items-center gap-1.5">
                       <label class="text-sm font-semibold text-gray-900">{{ item.label }}</label>
 
@@ -863,21 +863,9 @@ onMounted(async () => {
                         </button>
                       </el-tooltip>
                     </div>
-
-                    <p v-if="item.description" class="text-xs leading-5 text-gray-500">
-                      {{ item.description }}
-                    </p>
-
-                    <p
-                      v-if="shouldShowInlineStateHint(item)"
-                      class="text-xs leading-5"
-                      :class="!item.hasValue && item.missingValueLevel === 'critical' ? 'text-red-600' : 'text-gray-400'"
-                    >
-                      {{ configStateHint(item) }}
-                    </p>
                   </div>
 
-                  <div class="min-w-0 w-full">
+                  <div class="min-w-0 w-full space-y-1.5">
                     <div
                       v-if="item.error"
                       class="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700"
@@ -889,15 +877,15 @@ onMounted(async () => {
                       v-else-if="item.editable && item.type === 'enum'"
                       role="group"
                       :aria-label="item.label"
-                      class="rounded-xl border border-gray-200 bg-gray-50 p-1.5"
+                      class="flex min-h-[42px] items-center rounded-xl border border-gray-200 bg-gray-50 p-1"
                     >
-                      <div class="flex flex-wrap gap-1.5">
+                      <div class="flex flex-wrap gap-1">
                         <button
                           v-for="option in item.options || []"
                           :key="option.value"
                           type="button"
                           :aria-pressed="draftValues[item.key] === option.value"
-                          class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium leading-5 transition"
+                          class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-sm font-medium leading-none transition"
                           :class="
                             draftValues[item.key] === option.value
                               ? 'border-ember/30 bg-white text-ember shadow-sm ring-2 ring-ember/10'
@@ -923,7 +911,7 @@ onMounted(async () => {
 
                     <div
                       v-else-if="item.editable && item.type === 'boolean'"
-                      class="flex items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3.5 py-2"
+                      class="flex h-[42px] items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3.5"
                     >
                       <span class="text-sm font-medium text-gray-700">{{ draftValues[item.key] ? '已开启' : '未开启' }}</span>
                       <el-switch
@@ -945,7 +933,7 @@ onMounted(async () => {
                         v-for="option in item.options || []"
                         :key="option.value"
                         :value="option.value"
-                        class="!mr-0 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2"
+                        class="!mr-0 !h-[42px] rounded-xl border border-gray-200 bg-gray-50 px-3"
                       >
                         {{ option.label }}
                       </el-checkbox>
@@ -978,7 +966,7 @@ onMounted(async () => {
                         type="button"
                         @click="handleClearSensitiveItem(item)"
                         :disabled="clearingItems[item.key]"
-                        class="shrink-0 cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+                        class="h-[42px] shrink-0 cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 text-sm font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
                       >
                         {{ clearingItems[item.key] ? '清空中...' : '清空' }}
                       </button>
@@ -1009,6 +997,23 @@ onMounted(async () => {
                     >
                       <p class="leading-5">{{ readOnlyHint(item) }}</p>
                     </div>
+
+                    <p
+                      v-if="item.description"
+                      :title="item.description"
+                      class="line-clamp-1 text-xs leading-5 text-gray-500"
+                    >
+                      {{ item.description }}
+                    </p>
+
+                    <p
+                      v-if="shouldShowInlineStateHint(item)"
+                      :title="configStateHint(item)"
+                      class="line-clamp-1 text-xs leading-5"
+                      :class="!item.hasValue && item.missingValueLevel === 'critical' ? 'text-red-600' : 'text-gray-400'"
+                    >
+                      {{ configStateHint(item) }}
+                    </p>
                   </div>
                 </div>
               </div>
