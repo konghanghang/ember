@@ -204,17 +204,20 @@ func TestImageCacheNoncacheableResponsesNeverShared(t *testing.T) {
 // TestImageCacheFlightLimitsBypass verifies a saturated miss registry does not
 // block a different image or allocate an additional tracked shared worker.
 func TestImageCacheFlightLimitsBypass(t *testing.T) {
+	firstStarted := make(chan struct{})
 	release := make(chan struct{})
 	var calls atomic.Int32
 	cache := newImageCachingTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		if r.URL.Query().Get("tag") == "" {
+			close(firstStarted)
 			<-release
 		}
 		return imageCacheTestResponse("image"), nil
 	}), nil).(*imageCachingTransport)
 	cache.maxFlights = 1
 	first := imageCacheAsync(cache, context.Background())
+	<-firstStarted
 	imageCacheWaitFor(t, func() bool { return imageCacheWaiters(cache) == 1 })
 	request := imageCacheTestRequest(http.MethodGet, "http://emby.invalid/emby/Items/123/Images/Primary?tag=other", true)
 	response, err := cache.RoundTrip(request)
