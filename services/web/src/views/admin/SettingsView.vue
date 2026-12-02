@@ -26,53 +26,31 @@ import {
   parseDraftValue
 } from './settings-center.utils'
 import {
-  buildGroupSubSections,
-  GROUP_ORDER,
+  buildViewGroups,
   isDependentConfigDimmed,
   isDependentConfigItem,
   LOGIN_PROTECTION_AFFECTING_KEYS,
-  type ConfigGroupKey
+  type SettingsViewGroup,
+  type SettingsViewGroupKey
 } from './settings-center.layout'
-
-interface ConfigGroupSection {
-  key: ConfigGroupKey
-  label: string
-  items: AdminConfigItem[]
-}
 
 const authStore = useAuthStore()
 const loading = ref(false)
 const runningCron = ref(false)
-const activeGroup = ref<ConfigGroupKey>('business')
+const activeGroup = ref<SettingsViewGroupKey>('registration')
 const searchQuery = ref('')
 const configs = ref<AdminConfigItem[]>([])
 const draftValues = ref<Record<string, any>>({})
 const savingGroups = ref<Record<string, boolean>>({})
 const testingGroups = ref<Record<string, boolean>>({})
 const clearingItems = ref<Record<string, boolean>>({})
-const groupTabRefs = ref<Partial<Record<ConfigGroupKey, HTMLButtonElement | null>>>({})
+const groupTabRefs = ref<Partial<Record<SettingsViewGroupKey, HTMLButtonElement | null>>>({})
 const apiKeyConfigured = ref(false)
 const apiKeyMutating = ref(false)
 const generatedApiKey = ref('')
 const apiKeyDialogVisible = ref(false)
 
-const groupSections = computed<ConfigGroupSection[]>(() => {
-  const grouped = new Map<string, ConfigGroupSection>()
-
-  for (const groupKey of GROUP_ORDER) {
-    const items = configs.value.filter(item => item.group === groupKey)
-    if (items.length === 0) continue
-    grouped.set(groupKey, {
-      key: groupKey,
-      label: items[0].groupLabel,
-      items
-    })
-  }
-
-  return GROUP_ORDER
-    .map(key => grouped.get(key))
-    .filter((group): group is ConfigGroupSection => Boolean(group))
-})
+const groupSections = computed<SettingsViewGroup[]>(() => buildViewGroups(configs.value))
 
 const activeGroupSection = computed(() => groupSections.value.find(group => group.key === activeGroup.value) ?? null)
 const groupKeys = computed(() => groupSections.value.map(group => group.key))
@@ -80,7 +58,7 @@ const groupKeys = computed(() => groupSections.value.map(group => group.key))
 const normalizedSearch = computed(() => searchQuery.value.trim().toLowerCase())
 const isSearching = computed(() => normalizedSearch.value.length > 0)
 
-const searchResultGroups = computed<ConfigGroupSection[]>(() => {
+const searchResultGroups = computed<SettingsViewGroup[]>(() => {
   const q = normalizedSearch.value
   if (!q) return []
   return groupSections.value
@@ -96,23 +74,12 @@ const searchResultGroups = computed<ConfigGroupSection[]>(() => {
     .filter(group => group.items.length > 0)
 })
 
-const activeEditableItems = computed(() => {
-  if (!activeGroupSection.value) return []
-  if (activeGroupSection.value.key === 'deployment') {
-    return activeGroupSection.value.items.filter(item => item.editable)
-  }
-  return activeGroupSection.value.items
-})
-
 const activeReadOnlyDeploymentItems = computed(() => {
   if (activeGroupSection.value?.key !== 'deployment') return []
   return activeGroupSection.value.items.filter(item => !item.editable)
 })
 
-const activeSubSections = computed(() => {
-  if (!activeGroupSection.value) return []
-  return buildGroupSubSections(activeGroupSection.value.key, activeEditableItems.value)
-})
+const activeSubSections = computed(() => activeGroupSection.value?.subSections ?? [])
 
 const getCriticalMissingItems = (items: AdminConfigItem[]) =>
   items.filter(item => !item.hasValue && item.missingValueLevel === 'critical')
@@ -125,10 +92,10 @@ const activeGroupRiskItems = computed(() =>
 
 const isItemDirty = (item: AdminConfigItem) => isConfigItemDirty(item, draftValues.value[item.key])
 
-const groupDirtyItems = (group: ConfigGroupSection) =>
+const groupDirtyItems = (group: SettingsViewGroup) =>
   group.items.filter(item => item.editable && isItemDirty(item))
 
-const groupHasChanges = (group: ConfigGroupSection) => groupDirtyItems(group).length > 0
+const groupHasChanges = (group: SettingsViewGroup) => groupDirtyItems(group).length > 0
 
 const totalDirtyCount = computed(() =>
   configs.value.filter(item => item.editable && isItemDirty(item)).length
@@ -166,7 +133,7 @@ const sourceLabelMap: Record<string, string> = {
   unset: '未设置'
 }
 
-const canTestGroup = (group: ConfigGroupKey) => group === 'media' || group === 'email'
+const canTestGroup = (group: SettingsViewGroup) => Boolean(group.testTarget)
 
 /**
  * 重新拉取配置，同时保留尚未提交成功的草稿。
@@ -191,7 +158,7 @@ const buildUpdatePayload = (item: AdminConfigItem) =>
 /**
  * 逐项保存分组内变更；请求失败时保留未保存草稿并恢复操作状态，便于修正后重试。
  */
-const handleSaveGroup = async (group: ConfigGroupSection) => {
+const handleSaveGroup = async (group: SettingsViewGroup) => {
   const changedItems = groupDirtyItems(group)
   if (changedItems.length === 0) {
     ElMessage.info('当前分组没有未保存修改')
@@ -226,7 +193,7 @@ const handleSaveGroup = async (group: ConfigGroupSection) => {
   }
 }
 
-const handleResetGroup = (group: ConfigGroupSection) => {
+const handleResetGroup = (group: SettingsViewGroup) => {
   for (const item of group.items) {
     draftValues.value[item.key] = parseDraftValue(item)
   }
@@ -261,10 +228,11 @@ const handleClearSensitiveItem = async (item: AdminConfigItem) => {
   }
 }
 
-const handleTestGroup = async (group: ConfigGroupSection) => {
+const handleTestGroup = async (group: SettingsViewGroup) => {
+  if (!group.testTarget) return
   testingGroups.value[group.key] = true
   try {
-    const result = await testConfigGroup(group.key)
+    const result = await testConfigGroup(group.testTarget)
     if (result.success) {
       ElMessage.success(result.message)
       return
@@ -455,17 +423,17 @@ const shouldShowInlineStateHint = (item: AdminConfigItem) =>
     )
   )
 
-const setGroupTabRef = (groupKey: ConfigGroupKey, element: Element | ComponentPublicInstance | null) => {
+const setGroupTabRef = (groupKey: SettingsViewGroupKey, element: Element | ComponentPublicInstance | null) => {
   groupTabRefs.value[groupKey] = element instanceof HTMLButtonElement ? element : null
 }
 
-const focusGroupTab = (groupKey: ConfigGroupKey) => {
+const focusGroupTab = (groupKey: SettingsViewGroupKey) => {
   nextTick(() => {
     groupTabRefs.value[groupKey]?.focus()
   })
 }
 
-const activateGroup = (groupKey: ConfigGroupKey, options?: { focus?: boolean }) => {
+const activateGroup = (groupKey: SettingsViewGroupKey, options?: { focus?: boolean }) => {
   searchQuery.value = ''
   activeGroup.value = groupKey
   if (options?.focus) {
@@ -473,7 +441,7 @@ const activateGroup = (groupKey: ConfigGroupKey, options?: { focus?: boolean }) 
   }
 }
 
-const moveGroupFocus = (currentKey: ConfigGroupKey, offset: number) => {
+const moveGroupFocus = (currentKey: SettingsViewGroupKey, offset: number) => {
   const keys = groupKeys.value
   const currentIndex = keys.indexOf(currentKey)
   if (currentIndex === -1 || keys.length === 0) return
@@ -487,7 +455,7 @@ const jumpGroupFocus = (target: 'first' | 'last') => {
   activateGroup(target === 'first' ? keys[0] : keys[keys.length - 1], { focus: true })
 }
 
-const handleGroupTabKeydown = (event: KeyboardEvent, groupKey: ConfigGroupKey) => {
+const handleGroupTabKeydown = (event: KeyboardEvent, groupKey: SettingsViewGroupKey) => {
   switch (event.key) {
     case 'ArrowDown':
     case 'ArrowRight':
@@ -724,7 +692,7 @@ onMounted(async () => {
                 </button>
 
                 <button
-                  v-if="canTestGroup(activeGroupSection.key)"
+                  v-if="canTestGroup(activeGroupSection)"
                   type="button"
                   @click="handleTestGroup(activeGroupSection)"
                   :disabled="testingGroups[activeGroupSection.key]"

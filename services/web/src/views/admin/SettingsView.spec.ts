@@ -234,7 +234,7 @@ describe('SettingsView', () => {
       value: 'https://t.me/updated',
     })
     expect(getConfigs).toHaveBeenCalledTimes(2)
-    expect(ElMessage.success).toHaveBeenCalledWith('基础业务保存成功')
+    expect(ElMessage.success).toHaveBeenCalledWith('Telegram Bot保存成功')
     expect((wrapper.find('input[placeholder="https://t.me/ember"]').element as HTMLInputElement).value).toBe('https://t.me/updated')
   })
 
@@ -290,7 +290,7 @@ describe('SettingsView', () => {
 
     expect(updateConfig).toHaveBeenNthCalledWith(2, 'WATCH_RETENTION_SCHEDULE', { value: '0 3 * * *' })
     expect(ElMessage.success).toHaveBeenCalledOnce()
-    expect(ElMessage.success).toHaveBeenCalledWith('定时任务保存成功')
+    expect(ElMessage.success).toHaveBeenCalledWith('任务调度保存成功')
     expect(errorHandler).not.toHaveBeenCalled()
     expect(getConfigs).toHaveBeenCalledTimes(2)
     expect(input.element).toHaveProperty('value', '0 3 * * *')
@@ -312,9 +312,9 @@ describe('SettingsView', () => {
     const wrapper = mountView(errorHandler)
     await flushPromises()
 
-    await findButton(wrapper, '媒体服务').trigger('click')
+    await findButton(wrapper, 'Emby 与片源').trigger('click')
     await wrapper.get('input[placeholder="other"]').setValue('c2')
-    await findButton(wrapper, '基础业务').trigger('click')
+    await findButton(wrapper, '注册与门户').trigger('click')
     await wrapper.get('input[placeholder="first"]').setValue('a2')
     await wrapper.get('input[placeholder="second"]').setValue('b2')
     await findButton(wrapper, '保存本组配置').trigger('click')
@@ -324,12 +324,12 @@ describe('SettingsView', () => {
     expect(getConfigs).toHaveBeenCalledTimes(2)
     expect(errorHandler).not.toHaveBeenCalled()
     expect(ElMessage.success).not.toHaveBeenCalled()
-    expect(ElMessage.warning).toHaveBeenCalledWith('基础业务已保存 1/2 项，其余未保存')
+    expect(ElMessage.warning).toHaveBeenCalledWith('注册与门户已保存 1/2 项，其余未保存')
     expect(wrapper.get('input[placeholder="first"]').element).toHaveProperty('value', 'a2')
     expect(wrapper.get('input[placeholder="second"]').element).toHaveProperty('value', 'b2')
-    expect(findButton(wrapper, '基础业务').text()).toContain('未保存')
+    expect(findButton(wrapper, '注册与门户').text()).toContain('未保存')
 
-    await findButton(wrapper, '媒体服务').trigger('click')
+    await findButton(wrapper, 'Emby 与片源').trigger('click')
     expect(wrapper.get('input[placeholder="other"]').element).toHaveProperty('value', 'c2')
     wrapper.unmount()
   })
@@ -341,12 +341,12 @@ describe('SettingsView', () => {
     const guard = vi.mocked(onBeforeRouteLeave).mock.calls[0]?.[0] as unknown as (to: { name: string }) => Promise<boolean>
     const leaveGuard = () => guard({ name: 'console-dashboard' })
 
-    expect(findButton(wrapper, '基础业务').text()).not.toContain('未保存')
+    expect(findButton(wrapper, 'Telegram Bot').text()).not.toContain('未保存')
     await expect(leaveGuard()).resolves.toBe(true)
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
 
     await wrapper.get('input[placeholder="https://t.me/ember"]').setValue('https://t.me/draft')
-    expect(findButton(wrapper, '基础业务').text()).toContain('未保存')
+    expect(findButton(wrapper, 'Telegram Bot').text()).toContain('未保存')
 
     vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
     await expect(leaveGuard()).resolves.toBe(false)
@@ -382,17 +382,17 @@ describe('SettingsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await findButton(wrapper, '媒体服务').trigger('click')
+    await findButton(wrapper, 'Emby 与片源').trigger('click')
     await wrapper.get('input[placeholder="other"]').setValue('c2')
-    await findButton(wrapper, '基础业务').trigger('click')
+    await findButton(wrapper, '注册与门户').trigger('click')
     await wrapper.get('input[placeholder="first"]').setValue('a2')
     await findButton(wrapper, '保存本组配置').trigger('click')
     await flushPromises()
 
-    expect(ElMessage.success).toHaveBeenCalledWith('基础业务保存成功')
-    expect(findButton(wrapper, '基础业务').text()).not.toContain('未保存')
-    expect(findButton(wrapper, '媒体服务').text()).toContain('未保存')
-    await findButton(wrapper, '媒体服务').trigger('click')
+    expect(ElMessage.success).toHaveBeenCalledWith('注册与门户保存成功')
+    expect(findButton(wrapper, '注册与门户').text()).not.toContain('未保存')
+    expect(findButton(wrapper, 'Emby 与片源').text()).toContain('未保存')
+    await findButton(wrapper, 'Emby 与片源').trigger('click')
     expect(wrapper.get('input[placeholder="other"]').element).toHaveProperty('value', 'c2')
     wrapper.unmount()
   })
@@ -464,7 +464,7 @@ describe('SettingsView', () => {
     await flushPromises()
 
     expect(updateConfig).toHaveBeenCalledWith('PLAYBACK_GATEWAY_WEB_ENABLED', { value: 'false' })
-    expect(ElMessage.success).toHaveBeenCalledWith('媒体集成保存成功')
+    expect(ElMessage.success).toHaveBeenCalledWith('Gateway 与 115保存成功')
   })
 
   it('API 和 Gateway 日志级别作为后台枚举配置立即生效', async () => {
@@ -559,8 +559,8 @@ describe('SettingsView', () => {
 
     expect(updateConfig).toHaveBeenCalledTimes(2)
     expect(getConfigs).toHaveBeenCalledTimes(3)
-    expect(ElMessage.success).toHaveBeenNthCalledWith(1, '媒体集成保存成功')
-    expect(ElMessage.success).toHaveBeenNthCalledWith(2, '媒体集成保存成功')
+    expect(ElMessage.success).toHaveBeenNthCalledWith(1, 'Gateway 与 115保存成功')
+    expect(ElMessage.success).toHaveBeenNthCalledWith(2, 'Gateway 与 115保存成功')
     wrapper.unmount()
   })
 
@@ -847,7 +847,7 @@ describe('SettingsView', () => {
     await findButton(wrapper, '进入该分组').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-testid="settings-search-results"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('主动预警提醒')
+    expect(wrapper.text()).toContain('到期预警')
 
     // 修改开关后浮现底部粘性保存栏
     expect(wrapper.find('[data-testid="settings-sticky-save-bar"]').exists()).toBe(false)
