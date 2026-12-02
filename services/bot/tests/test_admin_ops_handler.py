@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-bot-token")
 os.environ.setdefault("TELEGRAM_ADMIN_CHAT_ID", "90001")
 os.environ.setdefault("INTERNAL_API_SECRET", "0123456789abcdef0123456789abcdef")
+os.environ.setdefault("TELEGRAM_UPDATE_MODE", "polling")
 
 BOT_ROOT = str(Path(__file__).resolve().parents[1])
 if BOT_ROOT not in sys.path:

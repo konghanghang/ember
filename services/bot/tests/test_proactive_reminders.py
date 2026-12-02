@@ -12,7 +12,8 @@ if str(BOT_ROOT) not in sys.path:
 
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-bot-token")
 os.environ.setdefault("TELEGRAM_ADMIN_CHAT_ID", "10001")
-os.environ.setdefault("INTERNAL_API_SECRET", "test-internal-secret")
+os.environ.setdefault("INTERNAL_API_SECRET", "0123456789abcdef0123456789abcdef")
+os.environ.setdefault("TELEGRAM_UPDATE_MODE", "polling")
 
 tg_stub = sys.modules.get("telegram")
 if tg_stub is None:
