@@ -34,7 +34,7 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-02，`docs/plan/` 共 11 份现行实施稿：3 份继续推进实现或验收、7 份待开发、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由主计划或现行 runbook/reference 跟踪。
+截至 2026-12-02，`docs/plan/` 共 12 份现行实施稿：3 份继续推进实现或验收、8 份待开发、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由主计划或现行 runbook/reference 跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [Emby–115 DirectPlay 总计划](./architecture/emby-115-direct-play-gateway.md)（播放数据面主体完成，单 Gateway 运维功能与部分真实取证待完成）
@@ -42,6 +42,7 @@
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
 - [Gateway 115 直链冷启动耗时优化](./architecture/gateway-direct-play-latency-optimization.md)（阶段一、二及阶段三基础实现已部署；Infuse 显式起播意图预热入口待补，真实预热收益待验收）
 - [Telegram Mini App（全站复用）](./bot-telegram/telegram-mini-app.md)（待开发）
+- [Telegram 群管能力（网页入群验证、关键词回复与封禁管理）](./bot-telegram/telegram-group-moderation.md)（待开发）
 - [Telegram 通知静音规则](./bot-telegram/notification-mute-rules.md)（待开发；已有结果通知不等于静音治理）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
