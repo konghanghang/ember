@@ -319,6 +319,19 @@ async def resolve_command_scope_chat_ids() -> tuple[int | None, int | None]:
         return TELEGRAM_ADMIN_CHAT_ID, TELEGRAM_GROUP_CHAT_ID
 
 
+async def sync_chat_menu_button(mini_app_url: str) -> None:
+    """根据当前 Mini App 生效地址同步私聊左下角菜单按钮（可逆切换 WebApp 与 Commands）。"""
+    if mini_app_url:
+        await tg_app.bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(
+                text="打开 Ember",
+                web_app=WebAppInfo(url=mini_app_url),
+            )
+        )
+    else:
+        await tg_app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+
+
 async def sync_bot_commands() -> None:
     commands = [
         BotCommand("start", "打开主菜单"),
@@ -365,17 +378,11 @@ async def sync_bot_commands() -> None:
 
     mini_app_url = await runtime_settings_service.get_mini_app_url()
     try:
-        if mini_app_url:
-            await tg_app.bot.set_chat_menu_button(
-                menu_button=MenuButtonWebApp(
-                    text="打开 Ember",
-                    web_app=WebAppInfo(url=mini_app_url),
-                )
-            )
-        else:
-            await tg_app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        await sync_chat_menu_button(mini_app_url)
+        runtime_settings_service.mark_mini_app_url_synced(mini_app_url)
     except Exception as err:
         logger.warning("同步 Bot 左下角菜单按钮失败: %s", err)
+    runtime_settings_service.set_mini_app_change_hook(sync_chat_menu_button)
 
     logger.info(
         "Bot 命令菜单已同步: cleared=%s private_count=%d admin_chat_id=%s group_chat_id=%s mini_app_enabled=%s",

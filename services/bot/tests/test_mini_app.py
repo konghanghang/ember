@@ -64,3 +64,48 @@ def test_keyboards_include_web_app_buttons_when_enabled():
     retention_enabled = make_retention_reminder_keyboard("https://ember.example.com")
     assert retention_enabled.inline_keyboard[1][0].web_app is not None
     assert retention_enabled.inline_keyboard[1][0].web_app.url == "https://ember.example.com"
+
+
+def test_runtime_settings_triggers_menu_button_hook_on_change():
+    service = RuntimeSettingsService(ttl_seconds=0)
+    synced: list[str] = []
+
+    async def fake_hook(url: str) -> None:
+        synced.append(url)
+
+    service.set_mini_app_change_hook(fake_hook)
+    service.mark_mini_app_url_synced("")
+
+    # 未变化时不重复触发
+    with patch(
+        "app.runtime_settings.api_client.get_settings",
+        new=AsyncMock(return_value={"TELEGRAM_MINI_APP_ENABLED": "false", "TELEGRAM_MINI_APP_URL": ""}),
+    ):
+        asyncio.run(service.get(force_refresh=True))
+    assert synced == []
+
+    # 开启后自动同步新地址
+    with patch(
+        "app.runtime_settings.api_client.get_settings",
+        new=AsyncMock(
+            return_value={
+                "TELEGRAM_MINI_APP_ENABLED": "true",
+                "TELEGRAM_MINI_APP_URL": "https://ember.example.com/",
+            }
+        ),
+    ):
+        asyncio.run(service.get(force_refresh=True))
+    assert synced == ["https://ember.example.com"]
+
+    # 关闭后自动恢复默认命令菜单
+    with patch(
+        "app.runtime_settings.api_client.get_settings",
+        new=AsyncMock(
+            return_value={
+                "TELEGRAM_MINI_APP_ENABLED": "false",
+                "TELEGRAM_MINI_APP_URL": "https://ember.example.com/",
+            }
+        ),
+    ):
+        asyncio.run(service.get(force_refresh=True))
+    assert synced == ["https://ember.example.com", ""]

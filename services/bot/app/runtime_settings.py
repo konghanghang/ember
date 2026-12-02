@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from typing import Optional
+from typing import Awaitable, Callable, Optional
 
 from app.clients import api_client
 from app.config import TELEGRAM_ADMIN_CHAT_ID, TELEGRAM_GROUP_CHAT_ID
@@ -83,6 +83,8 @@ class RuntimeSettingsService:
         self._ttl_seconds = ttl_seconds
         self._lock = asyncio.Lock()
         self._expires_at = 0.0
+        self._mini_app_change_hook: Optional[Callable[[str], Awaitable[None]]] = None
+        self._last_synced_mini_app_url: Optional[str] = None
         self._cached = RuntimeSettings(
             admin_chat_id=TELEGRAM_ADMIN_CHAT_ID,
             approval_admin_ids=(TELEGRAM_ADMIN_CHAT_ID,) if TELEGRAM_ADMIN_CHAT_ID is not None else (),
@@ -90,6 +92,14 @@ class RuntimeSettingsService:
             notify_group_link="",
             welcome_message_template="",
         )
+
+    def set_mini_app_change_hook(self, hook: Optional[Callable[[str], Awaitable[None]]]) -> None:
+        """注册 Mini App 生效地址变化时的同步钩子，用于在运行期免重启更新左下角菜单按钮。"""
+        self._mini_app_change_hook = hook
+
+    def mark_mini_app_url_synced(self, url: str) -> None:
+        """记录启动期已同步的 Mini App 地址，避免首次刷新重复调用 Telegram API。"""
+        self._last_synced_mini_app_url = _normalize_mini_app_url(url) if url else ""
 
     async def get(self, force_refresh: bool = False) -> RuntimeSettings:
         if not force_refresh and time.monotonic() < self._expires_at:
@@ -147,10 +157,28 @@ class RuntimeSettingsService:
                     ),
                 )
                 self._expires_at = time.monotonic() + self._ttl_seconds
+                await self._sync_mini_app_menu_button_if_changed()
             except Exception as err:
                 logger.warning("运行期配置刷新失败，保留旧值：%s", err)
 
             return self._cached
+
+    async def _sync_mini_app_menu_button_if_changed(self) -> None:
+        hook = self._mini_app_change_hook
+        if hook is None:
+            return
+        effective_url = (
+            _normalize_mini_app_url(self._cached.mini_app_url)
+            if self._cached.mini_app_enabled
+            else ""
+        )
+        if self._last_synced_mini_app_url is not None and effective_url == self._last_synced_mini_app_url:
+            return
+        try:
+            await hook(effective_url)
+            self._last_synced_mini_app_url = effective_url
+        except Exception as err:
+            logger.warning("运行期同步 Mini App 菜单按钮失败，将在下次刷新重试: %s", err)
 
     async def get_chat_ids(self) -> tuple[Optional[int], Optional[int]]:
         settings = await self.get()
