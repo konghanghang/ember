@@ -192,7 +192,7 @@ gotestsum \
   --format standard-verbose \
   --junitfile ../../artifacts/test-results/api/integration-junit.xml \
   --jsonfile ../../artifacts/test-results/api/integration-results.json \
-  ./internal/app -run Integration -count=1
+  -- -p 1 ./internal/app ./internal/services/directplay ./internal/services/embytoken ./internal/services/playback -run Integration -count=1
 ```
 
 ### 6.2 Web 结果报告

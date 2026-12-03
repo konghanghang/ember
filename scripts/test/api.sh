@@ -43,7 +43,7 @@ log "running API vet/test/build"
 
   if [[ -n "${EMBER_INTEGRATION_DATABASE_URL:-}" ]]; then
     run_and_capture "${RESULT_DIR}/go-integration.log" \
-      bash -o pipefail -lc 'go test ./internal/app -run Integration -count=1 -json | tee "'"${RESULT_DIR}"'/go-integration.json" >/dev/null'
+      bash -o pipefail -lc 'go test -p 1 ./internal/app ./internal/services/directplay ./internal/services/embytoken ./internal/services/playback -run Integration -count=1 -json | tee "'"${RESULT_DIR}"'/go-integration.json" >/dev/null'
   else
     log "EMBER_INTEGRATION_DATABASE_URL is empty, skipping API integration suite"
   fi

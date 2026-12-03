@@ -129,7 +129,7 @@ go test ./internal/app -run 'Integration|PostgreSQL|P115' -count=1 -v
 ```bash
 cd services/api
 EMBER_INTEGRATION_DATABASE_URL='postgres://user:pass@127.0.0.1:5432/ember_integration?sslmode=disable' \
-go test ./internal/app -run Integration -count=1
+go test -p 1 ./internal/app ./internal/services/directplay ./internal/services/embytoken ./internal/services/playback -run Integration -count=1
 ```
 
 如果需要保留每个测试用例的执行结果：
