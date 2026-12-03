@@ -110,6 +110,8 @@ Gateway 必须保持两个地址边界：`EMBY_URL` 是 API/Gateway 容器访问
 
 API 收到 SIGTERM 后停止接收新请求，最多等待在途请求 10 秒、运行中的定时任务 10 秒，再关闭数据库；容器停止宽限期应不小于 30 秒。内置 nginx 通过 Docker 内置 DNS（`127.0.0.11`）按需解析 `ember-bot`，非 Docker 网络需自行替换该 resolver。
 
+内置 nginx 下发 `Content-Security-Policy`：脚本只允许本站、`telegram.org` 与 `challenges.cloudflare.com`，内嵌框架只允许 Telegram 登录与 Turnstile，图片允许任意 https 来源。新增外部脚本、接口或内嵌页面时需同步更新 `services/web/nginx.conf` 中两处该响应头；若 Telegram 登录、Mini App 或 Turnstile 在浏览器控制台报 CSP 拦截，可先删除这两行恢复原行为。
+
 API 固定使用容器内 `8080`，Gateway 固定监听容器内 `8081`；直接运行 `ember gateway` 时同样监听 `:8081`。`.env` 的 `PLAYBACK_GATEWAY_PORT` 只改变映射到 Gateway `8081` 的宿主机 `127.0.0.1` 端口，不进入 Go 配置。必须先在设置中心填写 `EMBY_URL/EMBY_API_KEY` 再启用 profile；配置错误时 Gateway 按启动合同 fail-fast 并由 Docker 重启。
 
 API 与 Gateway 的 `LOG_LEVEL` 由设置中心数据库托管，只接受 `info/debug` 并默认 `info`。Info 保留关键业务事件、失败和视频最终决策；Debug 额外输出安全请求摘要、正常 access log、参数化 SQL 和 Gateway 缓存/载体诊断。API 保存后当前进程立即生效；Gateway 通过 5 秒进程缓存同步新值，TTL 到期后的并发刷新只查询一次数据库，刷新错误同样退避 5 秒，读取失败时保留上一次有效级别且不阻断请求。修改不需要重启。
