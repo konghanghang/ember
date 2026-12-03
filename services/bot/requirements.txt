@@ -1,4 +1,4 @@
-python-telegram-bot==21.6
+python-telegram-bot==22.8
 fastapi==0.165.0
 uvicorn==0.55.0
 httpx==0.29.0
