@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -569,11 +568,7 @@ func (t *recordingTx) StmtContext(_ context.Context, stmt *sql.Stmt) *sql.Stmt {
 
 func TestExecMigrationSQL_UnwrapsPreparedStmtDB(t *testing.T) {
 	raw := &recordingConnPool{}
-	wrapped := &gorm.PreparedStmtDB{
-		ConnPool: raw,
-		Mux:      &sync.RWMutex{},
-		Stmts:    map[string]*gorm.Stmt{},
-	}
+	wrapped := gorm.NewPreparedStmtDB(raw, 0, 0)
 
 	sqlText := "SELECT 1; SELECT 2;"
 	if err := execMigrationSQL(context.Background(), wrapped, sqlText); err != nil {
@@ -593,12 +588,8 @@ func TestExecMigrationSQL_UnwrapsPreparedStmtDB(t *testing.T) {
 func TestExecMigrationSQL_UnwrapsPreparedStmtTX(t *testing.T) {
 	rawTx := &recordingTx{}
 	wrapped := &gorm.PreparedStmtTX{
-		Tx: rawTx,
-		PreparedStmtDB: &gorm.PreparedStmtDB{
-			ConnPool: rawTx,
-			Mux:      &sync.RWMutex{},
-			Stmts:    map[string]*gorm.Stmt{},
-		},
+		Tx:             rawTx,
+		PreparedStmtDB: gorm.NewPreparedStmtDB(rawTx, 0, 0),
 	}
 
 	sqlText := "CREATE TABLE demo (id int); ALTER TABLE demo ADD COLUMN name text;"
