@@ -278,6 +278,12 @@ jobs:
       - name: Run Bot test report suite
         run: bash scripts/test/bot.sh
 
+      - name: Check Bot dependency vulnerabilities
+        working-directory: ./services/bot
+        run: |
+          .venv/bin/python -m pip install pip-audit==2.10.1
+          .venv/bin/pip-audit -r requirements.txt
+
       - name: Extract Bot coverage
         id: coverage
         if: always()
