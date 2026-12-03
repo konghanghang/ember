@@ -69,7 +69,11 @@ func (s *UserService) UpdateEmail(userID string, req *UpdateEmailRequest) (*Upda
 	}, nil
 }
 
+// updateEmailWithCodeTx 校验新邮箱验证码并落库；失败计数独立提交，消费与更新在同一事务。
 func (s *UserService) updateEmailWithCodeTx(userID, newEmail, code string) error {
+	if err := s.getEmailVerifier().CheckCode(newEmail, code, models.VerificationTypeChangeEmail); err != nil {
+		return err
+	}
 	return db.DB.Transaction(func(tx *gorm.DB) error {
 		// 校验即消费验证码（同事务内删除，不可重放）。
 		if err := s.getEmailVerifier().ConsumeCodeTx(tx, newEmail, code, models.VerificationTypeChangeEmail); err != nil {

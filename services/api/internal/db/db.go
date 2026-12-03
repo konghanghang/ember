@@ -208,6 +208,7 @@ type schemaFingerprintIndex struct {
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"在已有表上 ADD COLUMN"
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
+	{"email_verifications", "failed_attempts", "20261203_01_email_verification_failed_attempts"},
 	{"telegram_group_verifications", "token_hash", "20261202_02_telegram_group_moderation"},
 	{"telegram_keyword_rules", "reply_buttons", "20261202_02_telegram_group_moderation"},
 	{"telegram_group_bans", "unbanned_by", "20261202_02_telegram_group_moderation"},

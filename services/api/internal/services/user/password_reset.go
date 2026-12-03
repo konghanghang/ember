@@ -16,9 +16,14 @@ type ResetPasswordByCodeRequest struct {
 	NewPassword string `json:"newPassword" binding:"required,min=6"`
 }
 
+// ResetPasswordByCode 校验邮箱验证码后重置密码；验证码失败计数独立提交，不随重置事务回滚。
 func (s *UserService) ResetPasswordByCode(req *ResetPasswordByCodeRequest) error {
 	if db.DB == nil {
 		return s.resetPasswordByCodeCompat(req)
+	}
+
+	if err := s.getEmailVerifier().CheckCode(req.Email, req.Code, models.VerificationTypeReset); err != nil {
+		return err
 	}
 
 	tx := db.DB.Begin()

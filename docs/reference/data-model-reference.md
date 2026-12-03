@@ -185,6 +185,7 @@
 | Type | string(20) | type | 验证码类型：`register`/`reset`/`change_email`（索引）|
 | IP | string(45) | ip | 请求 IP（索引，JSON 隐藏）|
 | ExpiresAt | time.Time | expiresAt | 过期时间 |
+| FailedAttempts | int | failed_attempts | 累计输错次数，默认 0；达到 5 次该验证码作废（JSON 隐藏）。迁移 `20261203_01_email_verification_failed_attempts.sql` |
 | CreatedAt | time.Time | createdAt | 自动 |
 
 ### 2.8 Plan（付费方案）

@@ -563,6 +563,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 - `IsRegistrationEmailAllowed(email)` — `ConfigService.IsRegistrationEmailAllowed` 的 thin delegate，让 `UserService.UpdateEmail` 等上层不直接依赖 `ConfigService`，把"邮箱业务策略"在 EmailService 层统一收口
 - `SendEmailChangeNotification(oldEmail, newEmail)` — 邮箱变更成功后给旧邮箱发送通知邮件；不写 `email_verifications` 表、不消耗限流配额；SMTP 未配置直接返回 `ErrEmailNotConfigured`，其余失败仅记日志
 - `VerifyCode(email, code, codeType)` — **"校验即消费"契约**：先按同一 email 规范化规则查询；在事务中 `Clauses(clause.Locking{Strength: "UPDATE"})` 锁行 → 校验有效期与 code 匹配 → 立即 DELETE 该行；同一码不可重放用于注册或重置，并发拿到同一码的第二个请求统一返回 `ErrEmailCodeInvalid`
+- `CheckCode(email, code, codeType)` — 行锁内校验但不消费；输错在独立事务内累计 `failed_attempts`，满 5 次该验证码作废（记录保留以占用每日配额），计数写入失败按无效处理。注册、重置密码、换邮箱均在业务事务**之前**调用，业务事务内再由 `ConsumeCodeTx` 复核并消费
 - `CleanupExpired()` — 删除过期验证码（cron 调用）
 - `IsEnabled()` — 通过 `ConfigService` 解析 `email_verification`，并叠加 SMTP 完整性判断
 - `TestConnection()` — 基于当前 SMTP 配置做连通性探活

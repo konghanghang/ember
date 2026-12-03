@@ -14,7 +14,9 @@ type EmailVerification struct {
 	Type      string    `json:"-" gorm:"column:type;size:20;not null;default:register;index"`
 	IP        string    `json:"-" gorm:"column:ip;size:45;not null;index"`
 	ExpiresAt time.Time `json:"expiresAt" gorm:"column:expires_at;not null"`
-	CreatedAt time.Time `json:"createdAt" gorm:"column:created_at;autoCreateTime"`
+	// FailedAttempts 为该验证码的累计输错次数，达到上限即作废。
+	FailedAttempts int       `json:"-" gorm:"column:failed_attempts;not null;default:0"`
+	CreatedAt      time.Time `json:"createdAt" gorm:"column:created_at;autoCreateTime"`
 }
 
 func (EmailVerification) TableName() string {

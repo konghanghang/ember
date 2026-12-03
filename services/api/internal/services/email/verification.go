@@ -14,6 +14,9 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+// maxVerificationFailedAttempts 为单个验证码允许的输错次数，达到后作废。
+const maxVerificationFailedAttempts = 5
+
 func lockVerificationRateLimitScope(tx *gorm.DB, scope string) error {
 	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", scope).Error
 }
@@ -48,6 +51,9 @@ func evaluateVerificationCode(verification *models.EmailVerification, code strin
 		return ErrEmailCodeInvalid
 	}
 	if verification.IsExpired() {
+		return ErrEmailCodeInvalid
+	}
+	if verification.FailedAttempts >= maxVerificationFailedAttempts {
 		return ErrEmailCodeInvalid
 	}
 	if verification.Code != code {
@@ -204,29 +210,50 @@ func (s *EmailService) SendVerificationCode(email, ip, codeType string) error {
 	return nil
 }
 
-// VerifyCode 校验验证码：在事务中 SELECT ... FOR UPDATE 锁行 → 校验有效性 → 立即 DELETE。
+// VerifyCode 先按 CheckCode 校验并计数，再在事务中 SELECT ... FOR UPDATE 锁行 → 校验有效性 → 立即 DELETE。
 // 校验通过即消费，同一码不可重放用于注册或密码重置。
 func (s *EmailService) VerifyCode(email, code, codeType string) error {
+	if err := s.CheckCode(email, code, codeType); err != nil {
+		return err
+	}
 	return db.DB.Transaction(func(tx *gorm.DB) error {
 		return s.ConsumeCodeTx(tx, email, code, codeType)
 	})
 }
 
-// CheckCode 只校验验证码，不消费，供需要把“消费”并入业务事务的链路使用。
+// CheckCode 校验验证码但不消费，输错时在独立事务内累计失败次数。
+// 调用方必须在开启业务事务之前调用，否则失败计数会与业务事务争用行锁和连接。
+// 计数写入失败时按无效处理，不放行。
 func (s *EmailService) CheckCode(email, code, codeType string) error {
 	normalizedEmail := normalizeVerificationEmail(email)
-	verification, err := s.findLatestVerification(db.DB, normalizedEmail, codeType, false)
-	if err != nil {
-		if errors.Is(err, ErrEmailCodeInvalid) {
-			return ErrEmailCodeInvalid
+	var verdict error
+	err := db.DB.Transaction(func(tx *gorm.DB) error {
+		verification, err := s.findLatestVerification(tx, normalizedEmail, codeType, true)
+		if err != nil {
+			return err
 		}
-		log.Printf("[Email] 校验验证码事务失败 [%s]: %v", normalizedEmail, err)
+		verdict = evaluateVerificationCode(verification, code)
+		if verdict == nil || verification.IsExpired() || verification.FailedAttempts >= maxVerificationFailedAttempts {
+			return nil
+		}
+		attempts := verification.FailedAttempts + 1
+		if attempts == maxVerificationFailedAttempts {
+			log.Printf("[Email] 验证码输错达到上限已作废 id=%s type=%s attempts=%d", verification.ID, codeType, attempts)
+		}
+		return tx.Model(&models.EmailVerification{}).
+			Where("id = ?", verification.ID).
+			Update("failed_attempts", attempts).Error
+	})
+	if err != nil {
+		if !errors.Is(err, ErrEmailCodeInvalid) {
+			log.Printf("[Email] 校验验证码事务失败 type=%s err=%v", codeType, err)
+		}
 		return ErrEmailCodeInvalid
 	}
-	return evaluateVerificationCode(verification, code)
+	return verdict
 }
 
-// ConsumeCodeTx 在调用方事务内校验并消费验证码。
+// ConsumeCodeTx 在调用方事务内复核并消费验证码；不计失败次数，调用方须先执行 CheckCode。
 func (s *EmailService) ConsumeCodeTx(tx *gorm.DB, email, code, codeType string) error {
 	normalizedEmail := normalizeVerificationEmail(email)
 	verification, err := s.findLatestVerification(tx, normalizedEmail, codeType, true)
