@@ -53,6 +53,12 @@ class BotCommandScopeChatMember(BotCommandScopeChat):
         self.user_id = user_id
 
 
+class LinkPreviewOptions:
+    def __init__(self, is_disabled: bool | None = None, **kwargs) -> None:
+        self.is_disabled = is_disabled
+        self.__dict__.update(kwargs)
+
+
 telegram_stub.BotCommand = getattr(telegram_stub, "BotCommand", BotCommand)
 telegram_stub.BotCommandScopeAllGroupChats = getattr(
     telegram_stub,
@@ -74,6 +80,7 @@ telegram_stub.BotCommandScopeDefault = getattr(telegram_stub, "BotCommandScopeDe
 telegram_stub.InlineKeyboardButton = getattr(telegram_stub, "InlineKeyboardButton", InlineKeyboardButton)
 telegram_stub.InlineKeyboardMarkup = getattr(telegram_stub, "InlineKeyboardMarkup", InlineKeyboardMarkup)
 telegram_stub.InputMediaPhoto = getattr(telegram_stub, "InputMediaPhoto", InputMediaPhoto)
+telegram_stub.LinkPreviewOptions = getattr(telegram_stub, "LinkPreviewOptions", LinkPreviewOptions)
 telegram_stub.Update = getattr(telegram_stub, "Update", object)
 sys.modules["telegram"] = telegram_stub
 

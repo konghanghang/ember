@@ -3,7 +3,7 @@ import secrets
 import time
 from html import escape
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update
 from telegram.ext import ContextTypes
 
 from app.bot_admin import is_bot_admin
@@ -416,7 +416,7 @@ async def send_media_gap_summary_notification(bot, data: dict) -> dict:
         chat_id=admin_chat_id,
         text=format_media_gap_summary(data),
         parse_mode="HTML",
-        disable_web_page_preview=True,
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
     )
     return {"ok": True, "sent": True}
 
@@ -440,7 +440,7 @@ async def send_device_risk_notification(bot, data: dict) -> dict:
         text=format_device_risk_alert(data),
         parse_mode="HTML",
         reply_markup=markup,
-        disable_web_page_preview=True,
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
     )
     return {"ok": True, "sent": True}
 

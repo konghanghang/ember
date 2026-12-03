@@ -6,7 +6,7 @@ import time
 from html import escape
 from typing import Any, Awaitable, Callable
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, InputMediaPhoto, LinkPreviewOptions, Update
 from telegram.ext import ContextTypes
 
 from app.bot_admin import is_bot_admin, is_subscription_approval_admin
@@ -366,7 +366,7 @@ async def _edit_search_message(
             text=clamp_telegram_html(caption),
             parse_mode="HTML",
             reply_markup=reply_markup,
-            disable_web_page_preview=True,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         return True
     except Exception:
@@ -666,7 +666,7 @@ async def send_subscription_result_notification(bot, data: dict) -> None:
             chat_id=telegram_id,
             text=text,
             parse_mode="HTML",
-            disable_web_page_preview=True,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
     except Exception:
         logger.exception("发送订阅结果消息失败 telegramId=%s subscriptionId=%s", telegram_id, data.get("subscriptionId"))
@@ -704,7 +704,7 @@ async def send_expiry_reminder_notification(bot, data: dict) -> dict:
             text=text,
             parse_mode="HTML",
             reply_markup=make_expiry_reminder_keyboard(mini_app_url),
-            disable_web_page_preview=True,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         return {"ok": True, "sent": True}
     except Exception as err:
@@ -732,7 +732,7 @@ async def send_retention_reminder_notification(bot, data: dict) -> dict:
             text=text,
             parse_mode="HTML",
             reply_markup=make_retention_reminder_keyboard(mini_app_url),
-            disable_web_page_preview=True,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
         return {"ok": True, "sent": True}
     except Exception as err:
@@ -1638,7 +1638,7 @@ async def _do_search(message, user_id: int, query: str, media_type: str) -> None
         text=text,
         parse_mode="HTML",
         reply_markup=keyboard,
-        disable_web_page_preview=True,
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
     )
     session.message_id = sent.message_id
     session.chat_id = sent.chat_id

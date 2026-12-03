@@ -147,6 +147,7 @@ class MenuButtonWebApp:
 
 
 telegram_stub.InputMediaPhoto = getattr(telegram_stub, "InputMediaPhoto", InputMediaPhoto)
+telegram_stub.LinkPreviewOptions = getattr(telegram_stub, "LinkPreviewOptions", _ScopeBase)
 telegram_stub.Update = getattr(telegram_stub, "Update", Update)
 telegram_stub.BotCommand = getattr(telegram_stub, "BotCommand", BotCommand)
 telegram_stub.InlineKeyboardButton = getattr(telegram_stub, "InlineKeyboardButton", InlineKeyboardButton)

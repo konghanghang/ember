@@ -48,6 +48,12 @@ if not hasattr(tg_stub, "InlineKeyboardMarkup"):
         def __init__(self, inline_keyboard: list) -> None:
             self.inline_keyboard = inline_keyboard
     tg_stub.InlineKeyboardMarkup = InlineKeyboardMarkup
+if not hasattr(tg_stub, "LinkPreviewOptions"):
+    class LinkPreviewOptions:
+        def __init__(self, is_disabled: bool | None = None, **kwargs) -> None:
+            self.is_disabled = is_disabled
+            self.__dict__.update(kwargs)
+    tg_stub.LinkPreviewOptions = LinkPreviewOptions
 if not hasattr(tg_stub, "Update"):
     tg_stub.Update = object
 

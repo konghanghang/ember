@@ -40,6 +40,7 @@ if not hasattr(tg_stub, "InlineKeyboardMarkup"):
     tg_stub.InlineKeyboardMarkup = InlineKeyboardMarkup
 for attr_name in (
     "InputMediaPhoto",
+    "LinkPreviewOptions",
     "Update",
     "BotCommandScopeAllGroupChats",
     "BotCommandScopeChat",
