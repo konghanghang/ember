@@ -223,11 +223,12 @@ func TestBuildRankingResponseHandlesNilResult(t *testing.T) {
 func TestBuildRankingResponseFormatsResultAndItems(t *testing.T) {
 	tz := time.FixedZone("UTC+8", 8*60*60)
 	result := &playbackpkg.RankingResult{
-		Period:      models.RankingDaily,
-		BatchID:     "batch_1",
-		SnapshotAt:  time.Date(2026, 6, 17, 8, 30, 0, 0, time.UTC),
-		PeriodStart: time.Date(2026, 6, 16, 16, 0, 0, 0, time.UTC),
-		PeriodEnd:   time.Date(2026, 6, 17, 16, 0, 0, 0, time.UTC),
+		Period:        models.RankingDaily,
+		BatchID:       "batch_1",
+		SnapshotAt:    time.Date(2026, 6, 17, 8, 30, 0, 0, time.UTC),
+		PeriodStart:   time.Date(2026, 6, 16, 16, 0, 0, 0, time.UTC),
+		PeriodEnd:     time.Date(2026, 6, 17, 16, 0, 0, 0, time.UTC),
+		TotalDuration: 10800,
 		Movies: []playbackpkg.RankingResultItem{
 			{Rank: 1, ItemKey: "movie_1", ItemName: "Movie", PlayCount: 3, Duration: 7200},
 		},
@@ -237,7 +238,7 @@ func TestBuildRankingResponseFormatsResultAndItems(t *testing.T) {
 	}
 
 	resp := buildRankingResponse(models.RankingWeekly, result, tz)
-	if resp.Period != "daily" || resp.BatchID != "batch_1" {
+	if resp.Period != "daily" || resp.BatchID != "batch_1" || resp.TotalDuration != 10800 {
 		t.Fatalf("unexpected response basics: %+v", resp)
 	}
 	if resp.SnapshotAt != "2026-06-17T16:30:00+08:00" {

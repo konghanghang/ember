@@ -35,14 +35,15 @@ type RankingItemResponse struct {
 }
 
 type RankingResponse struct {
-	Period      string                `json:"period"`
-	BatchID     string                `json:"batchId,omitempty"`
-	SnapshotAt  string                `json:"snapshotAt"`
-	PeriodStart string                `json:"periodStart"`
-	PeriodEnd   string                `json:"periodEnd"`
-	CutoffAt    string                `json:"cutoffAt"`
-	Movies      []RankingItemResponse `json:"movies"`
-	Episodes    []RankingItemResponse `json:"episodes"`
+	Period        string                `json:"period"`
+	BatchID       string                `json:"batchId,omitempty"`
+	SnapshotAt    string                `json:"snapshotAt"`
+	PeriodStart   string                `json:"periodStart"`
+	PeriodEnd     string                `json:"periodEnd"`
+	CutoffAt      string                `json:"cutoffAt"`
+	TotalDuration int64                 `json:"totalDuration"`
+	Movies        []RankingItemResponse `json:"movies"`
+	Episodes      []RankingItemResponse `json:"episodes"`
 }
 
 func NewRankingHandler() *RankingHandler {
@@ -276,14 +277,15 @@ func buildRankingResponse(period models.RankingPeriod, result *playbackpkg.Ranki
 	}
 
 	return RankingResponse{
-		Period:      string(result.Period),
-		BatchID:     result.BatchID,
-		SnapshotAt:  formatRFC3339(result.SnapshotAt.In(tz)),
-		PeriodStart: formatDateInLocation(result.PeriodStart, tz),
-		PeriodEnd:   formatDateInLocation(playbackpkg.RankingDisplayEnd(result.PeriodStart, result.PeriodEnd, tz), tz),
-		CutoffAt:    formatClockInLocation(result.SnapshotAt, tz),
-		Movies:      buildRankingItemsResponse(result.Movies),
-		Episodes:    buildRankingItemsResponse(result.Episodes),
+		Period:        string(result.Period),
+		BatchID:       result.BatchID,
+		SnapshotAt:    formatRFC3339(result.SnapshotAt.In(tz)),
+		PeriodStart:   formatDateInLocation(result.PeriodStart, tz),
+		PeriodEnd:     formatDateInLocation(playbackpkg.RankingDisplayEnd(result.PeriodStart, result.PeriodEnd, tz), tz),
+		CutoffAt:      formatClockInLocation(result.SnapshotAt, tz),
+		TotalDuration: result.TotalDuration,
+		Movies:        buildRankingItemsResponse(result.Movies),
+		Episodes:      buildRankingItemsResponse(result.Episodes),
 	}
 }
 

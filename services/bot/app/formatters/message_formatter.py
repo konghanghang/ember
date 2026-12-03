@@ -491,14 +491,15 @@ def _format_duration(seconds: int) -> str:
 
 
 def _format_ranking_section(heading: str, items: list[dict]) -> list[str]:
-    """将单个榜单分组渲染为标题加 blockquote 卡片；前三名两行突出，第四名起单行紧凑。"""
+    """将单个榜单分组渲染为标题加 blockquote 卡片；兼容推送（name/count）与查询（itemName/playCount）。"""
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
     rows: list[str] = []
     for item in items:
         rank = int(item.get("rank", 0) or 0)
-        name = escape(str(item.get("name", "") or ""))
+        name = escape(str(item.get("name") or item.get("itemName") or ""))
         duration = escape(_format_duration(int(item.get("duration", 0) or 0)))
-        count = int(item.get("count", 0) or 0)
+        raw_count = item.get("count") if item.get("count") is not None else item.get("playCount", 0)
+        count = int(raw_count or 0)
         if rank in medals:
             rows.append(f"{medals[rank]} <b>{name}</b>\n    <code>{duration}</code> · <code>{count}次</code>")
         else:

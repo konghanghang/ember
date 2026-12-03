@@ -63,13 +63,14 @@ type RankingComputeResult struct {
 }
 
 type RankingResult struct {
-	Period      models.RankingPeriod
-	BatchID     string
-	SnapshotAt  time.Time
-	PeriodStart time.Time
-	PeriodEnd   time.Time
-	Movies      []RankingResultItem
-	Episodes    []RankingResultItem
+	Period        models.RankingPeriod
+	BatchID       string
+	SnapshotAt    time.Time
+	PeriodStart   time.Time
+	PeriodEnd     time.Time
+	TotalDuration int64
+	Movies        []RankingResultItem
+	Episodes      []RankingResultItem
 }
 
 type playbackActivityColumns struct {
@@ -827,7 +828,9 @@ func (s *PlaybackRankingService) PreviewRanking(period models.RankingPeriod) (*R
 		return nil, err
 	}
 	log.Printf("[PlaybackRanking] preview done period=%s movies=%d episodes=%d start=%s end=%s snapshot=%s", period, len(res.Movies), len(res.Episodes), res.Start.Format(time.RFC3339), res.End.Format(time.RFC3339), res.ComputedAt.Format(time.RFC3339))
-	return buildRankingResult(res.Period, "", res.ComputedAt, res.Start, res.End, res.Movies, res.Episodes), nil
+	result := buildRankingResult(res.Period, "", res.ComputedAt, res.Start, res.End, res.Movies, res.Episodes)
+	result.TotalDuration = res.TotalDuration
+	return result, nil
 }
 
 // GetLatestRanking 读取已经生成的最近周期，允许周期尚未结束，并保留空批次。
@@ -905,6 +908,9 @@ func (s *PlaybackRankingService) loadRankingBatch(batch *models.PlaybackRankingB
 	}
 	result.Period, result.BatchID = batch.Period, batch.ID
 	result.SnapshotAt, result.PeriodStart, result.PeriodEnd = batch.SnapshotAt, batch.PeriodStart, batch.PeriodEnd
+	if batch.TotalDuration != nil {
+		result.TotalDuration = *batch.TotalDuration
+	}
 	return result, nil
 }
 

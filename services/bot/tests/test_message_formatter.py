@@ -155,6 +155,25 @@ class MessageFormatterTestCase(unittest.TestCase):
         self.assertIn("📺 <b>剧集 TOP 10</b>\n<blockquote>🥇 <b>Three-Body</b>\n    <code>1h10m</code> · <code>5次</code></blockquote>", text)
         self.assertNotIn("暂无播放数据", text)
 
+    def test_ranking_formats_items_from_query_payload_fields(self) -> None:
+        query_text = format_ranking_message({
+            "period": "daily",
+            "periodStart": "2026-12-03",
+            "periodEnd": "2026-12-03",
+            "snapshotAt": "2026-12-03T20:00:00+08:00",
+            "totalDuration": 10800,
+            "movies": [
+                {"rank": 1, "itemKey": "m1", "itemName": "沙丘 <2>", "playCount": 3, "duration": 7200},
+            ],
+            "episodes": [
+                {"rank": 1, "itemKey": "s1", "itemName": "三体", "playCount": 5, "duration": 3600},
+            ],
+        })
+        _assert_valid_html(query_text)
+        self.assertIn("总时长 3h0m", query_text)
+        self.assertIn("🥇 <b>沙丘 &lt;2&gt;</b>\n    <code>2h0m</code> · <code>3次</code>", query_text)
+        self.assertIn("🥇 <b>三体</b>\n    <code>1h0m</code> · <code>5次</code>", query_text)
+
     def test_format_subscription_message_includes_season_and_note(self) -> None:
         text, keyboard = format_subscription_message(
             {

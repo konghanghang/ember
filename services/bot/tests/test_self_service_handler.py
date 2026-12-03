@@ -138,7 +138,30 @@ class SelfServiceHandlerTestCase(unittest.IsolatedAsyncioTestCase):
             await self_service_handler.handle_stats(SimpleNamespace(message=msg), SimpleNamespace())
         self.assertIn("2小时", msg.reply_text.await_args.args[0])
 
-        # /rank
+        # /rank（非空查询接口载荷：itemName / playCount / totalDuration）
+        msg = _make_message()
+        with patch.object(
+            self_service_handler.api_client,
+            "get_latest_ranking",
+            AsyncMock(return_value={
+                "period": "daily",
+                "periodStart": "2026-12-01",
+                "periodEnd": "2026-12-01",
+                "snapshotAt": "2026-12-01T20:00:00+08:00",
+                "totalDuration": 9000,
+                "movies": [{"rank": 1, "itemKey": "m1", "itemName": "流浪地球", "playCount": 2, "duration": 5400}],
+                "episodes": [{"rank": 1, "itemKey": "s1", "itemName": "庆余年", "playCount": 4, "duration": 3600}],
+            }),
+        ):
+            await self_service_handler.handle_rank(SimpleNamespace(message=msg), SimpleNamespace())
+        rank_text = msg.reply_text.await_args.args[0]
+        self.assertIn("2h30m", rank_text)
+        self.assertIn("流浪地球", rank_text)
+        self.assertIn("<code>2次</code>", rank_text)
+        self.assertIn("庆余年", rank_text)
+        self.assertIn("<code>4次</code>", rank_text)
+
+        # /rank 空榜
         msg = _make_message()
         with patch.object(
             self_service_handler.api_client,

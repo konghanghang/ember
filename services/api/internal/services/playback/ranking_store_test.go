@@ -202,8 +202,8 @@ func TestGetLatestRankingReadsOpenPeriodBatch(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result == nil || result.BatchID != "batch_live" || !result.PeriodEnd.Equal(end) || !result.SnapshotAt.Equal(generated) {
-				t.Fatalf("expected current-period batch metadata even without items, got %+v", result)
+			if result == nil || result.BatchID != "batch_live" || !result.PeriodEnd.Equal(end) || !result.SnapshotAt.Equal(generated) || result.TotalDuration != 120 {
+				t.Fatalf("expected current-period batch metadata and totalDuration even without items, got %+v", result)
 			}
 			if empty != (len(result.Movies) == 0) || result.Movies == nil || result.Episodes == nil {
 				t.Fatalf("unexpected batch items: %+v", result)
