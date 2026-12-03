@@ -104,6 +104,8 @@ func (h *PaymentHandler) HandleStripeWebhook(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, paymentpkg.ErrStripeNotConfigured):
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+		case errors.Is(err, paymentpkg.ErrStripeWebhookTooLarge):
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": err.Error()})
 		case errors.Is(err, paymentpkg.ErrStripeWebhookInvalid), errors.Is(err, paymentpkg.ErrStripeWebhookParseFailed):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		default:

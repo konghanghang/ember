@@ -135,3 +135,10 @@ func TestTMDBHandlerSearchUsesTMDBCache(t *testing.T) {
 		t.Fatalf("expected one upstream request after cache reuse, got %d", got)
 	}
 }
+
+// TestNewTMDBHandlerUsesBoundedClient 保护 TMDB 代理不会使用无超时的客户端。
+func TestNewTMDBHandlerUsesBoundedClient(t *testing.T) {
+	if client := NewTMDBHandler().httpClient; client == nil || client.Timeout <= 0 {
+		t.Fatal("TMDB client must have a timeout")
+	}
+}

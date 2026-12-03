@@ -996,14 +996,23 @@ func (s *PaymentService) createStripeCheckoutSession(secret, successURL, cancelU
 	return &result, nil
 }
 
+// stripeWebhookMaxBodyBytes 限制验签前读入内存的请求体大小。
+const stripeWebhookMaxBodyBytes = 1 << 20
+
+// HandleWebhook 校验并分发 Stripe 事件；请求体超限时在验签和落库前拒绝。
 func (s *PaymentService) HandleWebhook(r *http.Request) error {
 	webhookSecret := strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET"))
 	if webhookSecret == "" {
 		return ErrStripeNotConfigured
 	}
 
-	payload, err := io.ReadAll(r.Body)
+	payload, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, stripeWebhookMaxBodyBytes))
 	if err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			log.Printf("[Payment] Webhook 请求体超限: limitBytes=%d contentLength=%d", tooLarge.Limit, r.ContentLength)
+			return ErrStripeWebhookTooLarge
+		}
 		return errors.New("读取 webhook 请求失败")
 	}
 

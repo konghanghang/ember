@@ -22,5 +22,6 @@ var (
 	ErrStripeNotConfigured                               = errors.New("Stripe 支付未配置")
 	ErrEmbyUnbanFailed                                   = errors.New("Emby 解封失败，请稍后重试")
 	ErrStripeWebhookInvalid                              = errors.New("webhook 签名验证失败")
+	ErrStripeWebhookTooLarge                             = errors.New("webhook 请求体过大")
 	ErrStripeWebhookParseFailed                          = errors.New("解析 webhook 数据失败")
 )

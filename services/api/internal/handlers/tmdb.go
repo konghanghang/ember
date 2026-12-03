@@ -34,12 +34,15 @@ type TMDBHandler struct {
 	baseURL       string
 }
 
+// tmdbHTTPClient 为 TMDB 代理请求设置总超时，避免上游挂起占住请求。
+var tmdbHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
 // NewTMDBHandler 创建 TMDB 处理器
 func NewTMDBHandler() *TMDBHandler {
 	return &TMDBHandler{
 		configService: configpkg.NewConfigService(),
 		cacheStore:    tmdbcache.NewStore(),
-		httpClient:    http.DefaultClient,
+		httpClient:    tmdbHTTPClient,
 		baseURL:       tmdbBaseURL,
 	}
 }
@@ -158,7 +161,7 @@ func (h *TMDBHandler) fetchTMDB(c *gin.Context, cacheKey, endpoint string, ttl t
 
 	httpClient := h.httpClient
 	if httpClient == nil {
-		httpClient = http.DefaultClient
+		httpClient = tmdbHTTPClient
 	}
 
 	if err := cacheStore.FetchJSON(c.Request.Context(), db.DB, httpClient, cacheKey, req.URL.String(), ttl, false, target); err != nil {
