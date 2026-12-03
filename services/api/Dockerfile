@@ -31,7 +31,7 @@ COPY services/api/. .
 RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o ember ./cmd/ember
 
 # ==================== 运行阶段 ====================
-FROM alpine:3.22
+FROM alpine:3.24
 
 # 安装运行时依赖
 RUN apk --no-cache add ca-certificates tzdata wget
