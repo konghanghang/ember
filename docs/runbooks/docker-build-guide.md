@@ -88,7 +88,7 @@ Gateway 继续由 `build-api.yml` 产出的同一个 `ember-api` 镜像承载，
 它们的共同规则：
 
 - `pre_release` 分支：生成预览镜像（`linux/amd64`，构建时间敏感）
-- `v*` Tag：生成正式镜像（`linux/amd64` + `linux/arm64` 双架构 manifest list，由 `docker/setup-qemu-action` 提供 arm64 binfmt）
+- `v*` Tag：由 `create-release.yml` 在全量测试通过后调用，生成正式镜像（`linux/amd64` + `linux/arm64` 双架构 manifest list，由 `docker/setup-qemu-action` 提供 arm64 binfmt）
 - Web 镜像构建会注入 `VITE_GIT_COMMIT_SHA=${{ github.sha }}` 和 `VITE_GITHUB_REPOSITORY=${{ github.repository }}`，用于前端展示源码入口与控制台构建 hash
 
 ## 产出的常见标签
@@ -101,7 +101,7 @@ Gateway 继续由 `build-api.yml` 产出的同一个 `ember-api` 镜像承载，
 ### 正式镜像
 
 - `v1.2.3`
-- `latest`
+- `latest`（三个镜像全部成功后统一更新，预发布版本不更新）
 
 发布动作和分支/Tag 规范见 [发布流程](./release-process.md)。
 

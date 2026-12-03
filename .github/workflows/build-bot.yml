@@ -4,8 +4,7 @@ on:
   push:
     branches:
       - pre_release  # 推送到 pre_release 分支时构建预览镜像
-    tags:
-      - 'v*'  # 推送 tag 时构建正式版本镜像
+  workflow_call:  # 正式版本由 create-release.yml 在测试通过后调用
 
 env:
   GHCR_IMAGE: ghcr.io/${{ github.repository_owner }}/ember-bot
@@ -28,7 +27,7 @@ jobs:
           if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
             # Tag 触发 - 构建正式版本（amd64 + arm64）
             VERSION=${GITHUB_REF#refs/tags/}
-            echo "tags=${{ env.GHCR_IMAGE }}:${VERSION},${{ env.GHCR_IMAGE }}:latest" >> $GITHUB_OUTPUT
+            echo "tags=${{ env.GHCR_IMAGE }}:${VERSION}" >> $GITHUB_OUTPUT
             echo "version=${VERSION}" >> $GITHUB_OUTPUT
             echo "platforms=linux/amd64,linux/arm64" >> $GITHUB_OUTPUT
             echo "is_release=true" >> $GITHUB_OUTPUT
@@ -83,7 +82,6 @@ jobs:
             echo "" >> $GITHUB_STEP_SUMMARY
             echo "**镜像标签**:" >> $GITHUB_STEP_SUMMARY
             echo "- \`${{ env.GHCR_IMAGE }}:${{ steps.meta.outputs.version }}\`" >> $GITHUB_STEP_SUMMARY
-            echo "- \`${{ env.GHCR_IMAGE }}:latest\`" >> $GITHUB_STEP_SUMMARY
           else
             echo "### 🚧 Bot 预览版镜像构建成功" >> $GITHUB_STEP_SUMMARY
             echo "" >> $GITHUB_STEP_SUMMARY

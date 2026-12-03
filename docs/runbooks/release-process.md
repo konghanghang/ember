@@ -6,7 +6,7 @@
 
 - `test.yml`：编译与语法验证
 - `build-*.yml`：构建并推送 API / Web / Bot 镜像
-- `create-release.yml`：创建 GitHub Draft Release
+- `create-release.yml`：正式发布编排——校验发布说明、全量测试、构建三端镜像、更新 `latest`、创建 GitHub Draft Release
 
 ## 本地预检
 
@@ -55,7 +55,7 @@ cd services/bot && pip install -r requirements.txt && python -m py_compile main.
 `build-api.yml`、`build-web.yml`、`build-bot.yml` 的触发条件一致：
 
 - push 到 `pre_release`：构建预览镜像
-- push `v*` Tag：构建正式镜像
+- push `v*` Tag：不直接触发，由 `create-release.yml` 在测试通过后调用
 
 Gateway 由 `build-api.yml` 的同一个 `ember-api` 镜像承载，不新增第四个 workflow。
 
@@ -85,9 +85,11 @@ git push origin v1.0.0
 
 预期结果：
 
-- 三个镜像工作流推送正式镜像
+- `create-release.yml` 先校验发布说明，再运行全部测试套件（不按改动路径跳过）；失败则不构建镜像
+- 三个镜像只推送版本 tag；全部成功后统一更新 `latest`，含 `alpha` / `beta` / `rc` 的版本不更新
+- 部分镜像失败时 `latest` 与 Draft Release 均不更新，在同一次运行中执行 “Re-run failed jobs”
 - `ember-api` 镜像同时供 `ember-api` 与 `ember-gateway` 两个容器使用，二者版本必须一致
-- `create-release.yml` 读取 `docs/releases/v1.0.0.md` 创建一个 Draft Release
+- 最后读取 `docs/releases/v1.0.0.md` 创建一个 Draft Release
 - 如果对应发布说明文件不存在，`create-release.yml` 会 fail-fast，不会创建草稿
 
 ## 发布后要做什么

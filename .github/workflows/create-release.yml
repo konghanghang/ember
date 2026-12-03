@@ -6,12 +6,16 @@ on:
       - 'v*'  # 当推送 v* 格式的 tag 时触发（如 v1.0.0）
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  create-release:
-    name: Create GitHub Release
+  prepare:
+    name: Validate release inputs
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      notes: ${{ steps.notes.outputs.file }}
 
     steps:
       - name: Checkout code
@@ -50,26 +54,112 @@ jobs:
           echo "file=${NOTES_FILE}" >> $GITHUB_OUTPUT
           echo "📝 Release notes: ${NOTES_FILE}"
 
+  test:
+    name: Release test gate
+    needs: prepare
+    uses: ./.github/workflows/test.yml
+    with:
+      run_all: true
+
+  build-api:
+    name: Build API
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-api.yml
+
+  build-web:
+    name: Build Web
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-web.yml
+
+  build-bot:
+    name: Build Bot
+    needs: test
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/build-bot.yml
+
+  promote-latest:
+    name: Promote latest tags
+    runs-on: ubuntu-latest
+    needs: [prepare, build-api, build-web, build-bot]
+    # 预发布版本不更新 latest
+    if: needs.prepare.outputs.prerelease == 'false'
+    permissions:
+      packages: write
+    env:
+      OWNER: ${{ github.repository_owner }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Point latest to this version
+        run: |
+          set -euo pipefail
+          owner="${OWNER,,}"
+          # 三个版本镜像都可读后才开始更新
+          for name in ember-api ember-web ember-bot; do
+            docker buildx imagetools inspect "ghcr.io/${owner}/${name}:${VERSION}" > /dev/null
+          done
+          for name in ember-api ember-web ember-bot; do
+            docker buildx imagetools create -t "ghcr.io/${owner}/${name}:latest" "ghcr.io/${owner}/${name}:${VERSION}"
+          done
+
+  create-release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [prepare, build-api, build-web, build-bot, promote-latest]
+    # 预发布版本会跳过 promote-latest，其余前置任务必须全部成功
+    if: >-
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      needs.build-api.result == 'success' &&
+      needs.build-web.result == 'success' &&
+      needs.build-bot.result == 'success' &&
+      (needs.promote-latest.result == 'success' ||
+      (needs.promote-latest.result == 'skipped' && needs.prepare.outputs.prerelease == 'true'))
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
       - name: Create Draft Release with GitHub CLI
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=${{ steps.version.outputs.version }}
-          PRERELEASE=${{ steps.version.outputs.prerelease }}
+          VERSION=${{ needs.prepare.outputs.version }}
+          PRERELEASE=${{ needs.prepare.outputs.prerelease }}
 
           # 如果是预发布版本，添加 prerelease 标记
           if [ "$PRERELEASE" = "true" ]; then
             echo "🚧 Creating pre-release draft..."
             gh release create "${VERSION}" \
               --title "Ember ${VERSION}" \
-              --notes-file "${{ steps.notes.outputs.file }}" \
+              --notes-file "${{ needs.prepare.outputs.notes }}" \
               --draft \
               --prerelease
           else
             echo "📝 Creating draft release..."
             gh release create "${VERSION}" \
               --title "Ember ${VERSION}" \
-              --notes-file "${{ steps.notes.outputs.file }}" \
+              --notes-file "${{ needs.prepare.outputs.notes }}" \
               --draft
           fi
 
