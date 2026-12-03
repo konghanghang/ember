@@ -771,7 +771,8 @@ onMounted(() => {
           <div class="w-full space-y-2.5">
             <div v-for="(btn, idx) in ruleForm.replyButtons" :key="idx" class="flex flex-col gap-2 sm:flex-row sm:items-center">
               <el-input v-model="btn.text" placeholder="按钮文案" class="input-ember sm:w-40" />
-              <el-input v-model="btn.url" placeholder="https://..." class="input-ember flex-1" />
+              <!-- 占位符中的双斜杠以实体书写：vue-tsc 3.3.12+ 在 v-for 内会把静态属性里的双斜杠误判为注释 -->
+              <el-input v-model="btn.url" placeholder="https:&#47;&#47;..." class="input-ember flex-1" />
               <button
                 type="button"
                 class="self-end cursor-pointer rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-100 sm:self-auto"
