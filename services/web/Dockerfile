@@ -26,7 +26,7 @@ ENV VITE_GITHUB_REPOSITORY_URL=${VITE_GITHUB_REPOSITORY_URL}
 RUN npm run build
 
 # ==================== 第二阶段：运行 ====================
-FROM nginx:1.27.5-alpine
+FROM nginx:1.31.0-alpine
 
 # 安装运行时依赖
 RUN apk --no-cache add ca-certificates tzdata curl
