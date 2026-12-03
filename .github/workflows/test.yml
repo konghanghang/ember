@@ -124,7 +124,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24.13'
+          go-version: '1.26.11'
           cache-dependency-path: services/api/go.sum
 
       - name: Download dependencies
@@ -144,6 +144,10 @@ jobs:
         env:
           EMBER_INTEGRATION_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ember_integration?sslmode=disable
         run: bash scripts/test/api.sh
+
+      - name: Check reachable Go vulnerabilities
+        working-directory: ./services/api
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
 
       - name: Extract API coverage
         id: coverage
@@ -199,7 +203,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24.13'
+          go-version: '1.26.11'
           cache-dependency-path: services/api/go.sum
 
       - name: Install dependencies
@@ -338,7 +342,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24.13'
+          go-version: '1.26.11'
           cache-dependency-path: services/api/go.sum
 
       - name: Run offline Gateway race checks
@@ -365,7 +369,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.24.13'
+          go-version: '1.26.11'
           cache-dependency-path: services/api/go.sum
 
       - name: Setup Python

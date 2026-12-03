@@ -84,7 +84,7 @@ Ember 是开源项目，仓库文档应记录通用架构、协议、配置、�
 
 - 项目名称：Ember（Emby 用户管理系统）
 - 架构：Monorepo 微服务
-- 技术栈：Go 1.24 + GORM + PostgreSQL；Vue 3 + TypeScript + Element Plus；Python 3.11 + python-telegram-bot + FastAPI
+- 技术栈：Go 1.26 + GORM + PostgreSQL；Vue 3 + TypeScript + Element Plus；Python 3.11 + python-telegram-bot + FastAPI
 - 主要目录：`services/api`、`services/web`、`services/bot`
 - 首次进入仓库、跨模块改动或涉及用户状态流转 / 外部集成 / 部署入口时，开始工作前先读 [docs/system-architecture.md](docs/system-architecture.md)
 - 单文件低风险局部修补可复用当前上下文；一旦需要判断页面职责、接口边界、数据流转或模块归属，仍需回读 [docs/system-architecture.md](docs/system-architecture.md)

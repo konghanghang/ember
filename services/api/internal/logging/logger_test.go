@@ -33,7 +33,7 @@ func TestParseLevelDefaultsAndNormalizes(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			got, invalid := parseLevel(test.raw)
 			if got != test.want || invalid != test.wantInvalid {
-				t.Fatalf("parseLevel(%q)=(%q,%t), want (%q,%t)", test.raw, got, invalid, test.want, test.wantInvalid)
+				t.Fatalf("parseLevel(%q)=(%d,%t), want (%d,%t)", test.raw, got, invalid, test.want, test.wantInvalid)
 			}
 		})
 	}

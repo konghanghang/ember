@@ -10,7 +10,7 @@
 # 仓库根 .dockerignore 会限制实际进入构建上下文的内容范围。
 
 # ==================== 构建阶段 ====================
-FROM golang:1.24.13-alpine AS builder
+FROM golang:1.26.11-alpine AS builder
 
 # 安装构建依赖
 RUN apk add --no-cache git make

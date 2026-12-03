@@ -39,7 +39,7 @@ Ember 是一个 Emby 媒体服务器的用户管理系统，提供：
 
 | 层 | 技术 |
 |----|------|
-| 后端 | Go 1.24 + Gin + GORM |
+| 后端 | Go 1.26 + Gin + GORM |
 | 数据库 | PostgreSQL 16 |
 | 前端 | Vue 3 + TypeScript + Element Plus + Tailwind CSS |
 | Bot | Python 3.11 + python-telegram-bot + FastAPI |

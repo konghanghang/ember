@@ -4,7 +4,7 @@ Ember 是一个面向 Emby 的用户管理系统，采用 Monorepo 管理 API、
 
 [![Test](https://github.com/konghanghang/ember/actions/workflows/test.yml/badge.svg)](https://github.com/konghanghang/ember/actions/workflows/test.yml)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
-[![Go](https://img.shields.io/badge/go-1.24-blue.svg)](https://go.dev/)
+[![Go](https://img.shields.io/badge/go-1.26-blue.svg)](https://go.dev/)
 [![Vue](https://img.shields.io/badge/vue-3.x-green.svg)](https://vuejs.org/)
 [![Python](https://img.shields.io/badge/python-3.11-blue.svg)](https://python.org/)
 
@@ -149,7 +149,7 @@ docker compose up -d
 
 ## 技术栈
 
-- 后端：Go 1.24 + Gin + GORM + PostgreSQL 16
+- 后端：Go 1.26 + Gin + GORM + PostgreSQL 16
 - 前端：Vue 3 + TypeScript + Element Plus + Tailwind CSS
 - Bot：Python 3.11 + python-telegram-bot + FastAPI
 - 基础设施：Docker + Docker Compose + Nginx；播放网关额外使用 Redis
