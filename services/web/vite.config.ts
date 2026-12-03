@@ -3,31 +3,9 @@ import vue from '@vitejs/plugin-vue'
 import path from 'path'
 import { execFileSync } from 'child_process'
 
-const elementPlusPackages = new Set([
-  '@vueuse/core',
-  '@vueuse/shared',
-])
-
-function getNodeModulePackageName(id: string) {
-  const normalizedId = id.replace(/\\/g, '/')
-  const modulePath = normalizedId.split('/node_modules/')[1]
-
-  if (!modulePath) {
-    return null
-  }
-
-  const segments = modulePath.split('/')
-
-  if (segments[0].startsWith('@')) {
-    return `${segments[0]}/${segments[1]}`
-  }
-
-  return segments[0]
-}
-
 function readGitCommitSha() {
   try {
-    return execFileSync('git', ['-C', path.resolve(__dirname, '../..'), 'rev-parse', '--short=12', 'HEAD'], {
+    return execFileSync('git', ['-C', path.resolve(import.meta.dirname, '../..'), 'rev-parse', '--short=12', 'HEAD'], {
       encoding: 'utf8',
     }).trim()
   } catch {
@@ -36,7 +14,7 @@ function readGitCommitSha() {
 }
 
 function readGitLatestTag() {
-  const repoRoot = path.resolve(__dirname, '../..')
+  const repoRoot = path.resolve(import.meta.dirname, '../..')
   try {
     return execFileSync('git', ['-C', repoRoot, 'describe', '--tags', '--abbrev=0'], {
       encoding: 'utf8',
@@ -72,39 +50,23 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
     },
   },
   build: {
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks(id) {
-          const packageName = getNodeModulePackageName(id)
-
-          if (!packageName) {
-            return undefined
-          }
-
-          if (
-            packageName === 'vue'
-            || packageName === 'vue-router'
-            || packageName === 'pinia'
-            || packageName.startsWith('@vue/')
-          ) {
-            return 'vue-vendor'
-          }
-
-          if (elementPlusPackages.has(packageName)) {
-            return 'vue-vendor'
-          }
-
-          if (packageName === 'axios') {
-            return 'network-vendor'
-          }
-
-          return undefined
+        // 只拆共享度高、更新少的依赖以复用缓存；其余交给默认按路由切分
+        codeSplitting: {
+          groups: [
+            {
+              name: 'vue-vendor',
+              test: /node_modules[\\/](vue|vue-router|pinia|@vue[\\/][^\\/]+|@vueuse[\\/](core|shared))[\\/]/,
+              priority: 20,
+            },
+            { name: 'network-vendor', test: /node_modules[\\/]axios[\\/]/, priority: 10 },
+          ],
         },
-        experimentalMinChunkSize: 5000,
       },
     },
   },

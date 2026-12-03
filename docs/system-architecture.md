@@ -294,7 +294,7 @@ services/
 │  │        ├─ MediaQualityView.vue # 媒体质量盘点
 │  │        ├─ MediaGapsView.vue # 缺集管理
 │  │        └─ DevicesView.vue   # 设备管理
-│  ├─ vite.config.ts             # dev:3000, proxy /api→:8080, build manualChunks 分包
+│  ├─ vite.config.ts             # dev:3000, proxy /api→:8080, build Rolldown codeSplitting 分包
 │  └─ tailwind.config.js         # 自定义色：ember（丝绒红 #B3141D）、cinema（暖白底）、gray/slate 覆盖为暖灰色板
 └─ bot/                          # Python Telegram Bot
    ├─ main.py                    # 入口

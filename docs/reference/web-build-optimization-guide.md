@@ -8,7 +8,7 @@
 
 - 先修入口依赖边界，再谈分包策略。
 - 路由懒加载只能拆页面，不能掩盖 `main.ts` 里错误的全局重依赖注册。
-- `manualChunks` 的作用是重建缓存边界，不是凭空减少字节数。
+- 分包分组（`codeSplitting.groups`）的作用是重建缓存边界，不是凭空减少字节数。
 - 所有构建优化都必须用 `npm run build` 前后结果验证，不接受“理论上应该更小”。
 
 ## 2. 当前默认做法
@@ -35,16 +35,17 @@
 
 ### 3.1 当前分包边界
 
-- [services/web/vite.config.ts](../../services/web/vite.config.ts) 中的 `manualChunks` 是当前默认策略。
-- `vue`、`vue-router`、`pinia` 和 `@vue/*` 归入 `vue-vendor`。
-- `element-plus` 及其直接配套依赖归入 `element-plus-vendor`。
+- 构建使用 Vite 8（Rolldown），分包规则在 [services/web/vite.config.ts](../../services/web/vite.config.ts) 的 `build.rolldownOptions.output.codeSplitting.groups` 中维护。
+- `vue`、`vue-router`、`pinia`、`@vue/*` 以及 Element Plus 依赖的 `@vueuse/core`、`@vueuse/shared` 归入 `vue-vendor`。
 - `axios` 独立为 `network-vendor`。
+- `element-plus` 不单独成包，跟随用到它的页面按需切分。
+- Rolldown 不支持 Rollup 的 `experimentalMinChunkSize`，`minSize` 也只是分组提取门槛，不会合并小 chunk；因此产物中会有较多几 kB 的小文件，首屏请求数多于 Vite 5，但总字节数基本不变。不要为压低请求数而加大范围的共享分组，那会让每个页面都多下载公共代码。
 
 ### 3.2 分包规则
 
 - 只有共享度高、更新频率低、缓存收益明确的依赖，才值得单独切成 vendor chunk。
 - 不要为了“看起来更专业”硬拆很多小 chunk。过度切分只会增加请求和维护成本。
-- 如果某个 chunk 依然过大，先检查是不是入口注册范围太宽，而不是先继续堆更多 `manualChunks` 规则。
+- 如果某个 chunk 依然过大，先检查是不是入口注册范围太宽，而不是先继续堆更多分包分组。
 
 ## 4. 开发约束
 
@@ -61,7 +62,7 @@
 2. 检查 [services/web/src/main.ts](../../services/web/src/main.ts) 是否重新引入了整包插件、整包样式或全局图标注册。
 3. 检查 [services/web/src/plugins/element-plus.ts](../../services/web/src/plugins/element-plus.ts) 是否出现了明显超范围注册。
 4. 检查路由级懒加载是否被绕过，尤其是公共布局、共享组件和入口初始化逻辑。
-5. 最后才调整 [services/web/vite.config.ts](../../services/web/vite.config.ts) 的 `manualChunks`。
+5. 最后才调整 [services/web/vite.config.ts](../../services/web/vite.config.ts) 的分包分组。
 
 ## 6. 验证要求
 
@@ -70,11 +71,12 @@
   - 最大 JS chunk 体积
   - 最大 CSS chunk 体积
   - 是否仍有 Vite 的 chunk size warning
+  - 首屏（`index.html` 直接引用与预加载）的文件数和 gzip 体积
 - 如果改动影响了依赖注册方式，必须额外确认页面没有因为漏注册组件、指令或样式而出现运行期缺失。
 
 ## 7. 不该做的事
 
 - 不要通过提高 `chunkSizeWarningLimit` 来假装问题消失。
-- 不要把 `manualChunks` 当成唯一优化手段。
+- 不要把分包分组当成唯一优化手段。
 - 不要把一次性分析过程、临时对比数字、情绪化结论塞进这份文档。
 - 不要把构建策略写进 [Web 设计规范](./web-design-guide.md)，那是另一类约束。
