@@ -11,7 +11,7 @@ PYTHON ?= python3.11
 	test-api test-web test-bot test test-api-report test-web-report test-bot-report test-report \
 	test-gateway-capture test-gateway-race test-gateway-contract \
 	db-backup db-restore clean clean-deps clean-test-artifacts \
-	clean-docker fmt-api info
+	clean-docker fmt-api lint info
 
 help: ## 显示帮助信息
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -190,6 +190,14 @@ clean-docker: ## 清理 Docker 容器和卷
 	@echo "✅ Docker 清理完成"
 
 # ==================== 格式化 ====================
+
+lint: ## 检查 Go 格式与静态分析、Bot ruff
+	@echo "🔍 检查 Go 代码..."
+	@cd $(API_DIR) && test -z "$$(gofmt -l .)" || { gofmt -l .; echo "❌ 以上文件需执行 make fmt-api"; exit 1; }
+	@cd $(API_DIR) && go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
+	@echo "🔍 检查 Bot 代码..."
+	@cd $(BOT_DIR) && .venv/bin/ruff check .
+	@echo "✅ Lint 通过"
 
 fmt-api: ## 格式化 Go 代码
 	@echo "✨ 格式化 Go 代码..."

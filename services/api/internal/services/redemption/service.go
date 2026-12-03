@@ -44,14 +44,6 @@ func (s *RedemptionService) embyClient() *embyint.EmbyService {
 	return embyint.GetSharedService()
 }
 
-func (s *RedemptionService) compensationQueue() *accountpkg.EmbyCompensation {
-	if s.compensation != nil {
-		return s.compensation
-	}
-	s.compensation = accountpkg.NewEmbyCompensation(s.embyClient())
-	return s.compensation
-}
-
 // RedeemCode 兑换用户提交的兑换码，并在进入存储层前统一收口兑换码空白字符。
 func (s *RedemptionService) RedeemCode(userID string, req *RedeemCodeRequest) (*RedeemCodeResponse, error) {
 	normalizedReq := *req

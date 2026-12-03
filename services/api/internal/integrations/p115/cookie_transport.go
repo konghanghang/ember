@@ -157,12 +157,6 @@ func sharedCookieTransport() *http.Transport {
 	return cookieTransport
 }
 
-// newCookieTransport clones the standard transport to keep HTTP/2 behavior,
-// and bounds only connection setup, never a response body read.
-func newCookieTransport() *http.Transport {
-	return newCookieTransportWithProxy(&dynamicCookieProxy{})
-}
-
 // newCookieTransportWithProxy 构建 115 专用连接池，代理只由 proxyState 的后台配置决定。
 func newCookieTransportWithProxy(proxyState *dynamicCookieProxy) *http.Transport {
 	base, ok := http.DefaultTransport.(*http.Transport)

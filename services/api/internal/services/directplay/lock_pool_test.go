@@ -36,7 +36,7 @@ type auditRows struct {
 func (c auditConnector) Connect(context.Context) (driver.Conn, error) { return c.state.open(), nil }
 
 // Driver supplies the connector's driver without a global SQL registration.
-func (c auditConnector) Driver() driver.Driver { return auditDriver{c.state} }
+func (c auditConnector) Driver() driver.Driver { return auditDriver(c) }
 
 // Open shares fake database state through the driver's fallback path.
 func (d auditDriver) Open(string) (driver.Conn, error) { return d.state.open(), nil }

@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -1550,15 +1549,6 @@ func expectPaymentPlanRead(mock sqlmock.Sqlmock, planID, planGroup string) {
 	mock.ExpectQuery(`SELECT "id","name" FROM "plans" WHERE id = \$1 ORDER BY "plans"\."id" LIMIT \$2`).
 		WithArgs(planID, 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "plan_group"}).AddRow(planID, planID+"_name", planGroup))
-}
-
-func expectPaymentPlanGroupLookup(mock sqlmock.Sqlmock, key string) {
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "plan_groups" WHERE key = $1 ORDER BY "plan_groups"."key" LIMIT $2`)).
-		WithArgs(key, 1).
-		WillReturnRows(sqlmock.NewRows([]string{
-			"key", "name", "description", "is_default", "sort_order", "subscription_auto_approve_daily_limit", "p115_playback_mode",
-			"p115_transfer_hourly_limit", "p115_transfer_daily_limit", "media_library_template_version", "created_at", "updated_at",
-		}).AddRow(key, key, "", false, 0, 0, models.P115PlaybackModePersonal, 5, 10, int64(1), time.Now().UTC(), time.Now().UTC()))
 }
 
 func stripeWebhookEventRows(eventID string, status models.StripeWebhookEventStatus, errorMessage string) *sqlmock.Rows {

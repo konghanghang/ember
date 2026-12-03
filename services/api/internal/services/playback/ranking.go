@@ -100,14 +100,6 @@ func NewPlaybackRankingService() *PlaybackRankingService {
 	}
 }
 
-func (s *PlaybackRankingService) fetchMovieRanking(
-	columns playbackActivityColumns,
-	start, end time.Time,
-	limit int,
-) ([]models.PlaybackRanking, int64, error) {
-	return s.fetchMovieRankingWithFilter(columns, start, end, limit, rankingLibraryFilter{allowAll: true})
-}
-
 // fetchMovieRankingWithFilter 完整聚合后筛选媒体库，先算总量，再应用上榜门槛与 Top N。
 func (s *PlaybackRankingService) fetchMovieRankingWithFilter(
 	columns playbackActivityColumns,
@@ -136,13 +128,6 @@ func (s *PlaybackRankingService) fetchMovieRankingWithFilter(
 	}
 	log.Printf("[PlaybackRanking] movie aggregates rows=%d filtered=%d rankings=%d totalDuration=%d range=%s~%s", len(rows), len(filteredRows), len(rankings), totalDuration, start.Format(time.RFC3339), end.Format(time.RFC3339))
 	return rankings, totalDuration, nil
-}
-
-func (s *PlaybackRankingService) fetchEpisodeRanking(
-	columns playbackActivityColumns,
-	start, end time.Time,
-) ([]models.PlaybackRanking, int64, error) {
-	return s.fetchEpisodeRankingWithFilter(columns, start, end, rankingLibraryFilter{allowAll: true})
 }
 
 // fetchEpisodeRankingWithFilter 完整读取单集聚合后再按 Series 和媒体库筛选，最后取前十。

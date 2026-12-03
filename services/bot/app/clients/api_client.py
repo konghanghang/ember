@@ -94,7 +94,6 @@ async def _request(
     # 幂等 GET 操作支持最多 2 次重试（指数退避 0.5s / 1.5s）；写操作不重试
     is_get = method.upper() == "GET"
     delays = _GET_RETRY_DELAYS if is_get else ()
-    last_err: Exception | None = None
 
     for attempt, _delay in enumerate((*delays, None)):
         if attempt > 0:
@@ -110,7 +109,6 @@ async def _request(
                 timeout=timeout,
             )
         except Exception as err:
-            last_err = err
             if _delay is None or not is_get:
                 elapsed_ms = int((time.monotonic() - start) * 1000)
                 _log_request_issue(endpoint, method, elapsed_ms=elapsed_ms, error=err, **context)

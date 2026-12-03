@@ -244,16 +244,6 @@ func normalizeSubscriptionSeason(mediaType models.MediaType, season int) (int, e
 	return season, nil
 }
 
-func hasActiveSubscription(mediaType models.MediaType, tmdbID string, season int) (bool, error) {
-	var count int64
-	if err := db.DB.Model(&models.Subscription{}).
-		Where("type = ? AND \"tmdb_id\" = ? AND season = ? AND status IN ?", mediaType, strings.TrimSpace(tmdbID), season, activeSubscriptionStatuses).
-		Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
-}
-
 func isSubscriptionUniqueConflict(err error) bool {
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return true

@@ -1,0 +1,6 @@
+target-version = "py311"
+extend-exclude = [".venv"]
+
+[lint.per-file-ignores]
+# 测试需先调整 sys.path 或注入假模块，再导入被测代码
+"tests/*" = ["E402"]

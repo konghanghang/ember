@@ -131,6 +131,17 @@ jobs:
         working-directory: ./services/api
         run: go mod download
 
+      - name: Lint Go code
+        working-directory: ./services/api
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [[ -n "${unformatted}" ]]; then
+            echo "以下文件未经 gofmt 格式化："
+            echo "${unformatted}"
+            exit 1
+          fi
+          go run honnef.co/go/tools/cmd/staticcheck@v0.7.0 ./...
+
       - name: Prepare integration database
         env:
           PGPASSWORD: postgres
@@ -274,6 +285,10 @@ jobs:
       - name: Install bot dev dependencies
         working-directory: ./services/bot
         run: .venv/bin/python -m pip install -r requirements-dev.txt
+
+      - name: Lint Bot code
+        working-directory: ./services/bot
+        run: .venv/bin/ruff check .
 
       - name: Run Bot test report suite
         run: bash scripts/test/bot.sh

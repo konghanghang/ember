@@ -67,6 +67,7 @@ func TestServerIdentityVerifierRejectsUnsafeConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewServerIdentityVerifier(valid) error = %v", err)
 	}
+	//lint:ignore SA1012 验证 nil context 的防御分支
 	if _, err := verifier.Verify(nil); !errors.Is(err, ErrServerIdentityConfig) {
 		t.Fatalf("Verify(nil) error = %v, want %v", err, ErrServerIdentityConfig)
 	}

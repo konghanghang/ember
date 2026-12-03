@@ -72,10 +72,10 @@ func (f *fakeScanRecorder) waitForFinish(t *testing.T) {
 	}
 }
 
-func (f *fakeScanRecorder) finalization() (context.Context, error, int) {
+func (f *fakeScanRecorder) finalization() (context.Context, int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.finalizeCtx, f.finalizeErr, len(f.finishes)
+	return f.finalizeCtx, len(f.finishes), f.finalizeErr
 }
 
 // waitForManagerIdle polls the manager under its Status lock until run has
@@ -239,7 +239,7 @@ func TestMediaGapScanManagerFinalizesWithFreshContext(t *testing.T) {
 	}
 	recorder.waitForFinish(t)
 
-	finalizeCtx, finalizeErr, finishCount := recorder.finalization()
+	finalizeCtx, finishCount, finalizeErr := recorder.finalization()
 	if finalizeCtx == nil {
 		t.Fatal("recorder did not receive a finalize context")
 	}

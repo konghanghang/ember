@@ -184,20 +184,6 @@ func (s *settingsCacheStore) loadManyWithPolicy(
 	}
 }
 
-func (s *settingsCacheStore) loadOne(key string, loader func([]string) (map[string]models.Setting, error)) (settingsCacheEntry, error) {
-	return s.loadOneWithPolicy(context.Background(), key, settingsKeyCacheTTL, false, loader)
-}
-
-// loadOneWithTTL uses the runtime cache policy for one context-bound caller.
-func (s *settingsCacheStore) loadOneWithTTL(
-	ctx context.Context,
-	key string,
-	ttl time.Duration,
-	loader func([]string) (map[string]models.Setting, error),
-) (settingsCacheEntry, error) {
-	return s.loadOneWithPolicy(ctx, key, ttl, true, loader)
-}
-
 // loadOneWithPolicy coalesces a key's refresh without sharing another caller's
 // cancellation; live waiters retry canceled loads and retain storage backoff.
 func (s *settingsCacheStore) loadOneWithPolicy(

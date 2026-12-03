@@ -31,7 +31,6 @@ var (
 			tx.Rollback()
 		}
 	}
-	paymentGetPlanGroupByKey          = GetPlanGroupByKey
 	paymentGetPlanGroupByKeyForUpdate = GetPlanGroupByKeyForUpdate
 	paymentCountPlanGroupsByKey       = func(tx *gorm.DB, key string) (int64, error) {
 		var count int64
@@ -275,30 +274,6 @@ func ExpireAllPendingPaymentsForFollowingDefaultUsers(tx *gorm.DB) (int64, error
 		return 0, errors.New("更新支付记录失败")
 	}
 	return result.RowsAffected, nil
-}
-
-func pendingStripeSessionIDsForDefaultFollowers(tx *gorm.DB) ([]string, error) {
-	if tx == nil {
-		if db.DB == nil {
-			return nil, nil
-		}
-		tx = db.DB
-	}
-
-	sessionIDs := make([]string, 0)
-	if err := tx.Model(&models.Payment{}).
-		Where("status = ?", models.PaymentPending).
-		Where(`"stripe_session_id" <> ''`).
-		Where(`EXISTS (
-			SELECT 1
-			FROM users
-			WHERE users.id = payments."user_id"
-			  AND users."plan_group" IS NULL
-		)`).
-		Pluck(`"stripe_session_id"`, &sessionIDs).Error; err != nil {
-		return nil, errors.New("查询待失效 Stripe 会话失败")
-	}
-	return sessionIDs, nil
 }
 
 func (s *PaymentService) GetPlanGroups() (*GetPlanGroupsResponse, error) {

@@ -45,6 +45,7 @@ func TestVideoDecisionLogsOnlyRejectedDownloadHostname(t *testing.T) {
 			} else if strings.Contains(output.String(), "providerRejectedHost=") {
 				t.Fatalf("unsafe or unrelated hostname logged: %s", output.String())
 			}
+			//lint:ignore SA9005 验证序列化结果不含主机名
 			encoded, err := json.Marshal(detail)
 			if err != nil {
 				t.Fatal(err)
