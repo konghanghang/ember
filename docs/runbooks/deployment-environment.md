@@ -110,7 +110,13 @@ Gateway 必须保持两个地址边界：`EMBY_URL` 是 API/Gateway 容器访问
 
 API 收到 SIGTERM 后停止接收新请求，最多等待在途请求 10 秒、运行中的定时任务 10 秒，再关闭数据库；容器停止宽限期应不小于 30 秒。内置 nginx 通过 Docker 内置 DNS（`127.0.0.11`）按需解析 `ember-bot`，非 Docker 网络需自行替换该 resolver。
 
-内置 nginx 下发 `Content-Security-Policy`：脚本只允许本站、`telegram.org` 与 `challenges.cloudflare.com`，并允许 `eval`（Telegram 登录组件以字符串形式执行 `data-onauth` 回调，缺少它登录按钮不会出现），内嵌框架只允许 Telegram 登录与 Turnstile，图片允许任意 https 来源。新增外部脚本、接口或内嵌页面时需同步更新 `services/web/nginx.conf` 中两处该响应头；若 Telegram 登录、Mini App 或 Turnstile 在浏览器控制台报 CSP 拦截，可先删除这两行恢复原行为。
+内置 nginx 下发 `Content-Security-Policy`：脚本只允许本站、`telegram.org` 与 `challenges.cloudflare.com`，并允许 `eval`（Telegram 登录组件以字符串形式执行 `data-onauth` 回调，缺少它登录按钮不会出现），内嵌框架只允许 Telegram 登录与 Turnstile，图片允许任意 https 来源。新增外部脚本、接口或内嵌页面时需同步更新 `services/web/nginx.conf` 中两处该响应头。
+
+该策略随 `ember-web` 镜像分发，部署机上修改源码不会生效。若 Telegram 登录、Mini App 或 Turnstile 在浏览器控制台报 CSP 拦截：
+
+- 预构建镜像部署：在 `.env` 中把 `EMBER_WEB_IMAGE` 改回上一个已验证的 tag，执行 `docker compose up -d ember-web`。
+- 本地构建部署：删除 `services/web/nginx.conf` 中两行 `Content-Security-Policy`，重新构建 `ember-web` 镜像后重建容器。
+- 临时覆盖：用 Compose override 将修改后的 `nginx.conf` 只读挂载到容器内 `/etc/nginx/conf.d/default.conf`，再重建 `ember-web`。
 
 API 固定使用容器内 `8080`，Gateway 固定监听容器内 `8081`；直接运行 `ember gateway` 时同样监听 `:8081`。`.env` 的 `PLAYBACK_GATEWAY_PORT` 只改变映射到 Gateway `8081` 的宿主机 `127.0.0.1` 端口，不进入 Go 配置。必须先在设置中心填写 `EMBY_URL/EMBY_API_KEY` 再启用 profile；配置错误时 Gateway 按启动合同 fail-fast 并由 Docker 重启。
 
