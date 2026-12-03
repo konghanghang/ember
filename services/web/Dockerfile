@@ -1,6 +1,6 @@
 # ==================== 第一阶段：构建 ====================
 # Vue 产物只有静态文件；在构建机原生架构运行 Node，避免 arm64 构建经过 QEMU。
-FROM --platform=$BUILDPLATFORM node:22.12.0-alpine AS builder
+FROM --platform=$BUILDPLATFORM node:26.13.1-alpine AS builder
 
 WORKDIR /app
 
