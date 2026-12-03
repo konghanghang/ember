@@ -35,7 +35,8 @@ func TestRetentionUsesEntitlementStartAfterRuleChange(t *testing.T) {
 	queried := false
 	worker := WatchRetentionWorker{DB: database, Location: loc, Schedule: "0 2 * * *", Query: func(_ context.Context, id string, from, until time.Time, location *time.Location) (int64, error) {
 		queried = true
-		if id != "emby" || !from.Equal(at.AddDate(0, 0, -30)) || !until.Equal(at) || location != loc {
+		wantFrom := time.Date(2026, 9, 19, 0, 0, 0, 0, loc)
+		if id != "emby" || !from.Equal(wantFrom) || !until.Equal(at) || location != loc {
 			t.Fatalf("wrong rolling window: %s %s %s %v", id, from, until, location)
 		}
 		// Keep this eligibility regression isolated from writes and external playback statistics.

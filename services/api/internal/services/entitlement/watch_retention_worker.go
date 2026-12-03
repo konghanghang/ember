@@ -126,7 +126,7 @@ func (w *WatchRetentionWorker) Run(ctx context.Context, at time.Time) (runErr er
 			log.Printf("[WatchRetention] 跳过未绑定用户 checkedAt=%s userId=%s", checkedAt, user.ID)
 			continue
 		}
-		start := at.In(w.Location).AddDate(0, 0, -snapshot.Group.WatchRetentionDays)
+		start := WatchRetentionWindowStart(at, snapshot.Group.WatchRetentionDays, w.Location)
 		seconds, err := w.Query(ctx, snapshot.User.EmbyID, start, at, w.Location)
 		if err != nil || seconds < 0 {
 			stats.failed++

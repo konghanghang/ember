@@ -158,7 +158,11 @@ func TestProactiveReminderWorkerRetentionFlowAndEmbyErrorSkip(t *testing.T) {
 		Location:          loc,
 		TimezoneName:      "Asia/Shanghai",
 		RetentionSchedule: "0 2 * * *",
-		WatchQuery: func(_ context.Context, embyID string, _, _ time.Time, _ *time.Location) (int64, error) {
+		WatchQuery: func(_ context.Context, embyID string, from, to time.Time, location *time.Location) (int64, error) {
+			wantFrom := time.Date(2026, 11, 3, 0, 0, 0, 0, loc)
+			if !from.Equal(wantFrom) || !to.Equal(now) || location != loc {
+				t.Fatalf("unexpected reminder watch window: from=%s to=%s loc=%v", from, to, location)
+			}
 			switch embyID {
 			case "emby_low":
 				return 15 * 60, nil // 15 min < 60 min

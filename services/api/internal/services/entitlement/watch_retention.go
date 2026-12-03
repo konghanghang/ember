@@ -26,6 +26,16 @@ func FirstWatchRetentionCheck(start time.Time, days int, expression string, loca
 	return next, nil
 }
 
+// WatchRetentionWindowStart 返回业务时区下从 at 倒推 days 天后的当日 00:00:00。
+// 配合考核执行时刻 at 作为上界，形成 [N 天前 00:00:00, at) 窗口。
+func WatchRetentionWindowStart(at time.Time, days int, location *time.Location) time.Time {
+	if location == nil {
+		location = at.Location()
+	}
+	target := at.In(location).AddDate(0, 0, -days)
+	return time.Date(target.Year(), target.Month(), target.Day(), 0, 0, 0, 0, location)
+}
+
 // RetentionSchedule is the process's registered schedule, not a pending settings change requiring restart.
 type RetentionSchedule struct {
 	Expression string

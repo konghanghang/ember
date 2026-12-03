@@ -318,7 +318,7 @@ func (w *ProactiveReminderWorker) runRetentionReminders(
 			continue
 		}
 
-		windowStart := now.In(loc).AddDate(0, 0, -c.WatchRetentionDays)
+		windowStart := entitlementpkg.WatchRetentionWindowStart(now, c.WatchRetentionDays, loc)
 		seconds, queryErr := w.WatchQuery(ctx, c.EmbyID, windowStart, now, loc)
 		if queryErr != nil || seconds < 0 {
 			// Emby / Playback Reporting 异常时严禁把未知当成 0 分钟误报警。

@@ -65,7 +65,8 @@ func TestIntegrationWatchRetentionRuleChangesKeepStart(t *testing.T) {
 	queries := 0
 	worker := entitlementpkg.WatchRetentionWorker{DB: h.database, Location: loc, Schedule: "0 2 * * *", Query: func(_ context.Context, id string, from, to time.Time, location *time.Location) (int64, error) {
 		queries++
-		if id != user.EmbyID || !from.Equal(now.AddDate(0, 0, -30)) || !to.Equal(now) || location != loc {
+		wantFrom := entitlementpkg.WatchRetentionWindowStart(now, 30, loc)
+		if id != user.EmbyID || !from.Equal(wantFrom) || !to.Equal(now) || location != loc {
 			t.Fatal("wrong assessment window")
 		}
 		return 3600, nil

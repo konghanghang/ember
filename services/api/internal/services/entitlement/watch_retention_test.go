@@ -52,6 +52,18 @@ func TestWatchRetentionSchedule(t *testing.T) {
 	}
 }
 
+// TestWatchRetentionWindowStartAlignsToBusinessMidnight 验证窗口起点按业务时区对齐到 N 天前 00:00:00。
+func TestWatchRetentionWindowStartAlignsToBusinessMidnight(t *testing.T) {
+	loc, _ := time.LoadLocation("Asia/Shanghai")
+	// UTC 2026-12-01 18:00 == Asia/Shanghai 2026-12-02 02:00 -> 倒推 30 天为 2026-11-02 00:00:00+08:00
+	atUTC := time.Date(2026, 12, 1, 18, 0, 0, 0, time.UTC)
+	got := WatchRetentionWindowStart(atUTC, 30, loc)
+	want := time.Date(2026, 11, 2, 0, 0, 0, 0, loc)
+	if !got.Equal(want) || got.Location() != loc {
+		t.Fatalf("got=%s want=%s", got, want)
+	}
+}
+
 // TestRegisterRetentionScheduleSuspendsUnsupportedSettings protects upgrades with an existing interval expression.
 func TestRegisterRetentionScheduleSuspendsUnsupportedSettings(t *testing.T) {
 	previous := registeredRetentionSchedule.Load()
