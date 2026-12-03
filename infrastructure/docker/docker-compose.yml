@@ -60,6 +60,8 @@ services:
     container_name: ember-api
     environment:
       - PORT=8080
+      # 可采信 X-Forwarded-For 的代理 IP/CIDR，逗号分隔；留空为回环与私有网段
+      - TRUSTED_PROXIES=${TRUSTED_PROXIES:-}
       # DATABASE_URL 缺省时由 compose 按 POSTGRES_USER/PASSWORD/DB 自动拼接到内置 postgres；
       # 外部覆盖（指向独立 DB）时仍取外部值
       - DATABASE_URL=${DATABASE_URL:-postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-ember}?sslmode=disable}

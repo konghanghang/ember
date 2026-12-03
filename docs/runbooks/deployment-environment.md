@@ -38,9 +38,19 @@
 | `ADMIN_USERNAME` | 默认 `admin` |
 | `ADMIN_PASSWORD` | 首次启动管理员初始化密码（落地后立即在控制台改密）|
 | `EMBY_WEBHOOK_TOKEN` | Emby Webhook 验签口令 |
+| `TRUSTED_PROXIES` | API 可信代理 IP/CIDR，见[可信代理](#可信代理) |
 | `PLAYBACK_GATEWAY_PORT` | Gateway 宿主机回环映射端口，默认 `8081` |
 | `REDIS_URL` | API/Gateway 共用 Redis DSN；缺省指向 gateway profile 内置 Redis，外部 Redis 可覆盖 |
 | `REDIS_IMAGE` | 内置 Redis 浮动镜像，默认 `redis:alpine`；不作为版本兼容承诺 |
+
+### 可信代理
+
+API 从 `X-Forwarded-For` 右侧起跳过可信代理，取第一个不可信地址作为客户端 IP；它只影响来源识别，不是访问白名单，也不影响 Bot 内部接口。
+
+- 留空：信任 `127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`::1/128`、`fc00::/7`，适用于同机或同容器网络内的反向代理、Cloudflare Tunnel。
+- 公网 CDN 直接回源（如 Cloudflare 橙云）：升级前配置，需同时写入上述私有网段和 CDN 官方网段（Cloudflare 见 <https://www.cloudflare.com/ips/>）。配置会完整替换默认值；漏配 CDN 网段会把用户识别成 CDN 节点 IP。
+- 前置代理已还原真实 IP（如 nginx `real_ip`）时无需加入 CDN 网段。
+- 格式错误时 API 拒绝启动。
 
 ### Bot 与 Webhook
 

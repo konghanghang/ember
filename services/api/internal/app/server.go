@@ -10,6 +10,10 @@ import (
 
 func Start() error {
 	r := gin.New()
+	if err := configureTrustedProxies(r, os.Getenv(trustedProxiesEnv)); err != nil {
+		log.Printf("[API] 启动失败：%v", err)
+		return err
+	}
 	r.Use(logpkg.GinAccessLogger())
 	r.Use(gin.Recovery())
 
