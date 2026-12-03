@@ -14,28 +14,38 @@ BOT_ROOT = str(Path(__file__).resolve().parents[1])
 if BOT_ROOT not in sys.path:
     sys.path.insert(0, BOT_ROOT)
 
-if "telegram" not in sys.modules:
-    tg_stub = types.ModuleType("telegram")
+try:
+    import telegram as _real_telegram  # noqa: F401
+    import telegram.ext as _real_telegram_ext  # noqa: F401
+except ImportError:
+    if "telegram" not in sys.modules:
+        tg_stub = types.ModuleType("telegram")
 
-    class InlineKeyboardButton:
-        def __init__(self, text: str, callback_data: str | None = None, url: str | None = None) -> None:
-            self.text = text
-            self.callback_data = callback_data
-            self.url = url
+        class InlineKeyboardButton:
+            def __init__(self, text: str, callback_data: str | None = None, url: str | None = None, web_app=None) -> None:
+                self.text = text
+                self.callback_data = callback_data
+                self.url = url
+                self.web_app = web_app
 
-    class InlineKeyboardMarkup:
-        def __init__(self, inline_keyboard: list) -> None:
-            self.inline_keyboard = inline_keyboard
+        class InlineKeyboardMarkup:
+            def __init__(self, inline_keyboard: list) -> None:
+                self.inline_keyboard = inline_keyboard
 
-    tg_stub.InlineKeyboardButton = InlineKeyboardButton
-    tg_stub.InlineKeyboardMarkup = InlineKeyboardMarkup
-    tg_stub.Update = object
-    sys.modules["telegram"] = tg_stub
+        class WebAppInfo:
+            def __init__(self, url: str) -> None:
+                self.url = url
 
-if "telegram.ext" not in sys.modules:
-    ext_stub = types.ModuleType("telegram.ext")
-    ext_stub.ContextTypes = SimpleNamespace(DEFAULT_TYPE=object)
-    sys.modules["telegram.ext"] = ext_stub
+        tg_stub.InlineKeyboardButton = InlineKeyboardButton
+        tg_stub.InlineKeyboardMarkup = InlineKeyboardMarkup
+        tg_stub.WebAppInfo = WebAppInfo
+        tg_stub.Update = object
+        sys.modules["telegram"] = tg_stub
+
+    if "telegram.ext" not in sys.modules:
+        ext_stub = types.ModuleType("telegram.ext")
+        ext_stub.ContextTypes = SimpleNamespace(DEFAULT_TYPE=object)
+        sys.modules["telegram.ext"] = ext_stub
 
 from app.handlers import self_service_handler
 

@@ -26,7 +26,7 @@
         <p>群内发言限制已解除，现在可以关闭页面返回 Telegram 群聊。</p>
       </div>
 
-      <div v-else-if="info?.status !== 'pending'" class="rounded-xl bg-amber-50 border border-amber-100 p-4 text-sm text-amber-800">
+      <div v-else-if="info?.status !== 'pending' || expiredByCountdown" class="rounded-xl bg-amber-50 border border-amber-100 p-4 text-sm text-amber-800">
         该验证已超时或已结束，请重新加入群组获取新的验证链接。
       </div>
 
@@ -56,15 +56,14 @@
             站点尚未配置 Turnstile Site Key，请联系群管理员放行。
           </div>
 
-          <el-button
-            type="primary"
-            class="w-full !h-[42px] !rounded-xl"
-            :loading="submitting"
-            :disabled="!canSubmit"
+          <button
+            type="button"
+            class="btn-ember h-[42px] w-full cursor-pointer rounded-xl text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+            :disabled="!canSubmit || submitting"
             @click="handleSubmit"
           >
-            确认通过验证
-          </el-button>
+            {{ submitting ? '验证中...' : '确认通过验证' }}
+          </button>
         </template>
       </div>
     </div>
@@ -94,8 +93,16 @@ const turnstileError = ref('')
 const turnstileWidgetRef = ref<{ reset: () => void } | null>(null)
 const initData = ref('')
 const remainingSeconds = ref(0)
+const expiredByCountdown = ref(false)
 
 let countdownTimer: ReturnType<typeof setInterval> | null = null
+
+const stopCountdown = () => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer)
+    countdownTimer = null
+  }
+}
 
 const token = computed(() => String(route.query.token ?? '').trim())
 
@@ -103,7 +110,7 @@ const statusTag = computed(() => {
   if (submitted.value || info.value?.status === 'passed' || info.value?.status === 'manual_passed') {
     return { type: 'success' as const, label: '已通过' }
   }
-  if (info.value?.status === 'pending') {
+  if (info.value?.status === 'pending' && !expiredByCountdown.value) {
     return { type: 'warning' as const, label: '待验证' }
   }
   if (info.value) {
@@ -113,7 +120,7 @@ const statusTag = computed(() => {
 })
 
 const canSubmit = computed(() => {
-  if (!info.value || info.value.status !== 'pending' || !info.value.turnstileSiteKey) {
+  if (!info.value || info.value.status !== 'pending' || expiredByCountdown.value || !info.value.turnstileSiteKey) {
     return false
   }
   if (info.value.requireInitData && !initData.value) {
@@ -123,12 +130,19 @@ const canSubmit = computed(() => {
 })
 
 const updateCountdown = () => {
-  if (!info.value?.expiresAt) {
+  if (!info.value?.expiresAt || info.value.status !== 'pending' || submitted.value) {
     remainingSeconds.value = 0
+    stopCountdown()
     return
   }
   const diff = Math.floor((new Date(info.value.expiresAt).getTime() - Date.now()) / 1000)
-  remainingSeconds.value = Math.max(0, diff)
+  if (diff <= 0) {
+    remainingSeconds.value = 0
+    expiredByCountdown.value = true
+    stopCountdown()
+    return
+  }
+  remainingSeconds.value = diff
 }
 
 const handleTurnstileReady = () => {
@@ -158,11 +172,12 @@ const fetchInfo = async () => {
   try {
     const res = await getPublicGroupVerification(token.value)
     info.value = res.data
+    expiredByCountdown.value = false
+    stopCountdown()
     updateCountdown()
-    if (countdownTimer) {
-      clearInterval(countdownTimer)
+    if (info.value?.status === 'pending' && !expiredByCountdown.value) {
+      countdownTimer = setInterval(updateCountdown, 1000)
     }
-    countdownTimer = setInterval(updateCountdown, 1000)
   } catch (err: any) {
     loadError.value = err?.response?.data?.error || err?.message || '验证链接无效或已过期'
   } finally {
@@ -181,6 +196,7 @@ const handleSubmit = async () => {
       ...(initData.value ? { initData: initData.value } : {})
     })
     submitted.value = true
+    stopCountdown()
     ElMessage.success('验证通过，已解除群内禁言')
   } catch (err: any) {
     const msg = err?.response?.data?.error || err?.message || '验证失败，请重试'
@@ -198,8 +214,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  if (countdownTimer) {
-    clearInterval(countdownTimer)
-  }
+  stopCountdown()
 })
 </script>

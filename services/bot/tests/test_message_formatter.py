@@ -41,22 +41,32 @@ class EntitlementAccountFormatTests(unittest.TestCase):
         self.assertIn("基础：永久", text)
         self.assertIn("全资源（当前）：2026-10-05", text)
 
-if "telegram" not in sys.modules:
-    telegram_stub = types.ModuleType("telegram")
+try:
+    import telegram as _real_telegram  # noqa: F401
+except ImportError:
+    if "telegram" not in sys.modules:
+        telegram_stub = types.ModuleType("telegram")
 
-    class InlineKeyboardButton:
-        def __init__(self, text: str, callback_data: str | None = None, url: str | None = None) -> None:
-            self.text = text
-            self.callback_data = callback_data
-            self.url = url
+        class InlineKeyboardButton:
+            def __init__(self, text: str, callback_data: str | None = None, url: str | None = None, web_app=None) -> None:
+                self.text = text
+                self.callback_data = callback_data
+                self.url = url
+                self.web_app = web_app
 
-    class InlineKeyboardMarkup:
-        def __init__(self, inline_keyboard):
-            self.inline_keyboard = inline_keyboard
+        class InlineKeyboardMarkup:
+            def __init__(self, inline_keyboard):
+                self.inline_keyboard = inline_keyboard
 
-    telegram_stub.InlineKeyboardButton = InlineKeyboardButton
-    telegram_stub.InlineKeyboardMarkup = InlineKeyboardMarkup
-    sys.modules["telegram"] = telegram_stub
+        class WebAppInfo:
+            def __init__(self, url: str) -> None:
+                self.url = url
+
+        telegram_stub.InlineKeyboardButton = InlineKeyboardButton
+        telegram_stub.InlineKeyboardMarkup = InlineKeyboardMarkup
+        telegram_stub.WebAppInfo = WebAppInfo
+        telegram_stub.Update = object
+        sys.modules["telegram"] = telegram_stub
 
 from app.formatters.message_formatter import (
     TELEGRAM_CAPTION_LIMIT,

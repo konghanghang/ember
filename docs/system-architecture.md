@@ -603,8 +603,11 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 | `SyncSubscriptionAdminMessages` | `POST /notify/subscription-admin-sync` | 订阅审批成功后批量同步管理员审批消息状态 |
 | `NotifySubscriptionApproved` / `NotifySubscriptionRejected` / `NotifySubscriptionIngested` | `POST /notify/subscription-result` | 用户订阅审核结果 / 入库结果 |
 | `NotifyNewRegistration` | `POST /notify/registration` | 新用户注册 |
+| `NotifyUserDisabled` | `POST /notify/user-disabled` | 观看保号失效或权益到期导致 Emby 状态从启用变为禁用 |
 | `NotifyPaymentSuccess` | `POST /notify/payment` | Stripe 支付履约成功 |
 | `NotifyRanking` | `POST /notify/ranking` | 排行榜整期提交后异步发送；核对本次发送 / 跳过反馈并记录日志 |
+| `NotifyGroupVerifyPass` / `NotifyGroupVerifyExpire` | `POST /internal/group-verify/pass` / `expire` | 入群人机验证通过解除禁言或超时踢出/封禁 |
+| `NotifyGroupUnban` / `NotifyKeywordRulesRefresh` | `POST /internal/group-bans/unban` / `keyword-rules/refresh` | 后台解封群成员或触发 Bot 刷新关键词回复缓存 |
 
 **认证方式**：`X-Internal-Secret` 头（值 = `INTERNAL_API_SECRET`）
 

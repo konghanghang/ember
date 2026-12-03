@@ -95,4 +95,41 @@ describe('GroupVerifyView', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('该验证已超时或已结束')
   })
+
+  it('transitions to expired notice when countdown reaches zero', async () => {
+    vi.useFakeTimers()
+    try {
+      const now = new Date('2026-12-03T10:00:00Z')
+      vi.setSystemTime(now)
+      getPublicGroupVerificationMock.mockResolvedValue({
+        data: {
+          status: 'pending',
+          displayName: 'Charlie',
+          expiresAt: new Date(now.getTime() + 2_000).toISOString(),
+          turnstileSiteKey: '0x4AAAA_test',
+          requireInitData: false
+        }
+      })
+
+      const wrapper = mount(GroupVerifyView, {
+        global: {
+          stubs: {
+            BrandMark: true,
+            TurnstileWidget: true,
+            'el-tag': { template: '<span><slot /></span>' }
+          }
+        }
+      })
+
+      await flushPromises()
+      expect(wrapper.text()).toContain('2 秒')
+
+      await vi.advanceTimersByTimeAsync(2_000)
+      await flushPromises()
+      expect(wrapper.text()).toContain('该验证已超时或已结束')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
