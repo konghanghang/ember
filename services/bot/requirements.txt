@@ -1,7 +1,8 @@
-python-telegram-bot==21.6
+python-telegram-bot==22.8
 fastapi==0.165.0
 uvicorn==0.55.0
-httpx==0.29.0
+# python-telegram-bot 22.8 要求 httpx<0.29
+httpx==0.28.1
 python-dotenv==1.2.4
 # 间接依赖下限：避免解析回含已知漏洞的版本
 starlette>=1.10.0
