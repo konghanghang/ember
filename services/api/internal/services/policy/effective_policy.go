@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/async"
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
@@ -45,7 +46,9 @@ func NewServiceWithDB(database *gorm.DB, embyClient embyPolicyClient) *Service {
 	service.defaultRevoker = true
 	service.syncLocker = postgresPolicySyncLocker{}
 	service.notifyUserDisabled = func(data notifierint.UserDisabledNotification) {
-		go notifierint.GetSharedBotNotifier().NotifyUserDisabled(data)
+		async.SafeGo("policy.notifyUserDisabled", func() {
+			notifierint.GetSharedBotNotifier().NotifyUserDisabled(data)
+		})
 	}
 	service.loadTZ = configpkg.LoadConfiguredTimezone
 	service.now = time.Now

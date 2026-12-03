@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/common/tmdbcache"
 	"github.com/konghang/ember/backend/internal/common/upstream"
 	configpkg "github.com/konghang/ember/backend/internal/config"
@@ -426,7 +427,9 @@ func (s *Service) notifyNewGapSummary(ctx context.Context, result *ScanResult) {
 		s.notifySummaryFn(payload)
 		return
 	}
-	go notifierint.GetSharedBotNotifier().NotifyMediaGapSummary(payload)
+	async.SafeGo("media_gap.notifySummary", func() {
+		notifierint.GetSharedBotNotifier().NotifyMediaGapSummary(payload)
+	})
 }
 
 func (s *Service) ScanMediaGaps(ctx context.Context, tmdbID *string) (*ScanResult, error) {

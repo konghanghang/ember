@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/async"
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
@@ -23,6 +24,12 @@ import (
 	telegrampkg "github.com/konghang/ember/backend/internal/services/telegram"
 	tvcalendarpkg "github.com/konghang/ember/backend/internal/services/tvcalendar"
 	"github.com/robfig/cron/v3"
+)
+
+// 单轮任务的总时限，防止上游阻塞时长期占用调度槽位。
+const (
+	embyCompensationTimeout = 9 * time.Minute
+	tvCalendarSyncTimeout   = 30 * time.Minute
 )
 
 func initCronJobs() func() {
@@ -98,7 +105,7 @@ func initCronJobs() func() {
 		tz = time.UTC
 	}
 
-	c := cron.New(cron.WithLocation(tz))
+	c := newCronScheduler(tz)
 
 	systemService := systempkg.NewSystemService()
 	emailService := emailpkg.NewEmailService()
@@ -193,7 +200,9 @@ func initCronJobs() func() {
 	}
 
 	if _, err := c.AddFunc("@every 10m", func() {
-		result, err := embyCompensation.Process(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), embyCompensationTimeout)
+		defer cancel()
+		result, err := embyCompensation.Process(ctx)
 		if err != nil {
 			log.Printf("[Cron] Emby 补偿队列处理失败：%v", err)
 			return
@@ -223,7 +232,9 @@ func initCronJobs() func() {
 	}
 
 	time.AfterFunc(15*time.Second, func() {
-		runPolicySyncWorker("启动补偿")
+		async.SafeGo("cron.startupPolicySync", func() {
+			runPolicySyncWorker("启动补偿")
+		})
 	})
 
 	if _, err := c.AddFunc("@every 1m", func() {
@@ -280,12 +291,16 @@ func initCronJobs() func() {
 	if tvCalendarService.SyncAvailable() {
 		if tvCalendarStartupSyncEnabled {
 			time.AfterFunc(15*time.Second, func() {
-				count, err := tvCalendarService.SyncCalendar(context.Background(), tvcalendarpkg.DefaultTVCalendarWeekOffsets(), nil, false)
-				if err != nil {
-					log.Printf("[TV Calendar] 启动补偿同步失败：%v", err)
-					return
-				}
-				log.Printf("[TV Calendar] 启动补偿同步完成，处理 %d 条记录", count)
+				async.SafeGo("cron.startupTVCalendarSync", func() {
+					ctx, cancel := context.WithTimeout(context.Background(), tvCalendarSyncTimeout)
+					defer cancel()
+					count, err := tvCalendarService.SyncCalendar(ctx, tvcalendarpkg.DefaultTVCalendarWeekOffsets(), nil, false)
+					if err != nil {
+						log.Printf("[TV Calendar] 启动补偿同步失败：%v", err)
+						return
+					}
+					log.Printf("[TV Calendar] 启动补偿同步完成，处理 %d 条记录", count)
+				})
 			})
 		} else {
 			log.Printf("[TV Calendar] 启动补偿同步已禁用")
@@ -293,7 +308,9 @@ func initCronJobs() func() {
 
 		if _, err := c.AddFunc(tvCalendarSyncSchedule, func() {
 			log.Println("[Cron] 开始同步追剧日历...")
-			count, err := tvCalendarService.SyncCalendar(context.Background(), tvcalendarpkg.DefaultTVCalendarWeekOffsets(), nil, false)
+			ctx, cancel := context.WithTimeout(context.Background(), tvCalendarSyncTimeout)
+			defer cancel()
+			count, err := tvCalendarService.SyncCalendar(ctx, tvcalendarpkg.DefaultTVCalendarWeekOffsets(), nil, false)
 			if err != nil {
 				log.Printf("[Cron] 追剧日历同步失败：%v", err)
 				return
@@ -366,7 +383,6 @@ func initCronJobs() func() {
 		log.Printf("定时任务注册失败（media-quality-inflight-sweep）：%v", err)
 	}
 
-	// tmdb-cache-gc（每日凌晨 4 点，删除超期 7 天的过期缓存）
 	// tmdb-cache-gc（每日凌晨 4 点，删除超期 7 天的过期缓存）
 	if _, err := c.AddFunc("0 4 * * *", func() {
 		removed, err := tvcalendarpkg.RunTMDBCacheGC(context.Background())

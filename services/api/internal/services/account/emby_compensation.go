@@ -27,6 +27,7 @@ const (
 	defaultBatchLimit  = 50
 	maxRetries         = 6
 	maxLastErrorLength = 500
+	resultWriteTimeout = 10 * time.Second
 )
 
 // 指数退避序列：30s / 2m / 10m / 1h / 6h / 24h，超出退化为最后一档。
@@ -45,6 +46,8 @@ type EmbyCompensation struct {
 	now             func() time.Time
 	createOp        func(context.Context, models.FailedEmbyAsyncOp) error
 	updateOpFailure func(context.Context, string, map[string]interface{}) error
+	executeOp       func(context.Context, models.FailedEmbyAsyncOp) error
+	deleteOp        func(context.Context, string) error
 }
 
 // NewEmbyCompensation 装配补偿器；embyService 不能为空，便于测试时替换为 mock。
@@ -52,12 +55,15 @@ func NewEmbyCompensation(embyService *embyint.EmbyService) *EmbyCompensation {
 	if embyService == nil {
 		embyService = embyint.GetSharedService()
 	}
-	return &EmbyCompensation{
+	c := &EmbyCompensation{
 		embyService:     embyService,
 		now:             func() time.Time { return time.Now().UTC() },
 		createOp:        createFailedEmbyAsyncOp,
 		updateOpFailure: updateFailedEmbyAsyncOpFailure,
+		deleteOp:        deleteFailedEmbyAsyncOp,
 	}
+	c.executeOp = c.execute
+	return c
 }
 
 // EnsureUnbanned 立刻按当前本地用户状态重算 Emby Policy；失败时入补偿队列。
@@ -186,15 +192,30 @@ func (c *EmbyCompensation) Process(ctx context.Context) (ProcessResult, error) {
 		return ProcessResult{}, nil
 	}
 
+	return c.processOps(ctx, ops)
+}
+
+// processOps 逐条执行补偿；ctx 结束后不再开始新条目，剩余条目原样留给下一轮。
+// 已执行条目的结果回写不受 ctx 取消影响，避免外部操作成功后重复执行或丢失退避。
+func (c *EmbyCompensation) processOps(ctx context.Context, ops []models.FailedEmbyAsyncOp) (ProcessResult, error) {
 	result := ProcessResult{}
 	for i := range ops {
+		if err := ctx.Err(); err != nil {
+			return result, fmt.Errorf("compensation: 本轮中断 processed=%d failed=%d remaining=%d err=%w",
+				result.Processed, result.Failed, len(ops)-i, err)
+		}
 		op := ops[i]
-		if err := c.execute(ctx, op); err != nil {
-			c.markFailure(ctx, op, err)
+		err := c.executeOp(ctx, op)
+		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resultWriteTimeout)
+		if err != nil {
+			c.markFailure(writeCtx, op, err)
+			cancel()
 			result.Failed++
 			continue
 		}
-		if delErr := db.DB.WithContext(ctx).Delete(&models.FailedEmbyAsyncOp{}, "id = ?", op.ID).Error; delErr != nil {
+		delErr := c.deleteOp(writeCtx, op.ID)
+		cancel()
+		if delErr != nil {
 			log.Printf("[Compensation] 成功执行后删除队列失败 id=%s err=%v", op.ID, delErr)
 			result.Failed++
 			continue
@@ -272,6 +293,11 @@ func updateFailedEmbyAsyncOpFailure(ctx context.Context, id string, updates map[
 		Model(&models.FailedEmbyAsyncOp{}).
 		Where("id = ?", id).
 		Updates(updates).Error
+}
+
+// deleteFailedEmbyAsyncOp 移除已成功执行的补偿操作。
+func deleteFailedEmbyAsyncOp(ctx context.Context, id string) error {
+	return db.DB.WithContext(ctx).Delete(&models.FailedEmbyAsyncOp{}, "id = ?", id).Error
 }
 
 // 兜底：防止 gorm.DB 在某些场景为 nil（例如部分测试构造）。

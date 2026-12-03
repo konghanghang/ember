@@ -148,3 +148,34 @@ func TestEmbyCompensationMarkFailureAppliesBackoffAndTruncatesError(t *testing.T
 		t.Fatalf("updated_at mismatch: want %s got %#v", now, capturedUpdates["updated_at"])
 	}
 }
+
+// TestEmbyCompensationCancellationPersistsFinishedOpOnly 保护中断时已执行条目正常回写，未执行条目不被改动。
+func TestEmbyCompensationCancellationPersistsFinishedOpOnly(t *testing.T) {
+	for _, execErr := range []error{nil, errors.New("emby unavailable")} {
+		ctx, cancel := context.WithCancel(context.Background())
+		executed, deleted, failed := 0, 0, 0
+		c := &EmbyCompensation{
+			now: time.Now,
+			executeOp: func(context.Context, models.FailedEmbyAsyncOp) error {
+				executed++
+				cancel()
+				return execErr
+			},
+			deleteOp: func(writeCtx context.Context, _ string) error {
+				deleted++
+				return writeCtx.Err()
+			},
+			updateOpFailure: func(writeCtx context.Context, _ string, _ map[string]interface{}) error {
+				failed++
+				return writeCtx.Err()
+			},
+		}
+		result, err := c.processOps(ctx, []models.FailedEmbyAsyncOp{{ID: "a"}, {ID: "b"}})
+		if !errors.Is(err, context.Canceled) || executed != 1 || deleted+failed != 1 {
+			t.Fatalf("execErr=%v err=%v executed=%d deleted=%d failed=%d", execErr, err, executed, deleted, failed)
+		}
+		if execErr == nil && result.Processed != 1 || execErr != nil && result.Failed != 1 {
+			t.Fatalf("execErr=%v result=%+v", execErr, result)
+		}
+	}
+}
