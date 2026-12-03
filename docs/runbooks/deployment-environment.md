@@ -39,6 +39,7 @@
 | `ADMIN_PASSWORD` | 首次启动管理员初始化密码（落地后立即在控制台改密）|
 | `EMBY_WEBHOOK_TOKEN` | Emby Webhook 验签口令 |
 | `TRUSTED_PROXIES` | API 可信代理 IP/CIDR，见[可信代理](#可信代理) |
+| `API_PORT` | API 宿主机回环映射端口，默认 `8080`；容器内端口不变。异机 Bot、webhook 或反向代理须改走 `ember-web` 的 `/api/`，或用 Compose override 自行开放端口 |
 | `PLAYBACK_GATEWAY_PORT` | Gateway 宿主机回环映射端口，默认 `8081` |
 | `REDIS_URL` | API/Gateway 共用 Redis DSN；缺省指向 gateway profile 内置 Redis，外部 Redis 可覆盖 |
 | `REDIS_IMAGE` | 内置 Redis 浮动镜像，默认 `redis:alpine`；不作为版本兼容承诺 |

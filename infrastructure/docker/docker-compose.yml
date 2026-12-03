@@ -81,7 +81,8 @@ services:
       - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
       - WEBHOOK_URL=${WEBHOOK_URL}
     ports:
-      - "8080:8080"
+      # 仅本机回环可达；公网与异机流量经反向代理进入
+      - "127.0.0.1:${API_PORT:-8080}:8080"
     depends_on:
       postgres:
         condition: service_healthy
