@@ -51,11 +51,13 @@ jobs:
           filters: |
             api:
               - 'services/api/**'
+              - 'infrastructure/database/**'
               - 'scripts/test/api.sh'
               - 'scripts/test/lib.sh'
               - '.github/workflows/test.yml'
             web:
               - 'services/api/**'
+              - 'infrastructure/database/**'
               - 'services/web/**'
               - 'scripts/test/web.sh'
               - 'scripts/test/lib.sh'
