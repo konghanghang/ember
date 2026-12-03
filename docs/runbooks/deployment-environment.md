@@ -108,6 +108,8 @@ Gateway 必须保持两个地址边界：`EMBY_URL` 是 API/Gateway 容器访问
 
 `REDIS_URL` 同样不进入设置中心，可能包含认证信息。官方 Compose 缺省为 `redis://redis:6379/0`，内置 Redis 开启 AOF 并挂载 `redis_data`；API 用它读取账号/用户用量，Gateway 用它执行 Lua 原子准入和转存记账。客户端不做版本探测，连接/读/写超时固定 `500ms` 且关闭自动重试。当前只支持单 Gateway；数据丢失后缺失 Key 按零处理，不做历史恢复。
 
+API 收到 SIGTERM 后停止接收新请求，最多等待在途请求 10 秒、运行中的定时任务 10 秒，再关闭数据库；容器停止宽限期应不小于 30 秒。内置 nginx 通过 Docker 内置 DNS（`127.0.0.11`）按需解析 `ember-bot`，非 Docker 网络需自行替换该 resolver。
+
 API 固定使用容器内 `8080`，Gateway 固定监听容器内 `8081`；直接运行 `ember gateway` 时同样监听 `:8081`。`.env` 的 `PLAYBACK_GATEWAY_PORT` 只改变映射到 Gateway `8081` 的宿主机 `127.0.0.1` 端口，不进入 Go 配置。必须先在设置中心填写 `EMBY_URL/EMBY_API_KEY` 再启用 profile；配置错误时 Gateway 按启动合同 fail-fast 并由 Docker 重启。
 
 API 与 Gateway 的 `LOG_LEVEL` 由设置中心数据库托管，只接受 `info/debug` 并默认 `info`。Info 保留关键业务事件、失败和视频最终决策；Debug 额外输出安全请求摘要、正常 access log、参数化 SQL 和 Gateway 缓存/载体诊断。API 保存后当前进程立即生效；Gateway 通过 5 秒进程缓存同步新值，TTL 到期后的并发刷新只查询一次数据库，刷新错误同样退避 5 秒，读取失败时保留上一次有效级别且不阻断请求。修改不需要重启。

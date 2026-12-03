@@ -38,8 +38,8 @@ type dependencies struct {
 	runGateway      func(context.Context) error
 }
 
-// Run dispatches one process role and installs a signal context only for the
-// Gateway, whose HTTP lifecycle explicitly supports graceful shutdown.
+// Run dispatches one process role. The Gateway receives a signal context here;
+// the API installs its own once it starts serving.
 func Run(args []string) int {
 	processDependencies := dependencies{
 		loadEnvironment: envpkg.Load,
@@ -50,8 +50,7 @@ func Run(args []string) int {
 	}
 	command, help, err := parseCommand(args)
 	if err != nil || help || command != "gateway" {
-		// API keeps the operating system's existing signal behavior until its
-		// HTTP lifecycle explicitly supports context-driven graceful shutdown.
+		// API startup (migration, schema checks) keeps default signal behavior.
 		return run(context.Background(), args, os.Stdout, os.Stderr, processDependencies)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

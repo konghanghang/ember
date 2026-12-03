@@ -435,8 +435,7 @@ func initCronJobs() func() {
 	}
 
 	return func() {
-		ctx := c.Stop()
-		<-ctx.Done()
+		waitForCron(c.Stop().Done(), apiCronShutdownTimeout)
 	}
 }
 
