@@ -284,7 +284,7 @@ jobs:
           if-no-files-found: error
 
   test-gateway-capture:
-    name: Test Gateway capture (Python ${{ matrix.python-version }})
+    name: Test Gateway capture
     # Python 3.9 has no Ubuntu 26.04 build in actions/python-versions.
     runs-on: ubuntu-24.04
     needs: changes
