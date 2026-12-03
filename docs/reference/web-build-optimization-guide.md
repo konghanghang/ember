@@ -38,6 +38,7 @@
 - 构建使用 Vite 8（Rolldown），分包规则在 [services/web/vite.config.ts](../../services/web/vite.config.ts) 的 `build.rolldownOptions.output.codeSplitting.groups` 中维护。
 - `vue`、`vue-router`、`pinia`、`@vue/*` 以及 Element Plus 依赖的 `@vueuse/core`、`@vueuse/shared` 归入 `vue-vendor`。
 - `axios` 独立为 `network-vendor`。
+- `build.target` 显式固定为 `es2020`、`chrome87`、`edge88`、`firefox78`、`safari14`（Vite 5 的默认范围）。Vite 8 默认要求 Safari / iOS 16.4，会让更旧的 iOS 和 Telegram 内置浏览器无法解析产物；调整前须确认目标用户的浏览器版本。
 - `element-plus` 不单独成包，跟随用到它的页面按需切分。
 - Rolldown 不支持 Rollup 的 `experimentalMinChunkSize`，`minSize` 也只是分组提取门槛，不会合并小 chunk；因此产物中会有较多几 kB 的小文件，首屏请求数多于 Vite 5，但总字节数基本不变。不要为压低请求数而加大范围的共享分组，那会让每个页面都多下载公共代码。
 

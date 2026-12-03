@@ -54,6 +54,8 @@ export default defineConfig({
     },
   },
   build: {
+    // 沿用 Vite 5 的默认兼容范围，覆盖 iOS 14 起的 Safari 与 Telegram 内置浏览器
+    target: ['es2020', 'edge88', 'firefox78', 'chrome87', 'safari14'],
     rolldownOptions: {
       output: {
         // 只拆共享度高、更新少的依赖以复用缓存；其余交给默认按路由切分
