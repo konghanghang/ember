@@ -79,9 +79,9 @@ func TestProactiveReminderWorkerExpiryFlowIdempotencyRenewalAndErrors(t *testing
 	}
 
 	worker := &ProactiveReminderWorker{
-		Config:   stubReminderConfig{expiryEnabled: true, expiryDays: []int{3, 1}},
-		Notifier: notifierStub,
-		Location: loc,
+		Config:       stubReminderConfig{expiryEnabled: true, expiryDays: []int{3, 1}},
+		Notifier:     notifierStub,
+		Location:     loc,
 		TimezoneName: "Asia/Shanghai",
 		LoadExpiryCandidatesFn: func(ctx context.Context, _ time.Time) ([]ExpiryReminderCandidate, error) {
 			return candidates, nil

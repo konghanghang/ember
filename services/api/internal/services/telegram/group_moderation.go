@@ -29,17 +29,17 @@ const (
 )
 
 var (
-	ErrGroupVerificationNotFound   = errors.New("验证链接无效或不存在")
-	ErrGroupVerificationExpired    = errors.New("验证已超时，请重新加入群组")
-	ErrGroupVerificationCompleted  = errors.New("该验证已处理完成")
+	ErrGroupVerificationNotFound     = errors.New("验证链接无效或不存在")
+	ErrGroupVerificationExpired      = errors.New("验证已超时，请重新加入群组")
+	ErrGroupVerificationCompleted    = errors.New("该验证已处理完成")
 	ErrGroupVerificationUserMismatch = errors.New("当前 Telegram 账号与待验证成员不匹配")
-	ErrGroupVerificationInitData   = errors.New("缺少有效的 Telegram 身份校验信息")
-	ErrGroupVerificationTurnstile  = errors.New("人机验证失败，请重试")
-	ErrGroupVerificationSyncFailed = errors.New("验证已通过，但群解禁同步失败，请联系群管理员放行")
-	ErrKeywordRuleNotFound         = errors.New("关键词规则不存在")
-	ErrKeywordRuleInvalid          = errors.New("关键词规则参数无效")
-	ErrGroupBanNotFound            = errors.New("封禁记录不存在")
-	ErrGroupBanNotActive           = errors.New("该封禁记录当前不是生效状态")
+	ErrGroupVerificationInitData     = errors.New("缺少有效的 Telegram 身份校验信息")
+	ErrGroupVerificationTurnstile    = errors.New("人机验证失败，请重试")
+	ErrGroupVerificationSyncFailed   = errors.New("验证已通过，但群解禁同步失败，请联系群管理员放行")
+	ErrKeywordRuleNotFound           = errors.New("关键词规则不存在")
+	ErrKeywordRuleInvalid            = errors.New("关键词规则参数无效")
+	ErrGroupBanNotFound              = errors.New("封禁记录不存在")
+	ErrGroupBanNotActive             = errors.New("该封禁记录当前不是生效状态")
 )
 
 // GroupModerationConfigReader 定义群管服务所需的运行期配置读取边界。

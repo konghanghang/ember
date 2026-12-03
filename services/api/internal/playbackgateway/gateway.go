@@ -82,10 +82,10 @@ type Config struct {
 	// PlaybackSourceStore 为可选播放来源存储；nil 时静默跳过，不影响播放。
 	PlaybackSourceStore playbacksource.Store
 	Transport           http.RoundTripper
-	Logger        *log.Logger
-	Debug         bool
-	ApplyLogLevel func(string) error
-	DebugEnabled  func() bool
+	Logger              *log.Logger
+	Debug               bool
+	ApplyLogLevel       func(string) error
+	DebugEnabled        func() bool
 }
 
 // Gateway validates mapped tokens before proxying protected requests and

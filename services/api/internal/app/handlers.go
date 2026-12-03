@@ -31,32 +31,32 @@ func (closers multiCloser) Close() error {
 }
 
 type appHandlers struct {
-	closer          io.Closer
-	auth            *handlers.AuthHandler
-	user            *handlers.UserHandler
-	redemptionCode  *handlers.RedemptionCodeHandler
-	setting         *handlers.SettingHandler
-	config          *handlers.ConfigHandler
-	adminAPIKey     *handlers.AdminAPIKeyHandler
-	subscription    *handlers.SubscriptionHandler
-	media           *handlers.MediaHandler
-	system          *handlers.SystemHandler
-	tmdb            *handlers.TMDBHandler
-	ranking         *handlers.RankingHandler
-	session         *handlers.SessionHandler
-	device          *handlers.DeviceHandler
+	closer              io.Closer
+	auth                *handlers.AuthHandler
+	user                *handlers.UserHandler
+	redemptionCode      *handlers.RedemptionCodeHandler
+	setting             *handlers.SettingHandler
+	config              *handlers.ConfigHandler
+	adminAPIKey         *handlers.AdminAPIKeyHandler
+	subscription        *handlers.SubscriptionHandler
+	media               *handlers.MediaHandler
+	system              *handlers.SystemHandler
+	tmdb                *handlers.TMDBHandler
+	ranking             *handlers.RankingHandler
+	session             *handlers.SessionHandler
+	device              *handlers.DeviceHandler
 	payment             *handlers.PaymentHandler
 	telegram            *handlers.TelegramHandler
 	telegramModeration  *handlers.TelegramModerationHandler
 	telegramSelfService *handlers.TelegramSelfServiceHandler
 	internalAdmin       *handlers.InternalAdminHandler
 	tvCalendar          *handlers.TVCalendarHandler
-	playbackHistory *handlers.PlaybackHistoryHandler
-	playbackProfile *handlers.UserPlaybackProfileHandler
-	mediaQuality    *handlers.MediaQualityHandler
-	mediaGap        *handlers.MediaGapHandler
-	p115Account     *handlers.P115AccountHandler
-	p115UserAccount *handlers.P115UserAccountHandler
+	playbackHistory     *handlers.PlaybackHistoryHandler
+	playbackProfile     *handlers.UserPlaybackProfileHandler
+	mediaQuality        *handlers.MediaQualityHandler
+	mediaGap            *handlers.MediaGapHandler
+	p115Account         *handlers.P115AccountHandler
+	p115UserAccount     *handlers.P115UserAccountHandler
 }
 
 func newAppHandlers() (*appHandlers, error) {
@@ -90,31 +90,31 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 	}
 	sourceStore, sourceCloser := playbacksource.NewRedisStoreFromURL(os.Getenv("REDIS_URL"))
 	return &appHandlers{
-		closer:          multiCloser{leaseCloser, sourceCloser},
-		auth:            handlers.NewAuthHandler(),
-		user:            handlers.NewUserHandler(),
-		redemptionCode:  handlers.NewRedemptionCodeHandler(),
-		setting:         handlers.NewSettingHandler(),
-		config:          handlers.NewConfigHandler(),
-		adminAPIKey:     handlers.NewAdminAPIKeyHandler(),
-		subscription:    handlers.NewSubscriptionHandler(),
-		media:           handlers.NewMediaHandler(),
-		system:          handlers.NewSystemHandler(),
-		tmdb:            handlers.NewTMDBHandler(),
-		ranking:         handlers.NewRankingHandler(),
-		session:         handlers.NewSessionHandlerWithSourceStore(sourceStore),
-		device:          handlers.NewDeviceHandler(),
+		closer:              multiCloser{leaseCloser, sourceCloser},
+		auth:                handlers.NewAuthHandler(),
+		user:                handlers.NewUserHandler(),
+		redemptionCode:      handlers.NewRedemptionCodeHandler(),
+		setting:             handlers.NewSettingHandler(),
+		config:              handlers.NewConfigHandler(),
+		adminAPIKey:         handlers.NewAdminAPIKeyHandler(),
+		subscription:        handlers.NewSubscriptionHandler(),
+		media:               handlers.NewMediaHandler(),
+		system:              handlers.NewSystemHandler(),
+		tmdb:                handlers.NewTMDBHandler(),
+		ranking:             handlers.NewRankingHandler(),
+		session:             handlers.NewSessionHandlerWithSourceStore(sourceStore),
+		device:              handlers.NewDeviceHandler(),
 		payment:             handlers.NewPaymentHandler(),
 		telegram:            handlers.NewTelegramHandler(),
 		telegramModeration:  handlers.NewTelegramModerationHandler(),
 		telegramSelfService: handlers.NewTelegramSelfServiceHandler(p115AccountService),
 		internalAdmin:       handlers.NewInternalAdminHandler(),
 		tvCalendar:          handlers.NewTVCalendarHandler(),
-		playbackHistory: handlers.NewPlaybackHistoryHandler(),
-		playbackProfile: handlers.NewUserPlaybackProfileHandler(),
-		mediaQuality:    handlers.NewMediaQualityHandler(),
-		mediaGap:        handlers.NewMediaGapHandler(),
-		p115Account:     handlers.NewP115AccountHandler(p115AccountService),
-		p115UserAccount: handlers.NewP115UserAccountHandler(p115AccountService),
+		playbackHistory:     handlers.NewPlaybackHistoryHandler(),
+		playbackProfile:     handlers.NewUserPlaybackProfileHandler(),
+		mediaQuality:        handlers.NewMediaQualityHandler(),
+		mediaGap:            handlers.NewMediaGapHandler(),
+		p115Account:         handlers.NewP115AccountHandler(p115AccountService),
+		p115UserAccount:     handlers.NewP115UserAccountHandler(p115AccountService),
 	}, nil
 }

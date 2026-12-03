@@ -99,17 +99,17 @@ type listenFunction func(network, address string) (net.Listener, error)
 // performs no listen operation, so identity/configuration failures occur before
 // any client-visible socket exists.
 type Runtime struct {
-	server           *http.Server
-	identity         embypkg.ServerIdentity
-	listen           listenFunction
-	logger           *log.Logger
-	shutdownTimeout  time.Duration
+	server               *http.Server
+	identity             embypkg.ServerIdentity
+	listen               listenFunction
+	logger               *log.Logger
+	shutdownTimeout      time.Duration
 	dependencyCloser     io.Closer
 	playbackSourceCloser io.Closer
 	ownedTransport       *http.Transport
-	localMedia       *localMediaSource
-	closeOnce        sync.Once
-	closeErr         error
+	localMedia           *localMediaSource
+	closeOnce            sync.Once
+	closeErr             error
 }
 
 // NewProductionRuntime loads deployment and ConfigService values, verifies the

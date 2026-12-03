@@ -274,7 +274,7 @@ func registerUserRoutes(api *gin.RouterGroup, h *appHandlers) {
 	user.Use(middleware.JWTAuth(), middleware.PasswordResetRequired(), middleware.UserOnly())
 
 	user.GET(apiroutes.ProfilePath, h.user.GetProfile)
- user.GET("/entitlements", h.user.GetMyEntitlements)
+	user.GET("/entitlements", h.user.GetMyEntitlements)
 	user.PUT(apiroutes.PasswordPath, h.user.UpdatePassword)
 	user.POST("/email/send-code", h.user.SendEmailChangeCode)
 	user.PUT("/email", h.user.UpdateEmail)

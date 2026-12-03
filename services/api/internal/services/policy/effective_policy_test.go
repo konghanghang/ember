@@ -108,11 +108,11 @@ func TestApplyEffectiveUserPolicyNotifiesOnlyOnAutoDisableTransition(t *testing.
 	fixedNow := time.Date(2026, 12, 2, 2, 0, 0, 0, loc)
 
 	cases := []struct {
-		name           string
-		reason         string
-		prevDisabled   bool
-		wantNotify     bool
-		withRetention  bool
+		name          string
+		reason        string
+		prevDisabled  bool
+		wantNotify    bool
+		withRetention bool
 	}{
 		{name: "watch_retention_transition", reason: "watch_retention", prevDisabled: false, wantNotify: true, withRetention: true},
 		{name: "expired_user_check_transition", reason: "expired_user_check", prevDisabled: false, wantNotify: true},

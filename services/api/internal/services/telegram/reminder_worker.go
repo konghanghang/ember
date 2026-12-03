@@ -61,15 +61,15 @@ type RetentionReminderCandidate struct {
 
 // ReminderRunSummary 记录单轮主动预警的汇总计数。
 type ReminderRunSummary struct {
-	SkippedByLock       bool
-	ExpiryScanned       int
-	ExpirySent          int
-	ExpirySkipped       int
-	ExpiryFailed        int
-	RetentionScanned    int
-	RetentionSent       int
-	RetentionSkipped    int
-	RetentionFailed     int
+	SkippedByLock    bool
+	ExpiryScanned    int
+	ExpirySent       int
+	ExpirySkipped    int
+	ExpiryFailed     int
+	RetentionScanned int
+	RetentionSent    int
+	RetentionSkipped int
+	RetentionFailed  int
 }
 
 // ProactiveReminderWorker 负责扫描即将到期权益与保号未达标用户，并通过 Bot 发送幂等私聊预警。

@@ -73,10 +73,12 @@ type Store interface {
 // NoopStore 在未配置 Redis 或测试未注入存储时使用，保持播放与会话查询完全可用。
 type NoopStore struct{}
 
-func (NoopStore) Record(context.Context, Key, Record) error                    { return nil }
-func (NoopStore) Refresh(context.Context, Key) error                           { return nil }
-func (NoopStore) Delete(context.Context, Key) error                            { return nil }
-func (NoopStore) BatchGet(context.Context, []Key) (map[Key]Record, error)      { return map[Key]Record{}, nil }
+func (NoopStore) Record(context.Context, Key, Record) error { return nil }
+func (NoopStore) Refresh(context.Context, Key) error        { return nil }
+func (NoopStore) Delete(context.Context, Key) error         { return nil }
+func (NoopStore) BatchGet(context.Context, []Key) (map[Key]Record, error) {
+	return map[Key]Record{}, nil
+}
 
 // RedisStore 基于 Redis 维护跨容器共享的播放来源标记，所有操作带短超时并允许上层 fail-open。
 type RedisStore struct {

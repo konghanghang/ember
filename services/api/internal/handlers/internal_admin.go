@@ -160,17 +160,17 @@ func (h *InternalAdminHandler) GetSessions(c *gin.Context) {
 	}
 
 	type sessionItem struct {
-		ID             string `json:"id"`
-		UserName       string `json:"userName"`
-		Client         string `json:"client"`
-		DeviceName     string `json:"deviceName"`
-		ItemName       string `json:"itemName,omitempty"`
-		SeriesName     string `json:"seriesName,omitempty"`
-		ItemType       string `json:"itemType,omitempty"`
-		PlayMethod     string `json:"playMethod,omitempty"`
-		IsPaused       bool   `json:"isPaused"`
-		PositionTicks  int64  `json:"positionTicks"`
-		RunTimeTicks   int64  `json:"runTimeTicks"`
+		ID            string `json:"id"`
+		UserName      string `json:"userName"`
+		Client        string `json:"client"`
+		DeviceName    string `json:"deviceName"`
+		ItemName      string `json:"itemName,omitempty"`
+		SeriesName    string `json:"seriesName,omitempty"`
+		ItemType      string `json:"itemType,omitempty"`
+		PlayMethod    string `json:"playMethod,omitempty"`
+		IsPaused      bool   `json:"isPaused"`
+		PositionTicks int64  `json:"positionTicks"`
+		RunTimeTicks  int64  `json:"runTimeTicks"`
 	}
 
 	playing := make([]sessionItem, 0, len(rawSessions))

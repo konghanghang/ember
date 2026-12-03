@@ -346,7 +346,7 @@ func TestRunMigrate_ApplyFailure_NoAccountingWritten(t *testing.T) {
 // 混合模式下：缺失项的 SQL forward-only 跑掉，其余 backfill。
 func TestRunMigrate_Mixed_PartialForwardPartialBackfill(t *testing.T) {
 	dir := writeMigrations(t, map[string]string{
-		"20260101_01_a.sql": "SELECT 1;",
+		"20260101_01_a.sql":           "SELECT 1;",
 		"20260601_01_new_feature.sql": "ALTER TABLE users ADD COLUMN something_new TEXT;",
 	})
 
