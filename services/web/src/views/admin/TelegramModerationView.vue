@@ -1,265 +1,27 @@
-<template>
-  <div class="space-y-6">
-    <EmberPageHeaderCard title="Telegram 群管">
-      <template #actions>
-        <el-button
-          v-if="activeTab === 'keywords'"
-          type="primary"
-          class="!rounded-xl"
-          @click="openCreateRuleDialog"
-        >
-          新增规则
-        </el-button>
-        <el-button class="!rounded-xl" @click="refreshCurrentTab">
-          刷新
-        </el-button>
-      </template>
-    </EmberPageHeaderCard>
-
-    <div class="bg-white rounded-2xl border border-gray-100 p-4 sm:p-6 space-y-5">
-      <el-tabs v-model="activeTab" @tab-change="handleTabChange">
-        <el-tab-pane label="关键词回复" name="keywords">
-          <div v-if="!keywordsLoading && keywordRules.length === 0">
-            <EmberEmptyStateCard title="暂无关键词规则">
-              <template #actions>
-                <el-button type="primary" class="!rounded-xl" @click="openCreateRuleDialog">新增规则</el-button>
-              </template>
-            </EmberEmptyStateCard>
-          </div>
-          <el-table v-else v-loading="keywordsLoading" :data="keywordRules" stripe class="w-full">
-            <el-table-column prop="name" label="规则名称" min-width="140" />
-            <el-table-column label="匹配方式" width="110">
-              <template #default="{ row }">
-                <el-tag size="small" effect="light">{{ matchTypeLabel(row.matchType) }}</el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column prop="pattern" label="匹配词 / 正则" min-width="180" show-overflow-tooltip />
-            <el-table-column prop="priority" label="优先级" width="90" />
-            <el-table-column label="冷却 / 撤回" width="130">
-              <template #default="{ row }">
-                <span class="text-xs text-gray-600">{{ row.cooldownSeconds }}s / {{ row.deleteAfterSeconds > 0 ? `${row.deleteAfterSeconds}s` : '不撤回' }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="状态" width="90">
-              <template #default="{ row }">
-                <el-tag size="small" :type="row.enabled ? 'success' : 'info'" effect="light">
-                  {{ row.enabled ? '启用' : '停用' }}
-                </el-tag>
-              </template>
-            </el-table-column>
-            <el-table-column label="操作" width="150" fixed="right">
-              <template #default="{ row }">
-                <el-button link type="primary" @click="openEditRuleDialog(row)">编辑</el-button>
-                <el-button link type="danger" @click="handleDeleteRule(row)">删除</el-button>
-              </template>
-            </el-table-column>
-          </el-table>
-        </el-tab-pane>
-
-        <el-tab-pane label="验证记录" name="verifications">
-          <div class="space-y-4">
-            <div class="flex flex-wrap items-center gap-3">
-              <el-select v-model="verifyFilter.status" clearable placeholder="全部状态" class="w-40" @change="fetchVerifications(1)">
-                <el-option label="待验证" value="pending" />
-                <el-option label="已通过" value="passed" />
-                <el-option label="管理员放行" value="manual_passed" />
-                <el-option label="超时移出" value="expired_kicked" />
-                <el-option label="超时封禁" value="expired_banned" />
-                <el-option label="已退群" value="left" />
-              </el-select>
-              <el-input
-                v-model="verifyFilter.keyword"
-                clearable
-                placeholder="搜索用户名 / 昵称 / Telegram ID"
-                class="w-64"
-                @keyup.enter="fetchVerifications(1)"
-                @clear="fetchVerifications(1)"
-              />
-              <el-button class="!rounded-xl" @click="fetchVerifications(1)">查询</el-button>
-            </div>
-
-            <el-table v-loading="verificationsLoading" :data="verifications" stripe class="w-full">
-              <el-table-column label="成员" min-width="180">
-                <template #default="{ row }">
-                  <div class="text-sm font-medium text-gray-900">{{ row.telegramDisplayName || '-' }}</div>
-                  <div class="text-xs text-gray-500">
-                    {{ row.telegramUsername ? `@${row.telegramUsername} · ` : '' }}{{ row.telegramUserId }}
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column label="状态" width="120">
-                <template #default="{ row }">
-                  <el-tag size="small" :type="verifyStatusTagType(row.status)" effect="light">
-                    {{ verifyStatusLabel(row.status) }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="创建时间" width="180">
-                <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
-              </el-table-column>
-              <el-table-column label="过期时间" width="180">
-                <template #default="{ row }">{{ formatDateTime(row.expiresAt) }}</template>
-              </el-table-column>
-              <el-table-column label="完成时间" width="180">
-                <template #default="{ row }">{{ row.resolvedAt ? formatDateTime(row.resolvedAt) : '-' }}</template>
-              </el-table-column>
-            </el-table>
-
-            <div v-if="verifyTotal > 0" class="flex justify-end">
-              <el-pagination
-                v-model:current-page="verifyPage"
-                :page-size="verifyPageSize"
-                :total="verifyTotal"
-                layout="total, prev, pager, next"
-                @current-change="fetchVerifications"
-              />
-            </div>
-          </div>
-        </el-tab-pane>
-
-        <el-tab-pane label="封禁名单" name="bans">
-          <div class="space-y-4">
-            <div class="flex flex-wrap items-center gap-3">
-              <el-select v-model="banFilter.status" clearable placeholder="全部状态" class="w-40" @change="fetchBans(1)">
-                <el-option label="封禁中" value="active" />
-                <el-option label="已解封" value="unbanned" />
-                <el-option label="已到期" value="expired" />
-              </el-select>
-              <el-input
-                v-model="banFilter.keyword"
-                clearable
-                placeholder="搜索用户名 / 原因 / Telegram ID"
-                class="w-64"
-                @keyup.enter="fetchBans(1)"
-                @clear="fetchBans(1)"
-              />
-              <el-button class="!rounded-xl" @click="fetchBans(1)">查询</el-button>
-            </div>
-
-            <el-table v-loading="bansLoading" :data="bans" stripe class="w-full">
-              <el-table-column label="成员" min-width="180">
-                <template #default="{ row }">
-                  <div class="text-sm font-medium text-gray-900">{{ row.telegramDisplayName || '-' }}</div>
-                  <div class="text-xs text-gray-500">
-                    {{ row.telegramUsername ? `@${row.telegramUsername} · ` : '' }}{{ row.telegramUserId }}
-                  </div>
-                </template>
-              </el-table-column>
-              <el-table-column label="来源" width="110">
-                <template #default="{ row }">
-                  <el-tag size="small" effect="light">{{ banSourceLabel(row.source) }}</el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column prop="reason" label="原因" min-width="150" show-overflow-tooltip />
-              <el-table-column prop="operatorName" label="操作者" width="120" />
-              <el-table-column label="状态" width="100">
-                <template #default="{ row }">
-                  <el-tag size="small" :type="banStatusTagType(row.status)" effect="light">
-                    {{ banStatusLabel(row.status) }}
-                  </el-tag>
-                </template>
-              </el-table-column>
-              <el-table-column label="封禁时间" width="170">
-                <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
-              </el-table-column>
-              <el-table-column label="操作" width="100" fixed="right">
-                <template #default="{ row }">
-                  <el-button
-                    v-if="row.status === 'active'"
-                    link
-                    type="primary"
-                    :loading="unbanningId === row.id"
-                    @click="handleUnban(row)"
-                  >
-                    解封
-                  </el-button>
-                  <span v-else class="text-xs text-gray-400">-</span>
-                </template>
-              </el-table-column>
-            </el-table>
-
-            <div v-if="banTotal > 0" class="flex justify-end">
-              <el-pagination
-                v-model:current-page="banPage"
-                :page-size="banPageSize"
-                :total="banTotal"
-                layout="total, prev, pager, next"
-                @current-change="fetchBans"
-              />
-            </div>
-          </div>
-        </el-tab-pane>
-      </el-tabs>
-    </div>
-
-    <EmberFormDialog
-      v-model="ruleDialogVisible"
-      :title="editingRuleId ? '编辑关键词规则' : '新增关键词规则'"
-      :loading="ruleSubmitting"
-      width="600px"
-      @confirm="handleSaveRule"
-    >
-      <el-form label-position="top" :model="ruleForm" class="space-y-3">
-        <el-form-item label="规则名称" required>
-          <el-input v-model="ruleForm.name" placeholder="例如：续费引导" maxlength="100" />
-        </el-form-item>
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <el-form-item label="匹配方式" required>
-            <el-select v-model="ruleForm.matchType" class="w-full">
-              <el-option label="包含匹配" value="contains" />
-              <el-option label="精确匹配" value="exact" />
-              <el-option label="正则匹配" value="regex" />
-            </el-select>
-          </el-form-item>
-          <el-form-item label="优先级（越小越先匹配）">
-            <el-input-number v-model="ruleForm.priority" :min="1" :max="9999" class="w-full" />
-          </el-form-item>
-        </div>
-        <el-form-item label="匹配关键词 / 正则" required>
-          <el-input
-            v-model="ruleForm.pattern"
-            type="textarea"
-            :rows="3"
-            placeholder="精确/包含模式每行一个关键词；正则模式填写单条正则"
-          />
-        </el-form-item>
-        <el-form-item label="回复文案（支持 Telegram HTML）" required>
-          <el-input v-model="ruleForm.replyText" type="textarea" :rows="4" />
-        </el-form-item>
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <el-form-item label="冷却时间（秒）">
-            <el-input-number v-model="ruleForm.cooldownSeconds" :min="0" :max="86400" class="w-full" />
-          </el-form-item>
-          <el-form-item label="自动撤回（秒，0 不撤回）">
-            <el-input-number v-model="ruleForm.deleteAfterSeconds" :min="0" :max="86400" class="w-full" />
-          </el-form-item>
-          <el-form-item label="启用状态">
-            <el-switch v-model="ruleForm.enabled" />
-          </el-form-item>
-        </div>
-        <el-form-item label="跳转按钮（可选）">
-          <div class="w-full space-y-2">
-            <div v-for="(btn, idx) in ruleForm.replyButtons" :key="idx" class="flex items-center gap-2">
-              <el-input v-model="btn.text" placeholder="按钮文案" class="w-36" />
-              <el-input v-model="btn.url" placeholder="https://..." class="flex-1" />
-              <el-button link type="danger" @click="ruleForm.replyButtons.splice(idx, 1)">移除</el-button>
-            </div>
-            <el-button v-if="ruleForm.replyButtons.length < 6" size="small" @click="ruleForm.replyButtons.push({ text: '', url: '' })">
-              添加按钮
-            </el-button>
-          </div>
-        </el-form-item>
-      </el-form>
-    </EmberFormDialog>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import {
+  ChatDotRound,
+  Checked,
+  CircleClose,
+  CollectionTag,
+  Delete,
+  EditPen,
+  Plus,
+  RefreshRight,
+  Search
+} from '@element-plus/icons-vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
+import EmberSegmentTabs from '@/components/ember/layout/EmberSegmentTabs.vue'
+import EmberFilterPanel from '@/components/ember/layout/EmberFilterPanel.vue'
+import EmberSearchInput from '@/components/ember/filters/EmberSearchInput.vue'
+import EmberSelectField from '@/components/ember/filters/EmberSelectField.vue'
+import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
+import { formatDateTime } from '@/utils/date'
 import {
   createTelegramKeywordRule,
   deleteTelegramKeywordRule,
@@ -276,7 +38,23 @@ import type {
   UpsertTelegramKeywordRulePayload
 } from '@/types/api'
 
-const activeTab = ref<'keywords' | 'verifications' | 'bans'>('keywords')
+type ModerationTab = 'keywords' | 'verifications' | 'bans'
+
+const route = useRoute()
+const router = useRouter()
+
+const tabs: Array<{ key: ModerationTab; label: string; icon: typeof ChatDotRound }> = [
+  { key: 'keywords', label: '关键词回复', icon: ChatDotRound },
+  { key: 'verifications', label: '验证记录', icon: Checked },
+  { key: 'bans', label: '封禁名单', icon: CircleClose }
+]
+
+const isModerationTab = (value: unknown): value is ModerationTab =>
+  typeof value === 'string' && tabs.some((tab) => tab.key === value)
+
+const activeTab = computed<ModerationTab>(() =>
+  isModerationTab(route.query.tab) ? route.query.tab : 'keywords'
+)
 
 const keywordsLoading = ref(false)
 const keywordRules = ref<TelegramKeywordRule[]>([])
@@ -284,14 +62,14 @@ const keywordRules = ref<TelegramKeywordRule[]>([])
 const verificationsLoading = ref(false)
 const verifications = ref<TelegramGroupVerification[]>([])
 const verifyPage = ref(1)
-const verifyPageSize = 20
+const verifyPageSize = ref(20)
 const verifyTotal = ref(0)
 const verifyFilter = reactive({ status: '', keyword: '' })
 
 const bansLoading = ref(false)
 const bans = ref<TelegramGroupBan[]>([])
 const banPage = ref(1)
-const banPageSize = 20
+const banPageSize = ref(20)
 const banTotal = ref(0)
 const banFilter = reactive({ status: '', keyword: '' })
 const unbanningId = ref('')
@@ -334,12 +112,6 @@ const banSourceLabel = (source: string) =>
 const banStatusLabel = (status: string) => ({ active: '封禁中', unbanned: '已解封', expired: '已到期' }[status] || status)
 const banStatusTagType = (status: string) => (status === 'active' ? 'danger' : status === 'unbanned' ? 'success' : 'info')
 
-const formatDateTime = (raw: string) => {
-  if (!raw) return '-'
-  const date = new Date(raw)
-  return Number.isNaN(date.getTime()) ? raw : date.toLocaleString('zh-CN', { hour12: false })
-}
-
 const fetchKeywordRules = async () => {
   keywordsLoading.value = true
   try {
@@ -358,7 +130,7 @@ const fetchVerifications = async (page = verifyPage.value) => {
   try {
     const res = await getTelegramGroupVerifications({
       page,
-      pageSize: verifyPageSize,
+      pageSize: verifyPageSize.value,
       ...(verifyFilter.status ? { status: verifyFilter.status } : {}),
       ...(verifyFilter.keyword.trim() ? { keyword: verifyFilter.keyword.trim() } : {})
     })
@@ -371,13 +143,25 @@ const fetchVerifications = async (page = verifyPage.value) => {
   }
 }
 
+const resetVerifyFilters = () => {
+  verifyFilter.status = ''
+  verifyFilter.keyword = ''
+  verifyPageSize.value = 20
+  void fetchVerifications(1)
+}
+
+const handleVerifySizeChange = (size: number) => {
+  verifyPageSize.value = size
+  void fetchVerifications(1)
+}
+
 const fetchBans = async (page = banPage.value) => {
   banPage.value = page
   bansLoading.value = true
   try {
     const res = await getTelegramGroupBans({
       page,
-      pageSize: banPageSize,
+      pageSize: banPageSize.value,
       ...(banFilter.status ? { status: banFilter.status } : {}),
       ...(banFilter.keyword.trim() ? { keyword: banFilter.keyword.trim() } : {})
     })
@@ -390,15 +174,49 @@ const fetchBans = async (page = banPage.value) => {
   }
 }
 
-const refreshCurrentTab = () => {
-  if (activeTab.value === 'keywords') return void fetchKeywordRules()
-  if (activeTab.value === 'verifications') return void fetchVerifications()
-  return void fetchBans()
+const resetBanFilters = () => {
+  banFilter.status = ''
+  banFilter.keyword = ''
+  banPageSize.value = 20
+  void fetchBans(1)
 }
 
-const handleTabChange = () => {
-  refreshCurrentTab()
+const handleBanSizeChange = (size: number) => {
+  banPageSize.value = size
+  void fetchBans(1)
 }
+
+const loadTabData = (tab: ModerationTab) => {
+  if (tab === 'keywords') return void fetchKeywordRules()
+  if (tab === 'verifications') return void fetchVerifications(1)
+  return void fetchBans(1)
+}
+
+const setTab = async (tab: string) => {
+  if (!isModerationTab(tab) || tab === activeTab.value) return
+  await router.replace({
+    query: {
+      ...route.query,
+      tab
+    }
+  })
+}
+
+watch(
+  () => route.query.tab,
+  async (tab) => {
+    if (tab !== undefined && !isModerationTab(tab)) {
+      await router.replace({
+        query: {
+          ...route.query,
+          tab: 'keywords'
+        }
+      })
+      return
+    }
+    loadTabData(activeTab.value)
+  }
+)
 
 const openCreateRuleDialog = () => {
   editingRuleId.value = ''
@@ -464,18 +282,29 @@ const handleSaveRule = async () => {
 
 const handleDeleteRule = async (row: TelegramKeywordRule) => {
   try {
-    await ElMessageBox.confirm(`确认删除规则「${row.name}」？`, '删除确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确认删除规则「${row.name}」？删除后将立即停止群内自动回复。`, '删除确认', {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+      confirmButtonClass: 'el-button--danger'
+    })
     await deleteTelegramKeywordRule(row.id)
     ElMessage.success('已删除')
     await fetchKeywordRules()
-  } catch {
-    // 取消或报错由外层处理
+  } catch (err: any) {
+    if (err !== 'cancel' && err !== 'close') {
+      ElMessage.error(err?.response?.data?.error || '删除规则失败')
+    }
   }
 }
 
 const handleUnban = async (row: TelegramGroupBan) => {
   try {
-    await ElMessageBox.confirm(`确认将 ${row.telegramDisplayName || row.telegramUserId} 移出群黑名单？`, '解封确认', { type: 'warning' })
+    await ElMessageBox.confirm(`确认将 ${row.telegramDisplayName || row.telegramUserId} 移出群黑名单？`, '解封确认', {
+      confirmButtonText: '确认解封',
+      cancelButtonText: '取消',
+      type: 'warning'
+    })
     unbanningId.value = row.id
     await unbanTelegramGroupMember(row.id)
     ElMessage.success('已解除封禁')
@@ -490,6 +319,500 @@ const handleUnban = async (row: TelegramGroupBan) => {
 }
 
 onMounted(() => {
-  void fetchKeywordRules()
+  loadTabData(activeTab.value)
 })
 </script>
+
+<template>
+  <div class="space-y-6">
+    <EmberPageHeaderCard title="Telegram 群管">
+      <template #actions>
+        <EmberSegmentTabs
+          :model-value="activeTab"
+          :tabs="tabs"
+          ariaLabel="Telegram 群管分段切换"
+          @change="setTab"
+        />
+      </template>
+    </EmberPageHeaderCard>
+
+    <template v-if="activeTab === 'keywords'">
+      <EmberPageHeaderCard hide-title title="关键词回复">
+        <template #titleSuffix>
+          <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-normal text-gray-500">
+            共 {{ keywordRules.length }} 条规则
+          </span>
+        </template>
+
+        <template #actions>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              :disabled="keywordsLoading"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+              @click="fetchKeywordRules"
+            >
+              <el-icon><RefreshRight /></el-icon>
+              <span>刷新</span>
+            </button>
+            <button
+              type="button"
+              class="btn-ember inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99]"
+              @click="openCreateRuleDialog"
+            >
+              <el-icon><Plus /></el-icon>
+              <span>新增规则</span>
+            </button>
+          </div>
+        </template>
+      </EmberPageHeaderCard>
+
+      <div
+        v-if="!keywordsLoading && keywordRules.length === 0"
+        class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"
+      >
+        <EmberEmptyStateCard
+          title="暂无关键词规则"
+          description="新增规则后，群内消息命中关键词将自动触发回复。"
+          action-label="新增规则"
+          @action="openCreateRuleDialog"
+        />
+      </div>
+
+      <EmberTableCard v-else :data="keywordRules" :loading="keywordsLoading">
+        <el-table-column label="规则名称" min-width="180">
+          <template #default="{ row }">
+            <div class="space-y-0.5">
+              <div class="font-semibold text-gray-900">{{ row.name }}</div>
+              <div v-if="row.replyButtons?.length" class="text-xs text-gray-500">
+                附带 {{ row.replyButtons.length }} 个跳转按钮
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="匹配方式" width="110" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" effect="light" round>{{ matchTypeLabel(row.matchType) }}</el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="pattern" label="匹配词 / 正则" min-width="200" show-overflow-tooltip>
+          <template #default="{ row }">
+            <code class="text-xs text-gray-700">{{ row.pattern }}</code>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="优先级" width="90" align="center">
+          <template #default="{ row }">
+            <span class="font-medium text-gray-700">{{ row.priority }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="冷却 / 撤回" width="140">
+          <template #default="{ row }">
+            <span class="text-xs text-gray-600">
+              {{ row.cooldownSeconds }}s / {{ row.deleteAfterSeconds > 0 ? `${row.deleteAfterSeconds}s` : '不撤回' }}
+            </span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="状态" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="row.enabled ? 'success' : 'info'" effect="light" round>
+              {{ row.enabled ? '启用' : '停用' }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="操作" width="120" fixed="right" align="center">
+          <template #default="{ row }">
+            <button
+              type="button"
+              class="cursor-pointer rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-blue-50 hover:text-blue-600"
+              aria-label="编辑关键词规则"
+              title="编辑"
+              @click="openEditRuleDialog(row)"
+            >
+              <el-icon :size="18"><EditPen /></el-icon>
+            </button>
+            <button
+              type="button"
+              class="cursor-pointer rounded-lg p-1.5 text-gray-400 transition-colors hover:bg-red-50 hover:text-red-600"
+              aria-label="删除关键词规则"
+              title="删除"
+              @click="handleDeleteRule(row)"
+            >
+              <el-icon :size="18"><Delete /></el-icon>
+            </button>
+          </template>
+        </el-table-column>
+      </EmberTableCard>
+    </template>
+
+    <template v-else-if="activeTab === 'verifications'">
+      <EmberPageHeaderCard hide-title title="验证记录">
+        <template #titleSuffix>
+          <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-normal text-gray-500">
+            当前结果 {{ verifyTotal }} 条
+          </span>
+        </template>
+
+        <EmberFilterPanel
+          wrapper-class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]"
+          content-class="grid grid-cols-1 gap-3 md:grid-cols-2"
+        >
+          <EmberSearchInput
+            v-model="verifyFilter.keyword"
+            label="成员检索"
+            aria-label="按成员关键词筛选验证记录"
+            placeholder="搜索用户名 / 昵称 / Telegram ID"
+            :icon="Search"
+            @enter="fetchVerifications(1)"
+          />
+
+          <EmberSelectField
+            v-model="verifyFilter.status"
+            label="验证状态"
+            placeholder="全部状态"
+            clearable
+            :icon="CollectionTag"
+            @change="fetchVerifications(1)"
+          >
+            <el-option label="待验证" value="pending" />
+            <el-option label="已通过" value="passed" />
+            <el-option label="管理员放行" value="manual_passed" />
+            <el-option label="超时移出" value="expired_kicked" />
+            <el-option label="超时封禁" value="expired_banned" />
+            <el-option label="已退群" value="left" />
+          </EmberSelectField>
+
+          <template #actions>
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+              @click="resetVerifyFilters"
+            >
+              <el-icon><RefreshRight /></el-icon>
+              <span>重置</span>
+            </button>
+            <button
+              type="button"
+              class="btn-ember inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99]"
+              @click="fetchVerifications(1)"
+            >
+              <el-icon><Search /></el-icon>
+              <span>查询</span>
+            </button>
+          </template>
+        </EmberFilterPanel>
+      </EmberPageHeaderCard>
+
+      <div
+        v-if="!verificationsLoading && verifications.length === 0"
+        class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"
+      >
+        <EmberEmptyStateCard title="暂无验证记录" description="当前筛选条件下没有入群验证记录。" />
+      </div>
+
+      <EmberTableCard v-else :data="verifications" :loading="verificationsLoading">
+        <el-table-column label="成员" min-width="200">
+          <template #default="{ row }">
+            <div class="space-y-0.5">
+              <div class="font-semibold text-gray-900">{{ row.telegramDisplayName || '-' }}</div>
+              <div class="text-xs text-gray-500">
+                <span>{{ row.telegramUsername ? `@${row.telegramUsername} · ` : '' }}</span>
+                <code>{{ row.telegramUserId }}</code>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="状态" width="120" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="verifyStatusTagType(row.status)" effect="light" round>
+              {{ verifyStatusLabel(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="创建时间" width="180">
+          <template #default="{ row }">
+            <span class="text-sm text-gray-600">{{ formatDateTime(row.createdAt, 'long') }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="过期时间" width="180">
+          <template #default="{ row }">
+            <span class="text-sm text-gray-600">{{ formatDateTime(row.expiresAt, 'long') }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="完成时间" width="180">
+          <template #default="{ row }">
+            <span class="text-sm text-gray-600">{{ row.resolvedAt ? formatDateTime(row.resolvedAt, 'long') : '-' }}</span>
+          </template>
+        </el-table-column>
+
+        <template v-if="verifyTotal > 0" #pagination>
+          <el-pagination
+            v-model:current-page="verifyPage"
+            v-model:page-size="verifyPageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="verifyTotal"
+            layout="total, sizes, prev, pager, next, jumper"
+            background
+            @current-change="fetchVerifications"
+            @size-change="handleVerifySizeChange"
+          />
+        </template>
+      </EmberTableCard>
+    </template>
+
+    <template v-else>
+      <EmberPageHeaderCard hide-title title="封禁名单">
+        <template #titleSuffix>
+          <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-normal text-gray-500">
+            当前结果 {{ banTotal }} 条
+          </span>
+        </template>
+
+        <EmberFilterPanel
+          wrapper-class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]"
+          content-class="grid grid-cols-1 gap-3 md:grid-cols-2"
+        >
+          <EmberSearchInput
+            v-model="banFilter.keyword"
+            label="成员 / 原因"
+            aria-label="按成员或原因筛选封禁名单"
+            placeholder="搜索用户名 / 原因 / Telegram ID"
+            :icon="Search"
+            @enter="fetchBans(1)"
+          />
+
+          <EmberSelectField
+            v-model="banFilter.status"
+            label="封禁状态"
+            placeholder="全部状态"
+            clearable
+            :icon="CollectionTag"
+            @change="fetchBans(1)"
+          >
+            <el-option label="封禁中" value="active" />
+            <el-option label="已解封" value="unbanned" />
+            <el-option label="已到期" value="expired" />
+          </EmberSelectField>
+
+          <template #actions>
+            <button
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+              @click="resetBanFilters"
+            >
+              <el-icon><RefreshRight /></el-icon>
+              <span>重置</span>
+            </button>
+            <button
+              type="button"
+              class="btn-ember inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99]"
+              @click="fetchBans(1)"
+            >
+              <el-icon><Search /></el-icon>
+              <span>查询</span>
+            </button>
+          </template>
+        </EmberFilterPanel>
+      </EmberPageHeaderCard>
+
+      <div
+        v-if="!bansLoading && bans.length === 0"
+        class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm"
+      >
+        <EmberEmptyStateCard title="暂无封禁记录" description="当前筛选条件下没有群封禁记录。" />
+      </div>
+
+      <EmberTableCard v-else :data="bans" :loading="bansLoading">
+        <el-table-column label="成员" min-width="200">
+          <template #default="{ row }">
+            <div class="space-y-0.5">
+              <div class="font-semibold text-gray-900">{{ row.telegramDisplayName || '-' }}</div>
+              <div class="text-xs text-gray-500">
+                <span>{{ row.telegramUsername ? `@${row.telegramUsername} · ` : '' }}</span>
+                <code>{{ row.telegramUserId }}</code>
+              </div>
+            </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="来源" width="120" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" effect="light" round>{{ banSourceLabel(row.source) }}</el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="reason" label="原因" min-width="160" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span class="text-sm text-gray-700">{{ row.reason || '-' }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column prop="operatorName" label="操作者" width="120">
+          <template #default="{ row }">
+            <span class="text-sm text-gray-600">{{ row.operatorName || '-' }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="状态" width="100" align="center">
+          <template #default="{ row }">
+            <el-tag size="small" :type="banStatusTagType(row.status)" effect="light" round>
+              {{ banStatusLabel(row.status) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="封禁时间" width="180">
+          <template #default="{ row }">
+            <span class="text-sm text-gray-600">{{ formatDateTime(row.createdAt, 'long') }}</span>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="操作" width="110" fixed="right" align="center">
+          <template #default="{ row }">
+            <button
+              v-if="row.status === 'active'"
+              type="button"
+              :disabled="unbanningId === row.id"
+              class="cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-700 transition-colors hover:border-ember/30 hover:bg-ember/5 hover:text-ember disabled:cursor-not-allowed disabled:opacity-60"
+              @click="handleUnban(row)"
+            >
+              {{ unbanningId === row.id ? '解封中...' : '解封' }}
+            </button>
+            <span v-else class="text-xs text-gray-400">-</span>
+          </template>
+        </el-table-column>
+
+        <template v-if="banTotal > 0" #pagination>
+          <el-pagination
+            v-model:current-page="banPage"
+            v-model:page-size="banPageSize"
+            :page-sizes="[10, 20, 50]"
+            :total="banTotal"
+            layout="total, sizes, prev, pager, next, jumper"
+            background
+            @current-change="fetchBans"
+            @size-change="handleBanSizeChange"
+          />
+        </template>
+      </EmberTableCard>
+    </template>
+
+    <EmberFormDialog
+      v-model="ruleDialogVisible"
+      :title="editingRuleId ? '编辑关键词规则' : '新增关键词规则'"
+      width="680px"
+    >
+      <el-form label-position="top" :model="ruleForm" class="space-y-4">
+        <el-form-item label="规则名称" required>
+          <el-input v-model="ruleForm.name" placeholder="例如：续费引导" maxlength="100" class="input-ember" />
+        </el-form-item>
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <el-form-item label="匹配方式" required>
+            <el-select v-model="ruleForm.matchType" class="w-full form-select">
+              <el-option label="包含匹配" value="contains" />
+              <el-option label="精确匹配" value="exact" />
+              <el-option label="正则匹配" value="regex" />
+            </el-select>
+          </el-form-item>
+
+          <el-form-item label="优先级（越小越先匹配）">
+            <el-input-number v-model="ruleForm.priority" :min="1" :max="9999" class="w-full form-number" />
+          </el-form-item>
+        </div>
+
+        <el-form-item label="匹配关键词 / 正则" required>
+          <el-input
+            v-model="ruleForm.pattern"
+            type="textarea"
+            :rows="3"
+            placeholder="精确/包含模式每行一个关键词；正则模式填写单条正则"
+            class="input-ember"
+          />
+        </el-form-item>
+
+        <el-form-item label="回复文案（支持 Telegram HTML）" required>
+          <el-input
+            v-model="ruleForm.replyText"
+            type="textarea"
+            :rows="4"
+            placeholder="输入自动回复内容"
+            class="input-ember"
+          />
+        </el-form-item>
+
+        <div class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <el-form-item label="冷却时间（秒）">
+            <el-input-number v-model="ruleForm.cooldownSeconds" :min="0" :max="86400" class="w-full form-number" />
+          </el-form-item>
+
+          <el-form-item label="自动撤回（秒，0 不撤回）">
+            <el-input-number v-model="ruleForm.deleteAfterSeconds" :min="0" :max="86400" class="w-full form-number" />
+          </el-form-item>
+
+          <el-form-item label="启用状态">
+            <div class="flex h-[42px] w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
+              <span class="text-sm text-gray-600">{{ ruleForm.enabled ? '已启用' : '已停用' }}</span>
+              <el-switch v-model="ruleForm.enabled" aria-label="启用关键词规则" />
+            </div>
+          </el-form-item>
+        </div>
+
+        <el-form-item label="跳转按钮（可选）">
+          <div class="w-full space-y-2.5">
+            <div v-for="(btn, idx) in ruleForm.replyButtons" :key="idx" class="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <el-input v-model="btn.text" placeholder="按钮文案" class="input-ember sm:w-40" />
+              <el-input v-model="btn.url" placeholder="https://..." class="input-ember flex-1" />
+              <button
+                type="button"
+                class="self-end cursor-pointer rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-100 sm:self-auto"
+                aria-label="移除跳转按钮"
+                @click="ruleForm.replyButtons.splice(idx, 1)"
+              >
+                移除
+              </button>
+            </div>
+            <button
+              v-if="ruleForm.replyButtons.length < 6"
+              type="button"
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100"
+              @click="ruleForm.replyButtons.push({ text: '', url: '' })"
+            >
+              <el-icon><Plus /></el-icon>
+              <span>添加按钮</span>
+            </button>
+          </div>
+        </el-form-item>
+      </el-form>
+
+      <template #footer>
+        <div class="flex items-center justify-end gap-2.5">
+          <button
+            type="button"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+            @click="ruleDialogVisible = false"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            :disabled="ruleSubmitting"
+            class="btn-ember cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
+            @click="handleSaveRule"
+          >
+            {{ ruleSubmitting ? '保存中...' : editingRuleId ? '保存修改' : '创建规则' }}
+          </button>
+        </div>
+      </template>
+    </EmberFormDialog>
+  </div>
+</template>

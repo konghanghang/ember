@@ -88,8 +88,8 @@
 - 输入框不得仅靠 placeholder 传递语义，必须有可见 label（筛选区强制）
 - 基于 Element Plus 的输入框，边框、圆角、焦点光圈统一落在 `.el-input__wrapper` 层，不要再给内部 `input` 元素额外添加边框或阴影，避免出现双层输入框。
 - `input-ember` 这类输入样式类，只负责统一外层容器表现；内部 `input` 应保持透明、无边框、无额外阴影。
-- 表单型字段已形成稳定全局基线：
-  - 文本输入：`input-ember`
+- 表单型字段已形成稳定全局基线（统一消费 `services/web/src/assets/base.css` 中的 `--ember-field-*` 变量）：
+  - 文本 / 多行文本输入：`input-ember`（同时覆盖 `.el-input__wrapper` 与 `.el-textarea__inner`）
   - 普通下拉：`form-select`
   - 日期输入：`form-date`
   - 数字输入：`form-number`
@@ -129,6 +129,7 @@
   - 外观应消费全局 field token，不在组件内部再写第二套高度、圆角、focus ring 常量。
 - `EmberFormDialog`
   - 用于通用新建/编辑弹窗。
+  - 契约仅包含 `modelValue`、`title`、`width`（默认 `520px`）以及默认 slot + `#footer` slot，**不内置 `:loading` prop 或 `@confirm` 事件**；底部动作按钮必须在 `#footer` 中显式渲染（左侧白底描边取消按钮，右侧 `.btn-ember` 主确认按钮）。
   - 需要统一 header / body / footer 节奏的后台表单，默认优先使用。
   - 若弹窗内部结构高度定制、已明显超出通用表单容器边界，可以保留页面内实现，但必须说明原因。
 - `EmberSegmentTabs`
@@ -179,14 +180,16 @@
 - `Header Card` 默认使用 `EmberPageHeaderCard`
 - 筛选区默认使用 `EmberFilterPanel`
 - `Table Card` 默认使用 `EmberTableCard`
-- 页内分段中心页若存在 tabs，优先在 `Header Card` 的 actions/tabs 区挂接 `EmberSegmentTabs`
+- 多子页中心页（如计费中心、播放中心、Telegram 群管）必须在顶层 `EmberPageHeaderCard` 的 `#actions` 挂接 `EmberSegmentTabs` 并同步 `?tab=...` 到路由，同时按需在 `consoleShortcuts` 登记快捷入口；禁止在白底卡片内裸用 `<el-tabs>` 包裹多套筛选与表格。
 
 示例骨架：
 
 ```html
 <div class="space-y-6">
-  <div class="bg-white p-6 rounded-2xl border border-gray-100 shadow-sm">...</div>
-  <div class="bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden">...</div>
+  <EmberPageHeaderCard title="页面标题">
+    <EmberFilterPanel>...</EmberFilterPanel>
+  </EmberPageHeaderCard>
+  <EmberTableCard :data="rows" :loading="loading">...</EmberTableCard>
 </div>
 ```
 
@@ -233,124 +236,65 @@
 - 当筛选条件较多、用户容易忘记当前条件时，可开启该反馈。
 - 若开启，建议支持“清空单项”和“重置全部”。
 
-### 5.5 可复制模板（Vue + Tailwind）
+### 5.5 可复制模板（Ember 筛选组件组合）
 
-用于后台列表页筛选区的标准实现。默认按钮右对齐，兼容单条件和多条件扩展。
+用于后台列表页筛选区的标准实现。直接使用 `EmberFilterPanel` + `EmberSearchInput` / `EmberSelectField` / `EmberDateField`，所有字段外观由 `base.css` 全局 token 驱动，**不再在 view 内手写 `.filter-input` / `.filter-date` 的 scoped CSS**。
 
 ```vue
 <template>
-  <div class="mt-4 rounded-2xl border border-gray-200 bg-gray-50/60 p-3 md:p-4">
-    <div class="flex flex-col xl:flex-row xl:items-end gap-3">
-      <!-- 字段区：单条件时可用 lg:max-w-md，2~4 条件用 grid-cols-2/4 -->
-      <div class="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-3 flex-1">
-        <div class="space-y-1.5">
-          <label class="text-xs font-semibold tracking-wide text-gray-500">关键词</label>
-          <div class="relative w-full group">
-            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <el-icon class="text-gray-400 group-focus-within:text-ember transition-colors"><Search /></el-icon>
-            </div>
-            <input
-              v-model="filters.keyword"
-              type="search"
-              inputmode="search"
-              autocomplete="off"
-              aria-label="按关键词筛选"
-              placeholder="输入关键词"
-              class="filter-input w-full pl-10 pr-4"
-              @keyup.enter="handleSearch"
-            />
-          </div>
-        </div>
+  <EmberFilterPanel
+    wrapper-class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]"
+    content-class="grid grid-cols-1 gap-3 md:grid-cols-2 2xl:grid-cols-4"
+  >
+    <EmberSearchInput
+      v-model="filters.keyword"
+      label="关键词"
+      aria-label="按关键词筛选"
+      placeholder="输入关键词"
+      :icon="Search"
+      @enter="handleSearch"
+    />
 
-        <div class="space-y-1.5">
-          <label class="text-xs font-semibold tracking-wide text-gray-500">到期晚于</label>
-          <div class="relative w-full group">
-            <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none z-10">
-              <el-icon class="text-gray-400 group-focus-within:text-ember transition-colors"><Calendar /></el-icon>
-            </div>
-            <el-date-picker
-              v-model="filters.expiresAfter"
-              type="date"
-              value-format="YYYY-MM-DD"
-              placeholder="选择日期"
-              clearable
-              class="w-full filter-date"
-              @change="handleSearch"
-            />
-          </div>
-        </div>
-      </div>
+    <EmberSelectField
+      v-model="filters.status"
+      label="状态"
+      placeholder="全部状态"
+      clearable
+      :icon="CollectionTag"
+      @change="handleSearch"
+    >
+      <el-option label="启用" value="active" />
+      <el-option label="停用" value="disabled" />
+    </EmberSelectField>
 
-      <!-- 按钮区：统一右对齐 -->
-      <div class="flex items-center gap-2 self-end xl:ml-auto xl:shrink-0">
-        <button
-          @click="handleReset"
-          class="px-4 py-2.5 text-sm text-gray-700 bg-white border border-gray-200 hover:bg-gray-100 rounded-xl transition-colors cursor-pointer"
-        >
-          重置
-        </button>
-        <button
-          @click="handleSearch"
-          class="btn-ember px-4 py-2.5 text-sm rounded-xl font-semibold shadow-sm hover:shadow-md active:scale-[0.99] cursor-pointer inline-flex items-center gap-1.5"
-        >
-          <el-icon><Search /></el-icon>
-          查询
-        </button>
-      </div>
-    </div>
+    <EmberDateField
+      v-model="filters.expiresAfter"
+      label="到期晚于"
+      placeholder="选择日期"
+      :icon="Calendar"
+      @change="handleSearch"
+    />
 
-  </div>
+    <template #actions>
+      <button
+        type="button"
+        @click="handleReset"
+        class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700 transition-colors hover:bg-gray-100"
+      >
+        <el-icon><RefreshRight /></el-icon>
+        重置
+      </button>
+      <button
+        type="button"
+        @click="handleSearch"
+        class="btn-ember inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99]"
+      >
+        <el-icon><Search /></el-icon>
+        查询
+      </button>
+    </template>
+  </EmberFilterPanel>
 </template>
-
-<style scoped>
-.filter-input {
-  background-color: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.75rem;
-  height: 42px;
-  line-height: 1.2;
-  font-size: 0.875rem;
-  color: #111827;
-  outline: none;
-  transition: all 0.2s ease;
-}
-
-.filter-input::placeholder {
-  color: #9ca3af;
-}
-
-.filter-input:hover {
-  background-color: #ffffff;
-}
-
-.filter-input:focus {
-  background-color: #ffffff;
-  border-color: var(--ember-red);
-  box-shadow: 0 0 0 4px rgba(179, 20, 29, 0.1);
-}
-
-:deep(.filter-date .el-input__wrapper) {
-  height: 42px;
-  min-height: 42px;
-  background-color: #f9fafb !important;
-  border-radius: 0.75rem;
-  box-shadow: 0 0 0 1px #e5e7eb inset !important;
-  transition: all 0.2s ease;
-}
-
-:deep(.filter-date .el-input__wrapper.is-focus) {
-  background-color: #ffffff !important;
-  box-shadow:
-    0 0 0 1px var(--ember-red) inset,
-    0 0 0 4px rgba(179, 20, 29, 0.1) !important;
-}
-
-:deep(.filter-date .el-input__inner) {
-  height: 100%;
-  padding-left: 2.5rem;
-  font-size: 0.875rem;
-}
-</style>
 ```
 
 模板使用说明：
@@ -456,6 +400,9 @@
 - 无 label，仅靠 placeholder 的筛选输入
 - 同类页面按钮对齐方式不一致
 - 侧边栏、抽屉、图标按钮缺失可点击态或无障碍标注
+- 后台多子页中心页在卡片内裸用 `el-tabs` 替代 `EmberSegmentTabs`
+- 后台列表页裸用 `el-table` + `el-pagination` 替代 `EmberTableCard`，或在 view 内手写 `Date#toLocaleString()` 替代 `@/utils/date`
+- 在表单弹窗内裸用未加 `input-ember` / `form-select` / `form-number` 的 Element Plus 控件，或给 `EmberFormDialog` 传入不存在的 `:loading` / `@confirm`
 - 把 proposal 里的临时决策长期当成现行规范，而不提炼进 `docs/reference/`
 
 ## 12. 页面开发检查清单

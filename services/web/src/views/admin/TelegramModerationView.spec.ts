@@ -1,15 +1,27 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { reactive } from 'vue'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import TelegramModerationView from './TelegramModerationView.vue'
 
+const routeState = reactive<{ query: Record<string, any> }>({ query: {} })
+const routerReplaceMock = vi.fn(async (target: { query?: Record<string, any> }) => {
+  routeState.query = { ...(target.query || {}) }
+})
+
+vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
+  useRouter: () => ({ replace: routerReplaceMock })
+}))
+
 const getTelegramKeywordRulesMock = vi.fn()
+const createTelegramKeywordRuleMock = vi.fn()
 const getTelegramGroupVerificationsMock = vi.fn()
 const getTelegramGroupBansMock = vi.fn()
 const unbanTelegramGroupMemberMock = vi.fn()
 
 vi.mock('@/api/admin', () => ({
   getTelegramKeywordRules: (...args: any[]) => getTelegramKeywordRulesMock(...args),
-  createTelegramKeywordRule: vi.fn(),
+  createTelegramKeywordRule: (...args: any[]) => createTelegramKeywordRuleMock(...args),
   updateTelegramKeywordRule: vi.fn(),
   deleteTelegramKeywordRule: vi.fn(),
   getTelegramGroupVerifications: (...args: any[]) => getTelegramGroupVerificationsMock(...args),
@@ -22,9 +34,59 @@ vi.mock('element-plus', () => ({
   ElMessageBox: { confirm: vi.fn().mockResolvedValue('confirm') }
 }))
 
+const globalStubs = {
+  EmberPageHeaderCard: {
+    template: '<div><h1 v-if="!hideTitle">{{ title }}</h1><slot name="titleSuffix" /><slot name="actions" /><slot /></div>',
+    props: ['title', 'hideTitle']
+  },
+  EmberSegmentTabs: {
+    template: '<div><button v-for="t in tabs" :key="t.key" :data-tab="t.key" @click="$emit(\'change\', t.key)">{{ t.label }}</button></div>',
+    props: ['modelValue', 'tabs', 'ariaLabel'],
+    emits: ['change']
+  },
+  EmberFilterPanel: {
+    template: '<div><slot /><slot name="actions" /></div>'
+  },
+  EmberSearchInput: {
+    template: '<input :value="modelValue" :placeholder="placeholder" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+    props: ['modelValue', 'label', 'placeholder', 'ariaLabel', 'icon'],
+    emits: ['update:modelValue', 'enter']
+  },
+  EmberSelectField: {
+    template: '<div><slot /></div>',
+    props: ['modelValue', 'label', 'placeholder', 'icon']
+  },
+  EmberTableCard: {
+    template: '<div>{{ JSON.stringify(data) }}<slot /><slot name="pagination" /></div>',
+    props: ['data', 'loading']
+  },
+  EmberEmptyStateCard: {
+    template: '<div>{{ title }}</div>',
+    props: ['title', 'description', 'actionLabel']
+  },
+  EmberFormDialog: {
+    template: '<div v-if="modelValue"><h2>{{ title }}</h2><slot /><slot name="footer" /></div>',
+    props: ['modelValue', 'title', 'width']
+  },
+  'el-icon': { template: '<span><slot /></span>' },
+  'el-table-column': true,
+  'el-tag': true,
+  'el-select': true,
+  'el-option': true,
+  'el-input': true,
+  'el-input-number': true,
+  'el-switch': true,
+  'el-form': { template: '<form><slot /></form>' },
+  'el-form-item': { template: '<div><slot /></div>' },
+  'el-pagination': true
+}
+
 describe('TelegramModerationView', () => {
+  let activeWrapper: VueWrapper | null = null
+
   beforeEach(() => {
     vi.clearAllMocks()
+    routeState.query = {}
     getTelegramKeywordRulesMock.mockResolvedValue({
       data: [
         {
@@ -48,35 +110,63 @@ describe('TelegramModerationView', () => {
     getTelegramGroupBansMock.mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 20 })
   })
 
-  it('fetches keyword rules on mount and renders rule title', async () => {
+  afterEach(() => {
+    activeWrapper?.unmount()
+    activeWrapper = null
+  })
+
+  it('uses EmberSegmentTabs + EmberTableCard and loads keyword rules on mount', async () => {
     const wrapper = mount(TelegramModerationView, {
       global: {
         directives: { loading: () => {} },
-        stubs: {
-          EmberPageHeaderCard: { template: '<div><h1>{{ title }}</h1><slot name="actions" /></div>', props: ['title'] },
-          EmberEmptyStateCard: true,
-          EmberFormDialog: true,
-          'el-tabs': { template: '<div><slot /></div>' },
-          'el-tab-pane': { template: '<div><slot /></div>' },
-          'el-table': { template: '<div>{{ JSON.stringify(data) }}</div>', props: ['data'] },
-          'el-table-column': true,
-          'el-button': { template: '<button><slot /></button>' },
-          'el-tag': true,
-          'el-select': true,
-          'el-option': true,
-          'el-input': true,
-          'el-input-number': true,
-          'el-switch': true,
-          'el-form': true,
-          'el-form-item': true,
-          'el-pagination': true
-        }
+        stubs: globalStubs
       }
     })
+    activeWrapper = wrapper
 
     await flushPromises()
     expect(getTelegramKeywordRulesMock).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).toContain('Telegram 群管')
     expect(wrapper.text()).toContain('续费指引')
+    expect(wrapper.text()).toContain('共 1 条规则')
+  })
+
+  it('switches tab via route query and loads verifications and bans', async () => {
+    const wrapper = mount(TelegramModerationView, {
+      global: {
+        directives: { loading: () => {} },
+        stubs: globalStubs
+      }
+    })
+    activeWrapper = wrapper
+
+    await flushPromises()
+    await wrapper.find('button[data-tab="verifications"]').trigger('click')
+    await flushPromises()
+    expect(routerReplaceMock).toHaveBeenCalledWith({ query: { tab: 'verifications' } })
+    expect(getTelegramGroupVerificationsMock).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('button[data-tab="bans"]').trigger('click')
+    await flushPromises()
+    expect(routerReplaceMock).toHaveBeenCalledWith({ query: { tab: 'bans' } })
+    expect(getTelegramGroupBansMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders dialog footer buttons inside EmberFormDialog', async () => {
+    const wrapper = mount(TelegramModerationView, {
+      global: {
+        directives: { loading: () => {} },
+        stubs: globalStubs
+      }
+    })
+    activeWrapper = wrapper
+
+    await flushPromises()
+    const createBtn = wrapper.findAll('button').find((b) => b.text().includes('新增规则'))
+    expect(createBtn).toBeTruthy()
+    await createBtn!.trigger('click')
+    expect(wrapper.text()).toContain('新增关键词规则')
+    expect(wrapper.text()).toContain('取消')
+    expect(wrapper.text()).toContain('创建规则')
   })
 })

@@ -133,6 +133,9 @@ export const consoleShortcuts: ConsoleShortcut[] = [
   { title: '实时会话', parent: '播放中心', to: '/console/playback?tab=sessions', icon: Monitor, section: 'admin' },
   { title: '用户画像', parent: '播放中心', to: '/console/playback?tab=profiles', icon: DataLine, section: 'admin' },
   { title: '播放历史', parent: '播放中心', to: '/console/playback?tab=history', icon: Document, section: 'admin' },
+  { title: '关键词回复', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=keywords', icon: Document, section: 'admin' },
+  { title: '验证记录', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=verifications', icon: Document, section: 'admin' },
+  { title: '封禁名单', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=bans', icon: Warning, section: 'admin' },
   { title: '新建订阅', parent: '订阅管理', to: '/console/subscriptions/new', icon: VideoPlay, section: 'personal' },
 ]
 
