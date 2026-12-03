@@ -239,6 +239,14 @@ jobs:
           EMBER_INTEGRATION_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/ember_integration?sslmode=disable
         run: bash scripts/test/web.sh
 
+      - name: Check nginx config
+        run: |
+          image="$(awk '$1 == "FROM" && $2 ~ /^nginx:/ {print $2}' services/web/Dockerfile)"
+          test -n "${image}"
+          docker run --rm --add-host ember-api:127.0.0.1 \
+            -v "${PWD}/services/web/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+            "${image}" nginx -t
+
       - name: Extract Web coverage
         id: coverage
         if: always()
