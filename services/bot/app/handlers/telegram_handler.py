@@ -35,6 +35,7 @@ from app.formatters.message_formatter import (
     format_start_menu,
     format_subscription_message,
     format_subscription_result_message,
+    format_user_disabled_message,
     make_expiry_reminder_keyboard,
     make_main_menu_keyboard,
     make_menu_back_keyboard,
@@ -752,6 +753,21 @@ async def send_registration_notification(bot, data: dict) -> None:
         return
 
     text = format_registration_message(data)
+    await bot.send_message(
+        chat_id=admin_chat_id,
+        text=text,
+        parse_mode="HTML",
+    )
+
+
+async def send_user_disabled_notification(bot, data: dict) -> None:
+    """将用户自动禁用通知发送到管理员通知目的地（与注册通知一致）。"""
+    admin_chat_id, _ = await runtime_settings_service.get_chat_ids()
+    if admin_chat_id is None:
+        logger.warning("TELEGRAM_ADMIN_CHAT_ID 未配置，跳过用户禁用通知")
+        return
+
+    text = format_user_disabled_message(data)
     await bot.send_message(
         chat_id=admin_chat_id,
         text=text,

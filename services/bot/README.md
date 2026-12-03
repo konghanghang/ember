@@ -85,6 +85,7 @@ cp .env.example .env.local
 
 - `POST /notify/subscription`
 - `POST /notify/registration`
+- `POST /notify/user-disabled`
 - `POST /notify/payment`
 - `POST /notify/ranking`
 

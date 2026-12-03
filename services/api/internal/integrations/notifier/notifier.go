@@ -122,6 +122,21 @@ type RegistrationNotification struct {
 	ExpiresAt        *string `json:"expiresAt"`
 }
 
+// UserDisabledNotification 用户自动禁用管理员通知数据
+type UserDisabledNotification struct {
+	UserID           string `json:"userId"`
+	UserName         string `json:"userName"`
+	EmbyID           string `json:"embyId"`
+	Reason           string `json:"reason"`
+	PlanGroup        string `json:"planGroup,omitempty"`
+	PlanGroupName    string `json:"planGroupName,omitempty"`
+	DisabledAt       string `json:"disabledAt"`
+	BusinessTimezone string `json:"businessTimezone,omitempty"`
+	PeriodDays       int    `json:"periodDays,omitempty"`
+	MinMinutes       int    `json:"minMinutes,omitempty"`
+	WatchedSeconds   *int64 `json:"watchedSeconds,omitempty"`
+}
+
 // PaymentSuccessNotification 支付成功通知数据
 //
 // 出于"通知内容长期落 Telegram 服务器"的考虑，admin 通知载荷不再包含
@@ -338,6 +353,11 @@ func (n *BotNotifier) NotifySubscriptionAutoApproved(data SubscriptionAutoApprov
 // NotifyNewRegistration 通知 Bot 有新用户注册（fire-and-forget）
 func (n *BotNotifier) NotifyNewRegistration(data RegistrationNotification) {
 	n.post("/notify/registration", data)
+}
+
+// NotifyUserDisabled 通知管理员：用户因观看保号失效或权益到期被自动禁用（fire-and-forget）
+func (n *BotNotifier) NotifyUserDisabled(data UserDisabledNotification) {
+	n.post("/notify/user-disabled", data)
 }
 
 // NotifyPaymentSuccess 通知 Bot 有新的支付成功记录（fire-and-forget）

@@ -71,6 +71,7 @@ from app.formatters.message_formatter import (
     format_search_results,
     format_subscription_message,
     format_subscription_result_message,
+    format_user_disabled_message,
 )
 
 
@@ -173,6 +174,43 @@ class MessageFormatterTestCase(unittest.TestCase):
         self.assertIn("总时长 3h0m", query_text)
         self.assertIn("🥇 <b>沙丘 &lt;2&gt;</b>\n    <code>2h0m</code> · <code>3次</code>", query_text)
         self.assertIn("🥇 <b>三体</b>\n    <code>1h0m</code> · <code>5次</code>", query_text)
+
+    def test_format_user_disabled_message_covers_retention_and_expiry(self) -> None:
+        retention_text = format_user_disabled_message({
+            "userId": "u_1",
+            "userName": "Alice <VIP>",
+            "embyId": "emby_alice",
+            "reason": "watch_retention",
+            "planGroup": "DISK_FREE",
+            "planGroupName": "硬盘追新-公益",
+            "disabledAt": "2026-12-02T02:00:00+08:00",
+            "businessTimezone": "Asia/Shanghai",
+            "periodDays": 30,
+            "minMinutes": 5,
+            "watchedSeconds": 205,
+        })
+        _assert_valid_html(retention_text)
+        self.assertIn("用户已自动禁用", retention_text)
+        self.assertIn("Alice &lt;VIP&gt;", retention_text)
+        self.assertIn("硬盘追新-公益", retention_text)
+        self.assertIn("观看保号未达标", retention_text)
+        self.assertIn("近 30 天观看 3分25秒（要求 ≥ 5 分钟）", retention_text)
+        self.assertIn("2026-12-02 02:00", retention_text)
+
+        expiry_text = format_user_disabled_message({
+            "userId": "u_2",
+            "userName": "Bob",
+            "embyId": "emby_bob",
+            "reason": "expired_user_check",
+            "planGroup": "DEFAULT",
+            "planGroupName": "默认分组",
+            "disabledAt": "2026-12-03T00:05:00+08:00",
+            "businessTimezone": "Asia/Shanghai",
+        })
+        _assert_valid_html(expiry_text)
+        self.assertIn("Bob", expiry_text)
+        self.assertIn("权益已到期", expiry_text)
+        self.assertNotIn("考核统计", expiry_text)
 
     def test_format_subscription_message_includes_season_and_note(self) -> None:
         text, keyboard = format_subscription_message(

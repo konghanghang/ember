@@ -255,6 +255,44 @@ def format_registration_message(data: dict) -> str:
     return clamp_telegram_html("\n".join(lines))
 
 
+def format_user_disabled_message(data: dict) -> str:
+    """格式化用户自动禁用管理员通知，保号失效场景附带观看统计。"""
+    user_name = escape(str(data.get("userName", "") or "-"))
+    emby_id = escape(str(data.get("embyId", "") or "-"))
+    reason = str(data.get("reason", "") or "").strip()
+    reason_label = {
+        "watch_retention": "观看保号未达标",
+        "expired_user_check": "权益已到期",
+    }.get(reason, escape(reason) if reason else "自动规则")
+    plan_group = escape(str(data.get("planGroupName") or data.get("planGroup") or "-"))
+    business_tz = str(data.get("businessTimezone", "") or "").strip() or None
+    disabled_at = _format_expiry(data.get("disabledAt"), business_timezone=business_tz)
+
+    lines = [
+        "🚫 <b>用户已自动禁用</b>",
+        "",
+        f"👤 用户名：{user_name}",
+        f"🧾 Emby ID：<code>{emby_id}</code>",
+        f"🏷 所属分组：{plan_group}",
+        f"📌 禁用原因：{reason_label}",
+    ]
+    watched_seconds = data.get("watchedSeconds")
+    period_days = int(data.get("periodDays", 0) or 0)
+    min_minutes = int(data.get("minMinutes", 0) or 0)
+    if reason == "watch_retention" and watched_seconds is not None and period_days > 0 and min_minutes > 0:
+        secs = max(int(watched_seconds), 0)
+        mins, rem = divmod(secs, 60)
+        if mins > 0 and rem > 0:
+            watched_text = f"{mins}分{rem}秒"
+        elif mins > 0:
+            watched_text = f"{mins}分钟"
+        else:
+            watched_text = f"{rem}秒"
+        lines.append(f"⏱ 考核统计：近 {period_days} 天观看 {watched_text}（要求 ≥ {min_minutes} 分钟）")
+    lines.append(f"🕒 禁用时间：{disabled_at}")
+    return clamp_telegram_html("\n".join(lines))
+
+
 def _format_currency(amount: int, currency: str) -> str:
     normalized = (currency or "USD").upper()
     symbol_map = {

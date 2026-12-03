@@ -168,6 +168,34 @@ class RuntimeSettingsNotificationTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bot.send_message.await_args_list[0].kwargs["chat_id"], -2002)
         self.assertEqual(bot.send_message.await_args_list[1].kwargs["chat_id"], 1001)
 
+    async def test_user_disabled_notification_uses_admin_chat_id_like_registration(self) -> None:
+        bot = types.SimpleNamespace(send_message=AsyncMock())
+        with patch.object(telegram_handler.runtime_settings_service, "get_chat_ids", AsyncMock(return_value=(1001, -2002))):
+            await telegram_handler.send_user_disabled_notification(
+                bot,
+                {
+                    "userName": "Alice",
+                    "embyId": "emby_alice",
+                    "reason": "watch_retention",
+                    "planGroupName": "硬盘追新-公益",
+                    "disabledAt": "2026-12-02T02:00:00+08:00",
+                    "businessTimezone": "Asia/Shanghai",
+                    "periodDays": 30,
+                    "minMinutes": 5,
+                    "watchedSeconds": 205,
+                },
+            )
+        bot.send_message.assert_awaited_once()
+        self.assertEqual(bot.send_message.await_args.kwargs["chat_id"], 1001)
+        self.assertEqual(bot.send_message.await_args.kwargs["parse_mode"], "HTML")
+        self.assertIn("Alice", bot.send_message.await_args.kwargs["text"])
+        self.assertIn("观看保号未达标", bot.send_message.await_args.kwargs["text"])
+
+        bot_unconfigured = types.SimpleNamespace(send_message=AsyncMock())
+        with patch.object(telegram_handler.runtime_settings_service, "get_chat_ids", AsyncMock(return_value=(None, -2002))):
+            await telegram_handler.send_user_disabled_notification(bot_unconfigured, {"userName": "Alice", "reason": "expired_user_check"})
+        bot_unconfigured.send_message.assert_not_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

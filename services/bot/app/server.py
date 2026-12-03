@@ -111,6 +111,7 @@ from app.handlers.telegram_handler import (
     send_ranking_notification,
     send_subscription_notification,
     send_subscription_result_notification,
+    send_user_disabled_notification,
     sync_subscription_admin_messages,
 )
 from app.menu_sync import schedule_group_menu_sync
@@ -614,6 +615,17 @@ async def notify_registration(request: Request):
 
     data = await request.json()
     await send_registration_notification(tg_app.bot, data)
+    return {"ok": True}
+
+
+@app.post("/notify/user-disabled")
+async def notify_user_disabled(request: Request):
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    await send_user_disabled_notification(tg_app.bot, data)
     return {"ok": True}
 
 
