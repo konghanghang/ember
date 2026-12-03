@@ -7,14 +7,14 @@
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
-| POST | `/api/v1/login` | 登录 |
+| POST | `/api/v1/login` | 登录（失败过多返回 429 + `Retry-After`） |
 | POST | `/api/v1/login/telegram` | Telegram Login Widget 一键登录（校验 HMAC-SHA256 签名与 `auth_date` 有效期，仅允许已绑定账号登录，不自动注册） |
 | POST | `/api/v1/login/telegram-webapp` | Telegram Mini App `initData` 静默登录（按 `HMAC-SHA256("WebAppData", bot_token)` 验签；未绑定返回 `401` + `code=telegram_not_bound` 供前端平滑回落登录页） |
 | GET | `/api/v1/login/protection-config` | 登录页公开保护配置（Turnstile 开关 / Site Key / Hostname，以及 `telegramLoginEnabled` / `telegramBotUsername`） |
 | POST | `/api/v1/user/register` | 注册（code/emailCode 可选）|
 | POST | `/api/v1/register/send-code` | 发送邮箱验证码 |
 | POST | `/api/v1/forgot-password/send-code` | 发送密码重置验证码 |
-| POST | `/api/v1/forgot-password/reset` | 通过验证码重置密码 |
+| POST | `/api/v1/forgot-password/reset` | 通过验证码重置密码（验证码错误过多返回 429 + `Retry-After`） |
 | GET | `/api/v1/register/mode` | 获取注册模式（响应字段：`mode`、`defaultTrialDays`、`emailVerification`、`allowedEmailDomains: string[]`；空数组表示不限制注册邮箱域名）|
 | GET | `/api/v1/register/code/:code/validate` | 验证注册场景兑换码（会校验绑定的 `registrationPlanGroup` 仍存在） |
 | POST | `/api/v1/webhooks/stripe` | Stripe Webhook 回调 |

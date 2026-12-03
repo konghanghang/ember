@@ -9,6 +9,7 @@ import (
 	"github.com/konghang/ember/backend/internal/common"
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/models"
+	"gorm.io/gorm"
 )
 
 // LoginRequest 统一登录请求
@@ -68,6 +69,10 @@ func (s *AuthService) findLoginUserFromDB(username string) (*models.User, error)
 		Order("\"created_at\" ASC").
 		First(&user)
 	if result.Error != nil {
+		if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
+			log.Printf("[Login] 查询账号失败 err=%v", result.Error)
+			return nil, ErrAuthCredentialsUnverified
+		}
 		return nil, ErrAuthInvalidCredentials
 	}
 	return &user, nil

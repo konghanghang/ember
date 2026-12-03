@@ -242,3 +242,15 @@ type RegisterUserResponse struct {
 	User             *models.User `json:"user"`
 	PolicySyncStatus string       `json:"policySyncStatus,omitempty"`
 }
+
+// authCredentialsUnverifiedError 对外与凭证错误同文案，用于标识未能完成校验的系统故障。
+type authCredentialsUnverifiedError struct{}
+
+// Error 沿用凭证错误文案，避免暴露内部状态。
+func (authCredentialsUnverifiedError) Error() string { return ErrAuthInvalidCredentials.Error() }
+
+// Unwrap 使调用方按凭证错误处理响应。
+func (authCredentialsUnverifiedError) Unwrap() error { return ErrAuthInvalidCredentials }
+
+// ErrAuthCredentialsUnverified 表示查询账号时发生系统故障，不应计入登录失败次数。
+var ErrAuthCredentialsUnverified error = authCredentialsUnverifiedError{}

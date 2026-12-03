@@ -24,15 +24,28 @@ type AuthHandler struct {
 	authService  *authpkg.AuthService
 	emailService *emailpkg.EmailService
 	userService  *userpkg.UserService
+
+	loginIPUserLimiter *authFailureLimiter
+	loginIPLimiter     *authFailureLimiter
+	resetCodeIPLimiter *authFailureLimiter
+	loginFn            func(*authpkg.LoginRequest) (*authpkg.LoginResponse, error)
+	resetPasswordFn    func(*userpkg.ResetPasswordByCodeRequest) error
 }
 
 // NewAuthHandler 创建认证处理器
 func NewAuthHandler() *AuthHandler {
 	emailService := emailpkg.NewEmailService()
+	authService := authpkg.NewAuthService()
+	userService := userpkg.NewUserServiceWithEmailVerifier(emailService)
 	return &AuthHandler{
-		authService:  authpkg.NewAuthService(),
-		emailService: emailService,
-		userService:  userpkg.NewUserServiceWithEmailVerifier(emailService),
+		authService:        authService,
+		emailService:       emailService,
+		userService:        userService,
+		loginIPUserLimiter: newAuthFailureLimiter("login_ip_user", loginIPUserFailureLimit),
+		loginIPLimiter:     newAuthFailureLimiter("login_ip", loginIPFailureLimit),
+		resetCodeIPLimiter: newAuthFailureLimiter("reset_ip", resetCodeIPFailureLimit),
+		loginFn:            authService.Login,
+		resetPasswordFn:    userService.ResetPasswordByCode,
 	}
 }
 
@@ -50,6 +63,7 @@ type SendEmailCodeRequest struct {
 // @Success 200 {object} auth.LoginResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 401 {object} ErrorResponse
+// @Failure 429 {object} ErrorResponse
 // @Router /api/v1/login [post]
 func (h *AuthHandler) Login(c *gin.Context) {
 	var req authpkg.LoginRequest
@@ -63,7 +77,26 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	req.ClientIP = c.ClientIP()
 	req.RequestContext = c.Request.Context()
 
-	resp, err := h.authService.Login(&req)
+	ipKey := authFailureIPKey(req.ClientIP)
+	ipUserKey := authFailureIPUserKey(req.ClientIP, req.Username)
+	if wait, ok := h.loginIPLimiter.reserve(ipKey, req.ClientIP); !ok {
+		respondTooManyAttempts(c, wait)
+		return
+	}
+	if wait, ok := h.loginIPUserLimiter.reserve(ipUserKey, req.ClientIP); !ok {
+		h.loginIPLimiter.release(ipKey)
+		respondTooManyAttempts(c, wait)
+		return
+	}
+
+	resp, err := h.loginFn(&req)
+	if !errors.Is(err, authpkg.ErrAuthInvalidCredentials) || errors.Is(err, authpkg.ErrAuthCredentialsUnverified) {
+		h.loginIPLimiter.release(ipKey)
+		h.loginIPUserLimiter.release(ipUserKey)
+	}
+	if err == nil {
+		h.loginIPUserLimiter.clear(ipUserKey)
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, authpkg.ErrTurnstileValidationFailed):
@@ -470,7 +503,18 @@ func (h *AuthHandler) ResetPasswordByCode(c *gin.Context) {
 		return
 	}
 
-	if err := h.userService.ResetPasswordByCode(&req); err != nil {
+	clientIP := c.ClientIP()
+	ipKey := authFailureIPKey(clientIP)
+	if wait, ok := h.resetCodeIPLimiter.reserve(ipKey, clientIP); !ok {
+		respondTooManyAttempts(c, wait)
+		return
+	}
+
+	err := h.resetPasswordFn(&req)
+	if !errors.Is(err, emailpkg.ErrEmailCodeInvalid) {
+		h.resetCodeIPLimiter.release(ipKey)
+	}
+	if err != nil {
 		if errors.Is(err, emailpkg.ErrEmailCodeInvalid) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
