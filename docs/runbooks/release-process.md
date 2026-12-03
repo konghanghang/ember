@@ -26,6 +26,7 @@ cd services/bot && pip install -r requirements.txt && python -m py_compile main.
 
 - [ ] 更新 `infrastructure/docker/docker-compose.yml` 中 `EMBER_API_IMAGE` / `EMBER_WEB_IMAGE` / `EMBER_BOT_IMAGE` 的默认 tag 为新版本（compose 默认值是 OSS 用户首次部署的 fallback，必须随发版同步）
 - [ ] 确认 `ember-gateway` 与 `ember-api` 引用同一 `EMBER_API_IMAGE`，镜像内只有一个支持 `api/gateway` 子命令的 `ember` 生产二进制；禁止新增独立 Gateway Tag 或漏升其中一个容器
+- [ ] 同步 `docs/runbooks/deployment.md` 中的镜像版本示例
 - [ ] 新增 `docs/releases/<version>.md`，文件名与即将推送的 tag 完全一致，并人工核对发布说明
 - [ ] 顶层迁移 SQL 已在 `infrastructure/database/` 落地，并确认会随 `services/api/Dockerfile` 打进 API 镜像（PG `initdb.d` 已退役，schema 初始化与升级统一由 `ember-api` 启动期 Migrate 接管）
 - [ ] 如本次生成新 baseline 或归档 migration，已明确最低直接升级支持版本，并同步 `infrastructure/database/README.md`、部署 runbook 与 `docs/releases/<version>.md`
