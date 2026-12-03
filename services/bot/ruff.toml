@@ -1,6 +1,10 @@
 target-version = "py311"
 extend-exclude = [".venv"]
 
+[lint]
+# 显式固定规则集，避免 ruff 升级时默认规则变化
+select = ["E4", "E7", "E9", "F"]
+
 [lint.per-file-ignores]
 # 测试需先调整 sys.path 或注入假模块，再导入被测代码
 "tests/*" = ["E402"]
