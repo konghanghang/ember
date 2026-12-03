@@ -15,25 +15,22 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/models"
-	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type RedemptionService struct {
-	embyService  *embyint.EmbyService
-	compensation *accountpkg.EmbyCompensation
+	embyService *embyint.EmbyService
 
 	redeemCodeStore func(userID string, req *RedeemCodeRequest) (*RedeemCodeResponse, error)
 }
 
-// NewRedemptionService 装配兑换码服务，复用注入的 Emby client + 补偿队列。
+// NewRedemptionService 装配兑换码服务，复用共享的 Emby client。
 func NewRedemptionService() *RedemptionService {
 	embyService := embyint.GetSharedService()
 	return &RedemptionService{
-		embyService:  embyService,
-		compensation: accountpkg.NewEmbyCompensation(embyService),
+		embyService: embyService,
 	}
 }
 
