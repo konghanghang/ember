@@ -1840,7 +1840,7 @@ func getConfigDefinitions() []ConfigDefinition {
 			Group:              ConfigGroupDeployment,
 			GroupLabel:         "部署与密钥",
 			Label:              "API / Gateway 日志级别",
-			Description:        "控制 API 与 Playback Gateway 的应用日志详细程度；Gateway 最多 5 秒同步，不影响 Python Bot、Nginx 和数据库原生日志",
+			Description:        "控制 API 与 Playback Gateway 的应用日志详细程度；Gateway 最多 60 秒同步，不影响 Python Bot、Nginx 和数据库原生日志",
 			Type:               ConfigValueEnum,
 			DefaultValue:       "info",
 			Editable:           true,

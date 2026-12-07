@@ -11,7 +11,7 @@ import (
 
 var settingsKeyCacheTTL = 60 * time.Second
 
-const gatewayRuntimeSettingCacheTTL = 5 * time.Second
+const gatewayRuntimeSettingCacheTTL = 60 * time.Second
 
 type settingsCacheEntry struct {
 	setting    models.Setting
