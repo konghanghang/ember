@@ -136,7 +136,7 @@ class MessageFormatterTestCase(unittest.TestCase):
                 self.assertIn("截至 20:00", text)
                 self.assertNotIn("生成于", text)
 
-    def test_ranking_formats_blockquote_cards_with_top3_and_compact_rows(self) -> None:
+    def test_ranking_formats_single_line_sections_with_top3_emphasis(self) -> None:
         text = format_ranking_message({
             "period": "weekly",
             "periodStart": "2026-11-23",
@@ -157,13 +157,13 @@ class MessageFormatterTestCase(unittest.TestCase):
         _assert_valid_html(text)
         self.assertIn("🏆 <b>Ember 播放周榜</b>", text)
         self.assertIn("<i>📅 2026-11-23 ~ 2026-11-29 · ⏱ 总时长 5h0m · 生成于 2026-11-30 00:05</i>", text)
-        self.assertEqual(text.count("<blockquote>"), 2)
-        self.assertEqual(text.count("</blockquote>"), 2)
-        self.assertIn("🥇 <b>Dune &lt;Part 2&gt;</b>\n    <code>2h0m</code> · <code>4次</code>", text)
-        self.assertIn("🥈 <b>Oppenheimer &amp; Co</b>\n    <code>1h0m</code> · <code>2次</code>", text)
-        self.assertIn("🥉 <b>Interstellar</b>\n    <code>30m</code> · <code>1次</code>", text)
-        self.assertIn("4. Inception · <code>20m</code> · <code>3次</code>", text)
-        self.assertIn("📺 <b>剧集 TOP 10</b>\n<blockquote>🥇 <b>Three-Body</b>\n    <code>1h10m</code> · <code>5次</code></blockquote>", text)
+        self.assertNotIn("<blockquote>", text)
+        self.assertNotIn("<code>", text)
+        self.assertIn("🥇 <b>Dune &lt;Part 2&gt;</b> — 2h0m · 4次", text)
+        self.assertIn("🥈 <b>Oppenheimer &amp; Co</b> — 1h0m · 2次", text)
+        self.assertIn("🥉 <b>Interstellar</b> — 30m · 1次", text)
+        self.assertIn("4. Inception — 20m · 3次", text)
+        self.assertIn("📺 <b>剧集 TOP 10</b>\n🥇 <b>Three-Body</b> — 1h10m · 5次", text)
         self.assertNotIn("暂无播放数据", text)
 
     def test_ranking_formats_items_from_query_payload_fields(self) -> None:
@@ -182,8 +182,8 @@ class MessageFormatterTestCase(unittest.TestCase):
         })
         _assert_valid_html(query_text)
         self.assertIn("总时长 3h0m", query_text)
-        self.assertIn("🥇 <b>沙丘 &lt;2&gt;</b>\n    <code>2h0m</code> · <code>3次</code>", query_text)
-        self.assertIn("🥇 <b>三体</b>\n    <code>1h0m</code> · <code>5次</code>", query_text)
+        self.assertIn("🥇 <b>沙丘 &lt;2&gt;</b> — 2h0m · 3次", query_text)
+        self.assertIn("🥇 <b>三体</b> — 1h0m · 5次", query_text)
 
     def test_format_user_disabled_message_covers_retention_and_expiry(self) -> None:
         retention_text = format_user_disabled_message({

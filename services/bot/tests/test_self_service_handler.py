@@ -167,9 +167,9 @@ class SelfServiceHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         rank_text = msg.reply_text.await_args.args[0]
         self.assertIn("2h30m", rank_text)
         self.assertIn("流浪地球", rank_text)
-        self.assertIn("<code>2次</code>", rank_text)
+        self.assertIn("1h30m · 2次", rank_text)
         self.assertIn("庆余年", rank_text)
-        self.assertIn("<code>4次</code>", rank_text)
+        self.assertIn("1h0m · 4次", rank_text)
 
         # /rank 空榜
         msg = _make_message()

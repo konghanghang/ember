@@ -529,7 +529,7 @@ def _format_duration(seconds: int) -> str:
 
 
 def _format_ranking_section(heading: str, items: list[dict]) -> list[str]:
-    """将单个榜单分组渲染为标题加 blockquote 卡片；兼容推送（name/count）与查询（itemName/playCount）。"""
+    """将单个榜单分组渲染为标题加单行紧凑列表；前三名奖牌加粗，兼容推送（name/count）与查询（itemName/playCount）。"""
     medals = {1: "🥇", 2: "🥈", 3: "🥉"}
     rows: list[str] = []
     for item in items:
@@ -539,15 +539,14 @@ def _format_ranking_section(heading: str, items: list[dict]) -> list[str]:
         raw_count = item.get("count") if item.get("count") is not None else item.get("playCount", 0)
         count = int(raw_count or 0)
         if rank in medals:
-            rows.append(f"{medals[rank]} <b>{name}</b>\n    <code>{duration}</code> · <code>{count}次</code>")
+            rows.append(f"{medals[rank]} <b>{name}</b> — {duration} · {count}次")
         else:
-            rows.append(f"{rank}. {name} · <code>{duration}</code> · <code>{count}次</code>")
-    body = "\n".join(rows)
-    return [heading, f"<blockquote>{body}</blockquote>"]
+            rows.append(f"{rank}. {name} — {duration} · {count}次")
+    return [heading, *rows]
 
 
 def format_ranking_message(data: dict) -> str:
-    """格式化播放日榜/周榜为 Telegram HTML 卡片，保留业务时区生成时间与旧载荷时间兼容。"""
+    """格式化播放日榜/周榜为 Telegram HTML 紧凑列表，保留业务时区生成时间与旧载荷时间兼容。"""
     period = data.get("period", "daily")
     title = "日榜" if period == "daily" else "周榜"
     period_start = str(data.get("periodStart", "") or "")
