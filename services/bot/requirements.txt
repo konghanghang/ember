@@ -6,5 +6,5 @@ httpx==0.28.1
 python-dotenv==1.2.4
 # 间接依赖下限：避免解析回含已知漏洞的版本
 starlette>=1.10.0
-anyio>=4.14.2
+anyio>=4.16.0
 
