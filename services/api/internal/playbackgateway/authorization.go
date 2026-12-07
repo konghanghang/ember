@@ -462,21 +462,44 @@ func applicationAuthorizationFieldsStart(value string, headerKind applicationAut
 	}
 }
 
-// parseApplicationFieldValue accepts RFC 9110 auth-param token syntax for
-// non-identity metadata such as Yamby's unquoted UserId. Token keeps its quoted
-// grammar; no field is skipped and all duplicate/conflict checks still apply.
+// parseApplicationFieldValue accepts quoted auth-param values and bounded
+// unquoted non-identity metadata such as Yamby's unquoted UserId or multi-word
+// Device names. Token keeps its quoted grammar; delimiters (',', '=', ';'),
+// quotes, escapes and control characters cannot be swallowed into unquoted values.
 func parseApplicationFieldValue(value string, position int, key string) (string, int, string) {
 	if key == "Token" || position >= len(value) || value[position] == '"' {
 		return parseApplicationQuotedValue(value, position)
 	}
 	start := position
-	for position < len(value) && isApplicationParameterTokenCharacter(value[position]) {
-		position++
-	}
-	if position == start {
+	if !isApplicationUnquotedValueStart(value[position]) {
 		return "", position, "expected_value"
 	}
-	return value[start:position], position, ""
+	position++
+	for position < len(value) && isApplicationUnquotedValueCharacter(value[position]) {
+		position++
+	}
+	trimmedEnd := position
+	for trimmedEnd > start && value[trimmedEnd-1] == ' ' {
+		trimmedEnd--
+	}
+	return value[start:trimmedEnd], position, ""
+}
+
+// isApplicationUnquotedValueStart restricts the opening byte of unquoted
+// metadata to RFC 9110 tchar or UTF-8 non-ASCII bytes, rejecting punctuation
+// like '/' at the start of a parameter value.
+func isApplicationUnquotedValueStart(character byte) bool {
+	return isApplicationParameterTokenCharacter(character) || character >= 0x80
+}
+
+// isApplicationUnquotedValueCharacter permits internal spaces, UTF-8 bytes and
+// common device-name punctuation inside unquoted non-identity metadata while
+// stopping before parameter delimiters (',', '=', ';'), quotes, escapes and controls.
+func isApplicationUnquotedValueCharacter(character byte) bool {
+	if isApplicationParameterTokenCharacter(character) || character >= 0x80 || character == ' ' {
+		return true
+	}
+	return strings.IndexByte("()/:@[]", character) >= 0
 }
 
 // isApplicationParameterTokenCharacter follows RFC 9110 section 5.6.2 tchar;

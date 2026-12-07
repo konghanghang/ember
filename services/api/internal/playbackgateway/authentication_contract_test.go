@@ -375,7 +375,9 @@ func TestUnquotedMetadataCannotMaskTokenConflicts(t *testing.T) {
 		{name: "conflicting token", metadata: `Emby UserId=fixture-user, Token="other"`, directToken: fixtureAccessToken, reason: "token_ambiguous"},
 		{name: "duplicate token", metadata: `Emby UserId=fixture-user, Token="same", token="same"`, directToken: fixtureAccessToken, reason: "token_invalid"},
 		{name: "missing delimiter", metadata: `Emby UserId=fixture-user Token="other"`, directToken: fixtureAccessToken, reason: "token_invalid"},
+		{name: "missing delimiter unquoted token", metadata: `Emby Device=Fixture Phone Token=other`, directToken: fixtureAccessToken, reason: "token_invalid"},
 		{name: "wrong delimiter", metadata: `Emby UserId=fixture-user; Token="other"`, directToken: fixtureAccessToken, reason: "token_invalid"},
+		{name: "embedded quote in unquoted metadata", metadata: `Emby Device=Fixture "Phone", DeviceId=fixture-device`, directToken: fixtureAccessToken, reason: "token_invalid"},
 		{name: "oversized header", metadata: `Emby UserId=` + strings.Repeat("x", maxApplicationAuthorizationSize), directToken: fixtureAccessToken, reason: "token_invalid"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -386,6 +388,49 @@ func TestUnquotedMetadataCannotMaskTokenConflicts(t *testing.T) {
 			}
 			if _, reason, ok := extractProtectedRequestAccessToken(request); ok || reason != test.reason {
 				t.Fatalf("accepted=%t reason=%s, want rejection %s", ok, reason, test.reason)
+			}
+		})
+	}
+}
+
+// TestGatewayUnquotedMultiWordDeviceMetadataAcceptsDirectToken verifies that
+// clients like Yamby sending unquoted multi-word, parenthesized or UTF-8
+// Device values are accepted when carrying a valid direct token.
+func TestGatewayUnquotedMultiWordDeviceMetadataAcceptsDirectToken(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		device string
+	}{
+		{name: "multi-word ASCII", device: "Samsung Galaxy S24"},
+		{name: "parenthesized and slash", device: "Pixel 8 (Android/15)"},
+		{name: "UTF-8 device name", device: "小明的 iPhone (15 Pro)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			header := `Emby UserId=non-authoritative-user, Client=Yamby, Device=` + tc.device + `, DeviceId=fixture-device, Version=1.0.0`
+			var logs bytes.Buffer
+			store := &fakeTokenService{principal: fixturePrincipal()}
+			gateway := newTestGateway(t, "http://upstream.invalid", store, &logs)
+			gateway.proxy.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				if r.Header.Get(embyAuthorizationHeader) != header {
+					t.Fatal("application metadata changed in transit")
+				}
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Header:     http.Header{"Content-Type": {"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"Items":[]}`)),
+					Request:    r,
+				}, nil
+			})
+			request := httptest.NewRequest(http.MethodGet, "/emby/Users/emby-user-1/Views", nil)
+			request.Header.Set(embyAuthorizationHeader, header)
+			request.Header.Set(accessTokenHeader, fixtureAccessToken)
+			response := httptest.NewRecorder()
+			gateway.ServeHTTP(response, request)
+			if response.Code != http.StatusOK {
+				t.Fatalf("status=%d, want 200; logs=%s", response.Code, logs.String())
+			}
+			if strings.Contains(logs.String(), "application_header_parse_failed") {
+				t.Fatalf("unexpected parse failure log: %s", logs.String())
 			}
 		})
 	}
