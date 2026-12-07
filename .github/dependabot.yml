@@ -27,7 +27,16 @@ updates:
     commit-message:
       prefix: "chore(web)"
     groups:
+      # vitest 与 @vitest/* 存在严格 peer 版本约束，必须成组升级
+      vitest:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+        update-types: [major, minor, patch]
       web-minor:
+        exclude-patterns:
+          - "vitest"
+          - "@vitest/*"
         update-types: [minor, patch]
 
   - package-ecosystem: pip
@@ -40,6 +49,10 @@ updates:
     open-pull-requests-limit: 3
     commit-message:
       prefix: "chore(bot)"
+    # python-telegram-bot 22.8 要求 httpx<0.29
+    ignore:
+      - dependency-name: httpx
+        versions: [">=0.29.0"]
     groups:
       bot-minor:
         update-types: [minor, patch]

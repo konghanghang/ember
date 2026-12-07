@@ -1,5 +1,5 @@
 python-telegram-bot==22.8
-fastapi==0.165.0
+fastapi==0.165.1
 uvicorn==0.55.0
 # python-telegram-bot 22.8 要求 httpx<0.29
 httpx==0.28.1
