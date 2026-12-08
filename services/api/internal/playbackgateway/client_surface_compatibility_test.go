@@ -86,7 +86,7 @@ func TestGatewayItemImagesDoNotDowngradeInvalidTokens(t *testing.T) {
 		{name: "duplicate query token", query: "?api_key=" + fixtureAccessToken + "&api_key=" + fixtureAccessToken},
 		{name: "empty header token", header: http.Header{accessTokenHeader: {""}}},
 		{name: "conflicting token carriers", query: "?api_key=other-token", header: http.Header{accessTokenHeader: {fixtureAccessToken}}},
-		{name: "malformed application token", header: http.Header{"Authorization": {`MediaBrowser Token=unquoted-token`}}},
+		{name: "malformed application token", header: http.Header{"Authorization": {`MediaBrowser Token="unterminated-token`}}},
 		{name: "unmapped token", query: "?api_key=" + fixtureAccessToken, resolveErr: embytoken.ErrTokenNotFound},
 		{name: "revoked token", query: "?api_key=" + fixtureAccessToken, resolveErr: embytoken.ErrTokenRevoked},
 		{name: "expired user", query: "?api_key=" + fixtureAccessToken, resolveErr: embytoken.ErrUserExpired, status: http.StatusForbidden},

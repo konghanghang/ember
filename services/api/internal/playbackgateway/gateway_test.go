@@ -1057,8 +1057,15 @@ func TestExtractProtectedAccessTokenUsesOneConsistentVersionedSource(t *testing.
 			wantReason: "token_ambiguous",
 		},
 		{
-			name: "conflicting application header names", header: http.Header{
+			name: "matching application header names", header: http.Header{
 				embyAuthorizationHeader:     {mediaBrowserAuthorizationWithToken(fixtureAccessToken)},
+				standardAuthorizationHeader: {embyEmbeddedToken},
+			},
+			wantToken: fixtureAccessToken, wantAccept: true,
+		},
+		{
+			name: "conflicting application header tokens", header: http.Header{
+				embyAuthorizationHeader:     {mediaBrowserAuthorizationWithToken("conflicting-token")},
 				standardAuthorizationHeader: {embyEmbeddedToken},
 			},
 			wantReason: "token_ambiguous",
@@ -1375,8 +1382,14 @@ func TestApplicationAuthorizationDiagnosticsHandlesEitherHeaderWithoutSecrets(t 
 			wantScheme:  "media_browser", wantTokenState: "present",
 		},
 		{
-			name: "conflicting header names", xEmbyValues: []string{fixtureApplicationAuthorization}, standardValues: []string{fixtureApplicationAuthorization},
-			wantScheme: "ambiguous", wantTokenState: "ambiguous",
+			name: "matching dual headers", xEmbyValues: []string{fixtureApplicationAuthorization}, standardValues: []string{fixtureApplicationAuthorization},
+			wantScheme: "emby", wantTokenState: "empty",
+		},
+		{
+			name:           "conflicting dual header tokens",
+			xEmbyValues:    []string{mediaBrowserAuthorizationWithToken(fixtureAccessToken)},
+			standardValues: []string{`Emby Token="other-token"`},
+			wantScheme:     "ambiguous", wantTokenState: "ambiguous",
 		},
 		{
 			name: "unsupported scheme", standardValues: []string{`Bearer ` + fixtureAccessToken},
@@ -2116,10 +2129,10 @@ func TestGatewayLoginMetadataAndBootstrapIdentityBoundaries(t *testing.T) {
 			headers: http.Header{"Authorization": {fixtureMediaBrowserAuthorization}},
 		},
 		{
-			name: "bootstrap has both header names", method: http.MethodGet, path: "/emby/Users/Public",
+			name: "bootstrap has conflicting dual header tokens", method: http.MethodGet, path: "/emby/Users/Public",
 			headers: http.Header{
-				"Authorization":        {fixtureApplicationAuthorization},
-				"X-Emby-Authorization": {fixtureApplicationAuthorization},
+				"Authorization":        {`Emby Token="` + fixtureAccessToken + `"`},
+				"X-Emby-Authorization": {mediaBrowserAuthorizationWithToken("conflicting-token")},
 			},
 		},
 	}

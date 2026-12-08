@@ -413,7 +413,7 @@ func (gateway *Gateway) resolveRequestPrincipal(
 		return embytoken.Principal{}, false
 	}
 	status, code := tokenRejection(err)
-	gateway.logger.Printf("[PlaybackGateway] code=%s errorType=%T", code, err)
+	gateway.logger.Printf("[PlaybackGateway] code=%s reasonCode=%s errorType=%T", code, embyTokenErrorReasonCode(err), err)
 	writer.WriteHeader(status)
 	return embytoken.Principal{}, false
 }
@@ -518,7 +518,7 @@ func (gateway *Gateway) observeAuthenticationResponse(response *http.Response) e
 		ClientName:  metadata.ClientName,
 	})
 	if err != nil {
-		gateway.logger.Printf("[PlaybackGateway] code=authentication_mapping_failed errorType=%T", err)
+		gateway.logger.Printf("[PlaybackGateway] code=authentication_mapping_failed reasonCode=%s errorType=%T", embyTokenErrorReasonCode(err), err)
 	}
 	return nil
 }
@@ -763,6 +763,39 @@ func tokenRejection(err error) (int, string) {
 		return http.StatusForbidden, "user_rejected"
 	default:
 		return http.StatusServiceUnavailable, "token_store_unavailable"
+	}
+}
+
+// embyTokenErrorReasonCode maps known embytoken domain errors to fixed
+// non-sensitive diagnostic labels for token resolution and login mapping logs.
+func embyTokenErrorReasonCode(err error) string {
+	switch {
+	case errors.Is(err, embytoken.ErrInvalidInput):
+		return "invalid_input"
+	case errors.Is(err, embytoken.ErrServerMismatch):
+		return "server_mismatch"
+	case errors.Is(err, embytoken.ErrUserNotFound):
+		return "user_not_found"
+	case errors.Is(err, embytoken.ErrUserUnavailable):
+		return "user_unavailable"
+	case errors.Is(err, embytoken.ErrUserExpired):
+		return "user_expired"
+	case errors.Is(err, embytoken.ErrIdentityMismatch):
+		return "identity_mismatch"
+	case errors.Is(err, embytoken.ErrTokenNotFound):
+		return "token_not_found"
+	case errors.Is(err, embytoken.ErrTokenRevoked):
+		return "token_revoked"
+	case errors.Is(err, embytoken.ErrTokenIdentityConflict):
+		return "token_identity_conflict"
+	case errors.Is(err, embytoken.ErrStoreUnavailable):
+		return "store_unavailable"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	default:
+		return "unknown"
 	}
 }
 

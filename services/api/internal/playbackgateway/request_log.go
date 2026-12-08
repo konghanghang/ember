@@ -259,34 +259,49 @@ func queryTokenDiagnostics(values url.Values) (int, string, bool) {
 
 // applicationAuthorizationDiagnostics uses the same identity grammar as the
 // gate and reports fixed scheme/Token presence labels and a safe parse failure,
-// never Header values. Carrier absence/ambiguity remains in the existing labels.
+// never Header values. Multi-header requests report consistent tokens or
+// ambiguity without exposing raw header bytes.
 func applicationAuthorizationDiagnostics(header http.Header) (string, string, *applicationAuthorizationFailure) {
-	standardValues := header.Values(standardAuthorizationHeader)
-	xEmbyValues := header.Values(embyAuthorizationHeader)
-	xMediaValues := header.Values(mediaBrowserAuthorizationHeader)
-	if len(xEmbyValues)+len(xMediaValues)+len(standardValues) == 0 {
+	entries := allApplicationAuthorizations(header)
+	if len(entries) == 0 {
 		return "missing", "missing", nil
 	}
-	if len(xEmbyValues)+len(xMediaValues)+len(standardValues) != 1 {
-		return "ambiguous", "ambiguous", nil
+	scheme := ""
+	var candidates accessTokenCandidates
+	sawEmptyToken := false
+	for _, entry := range entries {
+		if entry.value == "" {
+			return "other", "unparseable", newApplicationAuthorizationFailure("empty_header", "", "", 0)
+		}
+		entryScheme := applicationAuthorizationSchemeCode(entry.value)
+		if scheme == "" {
+			scheme = entryScheme
+		} else if scheme != entryScheme {
+			scheme = "ambiguous"
+		}
+		fields, failure := parseApplicationAuthorizationFields(entry.value, entry.kind, true, true)
+		if failure != nil {
+			return scheme, "unparseable", failure
+		}
+		token, present := fields["Token"]
+		if !present {
+			continue
+		}
+		if token == "" {
+			sawEmptyToken = true
+			continue
+		}
+		if !candidates.add(token) {
+			return scheme, "ambiguous", nil
+		}
 	}
-	value, headerKind, ok := singleApplicationAuthorization(header)
-	if !ok {
-		return "other", "unparseable", newApplicationAuthorizationFailure("empty_header", "", "", 0)
+	if candidates.present {
+		return scheme, "present", nil
 	}
-	scheme := applicationAuthorizationSchemeCode(value)
-	fields, failure := parseApplicationAuthorizationFields(value, headerKind, true, true)
-	if failure != nil {
-		return scheme, "unparseable", failure
-	}
-	token, present := fields["Token"]
-	if !present {
-		return scheme, "missing", nil
-	}
-	if token == "" {
+	if sawEmptyToken {
 		return scheme, "empty", nil
 	}
-	return scheme, "present", nil
+	return scheme, "missing", nil
 }
 
 // applicationAuthorizationSchemeCode shares the identity gate's scheme

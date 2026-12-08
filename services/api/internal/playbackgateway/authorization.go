@@ -78,9 +78,10 @@ func extractAuthenticationApplicationMetadata(request *http.Request) (Authentica
 	return extractRequestApplicationMetadata(request, false)
 }
 
-// extractRequestApplicationMetadata enforces one Header-or-query carrier and
-// applies the caller's embedded Header Token policy without normalizing the
-// request forwarded upstream.
+// extractRequestApplicationMetadata accepts header and/or query carriers
+// without normalizing the request forwarded upstream. When both carriers are
+// present, matching metadata or a single valid carrier is used; conflicting
+// valid carriers or dual invalid carriers report ambiguity.
 func extractRequestApplicationMetadata(request *http.Request, allowNonEmptyHeaderToken bool) (AuthenticationMetadata, applicationMetadataCarrier, bool) {
 	if request == nil {
 		return AuthenticationMetadata{}, applicationMetadataNone, false
@@ -88,7 +89,20 @@ func extractRequestApplicationMetadata(request *http.Request, allowNonEmptyHeade
 	headerPresent := applicationAuthorizationHeaderCount(request.Header) > 0
 	queryMetadata, queryPresent, queryOK := extractApplicationQueryMetadata(request.URL)
 	if headerPresent && queryPresent {
-		return AuthenticationMetadata{}, applicationMetadataAmbiguous, false
+		headerMetadata, headerOK := extractApplicationHeaderMetadata(request.Header, allowNonEmptyHeaderToken)
+		switch {
+		case headerOK && queryOK:
+			if headerMetadata == queryMetadata {
+				return headerMetadata, applicationMetadataHeader, true
+			}
+			return AuthenticationMetadata{}, applicationMetadataAmbiguous, false
+		case headerOK:
+			return headerMetadata, applicationMetadataHeader, true
+		case queryOK:
+			return queryMetadata, applicationMetadataQuery, true
+		default:
+			return AuthenticationMetadata{}, applicationMetadataAmbiguous, false
+		}
 	}
 	if headerPresent {
 		metadata, ok := extractApplicationHeaderMetadata(request.Header, allowNonEmptyHeaderToken)
@@ -306,30 +320,60 @@ func (candidates accessTokenCandidates) result() (string, string, bool) {
 	return candidates.value, "", true
 }
 
-// protectedApplicationAccessToken reads identity independently of optional
-// audit metadata. Empty or missing Token fields do not compete with a direct
-// Token. Ambiguous carriers or malformed grammar still fail closed because
-// they can hide a different identity from the gateway.
-func protectedApplicationAccessToken(header http.Header) (string, bool, string) {
+type applicationAuthorizationEntry struct {
+	value string
+	kind  applicationAuthorizationHeader
+}
+
+// allApplicationAuthorizations collects every supported application
+// authorization header in fixed order without dropping duplicates.
+func allApplicationAuthorizations(header http.Header) []applicationAuthorizationEntry {
 	standardValues := header.Values(standardAuthorizationHeader)
 	embyValues := header.Values(embyAuthorizationHeader)
 	mediaBrowserValues := header.Values(mediaBrowserAuthorizationHeader)
-	if len(standardValues)+len(embyValues)+len(mediaBrowserValues) == 0 {
+	total := len(standardValues) + len(embyValues) + len(mediaBrowserValues)
+	if total == 0 {
+		return nil
+	}
+	entries := make([]applicationAuthorizationEntry, 0, total)
+	for _, value := range standardValues {
+		entries = append(entries, applicationAuthorizationEntry{value: value, kind: applicationHeaderStandard})
+	}
+	for _, value := range embyValues {
+		entries = append(entries, applicationAuthorizationEntry{value: value, kind: applicationHeaderEmby})
+	}
+	for _, value := range mediaBrowserValues {
+		entries = append(entries, applicationAuthorizationEntry{value: value, kind: applicationHeaderMediaBrowser})
+	}
+	return entries
+}
+
+// protectedApplicationAccessToken reads identity independently of optional
+// audit metadata. Empty or missing Token fields do not compete with a direct
+// Token. Multiple application headers are accepted only when every header is
+// syntactically valid and all non-empty embedded tokens agree; conflicting
+// tokens or malformed grammar fail closed.
+func protectedApplicationAccessToken(header http.Header) (string, bool, string) {
+	entries := allApplicationAuthorizations(header)
+	if len(entries) == 0 {
 		return "", false, ""
 	}
-	if len(standardValues)+len(embyValues)+len(mediaBrowserValues) != 1 {
-		return "", false, "token_ambiguous"
+	var candidates accessTokenCandidates
+	for _, entry := range entries {
+		if entry.value == "" {
+			return "", false, "token_invalid"
+		}
+		fields, failure := parseApplicationAuthorizationFields(entry.value, entry.kind, true, true)
+		if failure != nil {
+			return "", false, "token_invalid"
+		}
+		if token := fields["Token"]; token != "" {
+			if !candidates.add(token) {
+				return "", false, "token_ambiguous"
+			}
+		}
 	}
-	rawValue, headerKind, ok := singleApplicationAuthorization(header)
-	if !ok {
-		return "", false, "token_invalid"
-	}
-	fields, failure := parseApplicationAuthorizationFields(rawValue, headerKind, true, true)
-	if failure != nil {
-		return "", false, "token_invalid"
-	}
-	token := fields["Token"]
-	return token, token != "", ""
+	return candidates.value, candidates.present, ""
 }
 
 // singleApplicationAuthorization prevents duplicate or conflicting header
@@ -462,12 +506,16 @@ func applicationAuthorizationFieldsStart(value string, headerKind applicationAut
 	}
 }
 
-// parseApplicationFieldValue accepts quoted auth-param values and bounded
+// parseApplicationFieldValue accepts quoted auth-param values, bounded
 // unquoted non-identity metadata such as Yamby's unquoted UserId or multi-word
-// Device names. Token keeps its quoted grammar; delimiters (',', '=', ';'),
-// quotes, escapes and control characters cannot be swallowed into unquoted values.
+// Device names, and unquoted/empty Token values emitted by real Emby clients.
+// Unquoted Token values allow only URL-safe token bytes (A-Za-z0-9._-) so
+// quotes, percent-encodings, spaces and delimiters cannot hide another field.
 func parseApplicationFieldValue(value string, position int, key string) (string, int, string) {
-	if key == "Token" || position >= len(value) || value[position] == '"' {
+	if key == "Token" {
+		return parseApplicationTokenValue(value, position)
+	}
+	if position >= len(value) || value[position] == '"' {
 		return parseApplicationQuotedValue(value, position)
 	}
 	start := position
@@ -483,6 +531,34 @@ func parseApplicationFieldValue(value string, position int, key string) (string,
 		trimmedEnd--
 	}
 	return value[start:trimmedEnd], position, ""
+}
+
+// parseApplicationTokenValue accepts quoted tokens, empty unquoted tokens
+// (Token=, or Token= at end), and unquoted URL-safe tokens while still
+// rejecting single-quoted, percent-encoded or whitespace-delimited values.
+func parseApplicationTokenValue(value string, position int) (string, int, string) {
+	if position >= len(value) || value[position] == ',' {
+		return "", position, ""
+	}
+	if value[position] == '"' {
+		return parseApplicationQuotedValue(value, position)
+	}
+	if !isApplicationUnquotedTokenCharacter(value[position]) {
+		return "", position, "expected_quote"
+	}
+	start := position
+	position++
+	for position < len(value) && isApplicationUnquotedTokenCharacter(value[position]) {
+		position++
+	}
+	return value[start:position], position, ""
+}
+
+// isApplicationUnquotedTokenCharacter restricts unquoted Token values to safe
+// opaque token bytes without quotes, percent signs, spaces or delimiters.
+func isApplicationUnquotedTokenCharacter(character byte) bool {
+	return character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' ||
+		character >= '0' && character <= '9' || character == '-' || character == '_' || character == '.'
 }
 
 // isApplicationUnquotedValueStart restricts the opening byte of unquoted

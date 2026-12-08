@@ -19,7 +19,6 @@ func TestGatewayApplicationHeaderParseDiagnostics(t *testing.T) {
 		offset                                 int
 	}{
 		{name: "empty header", header: "", reason: "empty_header", field: "none", character: "end", offset: 0},
-		{name: "unquoted token", header: `Emby Token=private-client-value`, reason: "expected_quote", field: "token", character: "other", offset: 11},
 		{name: "single quoted token", header: `Emby Token='private-client-value'`, reason: "expected_quote", field: "token", character: "single_quote", offset: 11},
 		{name: "percent encoded token quote", header: `Emby Token=%22private-client-value%22`, reason: "expected_quote", field: "token", character: "percent", offset: 11},
 		{name: "invalid unquoted metadata", header: `Emby Client=/private-client-value`, reason: "expected_value", field: "client", character: "other", offset: 12},
