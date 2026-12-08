@@ -19,6 +19,8 @@
 - 10 份现行实施稿：3 份继续推进实现或验收、6 份待开发、1 份观察期
 - 功能方案模板与后续新增实施稿入口
 
+2026-12-08 归档随 `v2.6.0` 发布的 2 份实施稿：[Telegram Mini App（全站复用）](../archive/plan/bot-telegram/telegram-mini-app.md)与[Telegram 群管能力（网页入群验证、关键词回复与封禁管理）](../archive/plan/bot-telegram/telegram-group-moderation.md)，代码、迁移、单测与现行文档已收口；Telegram 客户端与测试群手工联调边界分别保留在各自归档正文。
+
 2026-12-02 归档随 `v2.5.2` 发布的 5 份实施稿：[Bot 入口引导、Deep-Link 一键绑定与快捷菜单面板](../archive/plan/bot-telegram/bot-onboarding-and-menu.md)、[Bot 用户自助查询、求片闭环与快捷续费](../archive/plan/bot-telegram/bot-user-self-service.md)、[Telegram Login Widget 一键登录](../archive/plan/access-auth/telegram-login.md)、[Bot 用户到期预警与保号临检提醒](../archive/plan/bot-telegram/bot-proactive-reminders.md)、[Bot 管理员移动端快捷运维与异常告警](../archive/plan/bot-telegram/bot-admin-mobile-ops.md)；设备风控自动检测侧继续由[设备风控自动化](../plan/console-admin/device-risk-automation.md)独立跟踪。
 
 2026-12-01 归档三份代码与文档已收口并上线的计划：[Gateway 本地媒体源（硬盘优先）](../archive/plan/architecture/gateway-local-media-source.md)、[Gateway 只读路径优化](../archive/plan/architecture/gateway-read-path-optimization.md)、[分组观看保号](../archive/plan/billing-redemption/watch-activity-renewal.md)；线上播放与业务观察边界分别保留在现行 runbook 与 reference，不因归档改写为已实测通过。

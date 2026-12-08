@@ -29,7 +29,9 @@
   - 例如：[用户侧媒体库入口收口方案](./plan/media-subscription/library-entry-consolidation.md)
   - 例如：[订阅拒绝后重新发起实现方案](./plan/media-subscription/subscription-resubmission-after-rejection.md)
   - 例如：[用户媒体库管理实现方案](./plan/media-subscription/user-media-library-management.md)
-- `bot-telegram/`：Telegram 绑定、Bot 菜单、搜索订阅、通知、Polling、通知与信息泄露加固、多管理员审批消息同步、引导与自助服务、主动提醒、管理员移动端运维
+- `bot-telegram/`：Telegram 绑定、Bot 菜单、搜索订阅、通知、Polling、通知与信息泄露加固、多管理员审批消息同步、引导与自助服务、主动提醒、管理员移动端运维、Mini App 全站复用、群管能力
+  - [Telegram 群管能力（网页入群验证、关键词回复与封禁管理）](./plan/bot-telegram/telegram-group-moderation.md)（2026-12-08：随 `v2.6.0` 发布归档，测试群端到端手工联调保留为验收边界）
+  - [Telegram Mini App（全站复用）](./plan/bot-telegram/telegram-mini-app.md)（2026-12-08：随 `v2.6.0` 发布归档）
   - [Bot 入口引导、Deep-Link 一键绑定与快捷菜单面板](./plan/bot-telegram/bot-onboarding-and-menu.md)（2026-12-02：随 `v2.5.2` 发布归档）
   - [Bot 用户自助查询、求片闭环与快捷续费](./plan/bot-telegram/bot-user-self-service.md)（2026-12-02：随 `v2.5.2` 发布归档）
   - [Bot 用户到期预警与保号临检提醒](./plan/bot-telegram/bot-proactive-reminders.md)（2026-12-02：随 `v2.5.2` 发布归档）

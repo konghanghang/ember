@@ -1,8 +1,8 @@
 # Telegram Mini App（全站复用）实现方案
 
-> 状态：已完成本地实现与验证（待提交后归档）
+> 状态：已完成（已归档）
 > 负责人：Ember
-> 更新时间：2026-12-02
+> 更新时间：2026-12-08（收口并归档，代码与单测已随 v2.6.0 发布）
 
 ## 背景
 
@@ -105,7 +105,7 @@
   - 返回 `telegram_not_bound` 时，在 `authStore` 中标记待绑定状态并进入 `LoginView`，展示未绑定轻提示与「登录后自动绑定当前 Telegram」复选框；
   - 登录/注册成功后若勾选了自动绑定，调用 `POST /api/v1/telegram/bind-webapp`；绑定失败不阻断已成功的登录，仅提示用户可前往账号中心重试。
 - **前端设计与交互基线**：
-  - 前端实现必须遵守 Ember 风格；设计与交互基线以 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md) 为准。
+  - 前端实现必须遵守 Ember 风格；设计与交互基线以 [docs/reference/web-design-guide.md](../../../reference/web-design-guide.md) 为准。
   - 若 Mini App 视口安全区（`env(safe-area-inset-*)`）或顶部导航隐藏存在局部偏离桌面端基线的特例，必须仅限定在 `isTelegramMiniApp` 运行态容器类名下，不影响普通桌面/移动浏览器展示。
 
 #### 3.3 Bot 侧入口
@@ -168,16 +168,14 @@
 - 已完成项：
   - API 新增 `TELEGRAM_MINI_APP_ENABLED`、`TELEGRAM_MINI_APP_URL` 运行期配置与校验，新增 `POST /api/v1/login/telegram-webapp`（`HMAC-SHA256("WebAppData", bot_token)` 验签）与 `POST /api/v1/telegram/bind-webapp`（登录后顺手绑定）及全链路单测。
   - Web 新增 `telegram-webapp.ts`（按需无阻塞加载 SDK、URL hash/sessionStorage 兜底、`BackButton` 与 `openLink` 桥接）、路由守卫静默登录与防串号清理、登录页未绑定轻提示与自动绑定复选框、设置中心分组挂载与底部安全区适配及单测。
-  - Bot 扩展运行期配置读取、主菜单与到期/保号提醒 `web_app` 按钮、以及启动期左下角 `MenuButtonWebApp` / `MenuButtonCommands` 可逆同步及 pytest 单测。
-  - 已同步更新 `api-endpoint-catalog.md`、`configuration-reference.md` 与 `bot-architecture-reference.md`。
-- 剩余项：合入提交与 Telegram 客户端真机验测。
-- 归档条件：代码与单测合入 `master`、现行参考文档同步完成并通过验证后，移入 `docs/archive/plan/bot-telegram/telegram-mini-app.md`。
+  - Bot 扩展运行期配置读取、主菜单与到期/保号提醒 `web_app` 按钮、以及启动期与运行期左下角 `MenuButtonWebApp` / `MenuButtonCommands` 可逆热同步及 pytest 单测（提交 `ba47cfdb`、`c1255de5`，已随 `v2.6.0` / `v2.6.1` 发布）。
+  - 现行参考与部署文档已同步：`docs/reference/api-endpoint-catalog.md`、`docs/reference/configuration-reference.md`、`docs/reference/bot-architecture-reference.md` 与 `docs/runbooks/deployment.md`。
+- 验收边界：上述结论覆盖 API / Web / Bot 代码与自动化单测；Telegram 客户端真机手工验测未在本归档中记为已完成，后续按现行部署与参考文档按需核验。
+- 归档状态：已于 2026-12-08 迁入 `docs/archive/plan/bot-telegram/telegram-mini-app.md`，仅保留历史追溯价值。
 
 ## 落地后文档处理
 
-落地后应同步处理：
-
-- 在 `docs/reference/api-endpoint-catalog.md` 补充 `POST /api/v1/login/telegram-webapp` 与 `POST /api/v1/telegram/bind-webapp`。
-- 在 `docs/reference/configuration-reference.md` 补充 2 项 `TELEGRAM_MINI_APP_*` 配置说明，在 `docs/reference/bot-architecture-reference.md` 补充 `web_app` 按钮与 `MenuButtonWebApp` 行为说明。
-- 在 `docs/runbooks/deployment.md` 补充 Mini App 启用与 HTTPS 前置条件说明。
-- 满足归档条件后，将本文件移入 `docs/archive/plan/bot-telegram/telegram-mini-app.md` 并更新 `docs/plan/README.md`。
+- 已在 `docs/reference/api-endpoint-catalog.md` 补充 `POST /api/v1/login/telegram-webapp` 与 `POST /api/v1/telegram/bind-webapp`。
+- 已在 `docs/reference/configuration-reference.md` 补充 2 项 `TELEGRAM_MINI_APP_*` 配置说明，在 `docs/reference/bot-architecture-reference.md` 补充 `web_app` 按钮与 `MenuButtonWebApp` 行为说明。
+- 已在 `docs/runbooks/deployment.md` 补充 Mini App 启用与 HTTPS 前置条件说明。
+- 已迁入 `docs/archive/plan/bot-telegram/telegram-mini-app.md` 并同步更新 `docs/plan/README.md`、`docs/archive/README.md`、`docs/proposals/plan-inventory.md` 与 `docs/proposals/README.md`。

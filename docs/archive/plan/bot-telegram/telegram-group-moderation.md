@@ -1,8 +1,8 @@
 # Telegram 群管能力（网页入群验证、关键词回复与封禁管理）实现方案
 
-> 状态：本地实现与单测已完成，待测试群真实验收
+> 状态：已完成（已归档）
 > 负责人：Ember
-> 更新时间：2026-12-02
+> 更新时间：2026-12-08（收口并归档，代码、迁移与单测已随 v2.6.0 发布）
 
 ## 背景
 
@@ -34,20 +34,20 @@
 
 以当前代码与现行文档为准：
 
-- 相关文档：[docs/system-architecture.md](../../system-architecture.md)、[docs/reference/api-response-standard.md](../../reference/api-response-standard.md)、[docs/reference/web-design-guide.md](../../reference/web-design-guide.md)
+- 相关文档：[docs/system-architecture.md](../../../system-architecture.md)、[docs/reference/api-response-standard.md](../../../reference/api-response-standard.md)、[docs/reference/web-design-guide.md](../../../reference/web-design-guide.md)
 - **Bot 群事件与运行期配置**：
-  - [services/bot/app/server.py](../../../services/bot/app/server.py) 当前通过 `MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member)` 监听入群，且 `set_webhook` / `start_polling` 未显式传 `allowed_updates`（默认不含 `chat_member` 更新）。
-  - [services/bot/app/handlers/telegram_handler.py](../../../services/bot/app/handlers/telegram_handler.py) 的 `handle_new_member` 会在入群时直接按 `telegram_welcome_message_template` 发欢迎消息并在 30 秒后自动删除。
-  - [services/bot/app/runtime_settings.py](../../../services/bot/app/runtime_settings.py) 已提供 30 秒 TTL 的运行期配置缓存，拉取 `TELEGRAM_GROUP_CHAT_ID`、`TELEGRAM_ADMIN_CHAT_ID`、`telegram_approval_admin_ids`、`notify_group_link`、`telegram_welcome_message_template`、`TELEGRAM_MINI_APP_ENABLED`、`TELEGRAM_MINI_APP_URL`。
-  - [services/bot/app/server.py](../../../services/bot/app/server.py) 的 `sync_bot_commands` 已支持按 `BotCommandScopeChatAdministrators` 单独同步群管理员命令。
+  - [services/bot/app/server.py](../../../../services/bot/app/server.py) 当前通过 `MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member)` 监听入群，且 `set_webhook` / `start_polling` 未显式传 `allowed_updates`（默认不含 `chat_member` 更新）。
+  - [services/bot/app/handlers/telegram_handler.py](../../../../services/bot/app/handlers/telegram_handler.py) 的 `handle_new_member` 会在入群时直接按 `telegram_welcome_message_template` 发欢迎消息并在 30 秒后自动删除。
+  - [services/bot/app/runtime_settings.py](../../../../services/bot/app/runtime_settings.py) 已提供 30 秒 TTL 的运行期配置缓存，拉取 `TELEGRAM_GROUP_CHAT_ID`、`TELEGRAM_ADMIN_CHAT_ID`、`telegram_approval_admin_ids`、`notify_group_link`、`telegram_welcome_message_template`、`TELEGRAM_MINI_APP_ENABLED`、`TELEGRAM_MINI_APP_URL`。
+  - [services/bot/app/server.py](../../../../services/bot/app/server.py) 的 `sync_bot_commands` 已支持按 `BotCommandScopeChatAdministrators` 单独同步群管理员命令。
 - **Cloudflare Turnstile 既有能力**：
-  - Go 后端 [services/api/internal/services/auth/turnstile.go](../../../services/api/internal/services/auth/turnstile.go) 已有 `CloudflareTurnstileVerifier`，支持环境变量 `TURNSTILE_SECRET_KEY`、设置项 `turnstile_site_key`、`turnstile_expected_hostname` 以及按 `ExpectedAction` 区分校验场景。
-  - Web 前端已有 [services/web/src/components/TurnstileWidget.vue](../../../services/web/src/components/TurnstileWidget.vue)。
+  - Go 后端 [services/api/internal/services/auth/turnstile.go](../../../../services/api/internal/services/auth/turnstile.go) 已有 `CloudflareTurnstileVerifier`，支持环境变量 `TURNSTILE_SECRET_KEY`、设置项 `turnstile_site_key`、`turnstile_expected_hostname` 以及按 `ExpectedAction` 区分校验场景。
+  - Web 前端已有 [services/web/src/components/TurnstileWidget.vue](../../../../services/web/src/components/TurnstileWidget.vue)。
 - **Telegram Mini App 既有能力**：
-  - Go 后端 [services/api/internal/services/auth/telegram_webapp.go](../../../services/api/internal/services/auth/telegram_webapp.go) 已有 `VerifyTelegramWebAppInitData`。
-  - Web 前端已有 [services/web/src/utils/telegram-webapp.ts](../../../services/web/src/utils/telegram-webapp.ts)。
+  - Go 后端 [services/api/internal/services/auth/telegram_webapp.go](../../../../services/api/internal/services/auth/telegram_webapp.go) 已有 `VerifyTelegramWebAppInitData`。
+  - Web 前端已有 [services/web/src/utils/telegram-webapp.ts](../../../../services/web/src/utils/telegram-webapp.ts)。
 - **API → Bot 回调链路**：
-  - Go 后端 [services/api/internal/integrations/notifier/notifier.go](../../../services/api/internal/integrations/notifier/notifier.go) 通过 `X-Internal-Secret` 调用 Bot FastAPI 端点。
+  - Go 后端 [services/api/internal/integrations/notifier/notifier.go](../../../../services/api/internal/integrations/notifier/notifier.go) 通过 `X-Internal-Secret` 调用 Bot FastAPI 端点。
 - **现有限制**：
   - Telegram 群聊 InlineKeyboard 不支持直接放 `web_app` 按钮，需通过 `t.me/<bot>?start=verify_<token>` 跳转私聊后再发 `web_app`（或私聊一次性 URL）按钮，从而同时防止群内他人代点。
   - Telegram Bot API 不提供拉取群全量黑名单的接口，需由系统自行持久化封禁记录并通过 `chat_member` 事件保持增量同步。
@@ -69,7 +69,7 @@
   - 现有登录 Turnstile 开关（`turnstile_login_enabled`）与登录校验逻辑不变。
   - `/ban`、`/unban` 不影响 Ember 用户表与 Emby 账号状态。
 - **前端设计与交互规范**：
-  - 前端实现必须遵守 Ember 风格；设计与交互基线以 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md) 为准（复用到位的 `EmberPageHeaderCard`、`EmberFilterPanel`、`EmberTableCard`、`EmberFormDialog`、`EmberEmptyStateCard` 等基础组件，遵循文案克制规则）。
+  - 前端实现必须遵守 Ember 风格；设计与交互基线以 [docs/reference/web-design-guide.md](../../../reference/web-design-guide.md) 为准（复用到位的 `EmberPageHeaderCard`、`EmberFilterPanel`、`EmberTableCard`、`EmberFormDialog`、`EmberEmptyStateCard` 等基础组件，遵循文案克制规则）。
   - 本方案不存在偏离规范的特例；`/verify-group` 作为轻量公开校验页，沿用 `LoginView` 的暖白底色、居中卡片与 `TurnstileWidget` 外观基线。
 
 ### 2. 数据与模型
@@ -139,7 +139,7 @@
 
 ### 3. 接口与边界
 
-所有列表接口遵循 [api-response-standard.md](../../reference/api-response-standard.md)，统一返回 `{ data, total, page, pageSize }` 与 `camelCase` 字段。
+所有列表接口遵循 [api-response-standard.md](../../../reference/api-response-standard.md)，统一返回 `{ data, total, page, pageSize }` 与 `camelCase` 字段。
 
 #### 3.1 公开验证页 API（无需登录，受一次性 `token` 与 Turnstile 保护）
 
@@ -226,7 +226,7 @@
 - **Bot 缺少群管理员权限**：调用 `restrict_chat_member` / `ban_chat_member` / `delete_message` 返回 `Forbidden` / `BadRequest` 时，记录带 `chatId`、`userId` 的结构化告警日志，不崩溃进程；`/ban` / `/unban` 向管理员返回明确缺权提示。
 - **解禁后 Bot 回调短暂失败**：网页验证通过后若 `/internal/group-verify/pass` 失败，保留错误日志并向前端返回“验证已通过但解禁同步延迟，请联系管理员”或支持幂等重试，避免重复消耗 Turnstile token 后无法恢复。
 - **重复进群 / 并发回调**：同一用户在 `pending` 期间重进群时，旧记录自动作废并删除旧提示消息；`passed` / `manual_passed` / `expired_*` 状态转换使用数据库条件更新（`WHERE status = 'pending'`）保证幂等。
-- **Webhook 与 Polling `allowed_updates` 兼容**：在 [services/bot/app/server.py](../../../services/bot/app/server.py) 的 `set_webhook` 与 `start_polling` 显式传入包含 `message`、`callback_query`、`chat_member` 的 `allowed_updates`，不影响既有命令与审批回调。
+- **Webhook 与 Polling `allowed_updates` 兼容**：在 [services/bot/app/server.py](../../../../services/bot/app/server.py) 的 `set_webhook` 与 `start_polling` 显式传入包含 `message`、`callback_query`、`chat_member` 的 `allowed_updates`，不影响既有命令与审批回调。
 - **正则安全性**：Go 后端保存 `regex` 规则时校验 `regexp.Compile` 合法性与最大长度（如 256 字符），Python 侧捕获编译/匹配异常并跳过异常规则，避免单条规则阻塞群消息处理。
 - **安全与权限边界**：`token` 仅在数据库保存 SHA-256 摘要，不打印明文 `token` 或 `turnstileToken`；`/ban` 严格拒绝封禁群主、群管理员与 Bot 自身。
 
@@ -244,13 +244,13 @@
   - 设置中心 Telegram 区块新增入群验证开关、超时秒数、超时动作与封禁时长配置。
   - 管理后台新增「Telegram 群管」页面（关键词回复、验证记录、封禁名单 3 个 Tab）及对应 API/类型定义（`src/types/api.ts`）。
 - **Bot（`services/bot`）**：
-  - [server.py](../../../services/bot/app/server.py) 显式声明 `allowed_updates`（加入 `chat_member`），注册群管 Handler、`/ban` & `/unban` 管理员命令与 4 个 FastAPI 内部回调端点。
+  - [server.py](../../../../services/bot/app/server.py) 显式声明 `allowed_updates`（加入 `chat_member`），注册群管 Handler、`/ban` & `/unban` 管理员命令与 4 个 FastAPI 内部回调端点。
   - 新增群管 handler 模块（入群验证、关键词匹配与冷却、`/ban` & `/unban`、快捷按钮回调、`chat_member` 黑名单同步），扩展 `api_client.py` 与 `runtime_settings.py`。
 - **配置/部署**：
   - 复用已有 `TURNSTILE_SECRET_KEY`、`turnstile_site_key`、`turnstile_expected_hostname`、`TELEGRAM_GROUP_CHAT_ID`、`TELEGRAM_MINI_APP_URL`，无新增必填环境变量。
   - 部署前需确认 Bot 在目标群具备管理员权限（限制成员、删除消息）。
 - **文档**：
-  - 落地后同步更新 [docs/system-architecture.md](../../system-architecture.md) 与 [docs/reference/configuration-reference.md](../../reference/configuration-reference.md)。
+  - 落地后已同步更新 [docs/system-architecture.md](../../../system-architecture.md) 与 [docs/reference/configuration-reference.md](../../../reference/configuration-reference.md)。
 
 ## 实施状态与收口条件
 
@@ -258,11 +258,10 @@
   1. 需求澄清、方案定稿与幂等 SQL migration（`infrastructure/database/20261202_02_telegram_group_moderation.sql`）及 `VerifySchema` 注册。
   2. Go API 数据模型、4 项运行期配置与前置校验、`GroupModerationService`、`TelegramModerationHandler`、`BotNotifier` 回调、30 秒超时清理 Cron 及单元测试。
   3. Python Bot `group_moderation_handler.py`、`allowed_updates` 显式启用 `chat_member`、`/ban` & `/unban` 群管理员命令、4 个 FastAPI 内部回调端点及全量 `pytest` 通过。
-  4. Web 公开验证页 `/verify-group`、设置中心入群验证配置区、管理后台「Telegram 群管」3 Tab 页面（关键词回复、验证记录、封禁名单与一键解封）、Vitest 单测与生产构建通过。
+  4. Web 公开验证页 `/verify-group`、设置中心入群验证配置区、管理后台「Telegram 群管」3 Tab 页面（关键词回复、验证记录、封禁名单与一键解封）、Vitest 单测与生产构建通过（提交 `75033d32`、`abba6747`、`bb857591`，已随 `v2.6.0` / `v2.6.1` 发布）。
   5. `docs/system-architecture.md` 与 `docs/reference/configuration-reference.md` 同步完成。
-- **剩余项**：
-  1. 在真实测试群确认 Bot 管理员权限（限制成员、删除消息）并完成端到端手工联调。
-- **归档条件**：测试群端到端验收通过后，更新状态并迁入 `docs/archive/plan/bot-telegram/telegram-group-moderation.md`。
+- **验收边界**：上述结论覆盖 API / Web / Bot 代码、数据库迁移与自动化单测；测试群端到端手工联调未在本归档中记为已完成，按用户确认保留该验收边界并归档。
+- **归档状态**：已于 2026-12-08 迁入 `docs/archive/plan/bot-telegram/telegram-group-moderation.md`，仅保留历史追溯价值。
 
 ## 验证方式
 
@@ -287,5 +286,5 @@
 
 ## 落地后文档处理
 
-- 将新增数据表、API 边界、Bot 群管职责与配置项提炼同步到 [docs/system-architecture.md](../../system-architecture.md) 与 [docs/reference/configuration-reference.md](../../reference/configuration-reference.md)。
-- 全部实施与验收收口后，将本文件移入 `docs/archive/plan/bot-telegram/telegram-group-moderation.md` 并更新 [docs/plan/README.md](../README.md)。
+- 已将新增数据表、API 边界、Bot 群管职责与配置项提炼同步到 [docs/system-architecture.md](../../../system-architecture.md) 与 [docs/reference/configuration-reference.md](../../../reference/configuration-reference.md)。
+- 已迁入 `docs/archive/plan/bot-telegram/telegram-group-moderation.md` 并同步更新 [docs/plan/README.md](../../../plan/README.md)、[docs/archive/README.md](../../README.md)、[docs/proposals/plan-inventory.md](../../../proposals/plan-inventory.md) 与 [docs/proposals/README.md](../../../proposals/README.md)。

@@ -116,6 +116,7 @@ cp .env.example .env
    - `EMBY_URL` / `EMBY_API_KEY` 等媒体能力配置已托管到设置中心，可在首启后补
    - 启用 Bot 时再填：`TELEGRAM_BOT_TOKEN` / `TELEGRAM_WEBHOOK_SECRET` / `WEBHOOK_URL`
    - 若同时启用 Web 端 Telegram Login Widget 一键登录：需在设置中心配置 `TELEGRAM_BOT_USERNAME`、开启 `TELEGRAM_LOGIN_ENABLED`，并在 `@BotFather` 执行 `/setdomain` 绑定站点 HTTPS 域名（不依赖 Bot 服务运行，API 直接复用 `TELEGRAM_BOT_TOKEN` 验签）
+  - 若同时启用 Telegram Mini App 全站复用：需确保站点使用有效 HTTPS，并在设置中心配置 `TELEGRAM_MINI_APP_URL` 与开启 `TELEGRAM_MINI_APP_ENABLED`（Bot 侧会自动挂载 `web_app` 按钮并热同步左下角菜单按钮，关闭后自动恢复为 `/` 命令按钮）
 
 3. 数据库迁移由 `ember-api` 启动期内嵌自动应用，部署者不再需要任何手工 SQL。
    - 空数据库首次启动：进入"新空库"分支，按字典序 forward-only 跑全部 `infrastructure/database/` 顶层 SQL 完成初始化

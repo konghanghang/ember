@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-02（归档 Bot 扩展与 Telegram 一键登录 5 份实施稿并随 `v2.5.2` 发布，现行实施稿 10 份）
+> 更新时间：2026-12-08（归档 Telegram Mini App 与 Telegram 群管能力 2 份实施稿并随 `v2.6.0` 发布，现行实施稿 10 份）
 
 本清单只回答三件事：
 
@@ -95,6 +95,8 @@
 | `archive/plan/access-auth/telegram-login.md` | 已落地 | `TELEGRAM_LOGIN_ENABLED`、`POST /api/v1/login/telegram`、`TelegramLoginWidget.vue` 与部署说明已随 `v2.5.2` 发布 | 已提炼后归档到 `docs/archive/plan/access-auth/` |
 | `archive/plan/bot-telegram/bot-proactive-reminders.md` | 已落地 | `20261202_01_add_telegram_reminder_logs.sql`、`ProactiveReminderWorker`、5 项提醒配置与 Bot 提醒端点已随 `v2.5.2` 发布 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
 | `archive/plan/bot-telegram/bot-admin-mobile-ops.md` | 已落地 | `InternalAdminHandler`、9 个 `/api/v1/internal/admin/*` 路由、Bot 管理员命令与告警端点已随 `v2.5.2` 发布；设备风控检测侧仍由 `device-risk-automation.md` 独立跟踪 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
+| `archive/plan/bot-telegram/telegram-mini-app.md` | 已落地 | `TELEGRAM_MINI_APP_ENABLED` / `TELEGRAM_MINI_APP_URL`、`POST /api/v1/login/telegram-webapp`、`POST /api/v1/telegram/bind-webapp`、`telegram-webapp.ts` 与 Bot `MenuButtonWebApp` 热同步已随 `v2.6.0` 发布，参考文档与部署说明已同步 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
+| `archive/plan/bot-telegram/telegram-group-moderation.md` | 已落地 | `20261202_02_telegram_group_moderation.sql`、`GroupModerationService`、`group_moderation_handler.py`、`/verify-group` 与管理端「Telegram 群管」3 Tab 页面已随 `v2.6.0` 发布，架构与配置文档已同步；测试群端到端手工联调保留为验收边界 | 已提炼后归档到 `docs/archive/plan/bot-telegram/` |
 
 ## B. 当前 `docs/plan/` 状态复核
 
@@ -241,7 +243,7 @@
 
 ## 当前结论
 
-截至 2026-11-03，`docs/plan/` 共 11 份现行实施稿：4 份推进实现或验收、6 份待开发、1 份观察期；逐项状态见 B 节，历史归档见 C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
+截至 2026-12-08，`docs/plan/` 共 10 份现行实施稿：3 份推进实现或验收、6 份待开发、1 份观察期；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
 
 10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 
