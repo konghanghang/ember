@@ -174,7 +174,7 @@
 - 获得部署与真实验证授权后，对照预热投递/完成和正式请求的 `preIDCache=hit|miss`、`preIDWait`、实际 Provider 调用计数及 `directPlayMs`；匹配文件身份与缓存条件后再比较，不仅凭时间相邻关联并发日志。
 - `preIDWait` 表示等待共享读取，不能当作全部等待已消除；没有提前窗口时不承诺缩短首次同步耗时。若持续观察到视频 GET 先到，后续评估聚焦冷连接、CDN 读取与目标复核，不扩大为无条件详情预取。
 
-实施主记录仅维护于本计划；[客户端兼容主计划](./gateway-client-compatibility.md#infuse-显式起播意图预热回归待实施)承接跨客户端回归。实现和验证完成后再同步架构与现行参考合同，不将本节拟改行为写成已上线功能。
+实施主记录仅维护于本计划；[客户端兼容主计划](./gateway-client-compatibility.md#infuse-显式起播意图预热回归本地实现与回归已完成待部署验收)承接跨客户端回归。代码、单测、`-race` 与日志合同已随 `1b1f6fa5` 收口并同步架构与参考文档，当前暂不归档，待部署后补齐线上 Infuse 实测验证。
 
 ### 5. 失败路径与边界条件
 
@@ -222,7 +222,7 @@
     - `CookieHTTPAdapter.HashFileRange` 源 `DownloadURL` 短期复用（严格遵守 `ExpiresAt - 30s` 安全余量与 `5m` 上限，遇 CDN `401/403/410` 自动失效并单次重签回退）。
     - `CookieHTTPAdapter.FindTargetFile` 渐进退避轮询（`150ms → 300ms → 500ms`，后续封顶 `500ms`，保留总超时与取消语义）。
     - `directplay.Service` 无锁竞争且无本地代际变更时跳过锁内二次 `targetSearch`，发生锁等待或同目标写入代际变化时保留二次回查。
-  - 阶段三基础实现、单元测试与部署完成；以下不包含显式起播意图预热补项：
+  - 阶段三基础实现、单元测试与部署完成；阶段三补项（Infuse 显式起播意图预热入口）已完成本地实现、`-race` 与日志合同验证（`1b1f6fa5`），待部署验收：
     - `directplay.Service.WarmSource` 只读预热（并发 `2` 满额丢弃、去重截止对齐 preID 缓存过期 / 失败 `1m`、独立预算 `20s`、源账号数据面非空闲时让路），与起播共用 `preIDCache` 单飞，不回写健康。
     - `p115.CookieHTTPAdapter.DataPlaneIdle`：按 UID 推算令牌桶是否已满且无排队，不消耗令牌。
     - `p115.WithBackgroundDataPlane` / `ErrDataPlaneBusy`：后台请求逐次原子取现成令牌、忙时立即让路；源目录共享单飞在有正式请求时按普通优先级执行，最后一个正式请求离开时放弃该次读取并让剩余预热让路，让路失败时正式请求重读一次。
@@ -232,7 +232,7 @@
     - 115 专用连接池空闲超时 `90s → 5m`。
 - **剩余项**：
   - 阶段一/二已有实际调用裁剪和连接复用日志；代理线路是否优于直连仍需同条件对比，不把某次首次转存耗时当作普遍性能基准。
-  - 阶段三补项已完成本地实现、`-race` 与 `make test-gateway-contract` 验证，待部署后在 Infuse 真实起播场景下对照预热投递/完成、正式请求缓存命中、共享等待与连接复用，确认真实收益。
+  - 阶段三补项已完成本地实现、`-race` 与 `make test-gateway-contract` 验证（`1b1f6fa5`），**当前状态为待部署后线上验证**；后续有时间部署并在 Infuse 真实起播场景下核对 `playback_source_warm_requested`、`source_warm_finished`、`preIDCache=hit|miss` / `preIDWait` 与 `directPlayMs` 后再推进归档。
 - **归档条件**：
   - 已采纳阶段的代码改动、单元测试、文档同步与上线后只读日志耗时对比均完成，且不再有待开发子项时，移入 `docs/archive/plan/architecture/`。
 

@@ -40,7 +40,7 @@
 - [Emby–115 DirectPlay 总计划](./architecture/emby-115-direct-play-gateway.md)（播放数据面主体完成，单 Gateway 运维功能与部分真实取证待完成）
 - [Gateway 客户端兼容与转存策略](./architecture/gateway-client-compatibility.md)（本地与远端 CI 已通过，e78d8f80 已部署 hz 并完成四容器健康及稳定性检查；承接起播许可和 SenPlayer 分项验收，真实客户端与性能收益仍待验证；转存策略保持默认严格）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
-- [Gateway 115 直链冷启动耗时优化](./architecture/gateway-direct-play-latency-optimization.md)（阶段一、二及阶段三基础实现已部署；Infuse 显式起播意图预热入口待补，真实预热收益待验收）
+- [Gateway 115 直链冷启动耗时优化](./architecture/gateway-direct-play-latency-optimization.md)（阶段一、二及阶段三基础实现已部署；阶段三补项 Infuse 显式起播意图预热入口已完成本地实现 `1b1f6fa5`，待部署后线上验证）
 - [Telegram 通知静音规则](./bot-telegram/notification-mute-rules.md)（待开发；已有结果通知不等于静音治理）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）

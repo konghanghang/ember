@@ -123,7 +123,7 @@
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
 | [Emby–115 DirectPlay 总计划](../plan/architecture/emby-115-direct-play-gateway.md) | 播放数据面主体完成，运维待实施 | 任务查询/重试、主动健康告警、文件容量清理和部分 CDN 取证未完成；目录与 Redis 已落地 | 按单 Gateway 保留当前剩余项，不把多实例列为归档门槛 |
 | [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证；Go 语言基线已升至 1.24，5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
-| [Gateway 115 直链冷启动耗时优化](../plan/architecture/gateway-direct-play-latency-optimization.md) | 阶段一/二/三基础已部署，阶段三补项待开发 | Infuse 显式起播意图预热入口待补，真实预热耗时收益待验收 | 继续保留实施计划 |
+| [Gateway 115 直链冷启动耗时优化](../plan/architecture/gateway-direct-play-latency-optimization.md) | 阶段一/二/三基础已部署，阶段三补项待部署验证 | Infuse 显式起播意图预热入口已完成本地实现与 `-race`/合同测试（`1b1f6fa5`），待部署后核对线上预热日志与收益 | 继续保留实施计划，待线上验证后归档 |
 | [Telegram 通知静音规则](../plan/bot-telegram/notification-mute-rules.md) | 待开发 | 已有订阅结果通知，但没有事件规则、用户偏好和统一静音入口 | 继续保留实施计划 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
 | [Gateway 客户端兼容与转存策略](../plan/architecture/gateway-client-compatibility.md) | 实施、CI 与 hz 部署完成，待真实验收 | e78d8f80 的完整 Test 及三镜像构建通过，hz 四容器目标 revision/健康和 4 分钟稳定性已核对；默认 strict，客户端和性能仍未实测 | 承接旧专项取证，按单 Gateway 完成授权范围内验收 |
