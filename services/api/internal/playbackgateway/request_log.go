@@ -158,8 +158,8 @@ func (gateway *Gateway) logRequestCompletion(
 	}
 	if failure := snapshot.applicationFailure; failure != nil {
 		gateway.logger.Printf(
-			"[PlaybackGateway] level=debug code=application_header_parse_failed requestId=%s route=%s pathMode=%s statusCode=%d reasonCode=%s field=%s offset=%d characterClass=%s",
-			snapshot.requestID, route, pathMode, statusCode, failure.reasonCode, failure.field, failure.offset, failure.characterClass,
+			"[PlaybackGateway] level=debug code=application_header_parse_failed requestId=%s route=%s pathMode=%s statusCode=%d reasonCode=%s field=%s offset=%d characterClass=%s shape=%q",
+			snapshot.requestID, route, pathMode, statusCode, failure.reasonCode, failure.field, failure.offset, failure.characterClass, failure.shape,
 		)
 	}
 	gateway.logger.Printf(

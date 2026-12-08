@@ -114,3 +114,63 @@ func TestGatewayApplicationHeaderDiagnosticsPreserveLoginAndHonorLogLevel(t *tes
 		})
 	}
 }
+
+// TestApplicationAuthorizationFailureShape verifies that parse failure logs
+// include a bounded, secret-free syntax skeleton marking the failure position
+// so unknown client header formats can be diagnosed without logging values.
+func TestApplicationAuthorizationFailureShape(t *testing.T) {
+	tests := []struct {
+		name      string
+		header    string
+		wantShape string
+		secrets   []string
+	}{
+		{
+			name:      "dotted unknown field name",
+			header:    `MediaBrowser UserId="abcdef123456", App.Version="1.0"`,
+			wantShape: `MediaBrowser UserId="<q>", <w>^.<w>="<q>"`,
+			secrets:   []string{"abcdef123456", "App", "1.0"},
+		},
+		{
+			name:      "unquoted device value containing comma and UTF-8",
+			header:    `MediaBrowser Client="App", Device=张三, 手机`,
+			wantShape: `MediaBrowser Client="<q>", Device=<utf8>, ^<utf8>`,
+			secrets:   []string{"App", "张三", "手机"},
+		},
+		{
+			name:      "empty quoted value and private key",
+			header:    `Emby UserId="", private-key="secret`,
+			wantShape: `Emby UserId="<q:empty>", <w>="<q>^`,
+			secrets:   []string{"private-key", "secret"},
+		},
+		{
+			name:      "oversized header bounded",
+			header:    strings.Repeat("x", maxApplicationAuthorizationSize+1),
+			wantShape: `<oversized>`,
+			secrets:   []string{"xxxx"},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			store := &fakeTokenService{principal: fixturePrincipal()}
+			gateway := newTestGateway(t, "http://upstream.invalid", store, &logs)
+			request := httptest.NewRequest(http.MethodGet, "/emby/System/Info", nil)
+			request.Header.Set(accessTokenHeader, fixtureAccessToken)
+			request.Header.Set(embyAuthorizationHeader, test.header)
+			response := httptest.NewRecorder()
+			gateway.ServeHTTP(response, request)
+
+			if response.Code != http.StatusUnauthorized {
+				t.Fatalf("status=%d, want 401", response.Code)
+			}
+			output := logs.String()
+			want := "shape=" + strconv.Quote(test.wantShape)
+			if !strings.Contains(output, want) {
+				t.Fatalf("logs=%q, want %s", output, want)
+			}
+			assertSecretsAbsent(t, output, append(test.secrets, fixtureAccessToken)...)
+		})
+	}
+}
