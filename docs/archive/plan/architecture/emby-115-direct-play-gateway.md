@@ -1,8 +1,8 @@
 # Emby 115 直连播放网关实现方案
 
-> 状态：阶段 1 播放数据面主体已落地；阶段 2 运维能力与部分真实取证待完成
+> 状态：已完成（已归档；阶段 1 播放数据面主体已落地，阶段 2 运维能力已拆出为独立待开发计划 `p115-direct-play-operations.md`）
 > 负责人：Ember
-> 更新时间：2026-10-25（收口现行缓存、目录与 Redis 进度，按单 Gateway 保留运维剩余项）
+> 更新时间：2026-12-08（拆分阶段 2 运维项并归档总计划）
 
 ## 背景
 
@@ -12,9 +12,9 @@
 
 Ember 当前没有 115 OpenAPI AppID，因此首期不能按 OpenAPI 授权方案实施。当前决定是独立实现一个原生 Go Cookie Provider，并保留 Provider 边界，待 AppID 获批后再增加 OpenAPI Provider。
 
-当前实现的完整组件图、请求时序、状态机、数据边界和系统性审查结果统一维护在 [115 Cookie 直连播放端到端流程参考](../../reference/p115-playback-end-to-end-flow.md)；本计划只保留阶段目标和未完成项。
+当前实现的完整组件图、请求时序、状态机、数据边界和系统性审查结果统一维护在 [115 Cookie 直连播放端到端流程参考](../../../reference/p115-playback-end-to-end-flow.md)；本计划只保留阶段目标和未完成项。
 
-Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap 和 Emby Web Surface 控制已由 [Ember Gateway 透明代理与 Web 访问控制实现方案](../../archive/plan/architecture/ember-gateway-transparent-proxy-and-web-access.md) 完成并归档；本计划只负责 115 Provider、DirectPlay 决策和正常 Emby 播放回退。
+Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap 和 Emby Web Surface 控制已由 [Ember Gateway 透明代理与 Web 访问控制实现方案](./ember-gateway-transparent-proxy-and-web-access.md) 完成并归档；本计划只负责 115 Provider、DirectPlay 决策和正常 Emby 播放回退。
 
 ## 目标
 
@@ -29,7 +29,7 @@ Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap �
 
 首版明确不做：
 
-- 本计划不扩展普通用户 115 账号控制面，也不增加二维码授权或 Cookie 抓取；已落地的个人 Cookie 绑定、解绑与账号路由见[端到端参考 1.1](../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)，原实施决策见[个人账号归档方案](../../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)。
+- 本计划不扩展普通用户 115 账号控制面，也不增加二维码授权或 Cookie 抓取；已落地的个人 Cookie 绑定、解绑与账号路由见[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)，原实施决策见[个人账号归档方案](./p115-personal-account-routing-and-redis-quotas.md)。
 - 不支持多个源账号、多个播放小号、智能选路、主备切换或账号借用。
 - 不支持 Jellyfin、多 Emby Server 或多网盘 Provider 市场。
 - 不自动猜测 STRM、OpenList、WebDAV 或挂载路径格式。
@@ -122,7 +122,7 @@ Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap �
 - 新增 `CookieHTTPAdapter.DeleteFile`，固定单文件 `fid` 表单和响应映射，并按 Provider UID 使用进程内共享锁串行删除；跨 UID 可并行，锁等待支持取消。
 - 新增具体 `CookieProvider`，组合账号验证与全部数据面 Adapter，并通过编译期断言保证完整实现 Provider-neutral 接口；生产账号控制面已注入该实现。
 - 新增 `CookieHTTPAdapter.ResolveFileByPath`；2026-08-29 起不再使用 Emby Size 过滤，唯一 Provider 文件的 Size/SHA1 才是权威身份。2026-09-07 真实 Infuse `8.5.3` 首次播放日志确认单次冷路径在返回 `302` 前达到约 `7.8s`，现有日志不能独立拆分各 Provider 阶段；代码路径中的旧多级 source 解析已改为使用 Cookie/Web `GET /files/get_path_id`，以 `parent_id=sourceRootId + path=相对父目录 + is_create=0` 一次解析父目录，再对最终目录执行完整分页与文件唯一性校验。目录接口不充当文件身份接口，播放时不创建目录；新路径接口已有 fake HTTP 合同，目标账号真实只读验证待明确授权后执行。
-- 新增 `CookieHTTPAdapter.ResolveDirectoryByPath`，支持 `/EmberPlayback` 形式的 playback 路径，逐级只接受唯一目录并返回内部 ID，不创建目录；管理员共享与用户个人 playback 的目录 API/Web 路径输入均已落地，现行合同见[端到端参考](../../reference/p115-playback-end-to-end-flow.md)。
+- 新增 `CookieHTTPAdapter.ResolveDirectoryByPath`，支持 `/EmberPlayback` 形式的 playback 路径，逐级只接受唯一目录并返回内部 ID，不创建目录；管理员共享与用户个人 playback 的目录 API/Web 路径输入均已落地，现行合同见[端到端参考](../../../reference/p115-playback-end-to-end-flow.md)。
 - 新增 `CookieHTTPAdapter.HashFileRange`，在 Provider 内获取源账号签名 URL，只读取最大 `1 MiB` 的指定 Range，严格校验 `206`、`Content-Range`、`Content-Length` 与 HeaderMode，只向业务层返回 SHA1 和读取字节数。
 - 新增一次性 `cmd/p115-contract-check`，使用不包含上传和删除的窄接口完成真实只读检查；CI、缺少显式确认值或缺少终端环境输入时拒绝运行，脱敏报告不输出 Cookie、账号标识、路径、pickCode、完整 SHA1 或签名 URL。fake Provider 自动化验证和 2026-08-22 本地真实只读完整运行均已通过。
 - 首次真实只读运行在 source download 安全策略处发现 `cdnfhnfile.115cdn.net`；类型化安全证据只输出 reason/scheme/hostname。真实响应、阿里云 OSS DNS 和 115 公司 TLS 证书构成一致证据后，仅加入该精确 hostname，并保留兄弟域名与后缀绕过拒绝测试。
@@ -156,13 +156,13 @@ Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap �
 - `playback_transfer_tasks` 已落库，但管理员 transfer 查询、手工重试和失败趋势尚未实现。
 - 被动运行期健康回写和共享冷却已完成；主动账号健康检查、Bot 告警和自然发生的生产故障恢复观察尚未完成。
 - playback 文件仍无限保留；基于 `lastAccessedAt`、现有 Redis 活跃播放和容量水位的 dry-run/串行清理、删除前 provenance 复核尚未实现。`DeleteFile` 当前只有 Adapter 和测试，没有生产业务调用方；多实例互斥不属于当前单 Gateway 范围。
-- 媒体/直链缓存及 preID 成功复用已完成本地实现，源解析和目标查重可在符合现行身份、账号与租约检查时命中媒体缓存；真实命中率、客户端复用与准备耗时收益仍未验证。最新优化和验收进度由[客户端兼容主计划](../../archive/plan/architecture/gateway-client-compatibility.md)维护。
+- 媒体/直链缓存及 preID 成功复用已完成本地实现，源解析和目标查重可在符合现行身份、账号与租约检查时命中媒体缓存；真实命中率、客户端复用与准备耗时收益仍未验证。最新优化和验收进度由[客户端兼容主计划](./gateway-client-compatibility.md)维护。
 - 两次历史 Token Store error 已补分类诊断，但底层原因仍需后续自然日志复验；这属于观察项，不把旧日志猜测为连接池耗尽。
-- [客户端矩阵](../../reference/emby-client-compatibility-matrix.md)已记录 2026-09-29 Yamby 登录及 SystemInfo/Views/Items/Resume/Latest `200`；当前仍缺首页图片修复后的复测和新版本播放/回归取证，由客户端兼容主计划承接，不把历史登录成功扩大为最新完整验收。
+- [客户端矩阵](../../../reference/emby-client-compatibility-matrix.md)已记录 2026-09-29 Yamby 登录及 SystemInfo/Views/Items/Resume/Latest `200`；当前仍缺首页图片修复后的复测和新版本播放/回归取证，由客户端兼容主计划承接，不把历史登录成功扩大为最新完整验收。
 
 已拆分、不再计入本计划欠账：
 
-- playback 目录的 Provider 路径解析已完成；管理员共享/用户个人 playback 已通过 [用户自有账号与 Redis 配额计划](../../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md) 落地统一路径输入，不再要求 Web 填写内部目录 ID。
+- playback 目录的 Provider 路径解析已完成；管理员共享/用户个人 playback 已通过 [用户自有账号与 Redis 配额计划](./p115-personal-account-routing-and-redis-quotas.md) 落地统一路径输入，不再要求 Web 填写内部目录 ID。
 - 普通用户自有 playback、套餐组 `personal|system` 路由、Redis account/user 当前活跃数和小时/每日转存配额已由该独立计划完成代码与自动化验证。
 
 ## 方案设计
@@ -182,7 +182,7 @@ Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap �
 #### 1.2 管理员
 
 - 已有独立管理员 115 账号页面，管理源账号与共享 playback 的 Cookie、脱敏状态、手工验证和轮换；source 路径映射与 playback 目录路径/最大路数也已接入，目录由后端解析，不要求手工查找内部 ID。
-- Gateway 开关、公开地址、上游与 CDN allowlist 等入口以[配置参考](../../reference/configuration-reference.md)为准，不把首期设想的设置页分组当作现行页面结构。
+- Gateway 开关、公开地址、上游与 CDN allowlist 等入口以[配置参考](../../../reference/configuration-reference.md)为准，不把首期设想的设置页分组当作现行页面结构。
 - 套餐分组已增加 `personal|system` 来源和小时/每日转存配额；playback 最大路数配置在账号上，个人账号运行时还受既有套餐模板的正数 `SimultaneousStreamLimit` 约束，不另建用户级总并发门控。
 - Redis 当前用量和用户个人账号页面已落地；本计划仍保留秒传任务运维入口待实施，不在数据库中建立直连会话历史。
 - 设备管理继续承载客户端黑名单和设备注销，不增加平行风控页面。
@@ -252,7 +252,7 @@ services/api/internal/integrations/p115/
 
 业务层只依赖 `ValidateCredential`、`GetUploadInfo`、`ResolveFileByPath`、`SearchBySHA1`、`InitRapidUpload`、`GetDownloadURL`、`FindTargetFile`、`HashFileRange` 和 `DeleteFile` 等内部语义。Cookie 端点、原始状态码、签名 URL、Range 源字节和加密算法不能泄漏到 Service。
 
-任务幂等和内容互斥继续使用 PostgreSQL 唯一约束与 advisory lock；Redis 已接入用户/账号播放租约和用户转存配额，覆盖当前 `personal|system` 路由，不替代账号密文、Token 摘要或 transfer provenance。实现历史见[个人账号与 Redis 配额方案](../../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)，现行边界见[端到端参考](../../reference/p115-playback-end-to-end-flow.md)。
+任务幂等和内容互斥继续使用 PostgreSQL 唯一约束与 advisory lock；Redis 已接入用户/账号播放租约和用户转存配额，覆盖当前 `personal|system` 路由，不替代账号密文、Token 摘要或 transfer provenance。实现历史见[个人账号与 Redis 配额方案](./p115-personal-account-routing-and-redis-quotas.md)，现行边界见[端到端参考](../../../reference/p115-playback-end-to-end-flow.md)。
 
 ### 4. 数据与模型
 
@@ -351,7 +351,7 @@ Gateway 已代理客户端 PlaybackInfo，当前先用有界 5 分钟进程内�
 
 当前保留 `mappingId + ItemId + MediaSourceId + PlaySessionId` 的进程内 PlaybackInfo 短期证明；Redis 已将准入占用和真实活跃拆开：只有合格 `GET` 能在 302 前建立 `30s reservation` 并占用账号名额，`HEAD` 无既有租约时直接 fallback；成功的 Playing/Progress 才把 reservation 晋级为 `active` 并使用 `2m` TTL，暂停继续占用并使用 `15m` TTL，Stopped 成功转发后释放，无后续事件时自然过期。三类 TTL 首期使用代码常量，不增加运行时配置。
 
-Redis 不保存完整 115 直链、Cookie、Token、完整 SHA1 或播放历史；现行 Key、原子更新和故障回退边界见[端到端参考 1.1](../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)，历史设计见[个人账号归档方案](../../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)。
+Redis 不保存完整 115 直链、Cookie、Token、完整 SHA1 或播放历史；现行 Key、原子更新和故障回退边界见[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)，历史设计见[个人账号归档方案](./p115-personal-account-routing-and-redis-quotas.md)。
 
 #### 4.7 套餐账号来源与转存配额（独立计划）
 
@@ -386,7 +386,7 @@ source 创建同时接收 `embyPathPrefix/sourceRootId`；已有 source 使用 `
 - `GET /api/v1/admin/direct-play/transfers`
 - `POST /api/v1/admin/direct-play/transfers/:id/retry`
 
-套餐组账号来源、普通用户个人账号、Redis 当前用量接口的现行定义见[端到端参考](../../reference/p115-playback-end-to-end-flow.md)，历史实施见[归档方案](../../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)；本计划不预建未实现路由，也不提供数据库会话列表。
+套餐组账号来源、普通用户个人账号、Redis 当前用量接口的现行定义见[端到端参考](../../../reference/p115-playback-end-to-end-flow.md)，历史实施见[归档方案](./p115-personal-account-routing-and-redis-quotas.md)；本计划不预建未实现路由，也不提供数据库会话列表。
 
 Token 撤销已复用现有设备/用户管理入口，没有创建第二套设备页面：设备强制退出和黑名单批处理调用控制面设备撤销，用户硬状态入口调用用户全部撤销；单 Token 安全处置仍由后续会话/审计详情触发。现有 HTTP DTO 保持兼容，不新增平行路由。
 
@@ -445,7 +445,7 @@ Token 撤销已复用现有设备/用户管理入口，没有创建第二套设�
 9. 使用 playback Cookie、复核后的 pickCode 和真实播放器 UA 获取最终直链并返回 302；source 直链永远不能返回给客户端。
 10. 第一阶段文件保留在 playback 专用目录；Stopped、会话过期和用户短期重复打开都不触发 `DeleteFile`。外部手工删除后，下一次实时查重未命中时允许重新秒传。
 
-稳定的 Provider 调用顺序、单次 `status=7` challenge、最终直链来源和清理边界统一以 [115 Cookie 播放兼容合同 §8.1](../../reference/p115-cookie-playback-contract.md#81-完整秒传到-playback-并播放流程) 为准，本计划不复制协议细节。
+稳定的 Provider 调用顺序、单次 `status=7` challenge、最终直链来源和清理边界统一以 [115 Cookie 播放兼容合同 §8.1](../../../reference/p115-cookie-playback-contract.md#81-完整秒传到-playback-并播放流程) 为准，本计划不复制协议细节。
 
 #### 6.5 直链兼容与 302
 
@@ -457,7 +457,7 @@ Token 撤销已复用现有设备/用户管理入口，没有创建第二套设�
 
 #### 6.6 会话与并发
 
-个人与共享 playback 的 Redis 准入、事件和配额语义已实现，现行合同由[端到端参考 1.1](../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)维护；以下为当前边界摘要：
+个人与共享 playback 的 Redis 准入、事件和配额语义已实现，现行合同由[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)维护；以下为当前边界摘要：
 
 1. 按 `PlaySessionId + Ember 用户 + 设备` 归并 GET、HEAD、预加载和重连，同一会话不能重复计数；HEAD 只能复用既有租约，不能创建新租约。
 2. 合格 GET 在 302 前建立短期 `reservation`，同时进入 playback 账号与用户的 `leases` 占用索引；个人账号按配置值与正数套餐 `SimultaneousStreamLimit` 的较小值、管理员共享账号按自身配置值，以 `reservation + active + paused` 总占用数门控。
@@ -471,7 +471,7 @@ Token 撤销已复用现有设备/用户管理入口，没有创建第二套设�
 当前状态：被动运行期健康回写与共享冷却已实现；主动定时健康检查和告警仍属于阶段 2。
 
 1. Provider 识别凭证失效后，将账号标记为 `expired + disabled`，阻止新任务和新直链。
-2. 临时 Provider 不可用（含裸 HTTP `403`、downurl/通用 GET 的非 context 读体失败）按实际账号进入默认 1 分钟冷却；HTTP `429` 默认限流冷却 15 秒，风控 sentinel 默认 30 秒且无已验证 HTTP 触发源。只有按操作分类的账号级协议错误进入 `error`；已识别文件失败不写账号故障，完整映射见 [Cookie 运行期失败分类](../../reference/p115-cookie-playback-contract.md#102-运行期失败分类)。
+2. 临时 Provider 不可用（含裸 HTTP `403`、downurl/通用 GET 的非 context 读体失败）按实际账号进入默认 1 分钟冷却；HTTP `429` 默认限流冷却 15 秒，风控 sentinel 默认 30 秒且无已验证 HTTP 触发源。只有按操作分类的账号级协议错误进入 `error`；已识别文件失败不写账号故障，完整映射见 [Cookie 运行期失败分类](../../../reference/p115-cookie-playback-contract.md#102-运行期失败分类)。
 3. 冷却期间不读取 Cookie、不重复探测外部接口；到期后以 PostgreSQL 行锁和条件更新发放一个 1 分钟半开探测租约，跨 Gateway 副本也只有一个请求放行。
 4. source 路径及身份解析构成可独立结算的成功观察；playback 以实际下载接口成功为恢复证据，缓存命中不伪造成功。首次和恢复立即写入 `lastSucceededAt`，持续健康成功按 1 分钟采样；请求代际和既有恢复边界保持，回写失败不得改写原始 302/fallback 结果。
 5. 所有回写匹配加载时的 Cookie 密文、`config_version` 和 `updatedAt`；管理员更新 Cookie 后仍必须重新验证，旧播放请求不能覆盖新凭证的 `pending` 状态。
@@ -528,7 +528,7 @@ Token 撤销已复用现有设备/用户管理入口，没有创建第二套设�
 
 Cookie 不进入环境变量。Cookie 以密文保存；播放小号目标目录、appType 和 User-Agent 作为普通账号元数据管理。具体配置键在实现时同步 `docs/reference/configuration-reference.md`，明确生效方式和重启要求。
 
-个人账号路由已新增 Redis 与 `REDIS_URL`，但 Redis 只承载当前播放租约和转存配额；Redis 不可用时 Gateway 仍提供 Emby 透明代理并停止签发新的 115 直链。现行部署与验收边界见[端到端参考](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)，实施历史见[归档方案](../../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)。
+个人账号路由已新增 Redis 与 `REDIS_URL`，但 Redis 只承载当前播放租约和转存配额；Redis 不可用时 Gateway 仍提供 Emby 透明代理并停止签发新的 115 直链。现行部署与验收边界见[端到端参考](../../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)，实施历史见[归档方案](./p115-personal-account-routing-and-redis-quotas.md)。
 
 ## 分阶段落地
 
@@ -593,9 +593,9 @@ Cookie 不进入环境变量。Cookie 以密文保存；播放小号目标目录
 
 ## 已拆分的后续范围
 
-管理员共享/个人 playback 的统一目录路径输入、`targetParentPath` 展示快照、个人 Cookie 控制面、账号最大播放路数、套餐账号来源和 Redis 配额均已由[个人账号与 Redis 配额归档方案](../../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)完成实施；现行规则与未验收清单由[端到端参考](../../reference/p115-playback-end-to-end-flow.md)承接。本计划不再复制其 API、Web、migration 和验证清单。
+管理员共享/个人 playback 的统一目录路径输入、`targetParentPath` 展示快照、个人 Cookie 控制面、账号最大播放路数、套餐账号来源和 Redis 配额均已由[个人账号与 Redis 配额归档方案](./p115-personal-account-routing-and-redis-quotas.md)完成实施；现行规则与未验收清单由[端到端参考](../../../reference/p115-playback-end-to-end-flow.md)承接。本计划不再复制其 API、Web、migration 和验证清单。
 
-Gateway 不读取或返回本地媒体文件。115 DirectPlay 不适用或失败时固定透明回退 Emby/CloudDrive2；曾实现的 Gateway 本地直出方案已因职责边界不符而[撤销归档](../../archive/plan/architecture/strm-local-media-fallback.md)。
+Gateway 不读取或返回本地媒体文件。115 DirectPlay 不适用或失败时固定透明回退 Emby/CloudDrive2；曾实现的 Gateway 本地直出方案已因职责边界不符而[撤销归档](./strm-local-media-fallback.md)。
 
 ## 影响范围
 
@@ -707,14 +707,14 @@ Gateway 不读取或返回本地媒体文件。115 DirectPlay 不适用或失败
 - 在专用 `ember_integration_codex` 执行 `go test ./internal/services/directplay -run '^TestIntegration' -count=1 -timeout=180s`，13 个顶层测试及 2 个子测试全部通过、零跳过。
 - 补齐配置版本 migration 幂等、配置/健康竞态、共享与个人目录保存、最近任务成功采样及小连接池锁等待取消的真实 PostgreSQL 证据；其他既有 DirectPlay 集成也一并通过。
 - 首跑发现测试初始化在完整迁移后重新引入旧 source location 约束，导致个人账号换 Cookie 清空目录失败；补齐后续迁移重放顺序后完整复跑通过。没有修改生产 SQL 或业务逻辑。
-- 上述结果补充历史批次“数据库未执行”的记录，不追溯改写当时证据。115 Provider 仍为 fake，未启动项目服务，真实 Redis/115/Emby/播放器及性能收益仍未验证。详见 [测试指南](../../runbooks/testing.md)。
+- 上述结果补充历史批次“数据库未执行”的记录，不追溯改写当时证据。115 Provider 仍为 fake，未启动项目服务，真实 Redis/115/Emby/播放器及性能收益仍未验证。详见 [测试指南](../../../runbooks/testing.md)。
 
 ### 跨播放会话短期媒体解析复用（2026-09-21，代码与非数据库自动化已完成）
 
 - 背景：Infuse 8.5.3 实际起播日志中，同一媒体重复 GET 已命中最终直链缓存，但仍执行源路径解析与 playback 查重，单次约 0.77–1.74 秒；首次取链约 4.873 秒，不能归因于同一个问题。
 - 目标：同一 Server/用户/登录/设备、媒体路径、源和 playback 账号配置及凭证、Provider 参数和播放器 UA 在短期内复用已验证媒体结果；不按 PlaySessionId 隔离，Stopped 不清缓存，退出重播同样命中。
 - 边界：每个请求继续实时身份/证明、账号/套餐、Redis 准入及最终租约确认；新会话独立占用名额。命中只复用目标地址与内容身份，不复用任务 ID、首次创建标记、额度诊断或健康成功观察；访问记录仍按既有采样规则更新。
-- 有效期：本批最初记录的跨会话窗口为 30 秒；现行实现的跨会话新鲜度为固定 10 分钟、命中不续期，原始且独立确认仍活跃的会话可在保留期限内继续复用，均受依赖直链有效期与安全窗口限制。完整边界以 [Cookie 合同 9.1](../../reference/p115-cookie-playback-contract.md#91-同设备短期直链缓存ember-内部合同) 为准。配置/凭证变化隔离，非干净 active 状态绕过缓存并真实探测；错误、取消和最终租约确认失败不发布媒体缓存。
+- 有效期：本批最初记录的跨会话窗口为 30 秒；现行实现的跨会话新鲜度为固定 10 分钟、命中不续期，原始且独立确认仍活跃的会话可在保留期限内继续复用，均受依赖直链有效期与安全窗口限制。完整边界以 [Cookie 合同 9.1](../../../reference/p115-cookie-playback-contract.md#91-同设备短期直链缓存ember-内部合同) 为准。配置/凭证变化隔离，非干净 active 状态绕过缓存并真实探测；错误、取消和最终租约确认失败不发布媒体缓存。
 - 并发：相同用户/登录/设备/路径/UA 请求串行合并昂贵查询，等待者独立取消；获锁后重新加载账号状态。原低层 Resolve 和没有完整隔离上下文的请求不启用此缓存。
 - 非目标：不识别或拦截浏览预加载，不改变 GET/HEAD/Playing 合同，不缓存 HTTP 响应，不处理 302 后的 CDN 重试，不新增 schema、环境变量、依赖或后台刷新。
 - 验证：先补跨 session 重播的 Provider 调用次数失败回归，再覆盖隔离、TTL、不续期、Stopped、新 session 配额、账号失效、冷却探测、错误/取消、并发及日志脱敏；执行非数据库全量测试、相关 race、vet/build。真实客户端起播收益待部署验收，不由 fake 推断。
@@ -787,4 +787,4 @@ Gateway 不读取或返回本地媒体文件。115 DirectPlay 不适用或失败
 - `docs/reference/web-information-architecture.md`：管理员全局账号和播放分析页面职责。
 - 部署与测试 runbook：公网入口、原始 Emby 隔离、Cookie 轮换和故障排查。
 
-阶段 1 系统内置链路和阶段 2 运维能力完成测试与现行文档收口后，将本计划移入 `docs/archive/plan/architecture/`。用户自有账号、Redis 配额、OpenAPI 和多账号池由各自独立计划承接，不阻碍本计划按既定边界归档。
+2026-12-08 已按用户确认将阶段 2 运维能力（转存任务查询/重试与失败趋势、主动账号健康检查与 Bot 告警、单 Gateway playback 文件安全清理）拆出至 [115 直连播放运维与稳定性（阶段二）实现方案](../../../plan/architecture/p115-direct-play-operations.md)，并将本总计划迁入 `docs/archive/plan/architecture/emby-115-direct-play-gateway.md`，仅保留历史追溯价值；未执行的完整 CDN 合同与长期风控取证保留为未验边界，现行实现事实以 [系统架构](../../../system-architecture.md) 与 [端到端参考](../../../reference/p115-playback-end-to-end-flow.md) 为准。

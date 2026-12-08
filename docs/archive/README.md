@@ -46,6 +46,7 @@
   - 例如：[「播放分析」菜单合并方案](./plan/console-admin/playback-center-merge.md)
   - 例如：[控制台概览与账号中心布局改造方案](./plan/console-admin/console-overview-account-layout-redesign.md)
 - `architecture/`：设置中心、邮箱鉴权边界、前端工程质量、项目级日志、数据库迁移 baseline、数据库迁移自动应用、OSS 部署体验、schema 与部署基线等结构性方案
+  - [Emby–115 DirectPlay 总计划](./plan/architecture/emby-115-direct-play-gateway.md)（2026-12-08：阶段 1 播放数据面主体收口归档，阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md)）
   - [Gateway 客户端兼容与转存策略](./plan/architecture/gateway-client-compatibility.md)（2026-12-08：基于线上运行日志收口归档，未逐项抓包与客户端直连 CDN 体验保留为未验边界）
   - [Gateway 本地媒体源（硬盘优先）](./plan/architecture/gateway-local-media-source.md)（2026-12-01：代码、单测与部署文档收口并随 `v2.5.1` 上线，真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接）
   - [Gateway 只读路径优化](./plan/architecture/gateway-read-path-optimization.md)（2026-12-01：失败退避、专用连接池与图片缓存收口并随 `v2.5.0` 上线，真实流量收益观测由现行参考承接）

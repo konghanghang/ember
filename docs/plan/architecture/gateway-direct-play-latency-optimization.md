@@ -43,7 +43,7 @@
 以当前代码和现行文档为准：
 
 - 相关文档：
-  - `docs/plan/architecture/emby-115-direct-play-gateway.md`
+  - `docs/archive/plan/architecture/emby-115-direct-play-gateway.md`
   - `docs/archive/plan/architecture/gateway-read-path-optimization.md`
 - 相关服务与模块：
   - 传输层与代理：`services/api/internal/integrations/p115/cookie_transport.go`

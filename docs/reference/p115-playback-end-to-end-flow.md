@@ -6,7 +6,7 @@
 
 - Emby method/path/Header/DTO：看 [Emby 4.9 系列播放代理 API 合同](./emby-playback-proxy-contract.md)。
 - 115 Cookie/Web API、上传加密和直链安全：看 [115 Cookie 播放兼容合同](./p115-cookie-playback-contract.md)。
-- 当前系统内置链路的尚未完成项和阶段安排：看 [Emby 115 直连播放网关实施计划](../plan/architecture/emby-115-direct-play-gateway.md)。
+- 阶段 2 待开发运维能力（转存任务查询/重试、主动账号健康告警、playback 缓存安全清理）：看 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md)；原阶段 1 实施历史见 [Emby 115 直连播放网关总计划（已归档）](../archive/plan/architecture/emby-115-direct-play-gateway.md)。
 - 用户自有账号、套餐来源和 Redis 活跃数/转存配额的现行行为：看本文第 1.1 节；未执行受控验证由 [12.1 待验收清单](#121-个人账号与-redis-待验收清单) 维护。[个人账号实现方案](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md) 仅保留历史决策与验证记录。
 
 ## 1. 核心原则

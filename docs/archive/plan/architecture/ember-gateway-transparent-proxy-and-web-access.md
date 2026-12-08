@@ -16,7 +16,7 @@
 
 固定的 Emby SDK `4.9.3.0` OpenAPI 同时给出两个容易混淆的事实：Server base URL 包含 `/emby`，接口 path 本身写作 `/System/Info/Public`、`/Users/AuthenticateByName` 等根路径形态；生成的 `SystemInfoPublic` 参考页又把该接口标记为需要用户认证。真实 Infuse 的登录前行为与生成文档的认证标记存在冲突，不能继续靠路径名或经验猜测。
 
-现有 [Emby 115 直连播放网关实现方案](../../../plan/architecture/emby-115-direct-play-gateway.md) 负责 115 Provider、DirectPlay 和播放回退；本计划单独负责 Gateway 的通用反向代理、客户端路径兼容、登录前 bootstrap 和 Emby Web Surface 控制。两者共用同一个 `ember-gateway` 进程，但职责和验收条件不同。
+现有 [Emby 115 直连播放网关实现方案](./emby-115-direct-play-gateway.md) 负责 115 Provider、DirectPlay 和播放回退；本计划单独负责 Gateway 的通用反向代理、客户端路径兼容、登录前 bootstrap 和 Emby Web Surface 控制。两者共用同一个 `ember-gateway` 进程，但职责和验收条件不同。
 
 ## 目标
 
@@ -50,7 +50,7 @@
 - Emby 版本化协议：[Emby 4.9 系列播放代理 API 合同](../../../reference/emby-playback-proxy-contract.md)
 - 客户端能力矩阵：[Emby Gateway 客户端兼容矩阵](../../../reference/emby-client-compatibility-matrix.md)
 - 115 播放链路：[115 Cookie 直连播放端到端流程参考](../../../reference/p115-playback-end-to-end-flow.md)
-- 115 专项计划：[Emby 115 直连播放网关实现方案](../../../plan/architecture/emby-115-direct-play-gateway.md)
+- 115 专项计划：[Emby 115 直连播放网关实现方案](./emby-115-direct-play-gateway.md)
 - 部署入口：[Docker Compose 部署说明](../../../../infrastructure/docker/README.md)
 - Gateway HTTP 核心：`services/api/internal/playbackgateway/`
 - Gateway 运行时：`services/api/internal/playbackgateway/runtime.go`
@@ -434,7 +434,7 @@ npm --prefix services/web run build
 
 ### 归档时保留的证据边界
 
-- 115 CDN 完整响应头、HEAD/Range、全文件字节、Provider 长期风控和其他播放器仍由 [Emby 115 直连播放网关实现方案](../../../plan/architecture/emby-115-direct-play-gateway.md) 与客户端兼容矩阵跟踪，不属于本计划的通用代理/Web Surface 归档阻塞项。
+- 115 CDN 完整响应头、HEAD/Range、全文件字节、Provider 长期风控和其他播放器仍由 [Emby 115 直连播放网关实现方案](./emby-115-direct-play-gateway.md) 与客户端兼容矩阵跟踪，不属于本计划的通用代理/Web Surface 归档阻塞项。
 - Emby Web 播放 115 文件被用户明确排除，不表述为已兼容；Web 普通页面、登录、图片和 WebSocket 已完成实机验收。
 - Cloudflare Browser Insights 注入被 CSP 拦截，记录为用户接受的非阻断部署偏差；关闭页主体、状态和禁缓存语义已通过。
 - 原始 Emby 入口隔离按部署管理员确认收口；此前冲突的独立探测结果保留在本计划阶段 3 的证据边界中。
