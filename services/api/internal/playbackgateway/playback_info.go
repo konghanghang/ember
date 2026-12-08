@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 
 	"github.com/konghang/ember/backend/internal/services/directplay"
@@ -223,6 +224,9 @@ func (gateway *Gateway) observePlaybackInfoResponse(response *http.Response, rou
 	}
 	if written == 0 {
 		gateway.logger.Printf("[PlaybackGateway] code=playback_info_proof_rejected")
+		if retained > 0 {
+			gateway.warmPlaybackSources(nil, intents)
+		}
 		return nil
 	}
 	if response.Request != nil {
@@ -232,7 +236,7 @@ func (gateway *Gateway) observePlaybackInfoResponse(response *http.Response, rou
 	}
 	gateway.logger.Printf("[PlaybackGateway] code=playback_info_proof_recorded mappingId=%s itemId=%s count=%d",
 		routeContext.principal.MappingID, routeContext.playbackInfoItemID, written)
-	gateway.warmPlaybackSources(proofs)
+	gateway.warmPlaybackSources(proofs, intents)
 	for _, proof := range proofs {
 		if proof.transferIntent {
 			gateway.debugf("[PlaybackGateway] level=debug code=playback_transfer_intent_recorded message=\"客户端明确起播，授予短期新增转存许可\" itemRef=%s sessionRef=%s reasonCode=client_playback_requested ttlSeconds=%d",
@@ -243,28 +247,61 @@ func (gateway *Gateway) observePlaybackInfoResponse(response *http.Response, rou
 	return nil
 }
 
-// warmPlaybackSources 对已写入凭证的前若干个本地媒体路径投递非阻塞只读预热，
-// 让 PlaybackInfo 到视频请求之间的窗口提前完成源文件解析与 preID 读取；投递结果不影响响应。
-func (gateway *Gateway) warmPlaybackSources(proofs []PlaybackProof) {
+// warmPlaybackSources 对已写入凭证或已保留显式起播意图的前若干个本地媒体路径投递非阻塞只读预热，
+// 让 PlaybackInfo 到视频请求之间的窗口提前完成源文件解析与 preID 读取；
+// 两类候选统一按路径去重并受单次上限约束，意图分支仅接受非光盘/非清单本地媒体且不创建播放凭证。
+func (gateway *Gateway) warmPlaybackSources(proofs []PlaybackProof, intents []PlaybackProof) {
 	warmer, ok := gateway.directPlayService.(directPlaySourceWarmer)
 	if !ok {
 		return
 	}
 	seen := make(map[string]struct{}, maxPlaybackInfoWarmSources)
-	for _, proof := range proofs {
+	dispatch := func(candidate PlaybackProof, intentOnly bool) bool {
 		if len(seen) >= maxPlaybackInfoWarmSources {
+			return false
+		}
+		if candidate.IsRemote || !strings.HasPrefix(candidate.Path, "/") {
+			return true
+		}
+		if intentOnly && !isWarmableIntentCandidate(candidate) {
+			return true
+		}
+		if _, duplicate := seen[candidate.Path]; duplicate {
+			return true
+		}
+		seen[candidate.Path] = struct{}{}
+		accepted := warmer.WarmSource(directplay.SourceWarmRequest{Path: candidate.Path})
+		gateway.debugf("[PlaybackGateway] level=debug code=playback_source_warm_requested itemId=%s accepted=%t",
+			candidate.ItemID, accepted)
+		return true
+	}
+	for _, proof := range proofs {
+		if !dispatch(proof, false) {
 			return
 		}
-		if proof.IsRemote || !strings.HasPrefix(proof.Path, "/") {
-			continue
+	}
+	for _, intent := range intents {
+		if !dispatch(intent, true) {
+			return
 		}
-		if _, duplicate := seen[proof.Path]; duplicate {
-			continue
-		}
-		seen[proof.Path] = struct{}{}
-		accepted := warmer.WarmSource(directplay.SourceWarmRequest{Path: proof.Path})
-		gateway.debugf("[PlaybackGateway] level=debug code=playback_source_warm_requested itemId=%s accepted=%t",
-			proof.ItemID, accepted)
+	}
+}
+
+// isWarmableIntentCandidate 校验显式起播意图候选不属于光盘镜像或流媒体清单，避免扩大直链支持范围。
+func isWarmableIntentCandidate(intent PlaybackProof) bool {
+	if isUnsupportedWarmMediaType(intent.Container) {
+		return false
+	}
+	ext := strings.TrimPrefix(path.Ext(intent.Path), ".")
+	return !isUnsupportedWarmMediaType(ext)
+}
+
+func isUnsupportedWarmMediaType(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "iso", "bdmv", "m3u8", "mpd", "m4s":
+		return true
+	default:
+		return false
 	}
 }
 

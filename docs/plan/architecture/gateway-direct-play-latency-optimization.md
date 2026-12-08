@@ -1,8 +1,8 @@
 # Gateway 115 直链冷启动耗时优化方案
 
-> 状态：进行中（阶段一、二及阶段三基础实现已部署；Infuse 显式起播意图预热入口待补，真实预热收益待验收）
+> 状态：进行中（阶段一、二及阶段三基础实现已部署；阶段三补项“Infuse 显式起播意图预热入口”已完成代码与单测/race，待部署与真实验收）
 > 负责人：Ember
-> 更新时间：2026-11-29
+> 更新时间：2026-12-08
 
 ## 背景
 
@@ -55,7 +55,7 @@
   - `InitRapidUpload` 复用 UploadInfo 缓存与并发合并；`HashFileRange` 短期复用源签名链接，保留过期失效与单次重签边界。
   - `FindTargetFile` 使用 `150ms → 300ms → 500ms` 退避，保持总预算；单 Gateway 下仅在锁等待或目标代际变化时做锁内二次查重。
   - Gateway 在客户端 PlaybackInfo 成功发布普通播放凭证后投递预热；`WarmSource` 的源账号只读、缓存共享、并发和后台让路机制已实现。
-  - 对显式起播但 `SupportsDirectPlay=false` 的本地源，现有逻辑可以保留匹配起播意图，却因未写入普通播放凭证而提前返回，未投递预热。后续按需 GET 取得有效 proof 后才进入正式播放；该缺口列入阶段三补项，尚未实现。
+  - 对显式起播但 `SupportsDirectPlay=false` 的本地源（排除光盘镜像与流媒体清单），Gateway 在成功发布客户端观察后已可复用已保留意图投递只读预热，同时不创建普通播放凭证；后续按需 GET 取得有效 proof 后再进入正式播放（本地实现与 race/合同测试已完成，尚未部署）。
 - 现有限制：
   - 115 协议层多步强依赖串行状态，单次 RTT 过高时，任何多余往返都会线性放大首播延迟。
 
@@ -154,7 +154,7 @@
 5. **日志**：每次执行结束输出一条 `[DirectPlay] code=source_warm_finished result=<warmed|cached|skipped|failed> reason=<...> sourceResolveMs=<n> preIDMs=<n> durationMs=<n>`，不输出 Cookie、签名 URL 或源文件哈希。
 6. **连接池保活**：115 专用连接池空闲超时由 `90s` 延长到 `5m`，使间隔数分钟内的连续起播继续复用热连接。代理节点或 115 端是否会提前关闭空闲连接**未证实**，以上线后 `connectionReused` 观测为准；提前关闭的空闲连接由 Go `http.Transport` 读循环发现并剔除。
 
-#### 阶段三补项：Infuse 显式起播意图预热（待实施）
+#### 阶段三补项：Infuse 显式起播意图预热（已实现，待部署验收）
 
 **事实与缺口**：已观察到客户端 JSON POST 含合法 `IsPlayback=true`，Emby 成功响应的本地源因 `SupportsDirectPlay=false` 被记为 `direct_play_unsupported`，现有意图桥接保留该起播意图。当前预热依赖普通 proof 写入，因此这条分支没有 `playback_source_warm_requested` 或 `source_warm_finished`。客户端能力字段不一致的外部原因仍未证实，不通过修改 Emby 响应解决。
 
@@ -228,12 +228,11 @@
     - `p115.WithBackgroundDataPlane` / `ErrDataPlaneBusy`：后台请求逐次原子取现成令牌、忙时立即让路；源目录共享单飞在有正式请求时按普通优先级执行，最后一个正式请求离开时放弃该次读取并让剩余预热让路，让路失败时正式请求重读一次。
     - 采集白名单接纳 `source_warm_finished`、`source_warm_dropped`、`playback_source_warm_requested` 固定字段，跨语言合同新增预热日志 producer。
     - `p115account.Service.PeekActiveCredentialByRole` 与 `GetActiveRuntimeByRole` 只读加载 active 账号，不租用半开探测。
-    - Gateway 在 `PlaybackInfo` 凭证写入后投递预热（最多 `2` 个路径），未实现预热接口时不受影响。
+    - Gateway 在 `PlaybackInfo` 成功发布后对普通凭证及已保留显式起播意图（排除 `iso`/`bdmv`/`m3u8`/`mpd`/`m4s`）统一去重投递预热（最多 `2` 个路径），未实现预热接口时不受影响；已补齐意图预热、负向边界、跨集合去重/上限与旧发布取代不预热的单元测试与 `-race` 回归。
     - 115 专用连接池空闲超时 `90s → 5m`。
 - **剩余项**：
   - 阶段一/二已有实际调用裁剪和连接复用日志；代理线路是否优于直连仍需同条件对比，不把某次首次转存耗时当作普遍性能基准。
-  - 阶段三基础实现虽已部署，本轮 Infuse 显式起播分支未触发预热；完成“阶段三补项”的实现、mock/race 回归和文档同步前，不标记该缺口关闭。本次仅记录方案，不实施代码。
-  - 补项部署后再比较预热投递/完成、正式请求缓存命中、共享等待与连接复用，区分提前预热、晚到共享和未触发三种结果，确认真实收益。
+  - 阶段三补项已完成本地实现、`-race` 与 `make test-gateway-contract` 验证，待部署后在 Infuse 真实起播场景下对照预热投递/完成、正式请求缓存命中、共享等待与连接复用，确认真实收益。
 - **归档条件**：
   - 已采纳阶段的代码改动、单元测试、文档同步与上线后只读日志耗时对比均完成，且不再有待开发子项时，移入 `docs/archive/plan/architecture/`。
 
