@@ -34,10 +34,11 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-08，`docs/plan/` 共 8 份现行实施稿：7 份待开发、1 份处于观察期（无进行中计划）。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
+截至 2026-12-08，`docs/plan/` 共 9 份现行实施稿：8 份待开发、1 份处于观察期（无进行中计划）。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md)（待开发；从 DirectPlay 总计划拆出，覆盖转存任务查询/重试、主动账号健康告警与单 Gateway playback 文件安全清理）
+- [Gateway 本地媒体源多前缀映射](./architecture/gateway-local-media-multi-prefix.md)（待开发；扩展 `PLAYBACK_GATEWAY_LOCAL_MEDIA_PREFIX` 支持逗号分隔多前缀，使本地目录影片也可直出并在实时会话显示本地硬盘来源）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
 - [Telegram 通知静音规则](./bot-telegram/notification-mute-rules.md)（待开发；已有结果通知不等于静音治理）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
