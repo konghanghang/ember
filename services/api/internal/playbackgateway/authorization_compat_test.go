@@ -378,3 +378,99 @@ func TestGatewayLogsStructuredReasonCodeForTokenAndMappingErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestGatewayAcceptsCommaJoinedApplicationSchemes verifies that a single
+// application authorization header containing comma-joined MediaBrowser/Emby
+// segments is accepted while duplicate tokens, unknown schemes and malformed
+// segments remain fail-closed.
+func TestGatewayAcceptsCommaJoinedApplicationSchemes(t *testing.T) {
+	tests := []struct {
+		name        string
+		authHeader  string
+		directToken string
+		wantStatus  int
+		wantReason  string
+	}{
+		{
+			name:        "MediaBrowser token joined with Emby metadata",
+			authHeader:  `MediaBrowser Token="` + fixtureAccessToken + `", Emby UserId="u1", Client="App", Device="Phone", DeviceId="dev-1", Version="1.0"`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusNoContent,
+		},
+		{
+			name:       "MediaBrowser token joined with Emby metadata without direct token",
+			authHeader: `MediaBrowser Token="` + fixtureAccessToken + `", Emby UserId="u1", Client="App", Device="Phone", DeviceId="dev-1", Version="1.0"`,
+			wantStatus: http.StatusNoContent,
+		},
+		{
+			name:       "Emby metadata joined with MediaBrowser token",
+			authHeader: `Emby UserId="u1", Client="App", Device="Phone", DeviceId="dev-1", Version="1.0", MediaBrowser Token="` + fixtureAccessToken + `"`,
+			wantStatus: http.StatusNoContent,
+		},
+		{
+			name:        "duplicate token across comma-joined segments rejected",
+			authHeader:  `MediaBrowser Token="` + fixtureAccessToken + `", Emby Token="other-token", Client="App"`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusUnauthorized,
+			wantReason:  "reasonCode=token_invalid",
+		},
+		{
+			name:        "unknown scheme after comma rejected",
+			authHeader:  `MediaBrowser Token="` + fixtureAccessToken + `", Bearer UserId="u1"`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusUnauthorized,
+			wantReason:  "reasonCode=token_invalid",
+		},
+		{
+			name:        "trailing bare scheme after comma rejected",
+			authHeader:  `MediaBrowser Token="` + fixtureAccessToken + `", Emby `,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusUnauthorized,
+			wantReason:  "reasonCode=token_invalid",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			store := &fakeTokenService{principal: fixturePrincipal()}
+			gateway := newTestGateway(t, "http://upstream.invalid", store, &logs)
+			upstreamCalls := 0
+			gateway.proxy.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				upstreamCalls++
+				return &http.Response{
+					StatusCode: http.StatusNoContent,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    request,
+				}, nil
+			})
+
+			request := httptest.NewRequest(http.MethodGet, "/emby/Users/u1/Items", nil)
+			request.Header.Set(embyAuthorizationHeader, test.authHeader)
+			if test.directToken != "" {
+				request.Header.Set(accessTokenHeader, test.directToken)
+			}
+			response := httptest.NewRecorder()
+			gateway.ServeHTTP(response, request)
+
+			if response.Code != test.wantStatus {
+				t.Fatalf("status=%d, want %d; logs=%s", response.Code, test.wantStatus, logs.String())
+			}
+			_, resolved := store.snapshot()
+			if test.wantStatus == http.StatusNoContent {
+				if upstreamCalls != 1 || len(resolved) != 1 || resolved[0] != fixtureAccessToken {
+					t.Fatalf("upstreamCalls=%d resolved=%v", upstreamCalls, resolved)
+				}
+			} else {
+				if upstreamCalls != 0 || len(resolved) != 0 {
+					t.Fatalf("rejected request reached upstream=%d resolved=%d", upstreamCalls, len(resolved))
+				}
+				if test.wantReason != "" && !strings.Contains(logs.String(), test.wantReason) {
+					t.Fatalf("logs=%q, want %s", logs.String(), test.wantReason)
+				}
+			}
+			assertSecretsAbsent(t, logs.String(), fixtureAccessToken, "other-token")
+		})
+	}
+}

@@ -445,6 +445,9 @@ func parseApplicationAuthorizationFields(value string, headerKind applicationAut
 	fields := make(map[string]string, 6)
 	for {
 		position = skipOptionalWhitespace(value, position)
+		if len(fields) > 0 {
+			position = skipRepeatedApplicationSchemePrefix(value, position)
+		}
 		if position >= len(value) {
 			return nil, newApplicationAuthorizationFailure("expected_field", "", value, position)
 		}
@@ -490,6 +493,22 @@ func parseApplicationAuthorizationFields(value string, headerKind applicationAut
 		position++
 	}
 	return fields, nil
+}
+
+// skipRepeatedApplicationSchemePrefix skips an Emby or MediaBrowser scheme
+// prefix after a comma when clients or proxies fold two authorization headers
+// into one (e.g. MediaBrowser Token="...", Emby UserId="..."). It does not
+// consume a parameter name followed by '='.
+func skipRepeatedApplicationSchemePrefix(value string, position int) int {
+	offset, ok := applicationAuthorizationFieldsStart(value[position:], applicationHeaderEmby)
+	if !ok {
+		return position
+	}
+	next := skipOptionalWhitespace(value, position+offset)
+	if next < len(value) && value[next] == '=' {
+		return position
+	}
+	return next
 }
 
 // applicationAuthorizationFieldsStart recognizes the existing scheme/Header
