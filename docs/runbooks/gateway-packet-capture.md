@@ -145,7 +145,7 @@ HTTP 路径白名单已包含固定 `original.mp4`、`original.mkv`，可与 str
 python3 -B -m unittest discover -s scripts/gateway-capture/tests -v
 ```
 
-2026-10-25，基于 `master@8799688` 的采集增量在 Python `3.9.6` 原目录及独立复制目录均通过 39 项离线测试，10 个 Python 源文件编译/AST 检查通过。覆盖认证逐 code 过滤、路由/UA 分类、requestId 歧义与合法会话绑定例外、未知上游状态、累计快照语义及恶意嵌套 JSON。另用 Go 实际 `TimingDiagnostics.LogFields` 生成 miss/hit/bypass，再经过 Python `filter_line/build_summary`，确认新原因、计数、preIDCache 和 preIDWait 字段保留且累计快照摘要语义正确；整体记录见[主计划第 8 节](../plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。未执行新远端采集、部署或真实外部链路，不能证明实际命中率、客户端首帧或起播延迟。
+2026-10-25，基于 `master@8799688` 的采集增量在 Python `3.9.6` 原目录及独立复制目录均通过 39 项离线测试，10 个 Python 源文件编译/AST 检查通过。覆盖认证逐 code 过滤、路由/UA 分类、requestId 歧义与合法会话绑定例外、未知上游状态、累计快照语义及恶意嵌套 JSON。另用 Go 实际 `TimingDiagnostics.LogFields` 生成 miss/hit/bypass，再经过 Python `filter_line/build_summary`，确认新原因、计数、preIDCache 和 preIDWait 字段保留且累计快照摘要语义正确；整体记录见[主计划第 8 节](../archive/plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。未执行新远端采集、部署或真实外部链路，不能证明实际命中率、客户端首帧或起播延迟。
 
 2026-10-13，在修复提交 `248dedb6` 基础上的工具工作区，本机 Python `3.9.6` 通过 15 项离线测试和 8 个 Python 源文件编译检查；整体复制工具目录后，再次通过相同测试与 dry-run，验证其不依赖仓库工作目录。用已有抓包离线回放提取到 452 个 HTTP 事件、5 个视频请求响应配对和 9 个 TLS 连接，5 个视频结果与原报告一致。本次参数化后的新远端采集入口及其他操作系统尚未实机验收；此前真实采集只证明原始 Linux AF_PACKET 方法在目标部署可用。
 

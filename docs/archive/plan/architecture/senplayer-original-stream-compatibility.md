@@ -4,9 +4,9 @@
 > 负责人：Ember
 > 更新时间：2026-10-25（补记历史部署并完成验收交接）
 
-本文保留 2026-10-14 的受限原文件复用实现及历史证据。现行原文件资格以 [播放代理合同 5.2](../../../reference/emby-playback-proxy-contract.md#52-senplayer-originalmkv-抓包证据2026-10-14) 为准，当前转存策略以 [端到端参考 1.3](../../../reference/p115-playback-end-to-end-flow.md#13-新增转存起播许可) 为准；全部未完成客户端分项转交 [Gateway 主计划的历史计划验收承接](../../../plan/architecture/gateway-client-compatibility.md#历史计划验收承接)。
+本文保留 2026-10-14 的受限原文件复用实现及历史证据。现行原文件资格以 [播放代理合同 5.2](../../../reference/emby-playback-proxy-contract.md#52-senplayer-originalmkv-抓包证据2026-10-14) 为准，当前转存策略以 [端到端参考 1.3](../../../reference/p115-playback-end-to-end-flow.md#13-新增转存起播许可) 为准；全部未完成客户端分项转交 [Gateway 主计划的历史计划验收承接](./gateway-client-compatibility.md#历史计划验收承接)。
 
-2026-10-25 后续决策：用户确认在保留严格默认行为的基础上，新增管理员可开启的全局转存兼容模式，并接受开启后合格视频预读也可能产生首次转存。该扩展及图片、会话、续播问题统一由 [Gateway 客户端兼容与转存策略](../../../plan/architecture/gateway-client-compatibility.md) 承接；10 月 25 日增量已完成代码与本地验证，尚未部署或完成真实客户端验收。10 月 14 日的受限 MKV 复用已包含在下述 10 月 23 日历史部署中，两批状态分别记录。
+2026-10-25 后续决策：用户确认在保留严格默认行为的基础上，新增管理员可开启的全局转存兼容模式，并接受开启后合格视频预读也可能产生首次转存。该扩展及图片、会话、续播问题统一由 [Gateway 客户端兼容与转存策略](./gateway-client-compatibility.md) 承接；10 月 25 日增量已完成代码与本地验证，尚未部署或完成真实客户端验收。10 月 14 日的受限 MKV 复用已包含在下述 10 月 23 日历史部署中，两批状态分别记录。
 
 ## 背景与目标
 
@@ -75,10 +75,10 @@ SenPlayer `6.0.4` 实际播放 MKV 时使用缺失 `Static` 的 `original.mkv`�
 - [x] 抓包工具先复现原文件路径丢失与固定诊断被丢弃，再完成修复；`python3 -B -m unittest discover -s scripts/gateway-capture/tests -v` 17 项通过，含未知路径/evidence 和凭证脱敏保护。
 - [x] 当前工具离线回放本轮原始 PCAP，得到 330 个 HTTP 事件、14 个视频配对、0 个新 TLS 连接；条目/Range/状态/响应头耗时与之前受限补充解析一致。该回放对应旧部署的 Emby 回退样本，不是新 Gateway 的实际 302 验收。
 - [x] 自查触达链路：身份/证明 → 原文件匹配 → 账号/缓存/租约 → 锁内许可/配额/任务 → 代理回退及采集输出。P0/P1/P2/P3 本轮未发现需要修复的问题；现行文档已同步，链接与 diff 一致性检查完成。
-- [x] 已转交（未验收）：已有目标/缓存、缺失目标、详情浏览、拖动、暂停、停止和重播，以及真实 `302`、CDN Range、字幕和完整播放，见 [Gateway 主计划承接清单](../../../plan/architecture/gateway-client-compatibility.md#历史计划验收承接)。10 月 14 日抓包只证明 Emby 回退样本，10 月 23 日部署记录不替代上述实机验收。
+- [x] 已转交（未验收）：已有目标/缓存、缺失目标、详情浏览、拖动、暂停、停止和重播，以及真实 `302`、CDN Range、字幕和完整播放，见 [Gateway 主计划承接清单](./gateway-client-compatibility.md#历史计划验收承接)。10 月 14 日抓包只证明 Emby 回退样本，10 月 23 日部署记录不替代上述实机验收。
 
 ## 落地后文档处理
 
-实现和自动化已完成，正式适用条件已进入 [播放代理合同](../../../reference/emby-playback-proxy-contract.md)、[客户端矩阵](../../../reference/emby-client-compatibility-matrix.md) 和 [系统架构](../../../system-architecture.md)。2026-10-25 按已确认的盘点处理范围，把全部剩余客户端验收交给 [Gateway 主计划](../../../plan/architecture/gateway-client-compatibility.md#历史计划验收承接)，本计划归档到 `docs/archive/plan/architecture/`，同步计划、归档和盘点索引。
+实现和自动化已完成，正式适用条件已进入 [播放代理合同](../../../reference/emby-playback-proxy-contract.md)、[客户端矩阵](../../../reference/emby-client-compatibility-matrix.md) 和 [系统架构](../../../system-architecture.md)。2026-10-25 按已确认的盘点处理范围，把全部剩余客户端验收交给 [Gateway 主计划](./gateway-client-compatibility.md#历史计划验收承接)，本计划归档到 `docs/archive/plan/architecture/`，同步计划、归档和盘点索引。
 
 本文只保留历史实现、10 月 14 日本地检查及旧部署抓包、10 月 23 日部署记录；真实 115 重定向与播放器效果继续保持未验收，不由归档动作关闭。本次未重跑业务测试、读取当前线上状态或执行真实播放。原始 PCAP、源码下载和私有分析产物始终保留在仓库外，不作为 fixture 提交。

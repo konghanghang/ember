@@ -46,10 +46,11 @@
   - 例如：[「播放分析」菜单合并方案](./plan/console-admin/playback-center-merge.md)
   - 例如：[控制台概览与账号中心布局改造方案](./plan/console-admin/console-overview-account-layout-redesign.md)
 - `architecture/`：设置中心、邮箱鉴权边界、前端工程质量、项目级日志、数据库迁移 baseline、数据库迁移自动应用、OSS 部署体验、schema 与部署基线等结构性方案
+  - [Gateway 客户端兼容与转存策略](./plan/architecture/gateway-client-compatibility.md)（2026-12-08：基于线上运行日志收口归档，未逐项抓包与客户端直连 CDN 体验保留为未验边界）
   - [Gateway 本地媒体源（硬盘优先）](./plan/architecture/gateway-local-media-source.md)（2026-12-01：代码、单测与部署文档收口并随 `v2.5.1` 上线，真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接）
   - [Gateway 只读路径优化](./plan/architecture/gateway-read-path-optimization.md)（2026-12-01：失败退避、专用连接池与图片缓存收口并随 `v2.5.0` 上线，真实流量收益观测由现行参考承接）
   - [115 个人账号与 Redis 配额](./plan/architecture/p115-personal-account-routing-and-redis-quotas.md)（2026-10-25：四阶段实施与数据库专项完成，真实外部验收由[端到端参考](../reference/p115-playback-end-to-end-flow.md)承接）
-  - [115 新增转存起播许可](./plan/architecture/p115-transfer-playback-intent.md)、[SenPlayer 原文件播放兼容](./plan/architecture/senplayer-original-stream-compatibility.md)（2026-10-25：实现已完成，未完成取证和观察项转交[客户端兼容主计划](../plan/architecture/gateway-client-compatibility.md)，不等于实机验收通过）
+  - [115 新增转存起播许可](./plan/architecture/p115-transfer-playback-intent.md)、[SenPlayer 原文件播放兼容](./plan/architecture/senplayer-original-stream-compatibility.md)（2026-10-25：实现已完成，未完成取证和观察项转交[客户端兼容主计划](./plan/architecture/gateway-client-compatibility.md)，不等于实机验收通过）
   - 例如：[GitHub 开放问题零迁移修复计划](./plan/architecture/github-issue-remediation.md)（本地签名提交与 fake 验收完成，未发布）
   - 例如：[Gateway 媒体路径诊断日志方案](./plan/architecture/gateway-media-path-diagnostics.md)
   - 例如：[Gateway 透明代理与 Web 访问控制方案](./plan/architecture/ember-gateway-transparent-proxy-and-web-access.md)

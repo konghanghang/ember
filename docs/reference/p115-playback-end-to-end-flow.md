@@ -96,7 +96,7 @@ DirectPlay 先保留现有缓存/目标查重行为；内容锁内再次确认�
 
 默认严格模式保留新增转存起播许可，不因详情页可能需要截图而放开转存；管理员另行开启兼容模式时沿用前节的独立准入策略。用户已接受本部署未挂载真实媒体时的详情探测 404，并于同日反馈正常播放没有问题；若缺图假设成立，视频读取失败仍可能使自动生成缩略图失败。正常播放的用户实测结果不证明缺图假设，也不替代首次新转存、停止后重播等分项取证。
 
-该假设由 [Gateway 主计划的独立观察项](../plan/architecture/gateway-client-compatibility.md#独立观察infuse-thumb-与详情视频探测) 继续维护。后续如获授权，先核对单集 thumb 是否存在且能由 Emby 提供；若确有缺图且决定执行对照，再通过既有刮削流程补齐图片，对比相同客户端、相同浏览操作下的视频请求。记录 Infuse 缓存状态，并用此前未打开的单集作对照，避免把缓存命中误判为补图效果。尚未执行补图或真实客户端对照，当前记录不要求必须补图，也不把假设观察并入播放通过结论。
+该假设由 [Gateway 主计划的独立观察项](../archive/plan/architecture/gateway-client-compatibility.md#独立观察infuse-thumb-与详情视频探测) 继续维护。后续如获授权，先核对单集 thumb 是否存在且能由 Emby 提供；若确有缺图且决定执行对照，再通过既有刮削流程补齐图片，对比相同客户端、相同浏览操作下的视频请求。记录 Infuse 缓存状态，并用此前未打开的单集作对照，避免把缓存命中误判为补图效果。尚未执行补图或真实客户端对照，当前记录不要求必须补图，也不把假设观察并入播放通过结论。
 
 ### 1.5 本地媒体源（硬盘优先，可选）
 
@@ -541,7 +541,7 @@ sequenceDiagram
 
 preID 缓存仅保留验证过的前至多 128 KiB 哈希与字节数，最多 1024 条 LRU，成功读取后固定 10 分钟且命中不续期；过期/时钟回退丢弃，无后台刷新。key 绑定 source 账号、Provider UID、正 `DownloadCacheVersion`、精确 Cookie、AppType/source UA 等 Provider 参数、文件 ID/pickCode/完整 SHA1/Size 与范围，不包含用户、playback 目标、设备、会话或播放器 UA。每个请求仍执行源路径观察和各自的权限、租约、目标双查、任务、配额、上传及复核；challenge 始终真实读取。
 
-同键 owner 使用本请求 context，失败或取消不发布，等待者取消不影响 owner；后续等待者可用自己的 context 重新读取。成功 preID 可在目标上传前发布，后续目标失败不撤销已验证源哈希。命中不能伪造 preID 网络/账号恢复成功，source 实际路径成功的健康回写保持。实施与等工作量验证记录见[主计划第 8 节](../plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)，fake 减少读取不证明真实命中率、首帧或起播延迟改善。
+同键 owner 使用本请求 context，失败或取消不发布，等待者取消不影响 owner；后续等待者可用自己的 context 重新读取。成功 preID 可在目标上传前发布，后续目标失败不撤销已验证源哈希。命中不能伪造 preID 网络/账号恢复成功，source 实际路径成功的健康回写保持。实施与等工作量验证记录见[主计划第 8 节](../archive/plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)，fake 减少读取不证明真实命中率、首帧或起播延迟改善。
 
 ### 7.1 Transfer task 状态
 
@@ -688,9 +688,9 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 自动化测试不得请求真实 Emby/115。真实验证必须使用测试账号/文件并取得明确授权，不能把 fake、数据库或一次性 Provider 检查表述为 Infuse 已可用。
 
-2026-10-25 首轮三批次基线为 `master@30fb9a4d`，后续协议增量已完成认证 scheme、复杂 PlaybackInfo/多源、实际视频 UA、条件 Range、非加速媒体代理与无会话首请求补查的定向回归，以及全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 和独立代码审查；记录见[主计划第 7 节](../plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)，入口见[测试指南](../runbooks/testing.md)。普通字幕/HLS/Audio/Download/Sync 只验证受保护透明代理，Audio/Sync 不增加专用能力，Download 不证明新增套餐权益；本轮不增加 Web UI、配置、migration 或 CORS，未部署，不把历史 Infuse/SenPlayer 实测扩展为这些新增形态已验收。
+2026-10-25 首轮三批次基线为 `master@30fb9a4d`，后续协议增量已完成认证 scheme、复杂 PlaybackInfo/多源、实际视频 UA、条件 Range、非加速媒体代理与无会话首请求补查的定向回归，以及全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 和独立代码审查；记录见[主计划第 7 节](../archive/plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)，入口见[测试指南](../runbooks/testing.md)。普通字幕/HLS/Audio/Download/Sync 只验证受保护透明代理，Audio/Sync 不增加专用能力，Download 不证明新增套餐权益；本轮不增加 Web UI、配置、migration 或 CORS，未部署，不把历史 Infuse/SenPlayer 实测扩展为这些新增形态已验收。
 
-同日基于 `master@8799688` 的采集/缓存/preID 优化已完成身份/并发/失败回归、全量非数据库 Go 测试、DirectPlay/账号/配额/115 Adapter/Gateway 五包 race、vet/build 与独立审查。两个用户、两个个人目标的顺序和重叠 fake 均验证 preID 读取 `2→1`，source 解析、目标双查、两次独立上传/复核/取链、两份任务和每用户一次配额保持；完整计数见[Cookie 合同 9.2](./p115-cookie-playback-contract.md#92-preid-成功结果复用ember-内部合同)。Python `3.9.6` 在原目录及独立复制目录的 39 项离线测试、10 个源文件编译/AST，以及 Go 实际日志字段→Python 过滤/摘要串接复验通过；结果见[主计划第 8 节](../plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。未部署或请求真实 Emby/115/数据库，这些结果不证明真实命中率、首帧或起播延迟。
+同日基于 `master@8799688` 的采集/缓存/preID 优化已完成身份/并发/失败回归、全量非数据库 Go 测试、DirectPlay/账号/配额/115 Adapter/Gateway 五包 race、vet/build 与独立审查。两个用户、两个个人目标的顺序和重叠 fake 均验证 preID 读取 `2→1`，source 解析、目标双查、两次独立上传/复核/取链、两份任务和每用户一次配额保持；完整计数见[Cookie 合同 9.2](./p115-cookie-playback-contract.md#92-preid-成功结果复用ember-内部合同)。Python `3.9.6` 在原目录及独立复制目录的 39 项离线测试、10 个源文件编译/AST，以及 Go 实际日志字段→Python 过滤/摘要串接复验通过；结果见[主计划第 8 节](../archive/plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。未部署或请求真实 Emby/115/数据库，这些结果不证明真实命中率、首帧或起播延迟。
 
 2026-10-17 二轮修复的自动化证据：`080be97`（A）、`da4d64a`（B）、`d3f6fed`（C）对应工作区均通过 API `go vet ./...`、`go test ./...`、`go build ./...`；B 的 Gateway、C 的 Provider/账号/DirectPlay/Gateway 另有 race 验证。新增 fake/SQL mock 覆盖文件错误与健康隔离、errno、断连后停止释放、设备与凭证合并键、每 mapping 配额及淘汰、假时钟阶段预算、取消日志、秒传观测、UID 桶与提交后清理。该批验证未启用真实 PostgreSQL 集成，也未请求真实 Emby/115/Redis 或播放器，不能并入历史真实验收结论。
 
@@ -779,7 +779,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 ## 12. 建议的后续顺序
 
 1. 需要数据库复验时，在专用 `EMBER_INTEGRATION_DATABASE_URL` 隔离库重跑既有 migration/约束及相关生命周期用例；A–C 没有新增 schema，tombstone 提交后 UID 清理的 SQL mock 不能代替真实 PostgreSQL 验证。
-2. 用户明确授权后，按下列清单验证个人 Cookie 固定 UA、单 Gateway Redis 断连/恢复、HEAD/Playing/Progress/Stopped 与 `5/10` 配额边界。起播许可、SenPlayer 和其他客户端的播放分项由 [Gateway 主计划](../plan/architecture/gateway-client-compatibility.md#历史计划验收承接) 维护。
+2. 用户明确授权后，按下列清单验证个人 Cookie 固定 UA、单 Gateway Redis 断连/恢复、HEAD/Playing/Progress/Stopped 与 `5/10` 配额边界。起播许可、SenPlayer 和其他客户端的播放分项由 [Gateway 主计划](../archive/plan/architecture/gateway-client-compatibility.md#历史计划验收承接) 维护。
 3. 独立推进 115 CDN 完整响应合同、保留文件容量治理和主动账号健康告警；不得把这些后续项塞回当前 Redis 配额状态机。
 
 ### 12.1 个人账号与 Redis 待验收清单

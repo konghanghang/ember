@@ -110,13 +110,13 @@ go build ./...
 
 ### 3.3 2026-10-25 后续协议兼容增量
 
-首轮三批次实现基线为 `master@30fb9a4d`。后续增量包括三种应用头的 scheme 大小写、复杂 PlaybackInfo/多媒体源、视频 UA、条件 Range、非加速接口透明代理，以及 2.3 中有合同依据的无会话首请求补查。`authorization_scheme_test.go`、`client_protocol_regression_test.go`、`stream_first_test.go` 的定向回归和既有补查/原文件/许可/固定会话回归通过；随后全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 与独立代码审查完成，详细结果见[主计划第 7 节](../plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)。这些结果属于本地自动化验证。
+首轮三批次实现基线为 `master@30fb9a4d`。后续增量包括三种应用头的 scheme 大小写、复杂 PlaybackInfo/多媒体源、视频 UA、条件 Range、非加速接口透明代理，以及 2.3 中有合同依据的无会话首请求补查。`authorization_scheme_test.go`、`client_protocol_regression_test.go`、`stream_first_test.go` 的定向回归和既有补查/原文件/许可/固定会话回归通过；随后全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 与独立代码审查完成，详细结果见[主计划第 7 节](../archive/plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)。这些结果属于本地自动化验证。
 
 本轮未增加 Web UI、配置、数据库 migration 或 CORS 支持；跨域 Web、115 音频/下载加速、云端 HLS 和字幕转换保持独立后续范围。以上不是新一轮实机验收，表中的历史客户端证据不据此升级；仍须记录实际部署提交、Emby/客户端版本、平台，以及登录、选源、字幕、拖动/续播和停止的分项结果。
 
 ## 4. Infuse 扫库与 Token Store
 
-2026-10-25 客户端兼容收口：独立图片路由、会话大小写、可信固定会话重新核验和可选兼容准入已完成代码与本地 fake/race 验证；设置中心复用既有 enum 控件并覆盖严格→兼容→严格保存，未新增生产 UI 特判。真实 Yamby 首页、SenPlayer 首次/复用转存、CDN Range、字幕和长时间续播仍未复验，不能把这些自动化结果填成目标客户端已通过。实施与剩余验收见 [Gateway 客户端兼容计划](../plan/architecture/gateway-client-compatibility.md)。
+2026-10-25 客户端兼容收口：独立图片路由、会话大小写、可信固定会话重新核验和可选兼容准入已完成代码与本地 fake/race 验证；设置中心复用既有 enum 控件并覆盖严格→兼容→严格保存，未新增生产 UI 特判。真实 Yamby 首页、SenPlayer 首次/复用转存、CDN Range、字幕和长时间续播仍未复验，不能把这些自动化结果填成目标客户端已通过。实施与剩余验收见 [Gateway 客户端兼容计划](../archive/plan/architecture/gateway-client-compatibility.md)。
 
 Infuse 会并发请求 Views、VirtualFolders、DisplayPreferences、Items、Latest 和 Resume。每个请求仍执行当前 Token 映射、撤销与用户状态检查，不增加 Principal TTL 缓存：
 

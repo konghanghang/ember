@@ -156,7 +156,7 @@ Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap �
 - `playback_transfer_tasks` 已落库，但管理员 transfer 查询、手工重试和失败趋势尚未实现。
 - 被动运行期健康回写和共享冷却已完成；主动账号健康检查、Bot 告警和自然发生的生产故障恢复观察尚未完成。
 - playback 文件仍无限保留；基于 `lastAccessedAt`、现有 Redis 活跃播放和容量水位的 dry-run/串行清理、删除前 provenance 复核尚未实现。`DeleteFile` 当前只有 Adapter 和测试，没有生产业务调用方；多实例互斥不属于当前单 Gateway 范围。
-- 媒体/直链缓存及 preID 成功复用已完成本地实现，源解析和目标查重可在符合现行身份、账号与租约检查时命中媒体缓存；真实命中率、客户端复用与准备耗时收益仍未验证。最新优化和验收进度由[客户端兼容主计划](./gateway-client-compatibility.md)维护。
+- 媒体/直链缓存及 preID 成功复用已完成本地实现，源解析和目标查重可在符合现行身份、账号与租约检查时命中媒体缓存；真实命中率、客户端复用与准备耗时收益仍未验证。最新优化和验收进度由[客户端兼容主计划](../../archive/plan/architecture/gateway-client-compatibility.md)维护。
 - 两次历史 Token Store error 已补分类诊断，但底层原因仍需后续自然日志复验；这属于观察项，不把旧日志猜测为连接池耗尽。
 - [客户端矩阵](../../reference/emby-client-compatibility-matrix.md)已记录 2026-09-29 Yamby 登录及 SystemInfo/Views/Items/Resume/Latest `200`；当前仍缺首页图片修复后的复测和新版本播放/回归取证，由客户端兼容主计划承接，不把历史登录成功扩大为最新完整验收。
 

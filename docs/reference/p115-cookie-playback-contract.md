@@ -593,7 +593,7 @@ playbackAccountId + SHA1 + size
 
 ### 9.2 preID 成功结果复用（Ember 内部合同）
 
-2026-10-25 用户授权在采集与缓存诊断之后优化重复 preID 读取；实现与本地验证记录见[主计划第 8 节](../plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。本层不改变 115 请求/响应协议，也不据上游持久缓存实现扩大凭据或转存权限。
+2026-10-25 用户授权在采集与缓存诊断之后优化重复 preID 读取；实现与本地验证记录见[主计划第 8 节](../archive/plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。本层不改变 115 请求/响应协议，也不据上游持久缓存实现扩大凭据或转存权限。
 
 - 缓存位于 DirectPlay，仅在目标第二次查重未命中、转存许可、配额预留及任务 `Initializing` 之后使用；保存经过 `validateRangeHash` 校验的前至多 128 KiB SHA1 和字节数。challenge 仍实际读取，不命中本缓存。
 - key 使用长度编码摘要绑定 source 账号 ID、Provider UID、正 `DownloadCacheVersion`、精确凭据及 Provider 参数、文件 ID/pickCode/完整 SHA1/Size 和范围；不绑定 playback、用户、设备、会话或播放器 UA，source UA 仍属于 key。当前调用必须先取得有效源文件身份。未知配置版本、恢复探测或不完整身份直接 bypass，不读取、合并或填充缓存。

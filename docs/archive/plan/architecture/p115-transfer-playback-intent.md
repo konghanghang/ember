@@ -4,9 +4,9 @@
 > 负责人：Ember
 > 更新时间：2026-10-25（完成验收交接，保留历史验证证据）
 
-本文只保留严格起播许可的历史实现和验证过程；现行规则以 [Emby 播放合同的新增转存起播许可](../../../reference/emby-playback-proxy-contract.md#新增转存起播许可ember-内部策略) 与 [端到端参考 1.3](../../../reference/p115-playback-end-to-end-flow.md#13-新增转存起播许可) 为准。未完成的分项取证和 thumb 假设观察已转交 [Gateway 主计划的历史计划验收承接](../../../plan/architecture/gateway-client-compatibility.md#历史计划验收承接)，归档不表示真实分项通过。
+本文只保留严格起播许可的历史实现和验证过程；现行规则以 [Emby 播放合同的新增转存起播许可](../../../reference/emby-playback-proxy-contract.md#新增转存起播许可ember-内部策略) 与 [端到端参考 1.3](../../../reference/p115-playback-end-to-end-flow.md#13-新增转存起播许可) 为准。未完成的分项取证和 thumb 假设观察已转交 [Gateway 主计划的历史计划验收承接](./gateway-client-compatibility.md#历史计划验收承接)，归档不表示真实分项通过。
 
-2026-10-25 后续决策：用户确认保留本方案的严格模式为默认，并另提供管理员可显式开启的全局兼容模式；开启后，合格原文件视频 GET 可在现有身份、媒体证明、并发、内容锁和配额边界内触发首次转存，接受包括 Infuse 在内的预读可能产生转存。HEAD 仍不得新增转存。该日兼容扩展已完成代码和本地验证，尚未部署或真实客户端验收，设计与验收由 [Gateway 客户端兼容与转存策略](../../../plan/architecture/gateway-client-compatibility.md) 承接，不将兼容准入伪装成客户端明确起播。
+2026-10-25 后续决策：用户确认保留本方案的严格模式为默认，并另提供管理员可显式开启的全局兼容模式；开启后，合格原文件视频 GET 可在现有身份、媒体证明、并发、内容锁和配额边界内触发首次转存，接受包括 Infuse 在内的预读可能产生转存。HEAD 仍不得新增转存。该日兼容扩展已完成代码和本地验证，尚未部署或真实客户端验收，设计与验收由 [Gateway 客户端兼容与转存策略](./gateway-client-compatibility.md) 承接，不将兼容准入伪装成客户端明确起播。
 
 ## 背景与当前事实
 
@@ -85,8 +85,8 @@ proof、独立起播许可与播放关联分别保留全局 4096 条、每 mappi
 - [x] 响应发布原子保护、两类请求期令牌清理与日志分类修复；旧客户端 body 晚完成覆盖新许可的新增回归也已收口。
 - [x] 补充修复后的全量 Go 非集成、关键 race、vet/build 和文档一致性复验。
 - [x] 2026-09-22 用户实测反馈正常播放没有问题；证据来源为用户反馈。
-- [x] 已转交（未验收）：首次新转存、停止后再次浏览和重播等分项操作与日志对照，见 [Gateway 主计划承接清单](../../../plan/architecture/gateway-client-compatibility.md#历史计划验收承接)；不将正常播放反馈扩展为所有场景通过。
-- [x] 已转交（未证实）：单集 thumb 状态、必要且经授权的补图前后对照及 Infuse 缓存控制，见 [主计划独立观察项](../../../plan/architecture/gateway-client-compatibility.md#独立观察infuse-thumb-与详情视频探测)；不把观察写成必须补图，也不以详情探测 404 推断播放无影响。
+- [x] 已转交（未验收）：首次新转存、停止后再次浏览和重播等分项操作与日志对照，见 [Gateway 主计划承接清单](./gateway-client-compatibility.md#历史计划验收承接)；不将正常播放反馈扩展为所有场景通过。
+- [x] 已转交（未证实）：单集 thumb 状态、必要且经授权的补图前后对照及 Infuse 缓存控制，见 [主计划独立观察项](./gateway-client-compatibility.md#独立观察infuse-thumb-与详情视频探测)；不把观察写成必须补图，也不以详情探测 404 推断播放无影响。
 
 验证命令在 `services/api` 工作目录执行：
 
@@ -107,4 +107,4 @@ go build ./...
 
 稳定合同已同步到 [系统架构](../../../system-architecture.md)、[Emby 播放合同](../../../reference/emby-playback-proxy-contract.md) 与 [115 端到端参考](../../../reference/p115-playback-end-to-end-flow.md)，乱序与日志修复的自动化清单已收口。2026-09-22 正常播放反馈保留为历史用户证据，不扩大为首次转存、停止后浏览/重播或 thumb 假设已经通过。
 
-2026-10-25 按已确认的盘点处理范围，将全部剩余分项交给 [Gateway 主计划](../../../plan/architecture/gateway-client-compatibility.md#历史计划验收承接)，本计划归档至 `docs/archive/plan/architecture/` 并同步计划、归档和盘点入口。归档后仅作历史追溯，当前合同和验收状态分别在现行参考及承接清单维护；本次归档未重跑业务测试或执行真实客户端验证。
+2026-10-25 按已确认的盘点处理范围，将全部剩余分项交给 [Gateway 主计划](./gateway-client-compatibility.md#历史计划验收承接)，本计划归档至 `docs/archive/plan/architecture/` 并同步计划、归档和盘点入口。归档后仅作历史追溯，当前合同和验收状态分别在现行参考及承接清单维护；本次归档未重跑业务测试或执行真实客户端验证。

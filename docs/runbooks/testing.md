@@ -72,7 +72,7 @@ go test -race ./internal/playbackgateway -run '^TestGateway(ApplicationAuthoriza
 - `client_protocol_regression_test.go` 覆盖复杂多 MediaSources 按 ID 选择、音轨/字幕/空数组/未知字段原字节保持、实际视频 UA、Range/If-Range 的 200/206/416 与 HEAD，以及普通字幕/HLS/Audio/Download/Sync 的受保护透传和上游拒绝。Audio/Sync 只证明通用代理，Download 不证明新增套餐下载权益。
 - `stream_first_test.go` 覆盖显式 Static、唯一媒体源且完全无会话的扩展名 stream / 固定 original；original 必须显式带同扩展名 Container，stream 的可选 Container 必须一致，DeviceId 唯一且匹配 Principal。检查未知/选流参数、缺 Static/源、空会话 key、固定会话冷 proof、重复身份参数、manifest、歧义/错配、补查和 DirectPlay 失败时原 URL/RawQuery/Range/Header 保持，以及 strict/compatible、HEAD 禁新增、Size=0、取消等待与发布隔离。
 
-随后复用前述 Gateway/DirectPlay/配额专项覆盖固定会话 live binding、旧 plain stream 权威 fallback、停止、许可和租约回归，再执行 `go test ./... -skip 'Integration|PostgreSQL' -count=1`、`go vet ./...` 与 `go build ./...`。本增量不新增 Web UI、配置或 migration，也不实施 CORS；测试不得启动服务或请求真实 Emby、115、Redis、数据库。最终执行结果记录在[主计划第 7 节](../plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)，不能用定向通过替代整体验证。
+随后复用前述 Gateway/DirectPlay/配额专项覆盖固定会话 live binding、旧 plain stream 权威 fallback、停止、许可和租约回归，再执行 `go test ./... -skip 'Integration|PostgreSQL' -count=1`、`go vet ./...` 与 `go build ./...`。本增量不新增 Web UI、配置或 migration，也不实施 CORS；测试不得启动服务或请求真实 Emby、115、Redis、数据库。最终执行结果记录在[主计划第 7 节](../archive/plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)，不能用定向通过替代整体验证。
 
 2026-11-01 的通用 JSON 事件/回退活动/兼容子限额增量沿用上述命令：`session_content_type_test.go` 覆盖缺失及误标 Header、原请求保真和上游失败，`fallback_activity_test.go` 覆盖无 115 租约的 proof 重新核验、停止/身份/源/重复字段及丢失租约不得重新分类；`compatibility_limits_test.go` 覆盖共享 500ms 读取预算、配置失败和 proof 替换。DirectPlay `compatibility_quota_test.go` 验证真实编排中的多范围记账/退款与写入前拒绝，p115quota `transfer_scopes_test.go` 将同一并发/跨日/幂等合同分别运行于 memory fake 和 miniredis Lua；不依赖真实 Redis。首次转存归因新增 `session_playback`，配额拒绝为 `compatibility_quota_exceeded`；采集白名单/脱敏必须一并回归。
 
@@ -91,7 +91,7 @@ go test -race ./internal/services/directplay -skip 'Integration|PostgreSQL' -cou
 
 采集工具在仓库根运行 `python3 -B -m unittest discover -s scripts/gateway-capture/tests -v`，使用合成 PCAP、fake socket 和 mock SSH。覆盖固定路由模板与 UA、有界认证逐 code 过滤、恶意嵌套 JSON、requestId 歧义和明确会话绑定例外、上游 unknown、图片最终状态、独立阶段统计、最终决策缓存计数、累计容量快照及 preIDWait 新字段；不按时间跨 PCAP/日志 join。详细输出合同见[抓包手册](./gateway-packet-capture.md#4-离线分析与对照)。
 
-最后复用全量非数据库 Go 测试、相关包 race、vet/build 和独立审查，执行结果单独记入[主计划第 8 节](../plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。本轮没有 Web UI、配置、migration、图片/字幕缓存、预热、负缓存或连接池调参；测试不启动项目服务、不访问真实外部系统或数据库。实际命中率和准备耗时仍须经授权部署后测量。
+最后复用全量非数据库 Go 测试、相关包 race、vet/build 和独立审查，执行结果单独记入[主计划第 8 节](../archive/plan/architecture/gateway-client-compatibility.md#8-采集缓存诊断与-preid-复用2026-10-25)。本轮没有 Web UI、配置、migration、图片/字幕缓存、预热、负缓存或连接池调参；测试不启动项目服务、不访问真实外部系统或数据库。实际命中率和准备耗时仍须经授权部署后测量。
 
 2026-10-25 在 `master@8799688` 加本轮增量上，`go test ./... -skip 'Integration|PostgreSQL' -count=1 -timeout=180s`、DirectPlay/p115account/p115quota/integrations/p115/playbackgateway 五包同范围 race、全量 `go vet ./...` 与 `go build ./...` 均通过，独立审查问题已收口。Python `3.9.6` 原目录和独立复制目录的 39 项离线测试、10 个源文件编译/AST 检查通过；另以 Go 实际 `TimingDiagnostics.LogFields` 串接 Python `filter_line/build_summary` 复验 miss/hit/bypass、新原因/快照/preID 字段及累计摘要语义。这些本地验证没有使用真实 Emby、115 或数据库。
 
@@ -214,7 +214,7 @@ make test-gateway-contract
 
 `.github/workflows/test.yml` 为三个专项分别过滤路径：只改采集工具会运行采集矩阵和跨语言契约；API 改动会运行 race 和跨语言契约；专项 runner、共享测试依赖、统一入口和 workflow 也纳入对应过滤。纯文档改动继续不触发工作流。每个 job 独立上传日志；汇总表保留 API/Web/Bot 覆盖率，增加专项的成功、失败、跳过或取消状态，采集矩阵按版本保留 artifact。
 
-`make test` 增加采集和契约检查，race 复用原 `test-api` 的全量 `-race`，避免重复执行五包；`make test-report`（`scripts/test/all.sh`）增加全部三个专项，保留原 API/Web/Bot 流程。旧完整入口可能执行数据库或 Web 集成路径；仅验证本节时使用上面的三个专项，不用完整入口代替。GitHub 实际执行与真实播放器验收分别记录，不以本地通过推断二者完成。实施状态见[主计划第 9 节](../plan/architecture/gateway-client-compatibility.md#9-持续自动化检查2026-10-25)。
+`make test` 增加采集和契约检查，race 复用原 `test-api` 的全量 `-race`，避免重复执行五包；`make test-report`（`scripts/test/all.sh`）增加全部三个专项，保留原 API/Web/Bot 流程。旧完整入口可能执行数据库或 Web 集成路径；仅验证本节时使用上面的三个专项，不用完整入口代替。GitHub 实际执行与真实播放器验收分别记录，不以本地通过推断二者完成。实施状态见[主计划第 9 节](../archive/plan/architecture/gateway-client-compatibility.md#9-持续自动化检查2026-10-25)。
 
 ## 什么时候必须补手工测试
 

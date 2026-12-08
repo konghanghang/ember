@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-08（归档 Telegram Mini App 与 Telegram 群管能力 2 份实施稿并随 `v2.6.0` 发布，现行实施稿 10 份）
+> 更新时间：2026-12-08（归档 Telegram Mini App、Telegram 群管能力与 Gateway 客户端兼容 3 份实施稿，现行实施稿 9 份）
 
 本清单只回答三件事：
 
@@ -110,7 +110,7 @@
 
 2026-10-17 二轮修复 A–C（`080be97`、`da4d64a`、`d3f6fed`）已补齐文件/账号失败分类、停止释放、设备与缓存容量隔离、源阶段预算、取消观测及 tombstone 后限流桶清理。对应 Go 全量 vet/test/build、定向 race、fake/SQL mock 证据已同步到三份相关计划与稳定合同；本批没有新增真实 PostgreSQL/Redis/115/Emby/客户端验收，不改变计划数量、剩余验收项或归档条件。
 
-2026-10-25 增补：[Gateway 客户端兼容与转存策略](../plan/architecture/gateway-client-compatibility.md) 的首轮三批次已在 `30fb9a4d` 完成代码、本地验证和独立审查，当时为 14 份实施稿。用户确认默认严格、管理员可开启全局兼容模式，并接受开启后预读可能转存；图片与网页开关解耦、会话路径大小写、活跃固定会话续播重新核验和兼容模式均已落地。首轮 Go 全量非集成测试、关键五包 race、vet/build、Web 10 项组件测试与构建、采集工具 19 项离线测试通过；随后获授权的认证 scheme、协议请求矩阵与无会话首请求补查增量也已完成实现、定向回归、全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 和独立代码审查，结果见主计划第 7 节。尚未部署或执行真实客户端验收，不能把本地自动化结果扩大为线上播放结论；本次不归档。
+2026-10-25 增补：[Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md) 的首轮三批次已在 `30fb9a4d` 完成代码、本地验证和独立审查，当时为 14 份实施稿。用户确认默认严格、管理员可开启全局兼容模式，并接受开启后预读可能转存；图片与网页开关解耦、会话路径大小写、活跃固定会话续播重新核验和兼容模式均已落地。首轮 Go 全量非集成测试、关键五包 race、vet/build、Web 10 项组件测试与构建、采集工具 19 项离线测试通过；随后获授权的认证 scheme、协议请求矩阵与无会话首请求补查增量也已完成实现、定向回归、全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 和独立代码审查，结果见主计划第 7 节。尚未部署或执行真实客户端验收，不能把本地自动化结果扩大为线上播放结论；本次不归档。
 
 同日后续优化以 `8799688` 为基线，完成采集工具的固定认证/路由/UA 过滤和离线 `diagnosticSummary`、媒体/直链固定 miss 原因及累计容量快照，以及独立 preID 成功哈希复用。两个用户和两个个人目标的顺序/重叠 fake，在任务、写入与配额工作量相同的条件下确认实际前缀读取从 2 次减至 1 次；全量非数据库 Go 测试、五包 race、vet/build、独立审查、原目录/独立目录 39 项 Python 离线测试、10 个源文件编译/AST 和 Go 日志→Python 摘要串接复验均完成，结果见主计划第 8 节。未部署或请求真实 Emby/115/数据库，真实缓存命中率、准备耗时、首帧和客户端收益未测；不增加 Web UI、配置或 migration，计划数不变且不归档。
 
@@ -126,7 +126,6 @@
 | [Gateway 115 直链冷启动耗时优化](../plan/architecture/gateway-direct-play-latency-optimization.md) | 阶段一/二/三基础已部署，阶段三补项待部署验证 | Infuse 显式起播意图预热入口已完成本地实现与 `-race`/合同测试（`1b1f6fa5`），待部署后核对线上预热日志与收益 | 继续保留实施计划，待线上验证后归档 |
 | [Telegram 通知静音规则](../plan/bot-telegram/notification-mute-rules.md) | 待开发 | 已有订阅结果通知，但没有事件规则、用户偏好和统一静音入口 | 继续保留实施计划 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
-| [Gateway 客户端兼容与转存策略](../plan/architecture/gateway-client-compatibility.md) | 实施、CI 与 hz 部署完成，待真实验收 | e78d8f80 的完整 Test 及三镜像构建通过，hz 四容器目标 revision/健康和 4 分钟稳定性已核对；默认 strict，客户端和性能仍未实测 | 承接旧专项取证，按单 Gateway 完成授权范围内验收 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 待开发 | 已有人工设备处置，未发现风险记录、自动判定和告警闭环 | 继续保留实施计划 |
 | [站内通知中心](../plan/console-admin/in-app-notification-center.md) | 待开发 | 已有 Telegram 消息引用表不等于站内通知，未读/已读 API 与页面未实现 | 继续保留实施计划 |
 | [媒体去重与质量治理](../plan/media-subscription/media-dedupe-and-quality-governance.md) | 待开发 | 已有质量报告，未发现重复版本组、评分、保留建议和忽略能力 | 继续保留实施计划 |
@@ -139,13 +138,14 @@
 
 | 文档 | 盘点结论 | 主要证据 | 建议动作 |
 |------|----------|----------|----------|
+| [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md) | 2026-12-08 基于线上日志收口归档 | 线上运行日志确认 `SenPlayer` 与 `Hills Windows` 正常走 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；三批次实现、CI 与后续协议/诊断/缓存增量已收口 | 未逐项执行的抓包分项与客户端直连 CDN 体验保留为未验边界；Infuse 意图预热部署验证由[冷启动优化计划](../plan/architecture/gateway-direct-play-latency-optimization.md)跟踪 |
 | [Gateway 本地媒体源（硬盘优先）](../archive/plan/architecture/gateway-local-media-source.md) | 2026-12-01 实施收尾归档 | `os.Root` 本地媒体源、`decision=local` 日志、Compose 透传与部署文档已落地并随 `v2.5.1` 上线 | 挂载目录后的真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接 |
 | [Gateway 只读路径优化](../archive/plan/architecture/gateway-read-path-optimization.md) | 2026-12-01 实施收尾归档 | 失败短期退避、专用 Emby 连接池、图片条件缓存、全量/race、41 项采集测试与审查收口并随 `v2.5.0` 上线 | 真实流量命中率与收益观测由现行参考文档承接，不把 fake 计数当客户端验收 |
 | [分组观看保号](../archive/plan/billing-redemption/watch-activity-renewal.md) | 2026-12-01 实施收尾归档 | 代码、迁移、专用 PostgreSQL 与管理端复验收口，10/18 保留起点修复已落地并随镜像部署 | 用户端与真实考核观察由[观看保号运行手册](../runbooks/watch-retention.md)承接 |
 | [套餐与分组权益改版](../archive/plan/billing-redemption/plan-group-entitlements.md) | 2026-10-25 实施收尾归档 | c20080cc/2c320f36/065f1b3a 已提交，历史数据库/页面/Stripe 沙盒验证有记录；10/23 镜像包含这些改动 | 业务验收、种子用户迁组状态和外部边界由[升级手册](../runbooks/entitlements-upgrade.md)承接 |
 | [115 个人账号与 Redis 配额](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md) | 2026-10-25 实施收尾归档 | 四阶段代码、基础及9/21后续 PostgreSQL 专项已完成；真实个人 Cookie/Redis/配额尚未验收 | 现行实现及逐项真实验收清单由[端到端参考](../reference/p115-playback-end-to-end-flow.md)承接 |
-| [115 新增转存起播许可](../archive/plan/architecture/p115-transfer-playback-intent.md) | 2026-10-25 被新主计划接替 | 严格许可已实现；兼容模式不伪造许可；首次/停止/重播取证和 thumb 假设仍未完成 | 由[客户端兼容主计划](../plan/architecture/gateway-client-compatibility.md)接替，不写成实机验收通过 |
-| [SenPlayer 原文件播放兼容](../archive/plan/architecture/senplayer-original-stream-compatibility.md) | 2026-10-25 被新主计划接替 | 4c973080 已实现并包含于10/23历史部署镜像；真实302/CDN Range/字幕与播放分项仍缺证据 | 由[客户端兼容主计划](../plan/architecture/gateway-client-compatibility.md)逐项跟踪 |
+| [115 新增转存起播许可](../archive/plan/architecture/p115-transfer-playback-intent.md) | 2026-10-25 被新主计划接替 | 严格许可已实现；兼容模式不伪造许可；首次/停止/重播取证和 thumb 假设仍未完成 | 由[客户端兼容主计划](../archive/plan/architecture/gateway-client-compatibility.md)接替，不写成实机验收通过 |
+| [SenPlayer 原文件播放兼容](../archive/plan/architecture/senplayer-original-stream-compatibility.md) | 2026-10-25 被新主计划接替 | 4c973080 已实现并包含于10/23历史部署镜像；真实302/CDN Range/字幕与播放分项仍缺证据 | 由[客户端兼容主计划](../archive/plan/architecture/gateway-client-compatibility.md)逐项跟踪 |
 | `archive/plan/architecture/gateway-media-path-diagnostics.md` | 已归档 | `5189ff3` 已进入 v2.0.3，新中文决策、完整 `mediaPath`、首次/复用 302、映射字段与 `path_not_mapped` 均有部署日志；生产未故障注入 Provider/账号失败，保留 fake 证据边界；`Items/Latest` 误分类转由 [Issue #8](https://github.com/konghanghang/ember/issues/8) 跟踪 | 历史追溯；稳定日志合同由系统架构、Emby 代理合同和 115 端到端参考接管 |
 | `archive/plan/architecture/ember-gateway-transparent-proxy-and-web-access.md` | 已归档 | v2.0.3 已完成 root/`/emby` bootstrap、Infuse 登录/资源/字幕、本地 fallback `206`、首次/复用 `302`、Playing/Progress/Stopped，以及 Web 开启/关闭、完整资源、query 登录、Primary/Backdrop 和 WebSocket 验收；115 Web 播放按用户无使用场景排除，原始 Emby 隔离按部署管理员确认收口 | 历史追溯；稳定合同由系统架构、Emby 代理合同、客户端矩阵与部署 runbook 接管 |
 | `archive/plan/architecture/web-frontend-quality-improvement.md` | 已归档 | MediaStats camelCase、TMDB `{data,total}`、Web/Bot 调用方、注册跨 tab 会话替换和设备页全量刷新均有自动化测试；API/Web/Bot 全量验证与 Web build 通过；真实浏览器验收未执行，按用户决定不再阻塞归档 | 历史追溯，不表述为 E2E 或人工验收通过 |
@@ -243,9 +243,9 @@
 
 ## 当前结论
 
-截至 2026-12-08，`docs/plan/` 共 10 份现行实施稿：3 份推进实现或验收、6 份待开发、1 份观察期；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
+截至 2026-12-08，`docs/plan/` 共 9 份现行实施稿：2 份推进实现或验收、6 份待开发、1 份观察期；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
 
-10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
+10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 
 当前剩余事项：
 

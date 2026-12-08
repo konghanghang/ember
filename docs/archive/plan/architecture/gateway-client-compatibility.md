@@ -1,8 +1,8 @@
 # Gateway 客户端兼容与首次转存策略方案
 
-> 状态：既有主体实现已部署，真实客户端分项验收未收口；显式起播意图预热补项已完成本地实现与回归，待部署验收
+> 状态：已完成（已归档；2026-12-08 基于线上运行日志收口，未执行的逐项抓包与客户端直连 CDN 体验保留为验收边界）
 > 负责人：Ember
-> 更新时间：2026-12-08（同步 Infuse 显式起播意图预热入口本地实现与回归状态）
+> 更新时间：2026-12-08（收口并归档）
 
 ## 背景
 
@@ -26,7 +26,7 @@
 - 目标：补齐有证据的事件格式；允许经完整身份、媒体匹配且被 Emby 成功接受的事件维持已观察媒体会话，恢复过期证明；兼容转存继续占用既有总配额，同时增加每用户和 playback 账号的较小子限额。
 - 边界：不等待 Playing 才返回首个视频响应；不将事件记录为客户端显式 `IsPlayback=true`；严格模式不因事件自动新增许可。兼容模式下，匹配的近期播放事件可作为更强的准入来源，单纯视频 GET 使用兼容子限额。HEAD、停止、撤销、代次隔离与原请求回退保持。
 - 配额：沿用 Redis pending/succeeded、五分钟预占、失败释放与幂等晚到成功；同一次转存对总配额及适用子限额原子准入和提交。默认兼容子限额为每用户每小时 1 次/每日 3 次、每 playback 账号每小时 10 次/每日 30 次，均由设置中心配置，时间边界复用 `CRON_TIMEZONE`。已有目标复用不占新增额度。
-- 影响：Go Gateway、DirectPlay、Redis 配额、设置中心配置定义和采集诊断；无 SQL 模型变更。前端继续使用通用设置控件，前端实现必须遵守 Ember 风格，设计与交互基线以 [web-design-guide.md](../../reference/web-design-guide.md) 为准，无偏离特例。
+- 影响：Go Gateway、DirectPlay、Redis 配额、设置中心配置定义和采集诊断；无 SQL 模型变更。前端继续使用通用设置控件，前端实现必须遵守 Ember 风格，设计与交互基线以 [web-design-guide.md](../../../reference/web-design-guide.md) 为准，无偏离特例。
 - 验证：先补 fake 合同/状态测试，再实现；覆盖详情 GET、明确起播、事件前后顺序、跨设备/源/会话、重复/乱序/停止、五分钟证明过期、配额并发/失败/跨日及 HEAD。最后执行相关 race、全量非数据库测试、vet/build 与采集离线检查。
 - 文档处理：实施后同步播放合同、端到端参考、配置参考、系统架构与本计划；真实客户端仍按实际证据标注，私有实例报文和运维流水留在仓库外。实现和本地验证完成后更新本节完成项，真实验收承接原清单。
 
@@ -55,12 +55,12 @@
 
 以下旧行为和临时复现对应实施前调查基线；当前代码完成情况、现行准入边界和剩余验收见后续方案设计及进度，不能将调查中的失败现象当作修复后的行为。
 
-- 调查基线为 `master@98b20c98841554b100bb1cf4f02114c2f6267c5a`。版本依据为 Emby `4.9.3.0` SDK `6ee0155063bc85578196489926359a8f37419502`，运行版本范围与证据边界沿用 [播放代理合同](../../reference/emby-playback-proxy-contract.md)。
-- `services/api/internal/playbackgateway/web_surface.go` 的 `isEmbyWebSurfaceRequest` 将无 Token 精确图片归为 Web Surface；`serveWebSurface` 在开关关闭时返回 `404 HTML`，不请求 Emby。这与 `internal/config/config.go` 的网页开关说明不符；Yamby 历史图片 404 已记录于 [客户端矩阵](../../reference/emby-client-compatibility-matrix.md)，本轮未读取部署当前配置和图片请求。
+- 调查基线为 `master@98b20c98841554b100bb1cf4f02114c2f6267c5a`。版本依据为 Emby `4.9.3.0` SDK `6ee0155063bc85578196489926359a8f37419502`，运行版本范围与证据边界沿用 [播放代理合同](../../../reference/emby-playback-proxy-contract.md)。
+- `services/api/internal/playbackgateway/web_surface.go` 的 `isEmbyWebSurfaceRequest` 将无 Token 精确图片归为 Web Surface；`serveWebSurface` 在开关关闭时返回 `404 HTML`，不请求 Emby。这与 `internal/config/config.go` 的网页开关说明不符；Yamby 历史图片 404 已记录于 [客户端矩阵](../../../reference/emby-client-compatibility-matrix.md)，本轮未读取部署当前配置和图片请求。
 - `playback_session_log.go` 的 `playbackSessionEventKindForRequest` 只匹配标准大小写路径；小写事件仍可代理成功，但不触发本地租约与停止处理。
 - `playback_proof.go` 的证明期限为五分钟；`playback_info_resolver.go` 的 `onDemandPlaybackInfoCandidate` 只接纳不带 `PlaySessionId` 的 plain static stream。固定会话的 `original.mp4/mkv` 和 `stream.*` 过期后在 `video.go` 回退，Progress 不刷新证明。
 - `playback_info.go` 排除 query 起播字段，`playback_transfer_intent.go` 要求 JSON 唯一布尔 `IsPlayback=true`；`services/directplay/service.go` 在锁内二次查重后检查许可，先于配额、任务、preID/challenge 和秒传。已记录 SenPlayer query `IsPlayback=false`、body 缺该字段，只能复用已有目标。
-- 严格模式现行合同见 [端到端参考 1.3](../../reference/p115-playback-end-to-end-flow.md#13-新增转存起播许可) 与 [Emby 播放合同](../../reference/emby-playback-proxy-contract.md#新增转存起播许可ember-内部策略)；原文件资格见 [播放合同 5.2](../../reference/emby-playback-proxy-contract.md#52-senplayer-originalmkv-抓包证据2026-10-14)。[起播许可方案](../../archive/plan/architecture/p115-transfer-playback-intent.md) 与 [SenPlayer 方案](../../archive/plan/architecture/senplayer-original-stream-compatibility.md) 仅保留历史实现和验证记录，未完成验收由本计划的 [承接清单](#历史计划验收承接) 维护。
+- 严格模式现行合同见 [端到端参考 1.3](../../../reference/p115-playback-end-to-end-flow.md#13-新增转存起播许可) 与 [Emby 播放合同](../../../reference/emby-playback-proxy-contract.md#新增转存起播许可ember-内部策略)；原文件资格见 [播放合同 5.2](../../../reference/emby-playback-proxy-contract.md#52-senplayer-originalmkv-抓包证据2026-10-14)。[起播许可方案](./p115-transfer-playback-intent.md) 与 [SenPlayer 方案](./senplayer-original-stream-compatibility.md) 仅保留历史实现和验证记录，未完成验收由本计划的 [承接清单](#历史计划验收承接) 维护。
 - 调查阶段四个相关包的 fake 测试通过；图片定向测试锁定关闭时 `404/upstream=0`。仓库外临时九个场景证明：六种标准/小写会话路径的本地事件次数为 `1/0`；三种视频路径在 Progress `204` 后，五分一秒时 Range 从首次 `302` 转为 Emby `206`。这些是现状复现，不是修复完成或真实客户端证据。
 
 外部参考固定为 [MediaWarp `09fac019`](https://github.com/AkimioJR/MediaWarp/blob/09fac019f228999dadd400d4421ab1c25be7fc20/constants/regexp.go)、[embyExternalUrl `91798cc2`](https://github.com/bpking1/embyExternalUrl/blob/91798cc2ce5e14646c6b939b9f5d1d8d137541e9/emby2Alist/nginx/conf.d/emby.conf) 和 [emby-toolkit `cbc60e7a`](https://github.com/hbq0405/emby-toolkit/blob/cbc60e7a8f3af63f83eecae18b7a68c40f7864fc/reverse_proxy.py#L1924-L1994)。仅参考协议形态、图片/视频职责分离与按需准备流程，不复制上游实现、管理员 Key 注入或 UA 绕过，也不据上游声明承诺 Ember 客户端兼容。
@@ -100,7 +100,7 @@
 - 配置键 `P115_TRANSFER_TRIGGER_MODE`，值为 `strict` / `compatible`，默认 `strict`；只通过既有设置中心及 `settings` 表管理，不读取环境变量，不新增专用配置入口。
 - 复用 Gateway 五秒配置缓存合同；数据库读取正常时，保存后后续请求最多经过一个五秒缓存窗口收敛。过期读取失败或非法值不沿用兼容授权，不阻断本可按严格规则完成的播放；配置异常不回写 115 账号故障。
 - 在开始新增转存的准入边界使用当前有效策略；复用内容锁与二次查重，随后才进入现有配额、任务和 Provider 流程。模式切换不改变已存在目标或已开始任务的归属。
-- 设置中心复用现有枚举字段展示，只保留一条影响决策的短说明，例如“兼容模式下，视频预读也可能触发转存”。前端实现必须遵守 Ember 风格。设计与交互基线以 [web-design-guide.md](../../reference/web-design-guide.md) 为准。偏离规范必须写明原因和收口条件；本方案不预设偏离。
+- 设置中心复用现有枚举字段展示，只保留一条影响决策的短说明，例如“兼容模式下，视频预读也可能触发转存”。前端实现必须遵守 Ember 风格。设计与交互基线以 [web-design-guide.md](../../../reference/web-design-guide.md) 为准。偏离规范必须写明原因和收口条件；本方案不预设偏离。
 - 本次未改变数据模型、表、列、索引或约束，不需要 SQL migration；新设置缺失时按定义返回严格默认值，保存仍使用既有 settings 接口。
 
 ### 5. 失败、并发与诊断边界
@@ -201,7 +201,7 @@ preID 查询仍位于目标双查、转存许可、配额预留及任务开始�
 
 ## 历史计划验收承接
 
-负责人：Ember。2026-10-25 承接 [起播许可历史计划](../../archive/plan/architecture/p115-transfer-playback-intent.md) 和 [SenPlayer 原文件历史计划](../../archive/plan/architecture/senplayer-original-stream-compatibility.md) 的全部未完成客户端分项，两份旧计划归档后在此维护结果。个人 Cookie、账号路由与 Redis/配额的受控清单独立由 [端到端参考 12.1](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单) 承接。
+负责人：Ember。2026-10-25 承接 [起播许可历史计划](./p115-transfer-playback-intent.md) 和 [SenPlayer 原文件历史计划](./senplayer-original-stream-compatibility.md) 的全部未完成客户端分项，两份旧计划归档后在此维护结果。个人 Cookie、账号路由与 Redis/配额的受控清单独立由 [端到端参考 12.1](../../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单) 承接。
 
 验收基线与证据范围：
 
@@ -210,7 +210,7 @@ preID 查询仍位于目标双查、转存许可、配额预留及任务开始�
 - 2026-10-23 经 `local → dmit → hz` 更新四个业务容器的历史 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`，原 revision 为 `2a213f35`；Git 祖先关系确认其中包含上述 MKV 和既有账号实现。这是截至该日的部署记录，不是本轮线上版本读数，也不补齐任何客户端分项验收。
 - 2026-10-25 的兼容实现 `30fb9a4`、协议增量 `8799688`、诊断/preID `3e1cd42` 和持续自动化 `33eb11f7` 仍只有前文记录的本地证据；未取得本轮远端 CI、部署、真实客户端或性能结果。后续验收须先记录实际部署 revision，不能用 10 月 23 日版本验收这些增量。
 
-后续真实操作继续单独授权，并按 [抓包手册](../../runbooks/gateway-packet-capture.md) 记录客户端精确版本/平台、Emby 版本、实际模式、账号路由、目标是否已存在、缓存条件、操作时序和脱敏日志。以下状态均为“未验收”；旧计划的“已转交”只表示交接完成，不表示操作通过。
+后续真实操作继续单独授权，并按 [抓包手册](../../../runbooks/gateway-packet-capture.md) 记录客户端精确版本/平台、Emby 版本、实际模式、账号路由、目标是否已存在、缓存条件、操作时序和脱敏日志。以下状态均为“未验收”；旧计划的“已转交”只表示交接完成，不表示操作通过。
 
 | 编号 / 原待验收项 | 操作与所需证据 | 当前状态 |
 | --- | --- | --- |
@@ -228,13 +228,13 @@ preID 查询仍位于目标双查、转存许可、配额预留及任务开始�
 
 ### 独立观察：Infuse thumb 与详情视频探测
 
-该项从起播许可计划独立转交，当前为 **未证实**，不作为必须补图的实施任务。2026-09-22 用户提出“单集缺少 thumb 诱发 Infuse 详情视频探测”的假设；已确认的是详情视频 GET 和严格门控后的 fallback `404`，尚未核对图片文件/Emby 元数据，亦未执行补图前后对照。原始现象与版本范围保留在 [端到端参考 1.4](../../reference/p115-playback-end-to-end-flow.md#14-infuse-详情页读取视频与缺失-thumb-的排查记录)。
+该项从起播许可计划独立转交，当前为 **未证实**，不作为必须补图的实施任务。2026-09-22 用户提出“单集缺少 thumb 诱发 Infuse 详情视频探测”的假设；已确认的是详情视频 GET 和严格门控后的 fallback `404`，尚未核对图片文件/Emby 元数据，亦未执行补图前后对照。原始现象与版本范围保留在 [端到端参考 1.4](../../../reference/p115-playback-end-to-end-flow.md#14-infuse-详情页读取视频与缺失-thumb-的排查记录)。
 
 若后续获授权，先核对同一单集 thumb 是否存在且能由 Emby 提供；确有缺图且决定做对照时，再按既有刮削流程补齐。保持客户端版本、浏览动作和媒体条件一致，记录 Infuse 缓存状态，并使用此前未打开的单集作对照，分别比较图片请求、视频探测和详情显示。只有该对照才能补充因果证据；正常播放通过或探测 404 均不能证明假设，也不能把该观察项记为正式播放验收通过。
 
 ### Infuse 显式起播意图预热回归（本地实现与回归已完成，待部署验收）
 
-实现方案由[冷启动优化计划的阶段三补项](./gateway-direct-play-latency-optimization.md#阶段三补项infuse-显式起播意图预热已实现待部署验收)统一维护，本计划仅承接客户端回归，不另建并行方案。
+实现方案由[冷启动优化计划的阶段三补项](../../../plan/architecture/gateway-direct-play-latency-optimization.md#阶段三补项infuse-显式起播意图预热已实现待部署验收)统一维护，本计划仅承接客户端回归，不另建并行方案。
 
 - 已有意图桥接能保留显式起播但 `SupportsDirectPlay=false` 的客户端响应；预热入口现已同时接纳已验证保留的显式起播意图（排除 `iso`/`bdmv`/`m3u8`/`mpd`/`m4s`），实际直链与转存继续要求后续独立有效 proof。
 - [x] 补齐显式起播意图预热入口及 mock/race 回归，确认不生成普通播放凭证，不扩大严格/兼容准入，不增加转存、任务、配额或租约副作用。
@@ -262,11 +262,11 @@ preID 查询仍位于目标双查、转存许可、配额预留及任务开始�
 - 2026-10-25 调查阶段已通过 `go test -count=1 -timeout=120s ./internal/playbackgateway ./internal/integrations/emby ./internal/services/directplay ./internal/services/p115account -skip 'Integration|PostgreSQL'`；该结果仅针对调查基线，不替代实施后的验证。
 - 验证版本为 `master@4e3768ec9d5698adc092f8693f2f7cfda2d2f4c7` 加本次实现改动：Go 全量非数据库测试、config/Gateway/directplay/p115quota/p115account 五包 race、全量 vet/build 通过；设置中心 10 项组件测试及 Web 生产构建通过；抓包工具 19 项离线测试通过。最后的 Gateway 发布竞态修补另做相关回归/race 复验。全部外部依赖为 fake/mock，没有启动项目服务、连接真实数据库或请求真实 Emby/115。
 - 实施后在 `services/api` 运行相关包定向测试与 race、`go test ./... -skip 'Integration|PostgreSQL' -count=1`、`go vet ./...`、`go build ./...`。如修改 Web 逻辑，在 `services/web` 执行相关 Vitest 与 `npm run build`，不依赖真实后端。
-- 自动化必须 fake Emby、115、Redis 和数据库访问，不启动服务；只有确需且获得相应授权时才单独执行真实集成。测试命令与隔离要求沿用 [测试指南](../../runbooks/testing.md)。
-- 真实验收按 [Gateway 抓包手册](../../runbooks/gateway-packet-capture.md) 另行授权：记录部署提交、Emby/客户端版本及平台，分别确认 Yamby 图片、SenPlayer 首次/复用转存、Infuse 严格模式回归、兼容预读、五分钟后拖动、字幕、暂停/停止及重播。302、206、事件成功和首帧/完整播放分别记录。
+- 自动化必须 fake Emby、115、Redis 和数据库访问，不启动服务；只有确需且获得相应授权时才单独执行真实集成。测试命令与隔离要求沿用 [测试指南](../../../runbooks/testing.md)。
+- 真实验收按 [Gateway 抓包手册](../../../runbooks/gateway-packet-capture.md) 另行授权：记录部署提交、Emby/客户端版本及平台，分别确认 Yamby 图片、SenPlayer 首次/复用转存、Infuse 严格模式回归、兼容预读、五分钟后拖动、字幕、暂停/停止及重播。302、206、事件成功和首帧/完整播放分别记录。
 
 ## 落地后文档处理
 
-1. 各批次完成后同步 [系统架构](../../system-architecture.md)、[播放代理合同](../../reference/emby-playback-proxy-contract.md)、[客户端矩阵](../../reference/emby-client-compatibility-matrix.md)、[115 端到端参考](../../reference/p115-playback-end-to-end-flow.md)；批次 3 同步 [配置参考](../../reference/configuration-reference.md)。未实施时不得将方案写成现行行为。
+1. 各批次完成后同步 [系统架构](../../../system-architecture.md)、[播放代理合同](../../../reference/emby-playback-proxy-contract.md)、[客户端矩阵](../../../reference/emby-client-compatibility-matrix.md)、[115 端到端参考](../../../reference/p115-playback-end-to-end-flow.md)；批次 3 同步 [配置参考](../../../reference/configuration-reference.md)。未实施时不得将方案写成现行行为。
 2. 两份关联计划已完成历史状态收口，2026-10-25 归档并把未完成项交给本计划的 [历史计划验收承接](#历史计划验收承接)；严格策略和原文件资格的当前规则维护在现行参考，旧稿只保留过程证据，不把旧真实记录当成新行为验收。
-3. 当各实施批次、后续协议/性能与持续自动化项满足各自完成条件，代码/测试/文档已收口，主计划及承接清单的真实验收完成或用户明确接受具体未验证边界后，本计划迁入 `docs/archive/plan/architecture/`；thumb 假设单独记录观察结论或明确未证实边界。同步计划、归档、盘点索引及全部直接引用。未满足时继续保留准确的待验收状态。
+3. 已于 2026-12-08 按用户确认迁入 `docs/archive/plan/architecture/gateway-client-compatibility.md`：线上运行日志已确认 `SenPlayer` 与 `Hills Windows` 正常走 115 直链 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；未逐项执行的抓包分项（`GW-H01～GW-H11`）、客户端直连 CDN 体验及 thumb 观察项保留为未验边界，不改写为已实测通过；Infuse 显式起播意图预热补项的部署后验证继续由 [冷启动优化计划](../../../plan/architecture/gateway-direct-play-latency-optimization.md) 跟踪。计划、归档、盘点索引及全部直接引用已同步。

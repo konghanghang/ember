@@ -668,7 +668,7 @@ Token 映射只证明“该 Token 曾由该 Server 签发给该 Emby 用户”�
 
 2026-10-25 首轮回归包括：图片独立于网页开关及无效 Token 不降级、三类会话大小写与停止收口、live binding 下固定会话重新核验与全部取消/发布乱序、默认严格和可选兼容的锁内 GET 准入、HEAD 禁写、策略读取失败不扩权及旧 proof 不能借新授权。正式用例位于 `client_surface_compatibility_test.go`、`playback_revalidation_test.go`、`transfer_trigger_test.go` 与配置专项。
 
-后续协议增量新增 `authorization_scheme_test.go`、`client_protocol_regression_test.go`、`stream_first_test.go`，覆盖 scheme 大小写、复杂响应/多源/实际视频 UA/条件 Range/非加速透传，以及 4.5 新增形态、原请求回退和原有权限/发布隔离。定向红绿回归、全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 与独立代码审查均已完成；执行入口见[测试指南](../runbooks/testing.md)，结果见[主计划第 7 节](../plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)。本轮不新增 Web UI、配置、migration 或 CORS，未部署，真实客户端验收仍单独记录。
+后续协议增量新增 `authorization_scheme_test.go`、`client_protocol_regression_test.go`、`stream_first_test.go`，覆盖 scheme 大小写、复杂响应/多源/实际视频 UA/条件 Range/非加速透传，以及 4.5 新增形态、原请求回退和原有权限/发布隔离。定向红绿回归、全量非数据库 Go 测试、Gateway/DirectPlay/EmbyToken race、vet/build 与独立代码审查均已完成；执行入口见[测试指南](../runbooks/testing.md)，结果见[主计划第 7 节](../archive/plan/architecture/gateway-client-compatibility.md#7-后续协议兼容改进2026-10-25)。本轮不新增 Web UI、配置、migration 或 CORS，未部署，真实客户端验收仍单独记录。
 
 实现前后至少覆盖：
 

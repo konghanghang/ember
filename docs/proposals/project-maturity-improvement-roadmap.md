@@ -97,7 +97,7 @@ Ember 已经从单一的 Emby 用户管理工具扩展为覆盖注册、账号�
 - 本地未提供 `EMBER_INTEGRATION_DATABASE_URL`，因此 API PostgreSQL 集成测试和 Web + API 联调测试被跳过。
 - CI 已配置 PostgreSQL service，并通过现有 `scripts/test/` 入口执行 API、Web、Bot 与集成层测试，测试产物会统一上传。
 
-完整回归对环境仍有依赖。2026-10-25 已为 Gateway 增加独立的采集工具双 Python 矩阵、关键五包 race 与 Go→Python 诊断日志契约检查，并补齐路径触发、失败传播和结果汇总；本地专项已通过；首次远端 Python 3.9 的 runner 兼容问题修复后，e78d8f80 的完整 Test 工作流也已通过，见[主计划第 10 节](../plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。这不能替代注册、支付、Policy、订阅和异步补偿等其他领域的回归集合，也未改变 release tag 与镜像工作流的门禁关系，具体入口见[测试指南](../runbooks/testing.md#gateway-持续自动化专项)。
+完整回归对环境仍有依赖。2026-10-25 已为 Gateway 增加独立的采集工具双 Python 矩阵、关键五包 race 与 Go→Python 诊断日志契约检查，并补齐路径触发、失败传播和结果汇总；本地专项已通过；首次远端 Python 3.9 的 runner 兼容问题修复后，e78d8f80 的完整 Test 工作流也已通过，见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。这不能替代注册、支付、Policy、订阅和异步补偿等其他领域的回归集合，也未改变 release tag 与镜像工作流的门禁关系，具体入口见[测试指南](../runbooks/testing.md#gateway-持续自动化专项)。
 
 ### 4. 发布与供应链
 
