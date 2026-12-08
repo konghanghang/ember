@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-08（归档 Telegram Mini App、Telegram 群管能力、Gateway 客户端兼容与 DirectPlay 总计划 4 份实施稿，并拆出阶段 2 运维独立计划；现行实施稿 9 份）
+> 更新时间：2026-12-08（归档 Telegram Mini App、Telegram 群管能力、Gateway 客户端兼容、DirectPlay 总计划与直链冷启动优化 5 份实施稿，并拆出阶段 2 运维独立计划；现行实施稿 8 份）
 
 本清单只回答三件事：
 
@@ -123,7 +123,6 @@
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
 | [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) | 待开发 | 从 DirectPlay 总计划拆出：转存任务查询/重试与失败趋势、主动账号健康告警、单 Gateway playback 文件安全清理尚未实现 | 按单 Gateway 独立排期实施 |
 | [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证；Go 语言基线已升至 1.24，5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
-| [Gateway 115 直链冷启动耗时优化](../plan/architecture/gateway-direct-play-latency-optimization.md) | 阶段一/二/三基础已部署，阶段三补项待部署验证 | Infuse 显式起播意图预热入口已完成本地实现与 `-race`/合同测试（`1b1f6fa5`），待部署后核对线上预热日志与收益 | 继续保留实施计划，待线上验证后归档 |
 | [Telegram 通知静音规则](../plan/bot-telegram/notification-mute-rules.md) | 待开发 | 已有订阅结果通知，但没有事件规则、用户偏好和统一静音入口 | 继续保留实施计划 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 待开发 | 已有人工设备处置，未发现风险记录、自动判定和告警闭环 | 继续保留实施计划 |
@@ -138,8 +137,9 @@
 
 | 文档 | 盘点结论 | 主要证据 | 建议动作 |
 |------|----------|----------|----------|
+| [Gateway 115 直链冷启动耗时优化](../archive/plan/architecture/gateway-direct-play-latency-optimization.md) | 2026-12-08 全阶段部署实测后归档 | 阶段一/二/三及阶段三补项（`2cf9215c` / `e85754f3`）均已上线，Infuse 首次冷转存实机日志确认显式起播意图预热触发、`source_warm_finished result=warmed`、`preIDCache=hit` 与 `targetSearchCalls=1` | 稳定缓存与预热边界已沉淀至系统架构与端到端参考 |
 | [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md) | 2026-12-08 拆分运维项后归档 | 阶段 1 播放数据面主体、账号控制面、Cookie Provider、DirectPlay、Token 门控与被动健康回写已全部落地；未执行的完整 CDN 合同与长期风控取证保留为未验边界 | 阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) 独立跟踪 |
-| [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md) | 2026-12-08 基于线上日志收口归档 | 线上运行日志确认 `SenPlayer` 与 `Hills Windows` 正常走 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；三批次实现、CI 与后续协议/诊断/缓存增量已收口 | 未逐项执行的抓包分项与客户端直连 CDN 体验保留为未验边界；Infuse 意图预热部署验证由[冷启动优化计划](../plan/architecture/gateway-direct-play-latency-optimization.md)跟踪 |
+| [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md) | 2026-12-08 基于线上日志收口归档 | 线上运行日志确认 `SenPlayer` 与 `Hills Windows` 正常走 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；三批次实现、CI 与后续协议/诊断/缓存增量已收口 | 未逐项执行的抓包分项与客户端直连 CDN 体验保留为未验边界；Infuse 意图预热已随[冷启动优化计划](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)验证归档 |
 | [Gateway 本地媒体源（硬盘优先）](../archive/plan/architecture/gateway-local-media-source.md) | 2026-12-01 实施收尾归档 | `os.Root` 本地媒体源、`decision=local` 日志、Compose 透传与部署文档已落地并随 `v2.5.1` 上线 | 挂载目录后的真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接 |
 | [Gateway 只读路径优化](../archive/plan/architecture/gateway-read-path-optimization.md) | 2026-12-01 实施收尾归档 | 失败短期退避、专用 Emby 连接池、图片条件缓存、全量/race、41 项采集测试与审查收口并随 `v2.5.0` 上线 | 真实流量命中率与收益观测由现行参考文档承接，不把 fake 计数当客户端验收 |
 | [分组观看保号](../archive/plan/billing-redemption/watch-activity-renewal.md) | 2026-12-01 实施收尾归档 | 代码、迁移、专用 PostgreSQL 与管理端复验收口，10/18 保留起点修复已落地并随镜像部署 | 用户端与真实考核观察由[观看保号运行手册](../runbooks/watch-retention.md)承接 |
@@ -244,7 +244,7 @@
 
 ## 当前结论
 
-截至 2026-12-08，`docs/plan/` 共 9 份现行实施稿：1 份推进验收、7 份待开发、1 份观察期；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
+截至 2026-12-08，`docs/plan/` 共 8 份现行实施稿：7 份待开发、1 份观察期（无进行中计划）；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
 
 10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 

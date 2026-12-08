@@ -234,7 +234,7 @@ preID 查询仍位于目标双查、转存许可、配额预留及任务开始�
 
 ### Infuse 显式起播意图预热回归（本地实现与回归已完成，待部署验收）
 
-实现方案由[冷启动优化计划的阶段三补项](../../../plan/architecture/gateway-direct-play-latency-optimization.md#阶段三补项infuse-显式起播意图预热已实现待部署验收)统一维护，本计划仅承接客户端回归，不另建并行方案。
+实现方案由[冷启动优化计划的阶段三补项](./gateway-direct-play-latency-optimization.md#阶段三补项infuse-显式起播意图预热已完成并实机验证)统一维护，本计划仅承接客户端回归，不另建并行方案。
 
 - 已有意图桥接能保留显式起播但 `SupportsDirectPlay=false` 的客户端响应；预热入口现已同时接纳已验证保留的显式起播意图（排除 `iso`/`bdmv`/`m3u8`/`mpd`/`m4s`），实际直链与转存继续要求后续独立有效 proof。
 - [x] 补齐显式起播意图预热入口及 mock/race 回归，确认不生成普通播放凭证，不扩大严格/兼容准入，不增加转存、任务、配额或租约副作用。
@@ -269,4 +269,4 @@ preID 查询仍位于目标双查、转存许可、配额预留及任务开始�
 
 1. 各批次完成后同步 [系统架构](../../../system-architecture.md)、[播放代理合同](../../../reference/emby-playback-proxy-contract.md)、[客户端矩阵](../../../reference/emby-client-compatibility-matrix.md)、[115 端到端参考](../../../reference/p115-playback-end-to-end-flow.md)；批次 3 同步 [配置参考](../../../reference/configuration-reference.md)。未实施时不得将方案写成现行行为。
 2. 两份关联计划已完成历史状态收口，2026-10-25 归档并把未完成项交给本计划的 [历史计划验收承接](#历史计划验收承接)；严格策略和原文件资格的当前规则维护在现行参考，旧稿只保留过程证据，不把旧真实记录当成新行为验收。
-3. 已于 2026-12-08 按用户确认迁入 `docs/archive/plan/architecture/gateway-client-compatibility.md`：线上运行日志已确认 `SenPlayer` 与 `Hills Windows` 正常走 115 直链 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；未逐项执行的抓包分项（`GW-H01～GW-H11`）、客户端直连 CDN 体验及 thumb 观察项保留为未验边界，不改写为已实测通过；Infuse 显式起播意图预热补项的部署后验证继续由 [冷启动优化计划](../../../plan/architecture/gateway-direct-play-latency-optimization.md) 跟踪。计划、归档、盘点索引及全部直接引用已同步。
+3. 已于 2026-12-08 按用户确认迁入 `docs/archive/plan/architecture/gateway-client-compatibility.md`：线上运行日志已确认 `SenPlayer` 与 `Hills Windows` 正常走 115 直链 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；未逐项执行的抓包分项（`GW-H01～GW-H11`）、客户端直连 CDN 体验及 thumb 观察项保留为未验边界，不改写为已实测通过；Infuse 显式起播意图预热补项的部署后验证已随 [冷启动优化计划](./gateway-direct-play-latency-optimization.md) 完成并归档。计划、归档、盘点索引及全部直接引用已同步。

@@ -34,12 +34,11 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-08，`docs/plan/` 共 9 份现行实施稿：1 份继续推进验收、7 份待开发、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由主计划或现行 runbook/reference 跟踪。
+截至 2026-12-08，`docs/plan/` 共 8 份现行实施稿：7 份待开发、1 份处于观察期（无进行中计划）。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md)（待开发；从 DirectPlay 总计划拆出，覆盖转存任务查询/重试、主动账号健康告警与单 Gateway playback 文件安全清理）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
-- [Gateway 115 直链冷启动耗时优化](./architecture/gateway-direct-play-latency-optimization.md)（阶段一、二及阶段三基础实现已部署；阶段三补项 Infuse 显式起播意图预热入口已完成本地实现 `1b1f6fa5`，待部署后线上验证）
 - [Telegram 通知静音规则](./bot-telegram/notification-mute-rules.md)（待开发；已有结果通知不等于静音治理）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
@@ -48,8 +47,9 @@
 
 最近已完成归档的实施稿包括：
 
+- [Gateway 115 直链冷启动耗时优化](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)（2026-12-08：阶段一、二、三及阶段三补项 Infuse 显式起播意图预热均已部署并经实机验证收口归档）
 - [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md)（2026-12-08：阶段 1 播放数据面主体收口归档，阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md) 独立跟踪）
-- [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md)（2026-12-08：基于线上日志收口归档，未逐项抓包与客户端直连 CDN 体验保留为未验边界；Infuse 显式起播意图预热的部署后验证继续由[冷启动优化计划](./architecture/gateway-direct-play-latency-optimization.md)跟踪）
+- [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md)（2026-12-08：基于线上日志收口归档，未逐项抓包与客户端直连 CDN 体验保留为未验边界；Infuse 显式起播意图预热已随[冷启动优化计划](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)部署并验证归档）
 - [Telegram 群管能力（网页入群验证、关键词回复与封禁管理）](../archive/plan/bot-telegram/telegram-group-moderation.md)（2026-12-08：代码、迁移、单测与架构/配置文档收口并随 `v2.6.0` 发布；测试群端到端手工联调保留为验收边界）
 - [Telegram Mini App（全站复用）](../archive/plan/bot-telegram/telegram-mini-app.md)（2026-12-08：代码、单测、参考文档与部署说明收口并随 `v2.6.0` 发布）
 - [Bot 入口引导、Deep-Link 一键绑定与快捷菜单面板](../archive/plan/bot-telegram/bot-onboarding-and-menu.md)（2026-12-02：代码、单测与参考文档收口并随 `v2.5.2` 发布）

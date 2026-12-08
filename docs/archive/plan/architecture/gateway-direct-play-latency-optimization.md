@@ -1,8 +1,8 @@
 # Gateway 115 直链冷启动耗时优化方案
 
-> 状态：进行中（阶段一、二及阶段三基础实现已部署；阶段三补项“Infuse 显式起播意图预热入口”已完成代码与单测/race，待部署与真实验收）
+> 状态：已完成（已归档）
 > 负责人：Ember
-> 更新时间：2026-12-08
+> 更新时间：2026-12-08（阶段一、二、三及阶段三补项均已完成部署并经实机验证，收口归档）
 
 ## 背景
 
@@ -55,7 +55,7 @@
   - `InitRapidUpload` 复用 UploadInfo 缓存与并发合并；`HashFileRange` 短期复用源签名链接，保留过期失效与单次重签边界。
   - `FindTargetFile` 使用 `150ms → 300ms → 500ms` 退避，保持总预算；单 Gateway 下仅在锁等待或目标代际变化时做锁内二次查重。
   - Gateway 在客户端 PlaybackInfo 成功发布普通播放凭证后投递预热；`WarmSource` 的源账号只读、缓存共享、并发和后台让路机制已实现。
-  - 对显式起播但 `SupportsDirectPlay=false` 的本地源（排除光盘镜像与流媒体清单），Gateway 在成功发布客户端观察后已可复用已保留意图投递只读预热，同时不创建普通播放凭证；后续按需 GET 取得有效 proof 后再进入正式播放（本地实现与 race/合同测试已完成，尚未部署）。
+  - 对显式起播但 `SupportsDirectPlay=false` 的本地源（排除光盘镜像与流媒体清单），Gateway 在成功发布客户端观察后已可复用已保留意图投递只读预热，同时不创建普通播放凭证；后续按需 GET 取得有效 proof 后再进入正式播放（已随 `2cf9215c` / `e85754f3` 合入并部署验证通过）。
 - 现有限制：
   - 115 协议层多步强依赖串行状态，单次 RTT 过高时，任何多余往返都会线性放大首播延迟。
 
@@ -154,7 +154,7 @@
 5. **日志**：每次执行结束输出一条 `[DirectPlay] code=source_warm_finished result=<warmed|cached|skipped|failed> reason=<...> sourceResolveMs=<n> preIDMs=<n> durationMs=<n>`，不输出 Cookie、签名 URL 或源文件哈希。
 6. **连接池保活**：115 专用连接池空闲超时由 `90s` 延长到 `5m`，使间隔数分钟内的连续起播继续复用热连接。代理节点或 115 端是否会提前关闭空闲连接**未证实**，以上线后 `connectionReused` 观测为准；提前关闭的空闲连接由 Go `http.Transport` 读循环发现并剔除。
 
-#### 阶段三补项：Infuse 显式起播意图预热（已实现，待部署验收）
+#### 阶段三补项：Infuse 显式起播意图预热（已完成并实机验证）
 
 **事实与缺口**：已观察到客户端 JSON POST 含合法 `IsPlayback=true`，Emby 成功响应的本地源因 `SupportsDirectPlay=false` 被记为 `direct_play_unsupported`，现有意图桥接保留该起播意图。当前预热依赖普通 proof 写入，因此这条分支没有 `playback_source_warm_requested` 或 `source_warm_finished`。客户端能力字段不一致的外部原因仍未证实，不通过修改 Emby 响应解决。
 
@@ -174,7 +174,7 @@
 - 获得部署与真实验证授权后，对照预热投递/完成和正式请求的 `preIDCache=hit|miss`、`preIDWait`、实际 Provider 调用计数及 `directPlayMs`；匹配文件身份与缓存条件后再比较，不仅凭时间相邻关联并发日志。
 - `preIDWait` 表示等待共享读取，不能当作全部等待已消除；没有提前窗口时不承诺缩短首次同步耗时。若持续观察到视频 GET 先到，后续评估聚焦冷连接、CDN 读取与目标复核，不扩大为无条件详情预取。
 
-实施主记录仅维护于本计划；[客户端兼容主计划](../../archive/plan/architecture/gateway-client-compatibility.md#infuse-显式起播意图预热回归本地实现与回归已完成待部署验收)承接跨客户端回归。代码、单测、`-race` 与日志合同已随 `1b1f6fa5` 收口并同步架构与参考文档，当前暂不归档，待部署后补齐线上 Infuse 实测验证。
+实施主记录仅维护于本计划；[客户端兼容主计划](./gateway-client-compatibility.md#infuse-显式起播意图预热回归本地实现与回归已完成待部署验收)记录跨客户端回归边界。代码、单测、`-race`、日志合同及架构/参考文档已随 `2cf9215c` / `e85754f3` 收口，并于 2026-12-08 部署后完成 Infuse 首次冷转存实机验证，现已归档。
 
 ### 5. 失败路径与边界条件
 
@@ -222,7 +222,7 @@
     - `CookieHTTPAdapter.HashFileRange` 源 `DownloadURL` 短期复用（严格遵守 `ExpiresAt - 30s` 安全余量与 `5m` 上限，遇 CDN `401/403/410` 自动失效并单次重签回退）。
     - `CookieHTTPAdapter.FindTargetFile` 渐进退避轮询（`150ms → 300ms → 500ms`，后续封顶 `500ms`，保留总超时与取消语义）。
     - `directplay.Service` 无锁竞争且无本地代际变更时跳过锁内二次 `targetSearch`，发生锁等待或同目标写入代际变化时保留二次回查。
-  - 阶段三基础实现、单元测试与部署完成；阶段三补项（Infuse 显式起播意图预热入口）已完成本地实现、`-race` 与日志合同验证（`1b1f6fa5`），待部署验收：
+  - 阶段三基础实现、单元测试与部署完成；阶段三补项（Infuse 显式起播意图预热入口）已随 `2cf9215c` / `e85754f3` 完成代码、`-race`、日志合同测试、部署及实机验证：
     - `directplay.Service.WarmSource` 只读预热（并发 `2` 满额丢弃、去重截止对齐 preID 缓存过期 / 失败 `1m`、独立预算 `20s`、源账号数据面非空闲时让路），与起播共用 `preIDCache` 单飞，不回写健康。
     - `p115.CookieHTTPAdapter.DataPlaneIdle`：按 UID 推算令牌桶是否已满且无排队，不消耗令牌。
     - `p115.WithBackgroundDataPlane` / `ErrDataPlaneBusy`：后台请求逐次原子取现成令牌、忙时立即让路；源目录共享单飞在有正式请求时按普通优先级执行，最后一个正式请求离开时放弃该次读取并让剩余预热让路，让路失败时正式请求重读一次。
@@ -230,11 +230,10 @@
     - `p115account.Service.PeekActiveCredentialByRole` 与 `GetActiveRuntimeByRole` 只读加载 active 账号，不租用半开探测。
     - Gateway 在 `PlaybackInfo` 成功发布后对普通凭证及已保留显式起播意图（排除 `iso`/`bdmv`/`m3u8`/`mpd`/`m4s`）统一去重投递预热（最多 `2` 个路径），未实现预热接口时不受影响；已补齐意图预热、负向边界、跨集合去重/上限与旧发布取代不预热的单元测试与 `-race` 回归。
     - 115 专用连接池空闲超时 `90s → 5m`。
-- **剩余项**：
-  - 阶段一/二已有实际调用裁剪和连接复用日志；代理线路是否优于直连仍需同条件对比，不把某次首次转存耗时当作普遍性能基准。
-  - 阶段三补项已完成本地实现、`-race` 与 `make test-gateway-contract` 验证（`1b1f6fa5`），**当前状态为待部署后线上验证**；后续有时间部署并在 Infuse 真实起播场景下核对 `playback_source_warm_requested`、`source_warm_finished`、`preIDCache=hit|miss` / `preIDWait` 与 `directPlayMs` 后再推进归档。
-- **归档条件**：
-  - 已采纳阶段的代码改动、单元测试、文档同步与上线后只读日志耗时对比均完成，且不再有待开发子项时，移入 `docs/archive/plan/architecture/`。
+- **实机验证与收口**：
+  - 2026-12-08 部署 `e85754f3` 后经受控 Infuse 首次冷转存实机验证：`SupportsDirectPlay=false` 显式起播分支正确触发 `playback_transfer_intent_retained`、`playback_info_proof_rejected` 与 `playback_source_warm_requested accepted=true`；后台预热完成 `source_warm_finished result=warmed`；正式冷转存 `302` 命中 `preIDCache=hit`（零 `preIDWait`）、`targetSearchCalls=1`、复用了源 `DownloadURL`，后续续拉命中双缓存且停止后正常撤销许可（具体实例日志流水留在私有运维记录中）。
+  - 代理线路与直连的同条件长期性能对比保留为日常运维观测边界，不作为本方案阻塞项。
+- **归档状态**：已于 2026-12-08 迁入 `docs/archive/plan/architecture/gateway-direct-play-latency-optimization.md`，仅保留历史追溯价值。
 
 ## 验证方式
 
@@ -273,5 +272,5 @@
 
 ## 落地后文档处理
 
-- 阶段二 / 阶段三落地并验证稳定后，将 115 缓存边界、退避策略与代理环境变量说明沉淀至 `docs/system-architecture.md` 或对应 `docs/reference/` 文档。
-- 全部已采纳阶段收口并完成验证后，将本方案移入 `docs/archive/plan/architecture/gateway-direct-play-latency-optimization.md`，并同步更新 `docs/plan/README.md`。
+- 已将 115 缓存边界、退避策略、只读预热（含显式起播意图分支）与代理配置说明同步至 `docs/system-architecture.md`、`docs/reference/configuration-reference.md` 与 `docs/reference/p115-playback-end-to-end-flow.md`。
+- 已迁入 `docs/archive/plan/architecture/gateway-direct-play-latency-optimization.md` 并同步更新 `docs/plan/README.md`、`docs/archive/README.md`、`docs/proposals/plan-inventory.md` 与 `docs/proposals/README.md`。
