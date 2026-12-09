@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-09（移除已取消的 Gateway 本地媒体源多前缀映射待开发计划）
+> 更新时间：2026-12-09（归档用户端播放记录与正在播放实施计划）
 
 本清单只回答三件事：
 
@@ -100,7 +100,7 @@
 
 ## B. 当前 `docs/plan/` 状态复核
 
-以下为分批历史记录，数量及未验收边界只描述当时版本；当前 11 份现行实施稿以本节末表格为准。
+以下为分批历史记录，数量及未验收边界只描述当时版本；当前 8 份现行实施稿以本节末表格为准。
 
 2026-09-05 继续核对代码、测试和稳定文档；115 用户自有账号、套餐来源、Redis 播放租约与转存配额已完成阶段 0–3 代码、fake/race/全量验证和稳定文档同步。新增 PostgreSQL migration 已在专用 `EMBER_INTEGRATION_DATABASE_URL` 环境实际执行并通过；本机也已使用占位配置完成包含 `gateway`、`bot` profile 的 `docker compose config --quiet`，但这不替代目标部署环境的实际 `.env` 验证。未获真实外部验证授权，因此个人 Cookie/Redis/客户端链路仍未验收。Gateway 本地媒体直出已按产品边界撤销并归档，不再列为现行计划。
 
@@ -137,6 +137,7 @@
 
 | 文档 | 盘点结论 | 主要证据 | 建议动作 |
 |------|----------|----------|----------|
+| [用户端播放记录与正在播放](../archive/plan/console-admin/user-playback-records.md) | 2026-12-09 实施完成后归档 | `4af32bf0`：`internal/services/nowplaying` 共享会话服务、`/profile/now-playing` 与 `/profile/playback-history`、`MyPlaybackView` 与画像入口；Go 全量测试/vet/build 与 Web test/build 通过 | 稳定结论已提炼至系统架构、API 端点目录、Web 信息架构与会话列表合同；真实 Emby 账号三项手工验收保留为验收边界 |
 | [Gateway 115 直链冷启动耗时优化](../archive/plan/architecture/gateway-direct-play-latency-optimization.md) | 2026-12-08 全阶段部署实测后归档 | 阶段一/二/三及阶段三补项（`2cf9215c` / `e85754f3`）均已上线，Infuse 首次冷转存实机日志确认显式起播意图预热触发、`source_warm_finished result=warmed`、`preIDCache=hit` 与 `targetSearchCalls=1` | 稳定缓存与预热边界已沉淀至系统架构与端到端参考 |
 | [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md) | 2026-12-08 拆分运维项后归档 | 阶段 1 播放数据面主体、账号控制面、Cookie Provider、DirectPlay、Token 门控与被动健康回写已全部落地；未执行的完整 CDN 合同与长期风控取证保留为未验边界 | 阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) 独立跟踪 |
 | [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md) | 2026-12-08 基于线上日志收口归档 | 线上运行日志确认 `SenPlayer` 与 `Hills Windows` 正常走 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；三批次实现、CI 与后续协议/诊断/缓存增量已收口 | 未逐项执行的抓包分项与客户端直连 CDN 体验保留为未验边界；Infuse 意图预热已随[冷启动优化计划](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)验证归档 |
@@ -244,7 +245,7 @@
 
 ## 当前结论
 
-截至 2026-12-08，`docs/plan/` 共 9 份现行实施稿：8 份待开发、1 份观察期（无进行中计划）；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
+截至 2026-12-09，`docs/plan/` 共 8 份现行实施稿：7 份待开发、1 份观察期（无进行中计划）；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
 
 10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 

@@ -1,6 +1,6 @@
 # 用户端播放记录与正在播放实现方案
 
-> 状态：已实现，待真实环境验收
+> 状态：已完成，已归档（2026-12-09）
 > 负责人：Ember
 > 更新时间：2026-12-09
 
@@ -26,7 +26,7 @@
 
 ## 当前事实
 
-- 相关文档：[Emby 会话列表 API 合同](../../reference/emby-sessions-api-contract.md)、[系统架构](../../system-architecture.md)、[Web 信息架构](../../reference/web-information-architecture.md)、[API 端点目录](../../reference/api-endpoint-catalog.md)、[Web 设计规范](../../reference/web-design-guide.md)
+- 相关文档：[Emby 会话列表 API 合同](../../../reference/emby-sessions-api-contract.md)、[系统架构](../../../system-architecture.md)、[Web 信息架构](../../../reference/web-information-architecture.md)、[API 端点目录](../../../reference/api-endpoint-catalog.md)、[Web 设计规范](../../../reference/web-design-guide.md)
 - 实时会话：`GET /api/v1/admin/sessions` → `handlers/session.go`。handler 内直接调用 `EmbyService.GetSessions`（`GET /emby/Sessions`，只保留有 `NowPlayingItem` 的会话），再用 `playbacksource.Store.BatchGet` 按 `(UserId, DeviceId)` 补充 Gateway 写入的来源；未命中时按 `.strm` 后缀推断兜底来源。组装逻辑放在 handler 中，没有缓存。
 - 管理端页面 `views/admin/SessionsView.vue` 每 10 秒自动刷新，并提供开关。
 - 播放历史：`services/playback/history.go` 的 `PlaybackHistoryService` 支持 `userId/username/keyword/startDate/endDate/page/pageSize` 参数（默认每页 20 条、上限 100 条），日期按配置的业务时区解析，`userId` 通过 `users.emby_id` 解析为 Emby 用户 ID；目前只开放给管理员（`/api/v1/admin/playback-history`）。
@@ -88,7 +88,7 @@
 
 **服务层边界**
 
-- 把「拉取 Emby 会话 → 补充 Gateway 来源 → 兜底推断」从 `handlers/session.go` 下沉到服务层，管理端和用户端共用；handler 只负责参数绑定、调用服务和拼装响应，符合 [API 开发约定](../../reference/api-development-conventions.md)。
+- 把「拉取 Emby 会话 → 补充 Gateway 来源 → 兜底推断」从 `handlers/session.go` 下沉到服务层，管理端和用户端共用；handler 只负责参数绑定、调用服务和拼装响应，符合 [API 开发约定](../../../reference/api-development-conventions.md)。
 - 服务层给 Emby 会话列表加 **5 秒**进程内共享缓存（不缓存失败结果，并发请求合并为一次上游调用），避免多个用户同时打开页面时放大 Emby 请求。管理端也经过同一缓存，数据最多滞后 5 秒，小于其 10 秒刷新间隔。
 - 用户端在服务层按 `UserId == users.emby_id` 过滤；不使用 Emby `ControllableByUserId` 参数，原因见合同。共享会话的 `AdditionalUsers` 不参与归属判定。
 
@@ -120,7 +120,7 @@
 ## 影响范围
 
 - API：新增 2 个 authenticated 接口和用户端 DTO；会话组装下沉到服务层并增加短缓存；管理端 handler 改为调用该服务，响应不变。
-- Web：新增 `views/console/MyPlaybackView.vue` 与路由 `/console/my-playback`；`consoleNavigation.ts` 与 TopBar 标题；`types/api.ts` 与 `api/console` 适配；`PlaybackProfileContent.vue` 增加是否展示最近播放记录的属性（默认展示，管理端不受影响），用户端画像传入不展示并加跳转入口。前端实现必须遵守 Ember 风格，设计与交互基线以 [Web 设计规范](../../reference/web-design-guide.md) 为准，本次无偏离特例。
+- Web：新增 `views/console/MyPlaybackView.vue` 与路由 `/console/my-playback`；`consoleNavigation.ts` 与 TopBar 标题；`types/api.ts` 与 `api/console` 适配；`PlaybackProfileContent.vue` 增加是否展示最近播放记录的属性（默认展示，管理端不受影响），用户端画像传入不展示并加跳转入口。前端实现必须遵守 Ember 风格，设计与交互基线以 [Web 设计规范](../../../reference/web-design-guide.md) 为准，本次无偏离特例。
 - Bot：无。
 - 配置/部署：无新增配置。
 - 文档：`docs/system-architecture.md`（前端目录、会话服务）、`docs/reference/api-endpoint-catalog.md`、`docs/reference/web-information-architecture.md`、`docs/plan/README.md`。
@@ -139,19 +139,31 @@
   - 导航：普通用户和管理员的「我的」分区都出现「播放记录」。
 - 所有测试使用 fake 会话函数、fake Redis 来源存储与测试库，不请求真实 Emby。
 
-### 手工验证
+### 验证结果
+
+- [x] Go：`go build ./...`、`go vet ./...`、`go test ./...` 全部通过；会话服务与相关 handler 测试另以 `-race` 通过。
+- [x] Web：`npm run test`（65 个文件通过、1 个跳过；467 项通过、3 项既有跳过），`npm run build`（含 `vue-tsc`）通过。
+- [x] 上述测试均使用 fake 依赖，未请求真实 Emby。
+
+### 手工验证（验收边界）
+
+以下三项需在部署后用真实 Emby 账号执行，归档时未反馈结果，保留为验收边界，不能视为已通过：
 
 - 用一个绑定账号在两台设备上同时播放，确认两条会话都显示，并能看到来源与 IP。
 - 用另一个账号登录，确认看不到上述会话和历史。
 - 打开管理端实时会话，确认展示和刷新行为与改造前一致。
 
-## 实施进度
+## 实施结果
 
-- 已完成：`internal/services/nowplaying` 会话服务（5 秒共享缓存、归属过滤、来源映射）；管理端 `/admin/sessions` 改为调用该服务且响应不变；`/profile/now-playing`、`/profile/playback-history` 两个接口及路由；Web `MyPlaybackView`、导航、画像入口与 `showRecentRecords`；Go 与 Vitest 测试；参考文档与架构文档同步。
-- 剩余：手工验证小节三项需在部署后用真实 Emby 账号执行；完成后归档。
+- 已完成：`internal/services/nowplaying` 会话服务（5 秒共享缓存、归属过滤、来源映射）；管理端 `/admin/sessions` 改为调用该服务且响应不变；`/profile/now-playing`、`/profile/playback-history` 两个接口及路由；Web `MyPlaybackView`、导航、画像入口与 `showRecentRecords`；Go 与 Vitest 测试；参考文档与架构文档同步。实现提交为 `4af32bf0`。
+- 与方案正文的实现差异：
+  - 历史区不单设刷新按钮，以「查询」重新加载（回到第 1 页），因设计规范不允许筛选区同时出现「查询」与「刷新」。
+  - 非剧集标题附年份（如「沙丘 (2021)」），与管理端实时会话一致。
+  - 正在播放获取失败时清空已显示会话，只显示失败态，避免把已结束的播放当成仍在进行。
+  - 合同之外的 `playMethod` / `sourceType` 值按未知处理，不显示。
 
 ## 落地后文档处理
 
 - 用户端新接口写入 `api-endpoint-catalog.md`，页面职责写入 `web-information-architecture.md` 与 `system-architecture.md`。
-- 会话服务的缓存与归属过滤规则写入 `system-architecture.md`；Emby 协议边界继续以 [会话列表合同](../../reference/emby-sessions-api-contract.md) 为准。
-- 实现、测试和文档同步完成后，将本方案移入 `docs/archive/plan/console-admin/`。
+- 会话服务的缓存与归属过滤规则写入 `system-architecture.md`；Emby 协议边界继续以 [会话列表合同](../../../reference/emby-sessions-api-contract.md) 为准。
+- 以上提炼已完成，现行事实以 `docs/system-architecture.md`、`docs/reference/api-endpoint-catalog.md`、`docs/reference/web-information-architecture.md` 与 [会话列表合同](../../../reference/emby-sessions-api-contract.md) 为准；本文档只保留追溯价值，于 2026-12-09 归档至 `docs/archive/plan/console-admin/`。

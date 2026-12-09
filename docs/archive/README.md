@@ -38,7 +38,8 @@
   - [Bot 管理员移动端快捷运维与异常告警](./plan/bot-telegram/bot-admin-mobile-ops.md)（2026-12-02：随 `v2.5.2` 发布归档）
   - 例如：[Bot 通知与信息泄露加固方案](./plan/bot-telegram/bot-notification-and-info-leak-hardening.md)
   - 例如：[多管理员订阅通知消息同步方案](./plan/bot-telegram/subscription-admin-message-sync.md)
-- `console-admin/`：活跃会话、统一控制台、设备管理、头像、权限模板、后台创建用户、管理员 Emby 账号绑定、后台组件基建收口、后台 UI 一致性收口、播放观察与设备链路加固、播放分析菜单合并、控制台概览与账号中心布局改造
+- `console-admin/`：活跃会话、统一控制台、设备管理、头像、权限模板、后台创建用户、管理员 Emby 账号绑定、后台组件基建收口、后台 UI 一致性收口、播放观察与设备链路加固、播放分析菜单合并、控制台概览与账号中心布局改造、用户端播放记录与正在播放
+  - [用户端播放记录与正在播放](./plan/console-admin/user-playback-records.md)（2026-12-09：`/console/my-playback` 正在播放与个人播放历史、共享 5 秒会话缓存、画像入口调整的代码、测试与参考文档收口；真实 Emby 账号三项手工验收保留为验收边界）
   - 例如：[前端页面布局与设计收口方案](./plan/console-admin/web-layout-design-improvement.md)
   - 例如：[PlanGroup 媒体库延迟同步与单用户手动下发实现方案](./plan/console-admin/plan-group-media-library-deferred-sync.md)
   - 例如：[管理员 Emby 账号绑定方案](./plan/console-admin/admin-emby-binding.md)
