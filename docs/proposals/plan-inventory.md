@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-08（归档 5 份实施稿，新增阶段 2 运维与本地媒体源多前缀映射 2 份待开发计划；现行实施稿 9 份）
+> 更新时间：2026-12-09（移除已取消的 Gateway 本地媒体源多前缀映射待开发计划）
 
 本清单只回答三件事：
 
@@ -122,7 +122,6 @@
 |------|----------|------------------|----------|
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
 | [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) | 待开发 | 从 DirectPlay 总计划拆出：转存任务查询/重试与失败趋势、主动账号健康告警、单 Gateway playback 文件安全清理尚未实现 | 按单 Gateway 独立排期实施 |
-| [Gateway 本地媒体源多前缀映射](../plan/architecture/gateway-local-media-multi-prefix.md) | 待开发 | `PLAYBACK_GATEWAY_LOCAL_MEDIA_PREFIX` 当前仅支持单前缀，本地目录影片回退 Emby 且实时会话无法识别为本地硬盘直出 | 后续按需实施多前缀支持 |
 | [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证；Go 语言基线已升至 1.24，5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
 | [Telegram 通知静音规则](../plan/bot-telegram/notification-mute-rules.md) | 待开发 | 已有订阅结果通知，但没有事件规则、用户偏好和统一静音入口 | 继续保留实施计划 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
