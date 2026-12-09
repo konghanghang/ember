@@ -187,3 +187,21 @@ func TestMediaGapDeleteRoutesRequireAdminCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestUserPlaybackRecordRoutesRequireLogin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	registerRoutes(router, &appHandlers{
+		session:         apihandlers.NewSessionHandler(),
+		playbackHistory: apihandlers.NewPlaybackHistoryHandler(),
+	})
+
+	for _, target := range []string{"/api/v1/profile/now-playing", "/api/v1/profile/playback-history"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("expected user playback route to require login: target=%s status=%d body=%s", target, recorder.Code, recorder.Body.String())
+		}
+	}
+}

@@ -233,6 +233,8 @@ func registerAuthenticatedRoutes(api *gin.RouterGroup, h *appHandlers) {
 
 	authenticated.GET(apiroutes.ProfilePath, h.user.GetProfile)
 	authenticated.GET("/profile/analytics", h.playbackProfile.GetCurrentUserProfile)
+	authenticated.GET("/profile/now-playing", h.session.GetCurrentUserNowPlaying)
+	authenticated.GET("/profile/playback-history", h.playbackHistory.GetCurrentUserPlaybackHistory)
 	authenticated.GET(apiroutes.AccountLinksPath, h.setting.GetConsoleAccountLinks)
 	authenticated.PUT(apiroutes.PasswordPath, h.user.UpdatePassword)
 	authenticated.POST("/email/send-code", h.user.SendEmailChangeCode)

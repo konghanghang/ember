@@ -9,6 +9,7 @@ import type {
   EmbyConfigResponse,
   LatestMediaResponse,
   MediaStatsResponse,
+  NowPlayingResponse,
   PaymentListResponse,
   PersonalP115Account,
   PersonalP115ValidationResult,
@@ -29,7 +30,9 @@ import type {
   TVCalendarWeekOffset,
   TelegramBindCodeResponse,
   UserMediaLibrarySettings,
-  UserInfo
+  UserInfo,
+  UserPlaybackHistoryQuery,
+  UserPlaybackHistoryResponse
 } from '@/types/api'
 
 // ==================== 订阅管理 ====================
@@ -114,6 +117,24 @@ export function getConsoleAccountLinks(): Promise<{ data: ConsoleAccountLink[] }
 export function getProfileAnalytics(params?: PlaybackProfileQuery): Promise<PlaybackProfileResponse> {
   return request({
     url: '/profile/analytics',
+    method: 'get',
+    params
+  })
+}
+
+/** 获取当前用户正在播放的会话；silent 时失败不弹全局提示，由页面自行展示失败态 */
+export function getMyNowPlaying(opts?: { silent?: boolean }): Promise<NowPlayingResponse> {
+  return request({
+    url: '/profile/now-playing',
+    method: 'get',
+    silent: opts?.silent === true
+  })
+}
+
+/** 分页查询当前用户的播放历史 */
+export function getMyPlaybackHistory(params?: UserPlaybackHistoryQuery): Promise<UserPlaybackHistoryResponse> {
+  return request({
+    url: '/profile/playback-history',
     method: 'get',
     params
   })

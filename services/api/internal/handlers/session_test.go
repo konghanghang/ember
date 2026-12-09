@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/services/nowplaying"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
 
@@ -33,68 +34,65 @@ func (s stubPlaybackSourceStore) BatchGet(context.Context, []playbacksource.Key)
 func TestSessionHandlerGetActiveSessionsResolvesGatewayAndFallbackSources(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	handler := &SessionHandler{
-		getSessions: func() ([]embyint.EmbySession, error) {
-			return []embyint.EmbySession{
-				{
-					ID:       "s1",
-					UserID:   "emby-u1",
-					UserName: "alice",
-					DeviceID: "dev-1",
-					NowPlayingItem: &embyint.EmbyNowPlayingItem{
-						ID:   "item-1",
-						Name: "Dune",
-						Path: "/media/strm/Dune.strm",
-					},
-				},
-				{
-					ID:       "s2",
-					UserID:   "emby-u2",
-					UserName: "bob",
-					DeviceID: "dev-2",
-					NowPlayingItem: &embyint.EmbyNowPlayingItem{
-						ID:   "item-2",
-						Name: "Arrival",
-						Path: "/media/strm/Arrival.strm",
-					},
-				},
-				{
-					ID:       "s3",
-					UserID:   "emby-u3",
-					UserName: "carol",
-					DeviceID: "dev-3",
-					NowPlayingItem: &embyint.EmbyNowPlayingItem{
-						ID:   "item-3",
-						Name: "Interstellar",
-						Path: "/media/strm/Interstellar.strm",
-					},
-				},
-				{
-					ID:       "s4",
-					UserID:   "emby-u4",
-					UserName: "dave",
-					DeviceID: "dev-4",
-					NowPlayingItem: &embyint.EmbyNowPlayingItem{
-						ID:   "item-4",
-						Name: "Blade Runner",
-						Path: "/media/local/BladeRunner.mkv",
-					},
-				},
-			}, nil
-		},
-		playbackSourceStore: stubPlaybackSourceStore{
-			records: map[playbacksource.Key]playbacksource.Record{
-				{EmbyUserID: "emby-u1", DeviceID: "dev-1", ItemID: "item-1"}: {
-					Source:       playbacksource.SourceP115Transfer,
-					AccountOwner: "personal",
-					CacheHit:     true,
-				},
-				{EmbyUserID: "emby-u2", DeviceID: "dev-2", ItemID: "item-2"}: {
-					Source: playbacksource.SourceLocal,
+	handler := newSessionHandlerForTest(func() ([]embyint.EmbySession, error) {
+		return []embyint.EmbySession{
+			{
+				ID:       "s1",
+				UserID:   "emby-u1",
+				UserName: "alice",
+				DeviceID: "dev-1",
+				NowPlayingItem: &embyint.EmbyNowPlayingItem{
+					ID:   "item-1",
+					Name: "Dune",
+					Path: "/media/strm/Dune.strm",
 				},
 			},
+			{
+				ID:       "s2",
+				UserID:   "emby-u2",
+				UserName: "bob",
+				DeviceID: "dev-2",
+				NowPlayingItem: &embyint.EmbyNowPlayingItem{
+					ID:   "item-2",
+					Name: "Arrival",
+					Path: "/media/strm/Arrival.strm",
+				},
+			},
+			{
+				ID:       "s3",
+				UserID:   "emby-u3",
+				UserName: "carol",
+				DeviceID: "dev-3",
+				NowPlayingItem: &embyint.EmbyNowPlayingItem{
+					ID:   "item-3",
+					Name: "Interstellar",
+					Path: "/media/strm/Interstellar.strm",
+				},
+			},
+			{
+				ID:       "s4",
+				UserID:   "emby-u4",
+				UserName: "dave",
+				DeviceID: "dev-4",
+				NowPlayingItem: &embyint.EmbyNowPlayingItem{
+					ID:   "item-4",
+					Name: "Blade Runner",
+					Path: "/media/local/BladeRunner.mkv",
+				},
+			},
+		}, nil
+	}, stubPlaybackSourceStore{
+		records: map[playbacksource.Key]playbacksource.Record{
+			{EmbyUserID: "emby-u1", DeviceID: "dev-1", ItemID: "item-1"}: {
+				Source:       playbacksource.SourceP115Transfer,
+				AccountOwner: "personal",
+				CacheHit:     true,
+			},
+			{EmbyUserID: "emby-u2", DeviceID: "dev-2", ItemID: "item-2"}: {
+				Source: playbacksource.SourceLocal,
+			},
 		},
-	}
+	}, nil)
 
 	ctx, recorder := newTestConfigContext(http.MethodGet, "/api/v1/admin/sessions", nil)
 	handler.GetActiveSessions(ctx)
@@ -133,25 +131,22 @@ func TestSessionHandlerGetActiveSessionsResolvesGatewayAndFallbackSources(t *tes
 func TestSessionHandlerGetActiveSessionsDegradesGracefullyWhenSourceStoreFails(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
-	handler := &SessionHandler{
-		getSessions: func() ([]embyint.EmbySession, error) {
-			return []embyint.EmbySession{
-				{
-					ID:       "s1",
-					UserID:   "emby-u1",
-					DeviceID: "dev-1",
-					NowPlayingItem: &embyint.EmbyNowPlayingItem{
-						ID:   "item-1",
-						Name: "Dune",
-						Path: "/media/strm/Dune.strm",
-					},
+	handler := newSessionHandlerForTest(func() ([]embyint.EmbySession, error) {
+		return []embyint.EmbySession{
+			{
+				ID:       "s1",
+				UserID:   "emby-u1",
+				DeviceID: "dev-1",
+				NowPlayingItem: &embyint.EmbyNowPlayingItem{
+					ID:   "item-1",
+					Name: "Dune",
+					Path: "/media/strm/Dune.strm",
 				},
-			}, nil
-		},
-		playbackSourceStore: stubPlaybackSourceStore{
-			err: errors.New("redis unavailable"),
-		},
-	}
+			},
+		}, nil
+	}, stubPlaybackSourceStore{
+		err: errors.New("redis unavailable"),
+	}, nil)
 
 	ctx, recorder := newTestConfigContext(http.MethodGet, "/api/v1/admin/sessions", nil)
 	handler.GetActiveSessions(ctx)
@@ -169,3 +164,82 @@ func TestSessionHandlerGetActiveSessionsDegradesGracefullyWhenSourceStoreFails(t
 		t.Fatalf("expected graceful fallback to emby_strm, got %+v", body.Data)
 	}
 }
+
+// newSessionHandlerForTest 用 fake 会话拉取、来源存储与用户映射构造处理器，不访问 Emby 与数据库。
+func newSessionHandlerForTest(fetch func() ([]embyint.EmbySession, error), store playbacksource.Store, embyIDs map[string]string) *SessionHandler {
+	return NewSessionHandlerWithService(nowplaying.NewServiceWithDeps(fetch, store, func(_ context.Context, userID string) (string, error) {
+		return embyIDs[userID], nil
+	}))
+}
+
+func TestSessionHandlerGetActiveSessionsReturns500WhenEmbyFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler := newSessionHandlerForTest(func() ([]embyint.EmbySession, error) {
+		return nil, errors.New("connect refused")
+	}, playbackSourceNoop(), nil)
+
+	ctx, recorder := newTestConfigContext(http.MethodGet, "/api/v1/admin/sessions", nil)
+	handler.GetActiveSessions(ctx)
+
+	if recorder.Code != http.StatusInternalServerError {
+		t.Fatalf("admin keeps 500 on Emby failure, got %d", recorder.Code)
+	}
+}
+
+func TestSessionHandlerGetCurrentUserNowPlayingReturnsOnlyOwnSessions(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler := newSessionHandlerForTest(func() ([]embyint.EmbySession, error) {
+		return []embyint.EmbySession{
+			{ID: "s1", UserID: "emby-u1", DeviceID: "dev-1", DeviceName: "iPhone", RemoteEndPoint: "198.51.100.4",
+				NowPlayingItem: &embyint.EmbyNowPlayingItem{ID: "item-1", Name: "Dune", Path: "/media/Dune.mkv"}},
+			{ID: "s2", UserID: "emby-u2", DeviceID: "dev-2",
+				NowPlayingItem: &embyint.EmbyNowPlayingItem{ID: "item-2", Name: "Arrival", Path: "/media/Arrival.mkv"}},
+		}, nil
+	}, playbackSourceNoop(), map[string]string{"u-1": "emby-u1"})
+
+	ctx, recorder := newTestConfigContext(http.MethodGet, "/api/v1/profile/now-playing?userId=u-2", nil)
+	ctx.Set("userID", "u-1")
+	handler.GetCurrentUserNowPlaying(ctx)
+
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", recorder.Code, recorder.Body.String())
+	}
+	var body struct {
+		Data []nowplaying.UserSession `json:"data"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.Data) != 1 || body.Data[0].ItemName != "Dune" || body.Data[0].RemoteEndpoint != "198.51.100.4" || body.Data[0].SourceType != nowplaying.SourceTypeEmby {
+		t.Fatalf("unexpected sessions: %+v", body.Data)
+	}
+}
+
+func TestSessionHandlerGetCurrentUserNowPlayingReturns503WhenEmbyFails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler := newSessionHandlerForTest(func() ([]embyint.EmbySession, error) {
+		return nil, errors.New("connect refused")
+	}, playbackSourceNoop(), map[string]string{"u-1": "emby-u1"})
+
+	ctx, recorder := newTestConfigContext(http.MethodGet, "/api/v1/profile/now-playing", nil)
+	ctx.Set("userID", "u-1")
+	handler.GetCurrentUserNowPlaying(ctx)
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503, got %d", recorder.Code)
+	}
+}
+
+func TestSessionHandlerGetCurrentUserNowPlayingRequiresLogin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	handler := newSessionHandlerForTest(func() ([]embyint.EmbySession, error) { return nil, nil }, playbackSourceNoop(), nil)
+
+	ctx, recorder := newTestConfigContext(http.MethodGet, "/api/v1/profile/now-playing", nil)
+	handler.GetCurrentUserNowPlaying(ctx)
+
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401, got %d", recorder.Code)
+	}
+}
+
+func playbackSourceNoop() playbacksource.Store { return playbacksource.NoopStore{} }

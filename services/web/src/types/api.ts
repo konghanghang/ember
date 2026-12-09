@@ -408,6 +408,58 @@ export interface PlaybackHistoryResponse {
   pageSize: number
 }
 
+/** 用户端「正在播放」播放方式；空字符串表示未知 */
+export type NowPlayingPlayMethod = 'DirectPlay' | 'DirectStream' | 'Transcode' | ''
+
+/** 用户端「正在播放」来源类型 */
+export type NowPlayingSourceType = 'local' | 'p115' | 'emby'
+
+/** 用户端当前播放会话（GET /profile/now-playing），ticks 单位为 100ns */
+export interface NowPlayingSession {
+  itemName: string
+  itemType: string
+  seriesName?: string
+  seasonNumber?: number
+  episodeNumber?: number
+  productionYear?: number
+  positionTicks: number
+  runTimeTicks: number
+  isPaused: boolean
+  deviceName: string
+  clientName: string
+  playMethod: NowPlayingPlayMethod
+  sourceType: NowPlayingSourceType
+  remoteEndpoint: string
+}
+
+export interface NowPlayingResponse {
+  data: NowPlayingSession[]
+}
+
+/** 用户端播放历史查询（GET /profile/playback-history），后端固定使用当前登录用户 */
+export interface UserPlaybackHistoryQuery extends PaginationQuery {
+  keyword?: string
+  startDate?: string
+  endDate?: string
+}
+
+export interface UserPlaybackHistoryItem {
+  itemName: string
+  itemType: string
+  playedAt: string
+  deviceName: string
+  clientName: string
+  playDuration: number
+  playDurationFormatted: string
+}
+
+export interface UserPlaybackHistoryResponse {
+  data: UserPlaybackHistoryItem[]
+  total: number
+  page: number
+  pageSize: number
+}
+
 export type PlaybackProfileRange = 'today' | '7d' | '30d' | '90d' | 'all' | 'custom'
 
 export interface PlaybackProfileQuery {

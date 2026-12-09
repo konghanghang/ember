@@ -311,7 +311,14 @@
   - 活跃时段：24 小时分布 + 峰值时段摘要
   - 画像标签：展示当前时间窗口内最有代表性的少量标签
   - 偏好分布：设备偏好 / 客户端偏好
-  - 最近播放记录：最近 10 条个人播放记录预览
+  - 页头工具栏「查看播放记录」跳转 `/console/my-playback`；用户端不渲染最近播放记录（`showRecentRecords=false`），管理端单用户画像仍展示
+
+### 3.8.1 用户端播放记录
+
+- 路由：`/console/my-playback`（所有登录用户，侧边栏「我的 → 观影」）；`/console/playback-history` 仍是管理端旧书签重定向
+- 视图：`views/console/MyPlaybackView.vue`
+- 正在播放：`GET /api/v1/profile/now-playing`，展示片名 / 进度 / 暂停 / 设备 / 客户端 / 播放方式 / 来源（本地硬盘、115、Emby 原服）/ 完整 IP；10 秒静默轮询，标签页隐藏时暂停、恢复时立即刷新；失败只影响本区块
+- 历史记录：`GET /api/v1/profile/playback-history`，关键词 + 日期范围筛选与分页，不自动刷新
 
 ### 3.9 管理端媒体质量盘点
 

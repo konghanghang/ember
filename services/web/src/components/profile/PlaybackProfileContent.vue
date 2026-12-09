@@ -20,7 +20,7 @@ type PlaybackProfileRangeOption = {
   value: PlaybackProfileRange
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   title: string
   /**
    * 历史复述型描述，已被 §2.2.1 文案克制规则废弃，不再渲染。
@@ -34,7 +34,11 @@ const props = defineProps<{
   selectedRangeLabel: string
   customDateRange: [string, string] | null
   disabledCustomDate: (date: Date) => boolean
-}>()
+  /** 是否渲染底部「最近播放记录」区块；用户端改由独立播放记录页承载 */
+  showRecentRecords?: boolean
+}>(), {
+  showRecentRecords: true
+})
 
 const emit = defineEmits<{
   'range-change': [value: PlaybackProfileRange]
@@ -365,7 +369,7 @@ const distributionBarStyle = (
       </div>
     </div>
 
-    <div class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+    <div v-if="showRecentRecords" data-test="recent-records" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
       <div class="flex items-start justify-between gap-4">
         <h2 class="text-lg font-semibold text-gray-900">最近播放记录</h2>
         <span

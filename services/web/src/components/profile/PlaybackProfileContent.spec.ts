@@ -251,6 +251,37 @@ describe('PlaybackProfileContent', () => {
     expect(details).not.toContain('只展示最近一次播放')
   })
 
+  it('默认渲染最近播放记录区块（管理端用户画像依赖此默认值）', () => {
+    const wrapper = mountContent({
+      profile: buildProfile({
+        recentRecords: [
+          {
+            userId: 'u1',
+            username: 'alice',
+            itemName: '沙丘',
+            itemType: 'Movie',
+            playedAt: '2026-01-01 10:00:00',
+            deviceName: 'Apple TV',
+            clientName: 'Infuse',
+            playDuration: 600,
+            playDurationFormatted: '10m',
+          },
+        ],
+      }),
+    })
+
+    expect(wrapper.find('[data-test="recent-records"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('最近播放记录')
+    expect(wrapper.text()).toContain('沙丘')
+  })
+
+  it('showRecentRecords=false 时不渲染最近播放记录区块', () => {
+    const wrapper = mountContent({ showRecentRecords: false })
+
+    expect(wrapper.find('[data-test="recent-records"]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('最近播放记录')
+  })
+
   it('画像标签不向用户展示内部 ID', () => {
     const wrapper = mountContent({
       profile: buildProfile({

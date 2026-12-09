@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { Clock } from '@element-plus/icons-vue'
 import { getProfileAnalytics } from '@/api/console'
 import PlaybackProfileContent from '@/components/profile/PlaybackProfileContent.vue'
 import type {
@@ -190,8 +191,20 @@ watch(
     :selected-range="selectedRange"
     :selected-range-label="selectedRangeLabel"
     :disabled-custom-date="disabledCustomDate"
+    :show-recent-records="false"
     @range-change="handleRangeChange"
     @custom-calendar-change="handleCustomCalendarChange"
     @custom-range-change="handleCustomRangeChange"
-  />
+  >
+    <template #toolbar-suffix>
+      <router-link
+        to="/console/my-playback"
+        data-test="my-playback-link"
+        class="inline-flex h-[42px] w-full cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-4 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 md:w-auto"
+      >
+        <el-icon><Clock /></el-icon>
+        查看播放记录
+      </router-link>
+    </template>
+  </PlaybackProfileContent>
 </template>

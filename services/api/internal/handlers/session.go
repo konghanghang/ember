@@ -1,23 +1,19 @@
 package handlers
 
 import (
+	"errors"
 	"log"
 	"net/http"
-	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
-	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/services/nowplaying"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
 
-// SessionHandler 活跃会话处理器
+// SessionHandler 活跃会话处理器：管理端实时会话与用户端正在播放共用同一会话服务（含共享缓存）。
 type SessionHandler struct {
-	embyService *embyint.EmbyService
-	// getSessions 用于轻量测试注入；生产路径默认指向 embyService.GetSessions。
-	getSessions func() ([]embyint.EmbySession, error)
-	// playbackSourceStore 读取 Gateway 写入 Redis 的播放来源标记；不可用时静默降级。
-	playbackSourceStore playbacksource.Store
+	service *nowplaying.Service
 }
 
 // ActivePlaybackSource 表示正在播放会话的实际数据来源，供管理后台区分 115 / 本地硬盘 / STRM / 原服。
@@ -61,117 +57,99 @@ type ActiveSession struct {
 	PlaybackSource     *ActivePlaybackSource `json:"playbackSource,omitempty"`
 }
 
-// NewSessionHandler 创建活跃会话处理器
+// NewSessionHandler 创建不读取 Gateway 播放来源的活跃会话处理器。
 func NewSessionHandler() *SessionHandler {
 	return NewSessionHandlerWithSourceStore(playbacksource.NoopStore{})
 }
 
 // NewSessionHandlerWithSourceStore 创建带播放来源存储的活跃会话处理器。
 func NewSessionHandlerWithSourceStore(sourceStore playbacksource.Store) *SessionHandler {
-	service := embyint.GetSharedService()
-	if sourceStore == nil {
-		sourceStore = playbacksource.NoopStore{}
-	}
-	return &SessionHandler{
-		embyService:         service,
-		getSessions:         service.GetSessions,
-		playbackSourceStore: sourceStore,
-	}
+	return NewSessionHandlerWithService(nowplaying.NewService(sourceStore))
 }
 
-// inferFallbackPlaybackSource 在未命中网关 Redis 标记（如直连原服或 Redis 不可用）时根据路径后缀兜底判断。
-func inferFallbackPlaybackSource(itemPath string) *ActivePlaybackSource {
-	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(itemPath)), ".strm") {
-		return &ActivePlaybackSource{Type: playbacksource.SourceEmbySTRM}
-	}
-	return &ActivePlaybackSource{Type: playbacksource.SourceEmbyDirect}
+// NewSessionHandlerWithService 使用指定会话服务创建处理器，供测试注入。
+func NewSessionHandlerWithService(service *nowplaying.Service) *SessionHandler {
+	return &SessionHandler{service: service}
 }
 
 // GetActiveSessions 获取当前活跃播放会话
 // GET /api/v1/admin/sessions
 func (h *SessionHandler) GetActiveSessions(c *gin.Context) {
-	sessions, err := h.getSessions()
+	sessions, err := h.service.ActiveSessions(c.Request.Context())
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
 	}
 
-	keys := make([]playbacksource.Key, 0, len(sessions))
-	for _, s := range sessions {
-		if s.NowPlayingItem == nil {
-			continue
-		}
-		keys = append(keys, playbacksource.Key{
-			EmbyUserID: s.UserID,
-			DeviceID:   s.DeviceID,
-			ItemID:     s.NowPlayingItem.ID,
-		})
-	}
-
-	var sourceMap map[playbacksource.Key]playbacksource.Record
-	if h.playbackSourceStore != nil && len(keys) > 0 {
-		loaded, loadErr := h.playbackSourceStore.BatchGet(c.Request.Context(), keys)
-		if loadErr != nil {
-			log.Printf("[Session] BatchGet playback sources failed, falling back to Emby path: err=%v", loadErr)
-		} else {
-			sourceMap = loaded
-		}
-	}
-
 	out := make([]ActiveSession, 0, len(sessions))
 	for _, s := range sessions {
-		dto := ActiveSession{
-			ID:                 s.ID,
-			UserID:             s.UserID,
-			UserName:           s.UserName,
-			Client:             s.Client,
-			DeviceName:         s.DeviceName,
-			DeviceID:           s.DeviceID,
-			RemoteEndpoint:     s.RemoteEndPoint,
-			ApplicationVersion: s.ApplicationVersion,
-			LastActivityDate:   s.LastActivityDate,
-		}
+		out = append(out, toActiveSession(s))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
+}
 
-		if s.NowPlayingItem != nil {
-			dto.NowPlayingItem = &ActiveNowPlayingItem{
-				Name:              s.NowPlayingItem.Name,
-				ID:                s.NowPlayingItem.ID,
-				Type:              s.NowPlayingItem.Type,
-				MediaType:         s.NowPlayingItem.MediaType,
-				RunTimeTicks:      s.NowPlayingItem.RunTimeTicks,
-				SeriesName:        s.NowPlayingItem.SeriesName,
-				IndexNumber:       s.NowPlayingItem.IndexNumber,
-				ParentIndexNumber: s.NowPlayingItem.ParentIndexNumber,
-				ProductionYear:    s.NowPlayingItem.ProductionYear,
-			}
-
-			lookupKey := playbacksource.Key{
-				EmbyUserID: strings.TrimSpace(s.UserID),
-				DeviceID:   strings.TrimSpace(s.DeviceID),
-				ItemID:     strings.TrimSpace(s.NowPlayingItem.ID),
-			}
-			if record, ok := sourceMap[lookupKey]; ok && record.Source != "" {
-				dto.PlaybackSource = &ActivePlaybackSource{
-					Type:         record.Source,
-					AccountOwner: record.AccountOwner,
-					CacheHit:     record.CacheHit,
-				}
-			} else {
-				dto.PlaybackSource = inferFallbackPlaybackSource(s.NowPlayingItem.Path)
-			}
-		}
-
-		if s.PlayState != nil {
-			dto.PlayState = &ActivePlayState{
-				PositionTicks: s.PlayState.PositionTicks,
-				IsPaused:      s.PlayState.IsPaused,
-				IsMuted:       s.PlayState.IsMuted,
-				PlayMethod:    s.PlayState.PlayMethod,
-			}
-		}
-
-		out = append(out, dto)
+// GetCurrentUserNowPlaying 返回当前登录用户自己的正在播放会话；Emby 不可用时返回 503。
+// GET /api/v1/profile/now-playing
+func (h *SessionHandler) GetCurrentUserNowPlaying(c *gin.Context) {
+	userID := c.GetString("userID")
+	if userID == "" {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
+		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	sessions, err := h.service.UserSessions(c.Request.Context(), userID)
+	if err != nil {
+		if errors.Is(err, nowplaying.ErrSessionsUnavailable) {
+			log.Printf("[NowPlaying] user sessions unavailable: userId=%s", userID)
+			c.JSON(http.StatusServiceUnavailable, gin.H{"error": nowplaying.ErrSessionsUnavailable.Error()})
+			return
+		}
+		httpx.InternalError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": sessions})
+}
+
+// toActiveSession 把带来源的会话映射为管理端 DTO，保留账号归属与缓存命中等管理员可见细节。
+func toActiveSession(s nowplaying.Session) ActiveSession {
+	dto := ActiveSession{
+		ID:                 s.ID,
+		UserID:             s.UserID,
+		UserName:           s.UserName,
+		Client:             s.Client,
+		DeviceName:         s.DeviceName,
+		DeviceID:           s.DeviceID,
+		RemoteEndpoint:     s.RemoteEndPoint,
+		ApplicationVersion: s.ApplicationVersion,
+		LastActivityDate:   s.LastActivityDate,
+	}
+	if item := s.NowPlayingItem; item != nil {
+		dto.NowPlayingItem = &ActiveNowPlayingItem{
+			Name:              item.Name,
+			ID:                item.ID,
+			Type:              item.Type,
+			MediaType:         item.MediaType,
+			RunTimeTicks:      item.RunTimeTicks,
+			SeriesName:        item.SeriesName,
+			IndexNumber:       item.IndexNumber,
+			ParentIndexNumber: item.ParentIndexNumber,
+			ProductionYear:    item.ProductionYear,
+		}
+	}
+	if s.Source != nil {
+		dto.PlaybackSource = &ActivePlaybackSource{
+			Type:         s.Source.Source,
+			AccountOwner: s.Source.AccountOwner,
+			CacheHit:     s.Source.CacheHit,
+		}
+	}
+	if state := s.PlayState; state != nil {
+		dto.PlayState = &ActivePlayState{
+			PositionTicks: state.PositionTicks,
+			IsPaused:      state.IsPaused,
+			IsMuted:       state.IsMuted,
+			PlayMethod:    state.PlayMethod,
+		}
+	}
+	return dto
 }

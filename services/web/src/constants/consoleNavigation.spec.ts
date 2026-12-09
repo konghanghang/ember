@@ -19,6 +19,23 @@ describe('consoleNavigation', () => {
     expect(paths(sections)).toContain('/console/billing')
   })
 
+  it.each([
+    ['普通用户', { isAdmin: false, role: 'user' }],
+    ['管理员', { isAdmin: true, role: 'admin' }],
+  ] as const)('%s的“我的 → 观影”分组在播放排行榜之后包含播放记录', (_, viewer) => {
+    const personal = visibleNavSections(viewer).find((section) => section.key === 'personal')
+    const group = personal?.groups.find((item) => item.title === '观影')
+    const titles = group?.items.map((item) => item.title) ?? []
+    expect(titles).toContain('播放记录')
+    expect(titles.indexOf('播放记录')).toBe(titles.indexOf('播放排行榜') + 1)
+    expect(group?.items.find((item) => item.title === '播放记录')?.path).toBe('/console/my-playback')
+  })
+
+  it('播放记录页不会被旧的播放历史书签路径误匹配', () => {
+    expect(matchNavItem('/console/my-playback')?.item.title).toBe('播放记录')
+    expect(matchNavItem('/console/playback-history')).toBeNull()
+  })
+
   it('过滤后不留下空分组', () => {
     const sections = visibleNavSections({ isAdmin: true, role: 'admin' })
     for (const section of sections) {

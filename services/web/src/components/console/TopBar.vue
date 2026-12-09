@@ -38,6 +38,7 @@ const routeMeta: Record<string, { title: string }> = {
   'console-subscriptions': { title: '订阅管理' },
   'console-subscriptions-new': { title: '新建订阅' },
   'console-rankings': { title: '播放排行榜' },
+  'console-my-playback': { title: '播放记录' },
   'console-tv-calendar': { title: '追剧日历' },
   'console-renewal': { title: '续费中心' },
   'console-users': { title: '用户中心' },

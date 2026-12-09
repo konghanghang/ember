@@ -33,6 +33,8 @@
 | GET | `/api/v1/tmdb/tv/:id/seasons` | TMDB 剧集季列表（需 JWT，服务端缓存） |
 | GET | `/api/v1/profile` | 个人信息 |
 | GET | `/api/v1/profile/analytics` | 当前登录用户画像（支持 `range` 或 `startDate/endDate`） |
+| GET | `/api/v1/profile/now-playing` | 当前登录用户自己的正在播放会话（`{data}`，按最近活跃倒序；未绑定 Emby 返回空列表，Emby 不可用返回 503） |
+| GET | `/api/v1/profile/playback-history` | 当前登录用户播放历史（`keyword/startDate/endDate/page/pageSize`，忽略 `userId/username`；响应 `{data,total,page,pageSize}`） |
 | PUT | `/api/v1/password` | 修改密码 |
 | POST | `/api/v1/email/send-code` | 发送邮箱变更验证码到新邮箱（请求体 `{newEmail}`，必填合法邮箱；与 `PUT /api/v1/email` 共用 `change_email` 限流） |
 | PUT | `/api/v1/email` | 修改邮箱（请求体 `{newEmail, code}`，`code` 必填 6 位） |
@@ -142,7 +144,7 @@
 | POST | `/api/v1/admin/subscriptions/:id/manual-search` | 手动补偿下载候选搜索；整剧订阅必须提交 `season` |
 | POST | `/api/v1/admin/subscriptions/:id/manual-dispatch` | 下发管理员选定的 MoviePilot 候选资源；整剧订阅必须提交搜索时使用的 `season`，订阅继续等待入库 webhook 收口 |
 | DELETE | `/api/v1/admin/subscriptions/:id` | 删除订阅 |
-| GET | `/api/v1/admin/sessions` | 活跃会话 |
+| GET | `/api/v1/admin/sessions` | 活跃会话（与用户端正在播放共用 5 秒 Emby 会话缓存） |
 | GET | `/api/v1/admin/playback-history` | 播放历史查询 |
 | GET | `/api/v1/admin/playback-profiles` | 用户画像总览（支持 `range` 或 `startDate/endDate`，以及 `keyword/sortBy/sortOrder/page/pageSize`） |
 | GET | `/api/v1/admin/media-quality/libraries` | 媒体库列表（质量盘点）；过滤系统生成的 `boxsets` 合集入口 |

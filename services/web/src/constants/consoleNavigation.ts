@@ -1,6 +1,7 @@
 import type { Component } from 'vue'
 import {
   Calendar,
+  Clock,
   CollectionTag,
   CreditCard,
   DataLine,
@@ -82,6 +83,7 @@ export const consoleNavSections: ConsoleNavSection[] = [
           { title: '订阅管理', path: '/console/subscriptions', icon: VideoPlay },
           { title: '追剧日历', path: '/console/tv-calendar', icon: Calendar },
           { title: '播放排行榜', path: '/console/rankings', icon: Trophy },
+          { title: '播放记录', path: '/console/my-playback', icon: Clock },
         ],
       },
       {

@@ -77,6 +77,11 @@ export const routes: RouteRecordRaw[] = [
           component: () => import('../views/console/RankingsView.vue'),
         },
         {
+          path: 'my-playback',
+          name: 'console-my-playback',
+          component: () => import('../views/console/MyPlaybackView.vue'),
+        },
+        {
           path: 'library',
           redirect: '/console/dashboard',
         },
