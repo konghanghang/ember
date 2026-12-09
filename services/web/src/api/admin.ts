@@ -56,6 +56,10 @@ import type {
   P115AccountListResponse,
   ReplaceP115AccountCookieRequest,
   P115ValidationResult,
+  P115TransferTaskQuery,
+  P115TransferTaskListResponse,
+  P115TransferTaskFilter,
+  P115TransferFailureSummaryResponse,
   Plan,
   PlanGroupEmbyPolicyTemplate,
   PlanGroupEmbyPolicyTemplateUpdateRequest,
@@ -706,6 +710,24 @@ export function setP115AccountEnabled(id: string, enabled: boolean): Promise<P11
     url: `/admin/p115-accounts/${encodeURIComponent(id)}/enabled`,
     method: 'put',
     data: { enabled }
+  })
+}
+
+/** 分页查询 115 转存任务；空筛选值不下发，由后端按全部处理。 */
+export function getP115TransferTasks(params: P115TransferTaskQuery): Promise<P115TransferTaskListResponse> {
+  return request({
+    url: '/admin/p115/transfer-tasks',
+    method: 'get',
+    params
+  })
+}
+
+/** 按与列表相同的筛选条件统计失败原因分布；后端忽略 status，固定统计 failed。 */
+export function getP115TransferFailureSummary(params: P115TransferTaskFilter): Promise<P115TransferFailureSummaryResponse> {
+  return request({
+    url: '/admin/p115/transfer-tasks/failure-summary',
+    method: 'get',
+    params
   })
 }
 

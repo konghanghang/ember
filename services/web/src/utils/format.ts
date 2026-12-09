@@ -52,3 +52,16 @@ export function formatSubscriptionCandidateSize(value?: number): string {
   }
   return `${value} B`
 }
+
+/**
+ * 后台列表的文件字节数展示（如 115 转存任务）。
+ * 按 1024 进制：>=1GB 保留 2 位小数的 GB，>=1MB 保留 1 位小数的 MB，>=1KB 保留 1 位小数的 KB，否则为字节；
+ * 非数值或负数返回 '-'。
+ */
+export function formatByteSize(value?: number | null): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '-'
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GB`
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`
+  if (value >= 1024) return `${(value / 1024).toFixed(1)} KB`
+  return `${value} B`
+}

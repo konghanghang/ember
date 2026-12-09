@@ -95,7 +95,7 @@
 
 ## 4. 管理员路由（需认证 + role=admin）
 
-管理员路由支持两类 Bearer 凭证：管理员 JWT，或设置中心生成的全局 Admin API Key。API Key 没有真实用户身份语义，不能访问统一认证路由、用户路由或 Internal API。涉及凭证本身的 `external-api-key` 和 `p115-accounts` 管理接口只允许管理员 JWT，Admin API Key 调用时返回 `403`。
+管理员路由支持两类 Bearer 凭证：管理员 JWT，或设置中心生成的全局 Admin API Key。API Key 没有真实用户身份语义，不能访问统一认证路由、用户路由或 Internal API。涉及凭证本身的 `external-api-key`、`p115-accounts` 管理接口及 `p115/transfer-tasks` 运维查询只允许管理员 JWT，Admin API Key 调用时返回 `403`。
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
@@ -136,6 +136,8 @@
 | PUT | `/api/v1/admin/p115-accounts/:id/enabled` | 设置启用状态；启用要求账号已验证为 `active`（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/source-location` | 更新 source 账号的 `embyPathPrefix/sourceRootId`；playback 调用返回 400（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/playback-config` | 为已验证共享 playback 完整提交 `{targetParentPath,maxConcurrentStreams}`；路径解析与版本条件成立后原子保存（仅管理员 JWT） |
+| GET | `/api/v1/admin/p115/transfer-tasks` | 转存任务只读分页（`status/playbackAccountId/sourceAccountId/startDate/endDate/page/pageSize`，日期为 `CRON_TIMEZONE` 自然日，结束日含当天；响应 `{data,total,page,pageSize}`，不返回 SHA1、目标文件 ID 与目录 ID；仅管理员 JWT） |
+| GET | `/api/v1/admin/p115/transfer-tasks/failure-summary` | 同筛选范围内失败任务按 `lastErrorCode` 计数（无错误码归入 `unknown`，忽略 `status`），响应 `{data:[{code,count}]}`（仅管理员 JWT） |
 | GET | `/api/v1/admin/subscriptions` | 全部订阅 |
 | PUT | `/api/v1/admin/subscriptions/:id/approve` | 审批通过 |
 | PUT | `/api/v1/admin/subscriptions/:id/reject` | 审批拒绝（请求体必须携带 `reason`） |

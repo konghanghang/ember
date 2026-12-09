@@ -226,6 +226,7 @@
   - 共享 playback 通过已有目录路径和最大路数整体提交；页面不要求管理员填写内部目录 ID，并区分 Redis 零占用与用量不可用
   - `pending / expired / error / cooling_down` 账号不提供启用操作；停用不受验证状态限制
   - Cookie 只存在于创建或替换表单，提交成功或关闭弹窗后立即清空，任何查询结果都不回填
+  - 页头分段「账号 / 转存任务」，同步 `?tab=accounts|transfers`；转存任务分段（`P115TransferTasksPanel.vue`）只读展示筛选（状态、playback/source 账号、日期）、失败原因分布与分页列表，点「查询」后列表与分布使用同一组条件；账号下拉复用已加载的管理员账号列表，不含个人账号
 - 数据源：
   - `GET /api/v1/admin/p115-accounts`
   - `POST /api/v1/admin/p115-accounts`
@@ -234,6 +235,8 @@
   - `PUT /api/v1/admin/p115-accounts/:id/playback-config`
   - `POST /api/v1/admin/p115-accounts/:id/validate`
   - `PUT /api/v1/admin/p115-accounts/:id/enabled`
+  - `GET /api/v1/admin/p115/transfer-tasks`
+  - `GET /api/v1/admin/p115/transfer-tasks/failure-summary`
 - 权限边界：路由只允许管理员角色进入，后端账号接口只接受管理员 JWT，Admin API Key 返回 `403`
 
 ### 3.5.2 用户端 115 网盘

@@ -165,6 +165,8 @@ services/
 │     │  │  ├─ routing.go        # personal/system 非敏感路由快照与准入后凭证加载
 │     │  │  └─ store.go          # p115_accounts GORM 持久化与 revoked tombstone
 │     │  ├─ p115quota/           # Redis 播放租约、用户归因、转存配额及进程内 fake
+│     │  ├─ p115ops/             # 115 运维：转存任务只读查询与失败分布
+│     │  ├─ p115alert/           # 115 账号状态变化告警分发（Gateway 进程内）
 │     │  ├─ directplay/
 │     │  │  ├─ service.go        # 目标查重、秒传、复核与直链候选编排
 │     │  │  ├─ failure_backoff.go # 稳定源取链拒绝的短期退避
@@ -287,7 +289,8 @@ services/
 │  │        ├─ PaymentCenterView.vue # 计费中心（付费方案 + 支付记录 + 兑换码 + 兑换记录 + 套餐分组）
 │  │        ├─ PlanGroupsView.vue # 用户分组 / 权益模板管理
 │  │        ├─ SettingsView.vue  # 设置中心
-│  │        ├─ P115AccountsView.vue # 115 源账号 / 播放账号控制面
+│  │        ├─ P115AccountsView.vue # 115 源账号 / 播放账号控制面（含转存任务分段）
+│  │        ├─ P115TransferTasksPanel.vue # 115 转存任务只读筛选、失败分布与列表
 │  │        ├─ PlansView.vue     # 方案管理
 │  │        ├─ PaymentsView.vue  # 支付记录审计
 │  │        ├─ SessionsView.vue  # 活跃会话

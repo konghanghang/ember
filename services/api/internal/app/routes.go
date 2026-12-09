@@ -84,6 +84,8 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	admin.PUT("/p115-accounts/:id/enabled", h.p115Account.SetEnabled)
 	admin.PUT("/p115-accounts/:id/source-location", h.p115Account.UpdateSourceLocation)
 	admin.PUT("/p115-accounts/:id/playback-config", h.p115Account.UpdatePlaybackConfig)
+	admin.GET("/p115/transfer-tasks", h.p115TransferTask.List)
+	admin.GET("/p115/transfer-tasks/failure-summary", h.p115TransferTask.FailureSummary)
 
 	admin.GET("/subscriptions", h.subscription.GetAllSubscriptions)
 	admin.PUT("/subscriptions/:id/approve", h.subscription.ApproveSubscription)

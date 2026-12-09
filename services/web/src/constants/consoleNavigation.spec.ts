@@ -59,4 +59,10 @@ describe('consoleNavigation', () => {
     const shortcuts = visibleShortcuts({ isAdmin: false, role: 'user' })
     expect(shortcuts.every((shortcut) => shortcut.section === 'personal')).toBe(true)
   })
+
+  it('管理员快速跳转包含 115 转存任务子页', () => {
+    const shortcut = visibleShortcuts({ isAdmin: true, role: 'admin' }).find((item) => item.title === '转存任务')
+    expect(shortcut?.to).toBe('/console/p115-accounts?tab=transfers')
+    expect(shortcut?.parent).toBe('115 账号')
+  })
 })

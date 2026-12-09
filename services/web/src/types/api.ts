@@ -946,6 +946,51 @@ export interface P115ValidationResult {
   account: P115Account
 }
 
+export type P115TransferTaskStatus = 'pending' | 'initializing' | 'challenging' | 'verifying' | 'succeeded' | 'failed'
+
+/** 转存任务筛选条件；日期为业务时区自然日（YYYY-MM-DD），结束日期包含当天。 */
+export interface P115TransferTaskFilter {
+  status?: P115TransferTaskStatus
+  playbackAccountId?: string
+  sourceAccountId?: string
+  startDate?: string
+  endDate?: string
+}
+
+export interface P115TransferTaskQuery extends P115TransferTaskFilter, PaginationQuery {}
+
+export interface P115TransferTask {
+  id: string
+  sourceAccountId: string
+  sourceAccountAlias: string
+  playbackAccountId: string
+  playbackAccountAlias: string
+  fileName: string
+  size: number
+  status: P115TransferTaskStatus
+  attemptCount: number
+  lastErrorCode?: string
+  startedAt: string
+  completedAt?: string
+  lastAccessedAt?: string
+}
+
+export interface P115TransferTaskListResponse {
+  data: P115TransferTask[]
+  total: number
+  page: number
+  pageSize: number
+}
+
+export interface P115TransferFailureSummaryItem {
+  code: string
+  count: number
+}
+
+export interface P115TransferFailureSummaryResponse {
+  data: P115TransferFailureSummaryItem[]
+}
+
 export interface PersonalP115Account {
   id: string
   providerUserId?: string

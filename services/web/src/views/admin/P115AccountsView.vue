@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { Key, Plus } from '@element-plus/icons-vue'
+import { Document, Key, Plus } from '@element-plus/icons-vue'
 
 import {
   createP115Account,
@@ -15,6 +16,7 @@ import {
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
+import EmberSegmentTabs from '@/components/ember/layout/EmberSegmentTabs.vue'
 import type {
   CreateP115AccountRequest,
   P115Account,
@@ -24,8 +26,10 @@ import type {
 } from '@/types/api'
 import { formatDateTime } from '@/utils/date'
 import { detectP115CookieAppType } from '@/utils/p115'
+import P115TransferTasksPanel from './P115TransferTasksPanel.vue'
 
 type AccountAction = 'validate' | 'enable'
+type P115Tab = 'accounts' | 'transfers'
 
 interface P115AccountForm {
   role: P115AccountRole
@@ -46,6 +50,16 @@ interface P115PlaybackConfigForm {
   targetParentPath: string
   maxConcurrentStreams: number
 }
+
+const route = useRoute()
+const router = useRouter()
+
+const tabs: Array<{ key: P115Tab; label: string; icon: typeof Key }> = [
+  { key: 'accounts', label: '账号', icon: Key },
+  { key: 'transfers', label: '转存任务', icon: Document },
+]
+
+const activeTab = computed<P115Tab>(() => (route.query.tab === 'transfers' ? 'transfers' : 'accounts'))
 
 const accounts = ref<P115Account[]>([])
 const loading = ref(false)
@@ -376,6 +390,22 @@ function roleLabel(role: P115AccountRole): string {
   return role === 'source' ? '源账号' : '播放账号'
 }
 
+/** 分段切换写回 ?tab=，未知值忽略。 */
+async function setTab(tab: string): Promise<void> {
+  if (!tabs.some(item => item.key === tab) || tab === activeTab.value) return
+  await router.replace({ query: { ...route.query, tab } })
+}
+
+// 地址栏里的非法 tab 统一纠正为账号页，避免页面与路由不一致。
+watch(
+  () => route.query.tab,
+  async (tab) => {
+    if (tab === undefined || tab === 'accounts' || tab === 'transfers') return
+    await router.replace({ query: { ...route.query, tab: 'accounts' } })
+  },
+  { immediate: true },
+)
+
 onMounted(() => {
   void loadAccounts()
 })
@@ -385,7 +415,7 @@ onMounted(() => {
   <div class="space-y-6">
     <EmberPageHeaderCard
       title="115 账号"
-      description="Cookie 仅在创建或替换时写入，保存后不会回显。"
+      :description="activeTab === 'accounts' ? 'Cookie 仅在创建或替换时写入，保存后不会回显。' : undefined"
     >
       <template #titleSuffix>
         <span class="rounded-full bg-gray-100 px-2 py-1 text-xs font-normal text-gray-500">
@@ -394,18 +424,29 @@ onMounted(() => {
       </template>
 
       <template #actions>
-        <button
-          type="button"
-          class="btn-ember inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm"
-          @click="openCreateDialog"
-        >
-          <el-icon><Plus /></el-icon>
-          添加账号
-        </button>
+        <div class="flex flex-wrap items-center justify-end gap-3">
+          <EmberSegmentTabs
+            :model-value="activeTab"
+            :tabs="tabs"
+            ariaLabel="115 账号分段切换"
+            @change="setTab"
+          />
+          <button
+            v-if="activeTab === 'accounts'"
+            type="button"
+            class="btn-ember inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm"
+            @click="openCreateDialog"
+          >
+            <el-icon><Plus /></el-icon>
+            添加账号
+          </button>
+        </div>
       </template>
     </EmberPageHeaderCard>
 
-    <section v-loading="loading" class="min-h-40">
+    <P115TransferTasksPanel v-if="activeTab === 'transfers'" :accounts="accounts" />
+
+    <section v-else v-loading="loading" class="min-h-40">
       <EmberEmptyStateCard
         v-if="loadFailed"
         title="115 账号加载失败"

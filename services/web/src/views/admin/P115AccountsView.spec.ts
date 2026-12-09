@@ -25,6 +25,14 @@ vi.mock('@/api/admin', () => ({
   validateP115Account: vi.fn(),
 }))
 
+const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+const routerReplace = vi.hoisted(() => vi.fn())
+
+vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
+  useRouter: () => ({ replace: routerReplace }),
+}))
+
 vi.mock('element-plus', () => ({
   ElMessage: {
     success: vi.fn(),
@@ -35,6 +43,30 @@ vi.mock('element-plus', () => ({
 const passthroughStub = defineComponent({
   setup(_, { slots }) {
     return () => h('div', [slots.default?.(), slots.actions?.(), slots.titleSuffix?.()])
+  },
+})
+
+const segmentTabsStub = defineComponent({
+  props: {
+    modelValue: { type: String, default: '' },
+    tabs: { type: Array as () => Array<{ key: string; label: string }>, default: () => [] },
+  },
+  emits: ['change'],
+  setup(props, { emit }) {
+    return () => h('div', { 'data-test': 'segment-tabs', 'data-active': props.modelValue }, props.tabs.map(tab => h('button', {
+      type: 'button',
+      'data-tab': tab.key,
+      onClick: () => emit('change', tab.key),
+    }, tab.label)))
+  },
+})
+
+const transferPanelStub = defineComponent({
+  props: {
+    accounts: { type: Array, default: () => [] },
+  },
+  setup(props) {
+    return () => h('section', { 'data-test': 'transfer-panel', 'data-count': String(props.accounts.length) })
   },
 })
 
@@ -139,6 +171,8 @@ function mountView() {
         EmberPageHeaderCard: passthroughStub,
         EmberEmptyStateCard: passthroughStub,
         EmberFormDialog: formDialogStub,
+        EmberSegmentTabs: segmentTabsStub,
+        P115TransferTasksPanel: transferPanelStub,
         'el-icon': passthroughStub,
         'el-input': inputStub,
         'el-input-number': inputNumberStub,
@@ -158,6 +192,7 @@ function findButton(wrapper: ReturnType<typeof mountView>, label: string) {
 describe('P115AccountsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    routeState.query = {}
     vi.mocked(getP115Accounts).mockResolvedValue({ data: [account()] })
     vi.mocked(createP115Account).mockResolvedValue(account({ id: 'created' }))
     vi.mocked(validateP115Account).mockResolvedValue({
@@ -454,5 +489,40 @@ describe('P115AccountsView', () => {
       cookie: 'UID=200_A2_1700000000',
       appType: 'custom_client',
     })
+  })
+
+  it('默认展示账号分段，切到转存任务时写回 tab 参数', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="segment-tabs"]').attributes('data-active')).toBe('accounts')
+    expect(wrapper.find('[data-test="transfer-panel"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('添加账号')
+
+    await wrapper.get('[data-tab="transfers"]').trigger('click')
+    expect(routerReplace).toHaveBeenCalledWith({ query: { tab: 'transfers' } })
+  })
+
+  it('转存任务分段复用已加载账号列表，并隐藏账号操作', async () => {
+    routeState.query = { tab: 'transfers' }
+    vi.mocked(getP115Accounts).mockResolvedValue({
+      data: [account(), account({ id: 'p115_playback', role: 'playback', alias: '播放账号' })],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const panel = wrapper.get('[data-test="transfer-panel"]')
+    expect(panel.attributes('data-count')).toBe('2')
+    expect(getP115Accounts).toHaveBeenCalledTimes(1)
+    expect(wrapper.text()).not.toContain('添加账号')
+    expect(wrapper.text()).not.toContain('替换 Cookie')
+  })
+
+  it('地址栏中的未知 tab 纠正为账号分段', async () => {
+    routeState.query = { tab: 'unknown' }
+    mountView()
+    await flushPromises()
+
+    expect(routerReplace).toHaveBeenCalledWith({ query: { tab: 'accounts' } })
   })
 })

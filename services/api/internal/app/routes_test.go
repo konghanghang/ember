@@ -205,3 +205,18 @@ func TestUserPlaybackRecordRoutesRequireLogin(t *testing.T) {
 		}
 	}
 }
+
+func TestP115TransferTaskRoutesRequireAdmin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	registerRoutes(router, &appHandlers{p115TransferTask: apihandlers.NewP115TransferTaskHandler(nil)})
+
+	for _, target := range []string{"/api/v1/admin/p115/transfer-tasks", "/api/v1/admin/p115/transfer-tasks/failure-summary"} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusUnauthorized {
+			t.Fatalf("expected transfer task route to require admin login: target=%s status=%d", target, recorder.Code)
+		}
+	}
+}

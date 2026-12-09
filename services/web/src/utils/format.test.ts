@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { formatGapCandidateSize, formatSubscriptionCandidateSize } from './format'
+import { formatByteSize, formatGapCandidateSize, formatSubscriptionCandidateSize } from './format'
 
 describe('formatGapCandidateSize（媒体缺口候选）', () => {
   it('空值与非法输入返回 undefined', () => {
@@ -56,5 +56,22 @@ describe('formatSubscriptionCandidateSize（订阅人工候选）', () => {
     expect(formatSubscriptionCandidateSize(1024 * 1024)).toBe('1.0 MB')
     expect(formatSubscriptionCandidateSize(500 * 1024 * 1024)).toBe('500.0 MB')
     expect(formatSubscriptionCandidateSize(1.5 * 1024 * 1024 * 1024)).toBe('1.5 GB')
+  })
+})
+
+describe('formatByteSize（后台文件字节数）', () => {
+  it('按量级输出 GB / MB / KB / B', () => {
+    expect(formatByteSize(5.5 * 1024 ** 3)).toBe('5.50 GB')
+    expect(formatByteSize(1024 ** 3)).toBe('1.00 GB')
+    expect(formatByteSize(700 * 1024 ** 2)).toBe('700.0 MB')
+    expect(formatByteSize(2048)).toBe('2.0 KB')
+    expect(formatByteSize(0)).toBe('0 B')
+  })
+
+  it('缺失、非数值或负数返回占位符', () => {
+    expect(formatByteSize(undefined)).toBe('-')
+    expect(formatByteSize(null)).toBe('-')
+    expect(formatByteSize(Number.NaN)).toBe('-')
+    expect(formatByteSize(-1)).toBe('-')
   })
 })

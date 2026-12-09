@@ -4,6 +4,8 @@ import {
   createP115Account,
   getP115Account,
   getP115Accounts,
+  getP115TransferFailureSummary,
+  getP115TransferTasks,
   replaceP115AccountCookie,
   setP115AccountEnabled,
   updateP115AccountPlaybackConfig,
@@ -91,6 +93,23 @@ describe('admin 115 account API', () => {
         method: 'put',
         data: { enabled: true },
       }],
+    ])
+  })
+
+  it('转存任务列表与失败分布透传筛选参数', async () => {
+    const filter = {
+      status: 'failed' as const,
+      playbackAccountId: 'p115_playback',
+      sourceAccountId: 'p115_source',
+      startDate: '2026-12-01',
+      endDate: '2026-12-07',
+    }
+    await getP115TransferTasks({ ...filter, page: 2, pageSize: 50 })
+    await getP115TransferFailureSummary(filter)
+
+    expect(vi.mocked(request).mock.calls).toEqual([
+      [{ url: '/admin/p115/transfer-tasks', method: 'get', params: { ...filter, page: 2, pageSize: 50 } }],
+      [{ url: '/admin/p115/transfer-tasks/failure-summary', method: 'get', params: filter }],
     ])
   })
 })
