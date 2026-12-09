@@ -10,6 +10,7 @@ import {
   replacePersonalP115Cookie,
   revokePersonalP115Account,
   setPersonalP115Enabled,
+  updatePersonalP115CleanupCapacity,
   updatePersonalP115Concurrency,
   updatePersonalP115Directory,
   validatePersonalP115Account,
@@ -17,8 +18,14 @@ import {
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import type { P115AccountStatus, PersonalP115Account, PersonalP115Usage } from '@/types/api'
+import {
+  cleanupCapacityInputValue,
+  formatCleanupCapacityUsage,
+  formatLastCleanup,
+  parseCleanupCapacityInput,
+} from '@/utils/p115'
 
-type AccountAction = 'create' | 'replace' | 'validate' | 'directory' | 'concurrency' | 'enabled' | 'revoke'
+type AccountAction = 'create' | 'replace' | 'validate' | 'directory' | 'concurrency' | 'capacity' | 'enabled' | 'revoke'
 
 const props = withDefaults(defineProps<{
   embedded?: boolean
@@ -36,6 +43,8 @@ const replacementCookie = ref('')
 const showReplacement = ref(false)
 const targetParentPath = ref('')
 const maxConcurrentStreams = ref(1)
+const cleanupCapacityInput = ref('')
+const cleanupCapacityError = ref('')
 
 const statusPresentation: Record<P115AccountStatus, { label: string; className: string }> = {
   pending: { label: '待验证', className: 'border-amber-100 bg-amber-50 text-amber-700' },
@@ -64,6 +73,7 @@ const clientLabel = computed(() => {
   const appType = account.value?.appType?.trim()
   return !appType || appType === 'unknown' ? '未识别' : appType
 })
+const lastCleanupLabel = computed(() => formatLastCleanup(account.value?.lastCleanupAt, account.value?.lastCleanupDeletedCount))
 const playbackModeLabel = computed(() => account.value?.p115PlaybackMode === 'system' ? '系统共享账号' : '个人账号')
 
 function isHTTPStatus(error: unknown, status: number): boolean {
@@ -78,6 +88,8 @@ function applyAccount(next: PersonalP115Account | null): void {
   account.value = next
   targetParentPath.value = next?.targetParentPath ?? ''
   maxConcurrentStreams.value = next?.maxConcurrentStreams ?? 1
+  cleanupCapacityInput.value = cleanupCapacityInputValue(next?.cleanupCapacityGb)
+  cleanupCapacityError.value = ''
 }
 
 /** 复用账号摘要的可用统计；未绑定、摘要失败或用量不可用时独立查询本人用量。 */
@@ -182,6 +194,27 @@ async function handleConcurrency(): Promise<void> {
     await loadAccount()
   } catch {
     // request 拦截器已展示套餐或配置冲突，保留配置值。
+  } finally {
+    activeAction.value = null
+  }
+}
+
+/** 前端先拦截非法上限，合法时提交（留空提交 null 清除上限）并重读摘要。 */
+async function handleCleanupCapacity(): Promise<void> {
+  if (!account.value || isBusy.value) return
+  const parsed = parseCleanupCapacityInput(cleanupCapacityInput.value)
+  if (!parsed.ok) {
+    cleanupCapacityError.value = parsed.message
+    return
+  }
+  cleanupCapacityError.value = ''
+  activeAction.value = 'capacity'
+  try {
+    await updatePersonalP115CleanupCapacity(parsed.value)
+    ElMessage.success('容量上限已保存')
+    await loadAccount()
+  } catch {
+    // request 拦截器已展示后端校验错误，保留输入便于修正。
   } finally {
     activeAction.value = null
   }
@@ -377,6 +410,13 @@ onMounted(() => {
                   <template v-else>未配置</template>
                 </dd>
               </div>
+              <div class="sm:col-span-2" data-test="cleanup-capacity">
+                <dt class="text-xs text-gray-500">转存容量</dt>
+                <dd class="mt-1 font-medium tabular-nums text-gray-900">
+                  {{ formatCleanupCapacityUsage(account.transferUsageBytes, account.cleanupCapacityGb) }}
+                </dd>
+                <dd v-if="lastCleanupLabel" class="mt-1 text-xs text-gray-500">{{ lastCleanupLabel }}</dd>
+              </div>
             </dl>
 
             <div class="mt-6 flex flex-wrap gap-2 border-t border-gray-100 pt-5">
@@ -504,6 +544,32 @@ onMounted(() => {
                 @click="handleConcurrency"
               >
                 {{ activeAction === 'concurrency' ? '保存中' : '保存播放路数' }}
+              </button>
+            </div>
+
+            <div>
+              <label class="block space-y-2 text-sm font-medium text-gray-700">
+                <span>容量上限（GB）</span>
+                <el-input
+                  v-model="cleanupCapacityInput"
+                  placeholder="例如：500"
+                  inputmode="numeric"
+                  maxlength="7"
+                  class="input-ember"
+                  @input="cleanupCapacityError = ''"
+                />
+              </label>
+              <p v-if="cleanupCapacityError" class="mt-2 text-sm text-red-600" data-test="cleanup-capacity-error">
+                {{ cleanupCapacityError }}
+              </p>
+              <p class="mt-2 text-xs text-gray-500">超出后每日 04:00 自动删除最久未访问的 Ember 转存文件，留空不清理。</p>
+              <button
+                type="button"
+                class="btn-ember mt-3 cursor-pointer rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                :disabled="isBusy"
+                @click="handleCleanupCapacity"
+              >
+                {{ activeAction === 'capacity' ? '保存中' : '保存容量上限' }}
               </button>
             </div>
           </div>

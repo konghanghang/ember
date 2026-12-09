@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 
-import { detectP115CookieAppType } from './p115'
+import {
+  cleanupCapacityInputValue,
+  detectP115CookieAppType,
+  formatCleanupCapacityUsage,
+  formatLastCleanup,
+  parseCleanupCapacityInput,
+} from './p115'
 
 describe('detectP115CookieAppType', () => {
   it.each([
@@ -38,5 +44,44 @@ describe('detectP115CookieAppType', () => {
     'CID=fake; SEID=fake',
   ])('未知或不完整 Cookie 不伪造客户端类型', (cookie) => {
     expect(detectP115CookieAppType(cookie)).toBeNull()
+  })
+})
+
+describe('parseCleanupCapacityInput', () => {
+  it('留空（含空白）表示清除上限', () => {
+    expect(parseCleanupCapacityInput('')).toEqual({ ok: true, value: null })
+    expect(parseCleanupCapacityInput('  ')).toEqual({ ok: true, value: null })
+  })
+
+  it('接受 200 到 1000000 之间的整数', () => {
+    expect(parseCleanupCapacityInput('200')).toEqual({ ok: true, value: 200 })
+    expect(parseCleanupCapacityInput(' 1000000 ')).toEqual({ ok: true, value: 1000000 })
+  })
+
+  it.each(['199', '0', '-300', '200.5', '2e3', 'abc'])('拒绝非法值 %s', (raw) => {
+    expect(parseCleanupCapacityInput(raw)).toEqual({ ok: false, message: '容量上限必须留空或不小于 200GB' })
+  })
+
+  it('拒绝超过后端上限的值', () => {
+    expect(parseCleanupCapacityInput('1000001')).toEqual({ ok: false, message: '容量上限不能超过 1000000GB' })
+  })
+})
+
+describe('容量展示', () => {
+  it('回填输入值，未设置时为空串', () => {
+    expect(cleanupCapacityInputValue(500)).toBe('500')
+    expect(cleanupCapacityInputValue(undefined)).toBe('')
+  })
+
+  it('按 1024 进制展示占用，区分未设置上限与占用缺失', () => {
+    expect(formatCleanupCapacityUsage(150 * 1024 ** 3, 500)).toBe('转存占用 150.00 GB / 上限 500 GB')
+    expect(formatCleanupCapacityUsage(0, undefined)).toBe('转存占用 0 B / 上限 不清理')
+    expect(formatCleanupCapacityUsage(undefined, 300)).toBe('转存占用 - / 上限 300 GB')
+  })
+
+  it('从未清理时不生成上次清理摘要', () => {
+    expect(formatLastCleanup(undefined, undefined)).toBe('')
+    expect(formatLastCleanup('2026-12-09T04:00:00+08:00', 3)).toMatch(/^上次清理 .+ · 删除 3 个文件$/)
+    expect(formatLastCleanup('2026-12-09T04:00:00+08:00', undefined)).toMatch(/删除 0 个文件$/)
   })
 })

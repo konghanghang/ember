@@ -90,6 +90,7 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		}
 		return nil, fmt.Errorf("初始化 115 账号服务失败: %w", err)
 	}
+	p115AccountService.SetTransferUsageReader(p115ops.TransferUsageReader())
 	sourceStore, sourceCloser := playbacksource.NewRedisStoreFromURL(os.Getenv("REDIS_URL"))
 	return &appHandlers{
 		closer:              multiCloser{leaseCloser, sourceCloser},

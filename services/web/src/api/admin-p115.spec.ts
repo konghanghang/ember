@@ -8,6 +8,7 @@ import {
   getP115TransferTasks,
   replaceP115AccountCookie,
   setP115AccountEnabled,
+  updateP115AccountCleanupCapacity,
   updateP115AccountPlaybackConfig,
   updateP115AccountSourceLocation,
   validateP115Account,
@@ -93,6 +94,16 @@ describe('admin 115 account API', () => {
         method: 'put',
         data: { enabled: true },
       }],
+    ])
+  })
+
+  it('容量上限显式提交数值或 null', async () => {
+    await updateP115AccountCleanupCapacity('account/1', { cleanupCapacityGb: 500 })
+    await updateP115AccountCleanupCapacity('account/1', { cleanupCapacityGb: null })
+
+    expect(vi.mocked(request).mock.calls).toEqual([
+      [{ url: '/admin/p115-accounts/account%2F1/cleanup-capacity', method: 'put', data: { cleanupCapacityGb: 500 } }],
+      [{ url: '/admin/p115-accounts/account%2F1/cleanup-capacity', method: 'put', data: { cleanupCapacityGb: null } }],
     ])
   })
 

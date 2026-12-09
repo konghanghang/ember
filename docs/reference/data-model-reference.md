@@ -586,6 +586,9 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 | TargetParentID | *string(64) | targetParentId | playback 目标目录运行时真相；source/revoked 必须为空 |
 | TargetParentPath | *string(4096) | targetParentPath | playback 目标目录规范化路径快照；个人账号与 ID 同空或同非空 |
 | MaxConcurrentStreams | *int | maxConcurrentStreams | playback 账号并发配置；source/revoked 必须为空，enabled playback 必须为正数 |
+| CleanupCapacityGB | *int | cleanupCapacityGb | playback 容量清理上限（GB，1024 进制）；NULL 表示不清理，数据库 CHECK 非空时 `>= 200`。只写本列不改 `updated_at` / `config_version`。迁移 `20261209_01_p115_playback_cleanup.sql` |
+| LastCleanupAt | *time.Time | lastCleanupAt | 最近一次容量清理检查完成时间（含未超上限的检查） |
+| LastCleanupDeletedCount | *int | lastCleanupDeletedCount | 最近一次清理实际调用 `DeleteFile` 成功的文件数 |
 | Status | enum | status | `pending` / `active` / `expired` / `error` / `cooling_down` / `revoked` |
 | Enabled | bool | enabled | 是否允许进入播放链路；创建和 Cookie 轮换后固定为 false |
 | LastValidatedAt | *time.Time | lastValidatedAt | 最近凭证验证时间 |
@@ -637,7 +640,8 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 | LastErrorMessage | *string(500) | lastErrorMessage | Ember 生成的固定错误说明，不保存 Provider 原文 |
 | StartedAt | time.Time | startedAt | 本次任务开始时间 |
 | CompletedAt | *time.Time | completedAt | `succeeded` / `failed` 终态时间 |
-| LastAccessedAt | *time.Time | lastAccessedAt | 成功创建时间或复用访问的采样时间；复用按 1 分钟限频，时间不倒退 |
+| LastAccessedAt | *time.Time | lastAccessedAt | 成功创建时间或复用访问的采样时间；复用按 1 分钟限频，时间不倒退；已清理记录不再刷新 |
+| CleanedAt | *time.Time | cleanedAt | 容量清理删除该文件或确认其已不在目标目录的时间；非空后不计入转存占用。迁移 `20261209_01_p115_playback_cleanup.sql`，部分索引 `idx_playback_transfer_tasks_cleanup` |
 | CreatedAt | time.Time | createdAt | 创建时间 |
 | UpdatedAt | time.Time | updatedAt | 更新时间 |
 

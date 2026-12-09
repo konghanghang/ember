@@ -23,6 +23,10 @@ type PersonalAccountSummary struct {
 	AppType                       string                   `json:"appType"`
 	TargetParentPath              *string                  `json:"targetParentPath,omitempty"`
 	MaxConcurrentStreams          *int                     `json:"maxConcurrentStreams,omitempty"`
+	CleanupCapacityGB             *int                     `json:"cleanupCapacityGb,omitempty"`
+	TransferUsageBytes            *int64                   `json:"transferUsageBytes,omitempty"`
+	LastCleanupAt                 *time.Time               `json:"lastCleanupAt,omitempty"`
+	LastCleanupDeletedCount       *int                     `json:"lastCleanupDeletedCount,omitempty"`
 	EffectiveMaxConcurrentStreams *int                     `json:"effectiveMaxConcurrentStreams,omitempty"`
 	SimultaneousStreamLimit       *int                     `json:"simultaneousStreamLimit,omitempty"`
 	PlaybackMode                  models.P115PlaybackMode  `json:"p115PlaybackMode,omitempty"`
@@ -109,6 +113,7 @@ func (s *Service) GetPersonalAccount(ctx context.Context, ownerUserID string) (*
 		return nil, err
 	}
 	s.applyPersonalUsage(ctx, summary, account, policy)
+	summary.TransferUsageBytes = s.readTransferUsage(ctx, account)
 	return summary, nil
 }
 
@@ -174,20 +179,23 @@ func personalAccountSummary(account *models.P115Account) *PersonalAccountSummary
 		return nil
 	}
 	return &PersonalAccountSummary{
-		ID:                   account.ID,
-		ProviderUserID:       maskProviderUserID(account.ProviderUserID),
-		AppType:              stringValue(account.AppType),
-		TargetParentPath:     account.TargetParentPath,
-		MaxConcurrentStreams: account.MaxConcurrentStreams,
-		Status:               account.Status,
-		Enabled:              account.Enabled,
-		UsageAvailable:       false,
-		LastValidatedAt:      account.LastValidatedAt,
-		LastSucceededAt:      account.LastSucceededAt,
-		CooldownUntil:        account.CooldownUntil,
-		LastErrorCode:        account.LastErrorCode,
-		CreatedAt:            account.CreatedAt,
-		UpdatedAt:            account.UpdatedAt,
+		ID:                      account.ID,
+		ProviderUserID:          maskProviderUserID(account.ProviderUserID),
+		AppType:                 stringValue(account.AppType),
+		TargetParentPath:        account.TargetParentPath,
+		MaxConcurrentStreams:    account.MaxConcurrentStreams,
+		CleanupCapacityGB:       account.CleanupCapacityGB,
+		LastCleanupAt:           account.LastCleanupAt,
+		LastCleanupDeletedCount: account.LastCleanupDeletedCount,
+		Status:                  account.Status,
+		Enabled:                 account.Enabled,
+		UsageAvailable:          false,
+		LastValidatedAt:         account.LastValidatedAt,
+		LastSucceededAt:         account.LastSucceededAt,
+		CooldownUntil:           account.CooldownUntil,
+		LastErrorCode:           account.LastErrorCode,
+		CreatedAt:               account.CreatedAt,
+		UpdatedAt:               account.UpdatedAt,
 	}
 }
 
@@ -196,20 +204,24 @@ func personalAccountSummaryModel(summary *AccountSummary) *PersonalAccountSummar
 		return nil
 	}
 	return &PersonalAccountSummary{
-		ID:                   summary.ID,
-		ProviderUserID:       maskProviderUserID(summary.ProviderUserID),
-		AppType:              summary.AppType,
-		TargetParentPath:     summary.TargetParentPath,
-		MaxConcurrentStreams: summary.MaxConcurrentStreams,
-		Status:               summary.Status,
-		Enabled:              summary.Enabled,
-		UsageAvailable:       false,
-		LastValidatedAt:      summary.LastValidatedAt,
-		LastSucceededAt:      summary.LastSucceededAt,
-		CooldownUntil:        summary.CooldownUntil,
-		LastErrorCode:        summary.LastErrorCode,
-		CreatedAt:            summary.CreatedAt,
-		UpdatedAt:            summary.UpdatedAt,
+		ID:                      summary.ID,
+		ProviderUserID:          maskProviderUserID(summary.ProviderUserID),
+		AppType:                 summary.AppType,
+		TargetParentPath:        summary.TargetParentPath,
+		MaxConcurrentStreams:    summary.MaxConcurrentStreams,
+		CleanupCapacityGB:       summary.CleanupCapacityGB,
+		TransferUsageBytes:      summary.TransferUsageBytes,
+		LastCleanupAt:           summary.LastCleanupAt,
+		LastCleanupDeletedCount: summary.LastCleanupDeletedCount,
+		Status:                  summary.Status,
+		Enabled:                 summary.Enabled,
+		UsageAvailable:          false,
+		LastValidatedAt:         summary.LastValidatedAt,
+		LastSucceededAt:         summary.LastSucceededAt,
+		CooldownUntil:           summary.CooldownUntil,
+		LastErrorCode:           summary.LastErrorCode,
+		CreatedAt:               summary.CreatedAt,
+		UpdatedAt:               summary.UpdatedAt,
 	}
 }
 

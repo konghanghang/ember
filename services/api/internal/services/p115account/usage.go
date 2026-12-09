@@ -15,6 +15,9 @@ import (
 // while preserving null counters when Redis or Provider identity is unavailable.
 func (s *Service) accountSummary(ctx context.Context, account *models.P115Account) *AccountSummary {
 	summary := accountSummary(account)
+	if summary != nil {
+		summary.TransferUsageBytes = s.readTransferUsage(ctx, account)
+	}
 	if account == nil || account.Role != models.P115AccountRolePlayback || summary == nil ||
 		s.leases == nil || s.keyDeriver == nil || account.ProviderUserID == nil || strings.TrimSpace(*account.ProviderUserID) == "" {
 		return summary

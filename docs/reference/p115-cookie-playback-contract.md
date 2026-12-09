@@ -439,6 +439,8 @@ Cookie: <playback-account-cookie>
 
 Adapter 不判断一个文件是否应当删除。第二阶段若启用容量回收，业务层必须重新核对成功任务归属、播放账号、目标 parent、file ID、SHA1、size、最后访问时间、保留策略和活跃会话；任一不一致都不得调用删除端点。
 
+2026-12-09 起第二阶段容量回收已由 `p115ops.CleanupService` 启用（API 进程每日 cron）：只处理设置了容量上限的 playback 账号与其当前目标目录下 Ember 成功且未清理的任务；删除前以 `SearchBySHA1`（带目标 parent，单次查询）核对 file ID/SHA1/size，查不到只标记 `cleaned_at`、file ID 不一致则跳过；24 小时内访问过、账号存在预留/活跃租约或 Redis 不可读时不删。DirectPlay 播放路径、Stopped 与会话 TTL 仍不调用 `DeleteFile`。真实 115 删除尚未验收。
+
 证据：[`fs_delete`](https://github.com/ChenyangGao/p115client/blob/608a44396fea08d36131a68beb245be1fe17aa6d/p115client/client.py#L10457-L10513)。
 
 ## 6. 上传加密合同

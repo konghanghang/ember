@@ -22,6 +22,11 @@ type stubP115AccountService struct {
 	setEnabledFn           func(context.Context, string, bool) (*p115accountpkg.AccountSummary, error)
 	updateSourceLocationFn func(context.Context, string, p115accountpkg.SourceLocationInput) (*p115accountpkg.AccountSummary, error)
 	updatePlaybackConfigFn func(context.Context, string, p115accountpkg.PlaybackConfigInput) (*p115accountpkg.AccountSummary, error)
+	cleanupCapacityFn      func(context.Context, string, *int) (*p115accountpkg.AccountSummary, error)
+}
+
+func (s *stubP115AccountService) SetCleanupCapacity(ctx context.Context, id string, capacity *int) (*p115accountpkg.AccountSummary, error) {
+	return s.cleanupCapacityFn(ctx, id, capacity)
 }
 
 func (s *stubP115AccountService) List(ctx context.Context) ([]p115accountpkg.AccountSummary, error) {

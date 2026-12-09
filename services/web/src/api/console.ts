@@ -239,6 +239,15 @@ export function updatePersonalP115Concurrency(maxConcurrentStreams: number): Pro
   })
 }
 
+/** 设置当前用户个人 playback 账号的容量上限；null 表示清除上限（不清理）。 */
+export function updatePersonalP115CleanupCapacity(cleanupCapacityGb: number | null): Promise<PersonalP115Account> {
+  return request({
+    url: '/user/p115-account/cleanup-capacity',
+    method: 'put',
+    data: { cleanupCapacityGb }
+  })
+}
+
 /** 显式验证当前用户已经保存的 Cookie。 */
 export function validatePersonalP115Account(): Promise<PersonalP115ValidationResult> {
   return request({

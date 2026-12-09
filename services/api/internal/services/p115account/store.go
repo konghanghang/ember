@@ -601,3 +601,17 @@ func mapP115AccountConstraintError(err error) error {
 		return err
 	}
 }
+
+// UpdateCleanupCapacity 只写容量上限列，不改 updated_at 与 config_version，避免打断进行中的运行期健康 CAS。
+func (s *gormAccountStore) UpdateCleanupCapacity(ctx context.Context, id string, capacityGB *int) (*models.P115Account, error) {
+	result := s.database(ctx).Model(&models.P115Account{}).
+		Where("id = ? AND status <> ?", id, models.P115AccountStatusRevoked).
+		UpdateColumn("cleanup_capacity_gb", capacityGB)
+	if result.Error != nil {
+		return nil, safeP115AccountStoreError("update_cleanup_capacity", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return nil, ErrAccountNotFound
+	}
+	return s.GetByID(ctx, id)
+}

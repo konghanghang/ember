@@ -59,6 +59,7 @@ type accountStore interface {
 	UpdatePersonalConcurrency(ctx context.Context, ownerUserID string, maxConcurrentStreams int) (*models.P115Account, PersonalPlanPolicy, error)
 	SetPersonalEnabled(ctx context.Context, ownerUserID string, enabled bool) (*models.P115Account, PersonalPlanPolicy, error)
 	RevokePersonal(ctx context.Context, ownerUserID string) (string, error)
+	UpdateCleanupCapacity(ctx context.Context, id string, capacityGB *int) (*models.P115Account, error)
 }
 
 type credentialReplacement struct {
@@ -82,31 +83,35 @@ type CreateAccountInput struct {
 
 // AccountSummary is the safe account view and intentionally has no credential field.
 type AccountSummary struct {
-	ID                   string                   `json:"id"`
-	Role                 models.P115AccountRole   `json:"role"`
-	Alias                string                   `json:"alias"`
-	AuthMode             models.P115AuthMode      `json:"authMode"`
-	ProviderUserID       *string                  `json:"providerUserId,omitempty"`
-	AppType              string                   `json:"appType"`
-	UserAgent            string                   `json:"userAgent"`
-	EmbyPathPrefix       *string                  `json:"embyPathPrefix,omitempty"`
-	SourceRootID         *string                  `json:"sourceRootId,omitempty"`
-	TargetParentID       *string                  `json:"targetParentId,omitempty"`
-	TargetParentPath     *string                  `json:"targetParentPath,omitempty"`
-	MaxConcurrentStreams *int                     `json:"maxConcurrentStreams,omitempty"`
-	UsageAvailable       *bool                    `json:"usageAvailable,omitempty"`
-	ReservedStreams      any                      `json:"reservedStreams,omitempty"`
-	ActiveStreams        any                      `json:"activeStreams,omitempty"`
-	OccupiedStreams      any                      `json:"occupiedStreams,omitempty"`
-	Status               models.P115AccountStatus `json:"status"`
-	Enabled              bool                     `json:"enabled"`
-	LastValidatedAt      *time.Time               `json:"lastValidatedAt,omitempty"`
-	LastSucceededAt      *time.Time               `json:"lastSucceededAt,omitempty"`
-	CooldownUntil        *time.Time               `json:"cooldownUntil,omitempty"`
-	LastErrorCode        *string                  `json:"lastErrorCode,omitempty"`
-	LastErrorMessage     *string                  `json:"lastErrorMessage,omitempty"`
-	CreatedAt            time.Time                `json:"createdAt"`
-	UpdatedAt            time.Time                `json:"updatedAt"`
+	ID                      string                   `json:"id"`
+	Role                    models.P115AccountRole   `json:"role"`
+	Alias                   string                   `json:"alias"`
+	AuthMode                models.P115AuthMode      `json:"authMode"`
+	ProviderUserID          *string                  `json:"providerUserId,omitempty"`
+	AppType                 string                   `json:"appType"`
+	UserAgent               string                   `json:"userAgent"`
+	EmbyPathPrefix          *string                  `json:"embyPathPrefix,omitempty"`
+	SourceRootID            *string                  `json:"sourceRootId,omitempty"`
+	TargetParentID          *string                  `json:"targetParentId,omitempty"`
+	TargetParentPath        *string                  `json:"targetParentPath,omitempty"`
+	MaxConcurrentStreams    *int                     `json:"maxConcurrentStreams,omitempty"`
+	CleanupCapacityGB       *int                     `json:"cleanupCapacityGb,omitempty"`
+	TransferUsageBytes      *int64                   `json:"transferUsageBytes,omitempty"`
+	LastCleanupAt           *time.Time               `json:"lastCleanupAt,omitempty"`
+	LastCleanupDeletedCount *int                     `json:"lastCleanupDeletedCount,omitempty"`
+	UsageAvailable          *bool                    `json:"usageAvailable,omitempty"`
+	ReservedStreams         any                      `json:"reservedStreams,omitempty"`
+	ActiveStreams           any                      `json:"activeStreams,omitempty"`
+	OccupiedStreams         any                      `json:"occupiedStreams,omitempty"`
+	Status                  models.P115AccountStatus `json:"status"`
+	Enabled                 bool                     `json:"enabled"`
+	LastValidatedAt         *time.Time               `json:"lastValidatedAt,omitempty"`
+	LastSucceededAt         *time.Time               `json:"lastSucceededAt,omitempty"`
+	CooldownUntil           *time.Time               `json:"cooldownUntil,omitempty"`
+	LastErrorCode           *string                  `json:"lastErrorCode,omitempty"`
+	LastErrorMessage        *string                  `json:"lastErrorMessage,omitempty"`
+	CreatedAt               time.Time                `json:"createdAt"`
+	UpdatedAt               time.Time                `json:"updatedAt"`
 }
 
 // ValidationResult reports a completed credential check without exposing credential data.
@@ -162,6 +167,7 @@ type Service struct {
 	businessTimezone  *time.Location
 	now               func() time.Time
 	alertSink         AccountAlertSink
+	transferUsage     TransferUsageReader
 }
 
 // NewService builds the production account service without reading environment variables internally.
@@ -610,27 +616,30 @@ func accountSummary(account *models.P115Account) *AccountSummary {
 		return nil
 	}
 	summary := &AccountSummary{
-		ID:                   account.ID,
-		Role:                 account.Role,
-		Alias:                account.Alias,
-		AuthMode:             account.AuthMode,
-		ProviderUserID:       account.ProviderUserID,
-		AppType:              stringValue(account.AppType),
-		UserAgent:            stringValue(account.UserAgent),
-		EmbyPathPrefix:       account.EmbyPathPrefix,
-		SourceRootID:         account.SourceRootID,
-		TargetParentID:       account.TargetParentID,
-		TargetParentPath:     account.TargetParentPath,
-		MaxConcurrentStreams: account.MaxConcurrentStreams,
-		Status:               account.Status,
-		Enabled:              account.Enabled,
-		LastValidatedAt:      account.LastValidatedAt,
-		LastSucceededAt:      account.LastSucceededAt,
-		CooldownUntil:        account.CooldownUntil,
-		LastErrorCode:        account.LastErrorCode,
-		LastErrorMessage:     account.LastErrorMessage,
-		CreatedAt:            account.CreatedAt,
-		UpdatedAt:            account.UpdatedAt,
+		ID:                      account.ID,
+		Role:                    account.Role,
+		Alias:                   account.Alias,
+		AuthMode:                account.AuthMode,
+		ProviderUserID:          account.ProviderUserID,
+		AppType:                 stringValue(account.AppType),
+		UserAgent:               stringValue(account.UserAgent),
+		EmbyPathPrefix:          account.EmbyPathPrefix,
+		SourceRootID:            account.SourceRootID,
+		TargetParentID:          account.TargetParentID,
+		TargetParentPath:        account.TargetParentPath,
+		MaxConcurrentStreams:    account.MaxConcurrentStreams,
+		CleanupCapacityGB:       account.CleanupCapacityGB,
+		LastCleanupAt:           account.LastCleanupAt,
+		LastCleanupDeletedCount: account.LastCleanupDeletedCount,
+		Status:                  account.Status,
+		Enabled:                 account.Enabled,
+		LastValidatedAt:         account.LastValidatedAt,
+		LastSucceededAt:         account.LastSucceededAt,
+		CooldownUntil:           account.CooldownUntil,
+		LastErrorCode:           account.LastErrorCode,
+		LastErrorMessage:        account.LastErrorMessage,
+		CreatedAt:               account.CreatedAt,
+		UpdatedAt:               account.UpdatedAt,
 	}
 	if account.Role == models.P115AccountRolePlayback {
 		available := false

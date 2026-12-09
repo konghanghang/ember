@@ -84,6 +84,7 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	admin.PUT("/p115-accounts/:id/enabled", h.p115Account.SetEnabled)
 	admin.PUT("/p115-accounts/:id/source-location", h.p115Account.UpdateSourceLocation)
 	admin.PUT("/p115-accounts/:id/playback-config", h.p115Account.UpdatePlaybackConfig)
+	admin.PUT("/p115-accounts/:id/cleanup-capacity", h.p115Account.UpdateCleanupCapacity)
 	admin.GET("/p115/transfer-tasks", h.p115TransferTask.List)
 	admin.GET("/p115/transfer-tasks/failure-summary", h.p115TransferTask.FailureSummary)
 
@@ -290,6 +291,7 @@ func registerUserRoutes(api *gin.RouterGroup, h *appHandlers) {
 	user.PUT("/p115-account/cookie", h.p115UserAccount.ReplaceCookie)
 	user.PUT("/p115-account/directory", h.p115UserAccount.UpdateDirectory)
 	user.PUT("/p115-account/concurrency", h.p115UserAccount.UpdateConcurrency)
+	user.PUT("/p115-account/cleanup-capacity", h.p115UserAccount.UpdateCleanupCapacity)
 	user.POST("/p115-account/validate", h.p115UserAccount.Validate)
 	user.PUT("/p115-account/enabled", h.p115UserAccount.SetEnabled)
 	user.DELETE("/p115-account", h.p115UserAccount.Revoke)

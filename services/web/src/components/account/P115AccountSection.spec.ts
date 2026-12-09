@@ -11,6 +11,7 @@ import {
   replacePersonalP115Cookie,
   revokePersonalP115Account,
   setPersonalP115Enabled,
+  updatePersonalP115CleanupCapacity,
   updatePersonalP115Concurrency,
   updatePersonalP115Directory,
   validatePersonalP115Account,
@@ -24,6 +25,7 @@ vi.mock('@/api/console', () => ({
   replacePersonalP115Cookie: vi.fn(),
   revokePersonalP115Account: vi.fn(),
   setPersonalP115Enabled: vi.fn(),
+  updatePersonalP115CleanupCapacity: vi.fn(),
   updatePersonalP115Concurrency: vi.fn(),
   updatePersonalP115Directory: vi.fn(),
   validatePersonalP115Account: vi.fn(),
@@ -142,6 +144,7 @@ describe('P115AccountSection', () => {
     vi.mocked(updatePersonalP115Directory).mockResolvedValue(personalAccount({ status: 'active', targetParentPath: '/Playback' }))
     vi.mocked(updatePersonalP115Concurrency).mockResolvedValue(personalAccount({ status: 'active', maxConcurrentStreams: 2 }))
     vi.mocked(setPersonalP115Enabled).mockResolvedValue(personalAccount({ status: 'active', enabled: true }))
+    vi.mocked(updatePersonalP115CleanupCapacity).mockResolvedValue(personalAccount({ status: 'active' }))
     vi.mocked(revokePersonalP115Account).mockResolvedValue({ message: '115 账号已解绑' })
     vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as never)
   })
@@ -377,5 +380,62 @@ describe('P115AccountSection', () => {
     expect(wrapper.findComponent({ name: 'EmberPageHeaderCard' }).exists()).toBe(false)
     expect(wrapper.text()).toContain('有效')
     expect(wrapper.text()).toContain('已启用')
+  })
+
+  it.each([
+    [{ cleanupCapacityGb: 500, transferUsageBytes: 150 * 1024 ** 3 }, '转存占用 150.00 GB / 上限 500 GB'],
+    [{ transferUsageBytes: 0 }, '转存占用 0 B / 上限 不清理'],
+    [{ cleanupCapacityGb: 300 }, '转存占用 - / 上限 300 GB'],
+  ])('展示转存占用与上限 %#', async (overrides, expected) => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({ status: 'active', ...overrides }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="cleanup-capacity"]').text()).toContain(expected)
+    expect(wrapper.text()).not.toContain('上次清理')
+  })
+
+  it('有清理记录时展示上次清理时间与删除数量', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({
+      status: 'active',
+      lastCleanupAt: '2026-12-09T04:00:00+08:00',
+      lastCleanupDeletedCount: 4,
+    }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.get('[data-test="cleanup-capacity"]').text()).toMatch(/上次清理 .+ · 删除 4 个文件/)
+  })
+
+  it('容量上限保存时透传数值，留空提交 null', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({ status: 'active', cleanupCapacityGb: 500 }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    const input = wrapper.get('input[placeholder="例如：500"]')
+    expect((input.element as HTMLInputElement).value).toBe('500')
+    await input.setValue('1200')
+    await findButton(wrapper, '保存容量上限').trigger('click')
+    await flushPromises()
+    expect(updatePersonalP115CleanupCapacity).toHaveBeenLastCalledWith(1200)
+    expect(getPersonalP115Account).toHaveBeenCalledTimes(2)
+
+    await wrapper.get('input[placeholder="例如：500"]').setValue('')
+    await findButton(wrapper, '保存容量上限').trigger('click')
+    await flushPromises()
+    expect(updatePersonalP115CleanupCapacity).toHaveBeenLastCalledWith(null)
+  })
+
+  it.each(['150', '300.5'])('容量上限为 %s 时行内提示且不发请求', async (raw) => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({ status: 'active' }))
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.get('input[placeholder="例如：500"]').setValue(raw)
+    await findButton(wrapper, '保存容量上限').trigger('click')
+    await flushPromises()
+
+    expect(updatePersonalP115CleanupCapacity).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="cleanup-capacity-error"]').text()).toBe('容量上限必须留空或不小于 200GB')
   })
 })

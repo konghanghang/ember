@@ -716,7 +716,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 | --- | --- |
 | `P0` | 本轮未发现 P0 |
 | `P1` | `P1-1` 权威 Emby fallback 已以 `206` 实机关闭；`P1-2` 原始 Emby 旁路风险按部署管理员确认关闭 |
-| `P2` | `P2-1` 账号运行期健康与共享冷却已关闭；`P2-2` 用户账号路由与 Redis 活跃/配额已完成自动化实现；`P2-3` HEAD 探测副作用已关闭；`P2-4` 保留文件无容量治理；`P2-5` 两次历史 Store error 根因待新日志复验 |
+| `P2` | `P2-1` 账号运行期健康与共享冷却已关闭；`P2-2` 用户账号路由与 Redis 活跃/配额已完成自动化实现；`P2-3` HEAD 探测副作用已关闭；`P2-4` 已按账号容量上限实现清理；`P2-5` 两次历史 Store error 根因待新日志复验 |
 | `P3` | `P3-1` 管理员 playback 目录路径配置已关闭 |
 
 ### P1
@@ -756,12 +756,12 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 - 当前实现：HEAD 先按用途隔离 fingerprint 原子查询已有反向 session 与账号/用户用量；未命中直接返回 `head_lease_missing` 并进入公共 fallback，不创建 reservation、不加载 Cookie、不调用 Provider。命中时才继续，返回候选前再次确认；HEAD 全程不续租。
 - 证据边界：fake Gateway/DirectPlay 测试已覆盖；真实 Infuse HEAD/GET 顺序仍未重新取证。
 
-#### 【P2-4】playback 文件无限保留但没有容量治理
+#### 【P2-4，已实现】playback 文件按账号容量上限清理
 
-- 触发条件：长期播放大量新内容。
-- 实际后果：playback 专用目录持续增长；虽然不会误删正在播放的文件，但最终可能耗尽账号容量。
-- 定位：DirectPlay 生产接口刻意不包含 `DeleteFile`，Stopped/TTL 没有清理调用方。
-- 建议：保留首期“不自动删”不变；阶段 2 基于 `lastAccessedAt + 无活跃会话 + 容量水位` 做串行清理，默认 dry-run，并要求明确 provenance。
+- 原问题：playback 专用目录无限增长，最终可能耗尽账号容量。
+- 现状：账号所有者可为 playback 账号设置容量上限（≥200GB，留空不清理）。API 进程每天 `CRON_TIMEZONE` 04:00 由 `p115ops.CleanupService` 串行处理：Ember 转存且未清理的成功记录在当前目标目录下的 `size` 合计超过上限时，按 `COALESCE(last_accessed_at, completed_at, started_at)` 从旧到新删除，删到上限以下；最近 24 小时访问过的不删。DirectPlay 播放路径仍不持有 `DeleteFile`。
+- 安全边界：Redis 租约不可读则整轮跳过；账号有预留/活跃播放则跳过，删除每个文件前再次检查；删除前用 `SearchBySHA1` 在目标目录实时核对 SHA1/size 与记录的 file ID，不一致不删，已不存在只标记 `cleaned_at`；限流、风控、凭证失效、115 不可用立即结束本轮并回写运行期健康。
+- 未验边界：Redis 租约不记录具体文件，"检查占用到删除完成"之间新起播的同一文件仍有极短窗口；未对真实 115 执行删除验收。
 
 #### 【P2-5】两次历史 Token Store error 的底层原因仍需新日志复验
 

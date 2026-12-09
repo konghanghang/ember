@@ -87,6 +87,7 @@ import type {
   UpdateAdminConfigRequest,
   UpdateP115SourceLocationRequest,
   UpdateP115PlaybackConfigRequest,
+  UpdateP115CleanupCapacityRequest,
   CreateP115AccountRequest
 } from '@/types/api'
 
@@ -691,6 +692,15 @@ export function updateP115AccountSourceLocation(id: string, data: UpdateP115Sour
 export function updateP115AccountPlaybackConfig(id: string, data: UpdateP115PlaybackConfigRequest): Promise<P115Account> {
   return request({
     url: `/admin/p115-accounts/${encodeURIComponent(id)}/playback-config`,
+    method: 'put',
+    data
+  })
+}
+
+/** 设置系统 playback 账号的容量上限；cleanupCapacityGb 为 null 时清除上限（不清理）。 */
+export function updateP115AccountCleanupCapacity(id: string, data: UpdateP115CleanupCapacityRequest): Promise<P115Account> {
+  return request({
+    url: `/admin/p115-accounts/${encodeURIComponent(id)}/cleanup-capacity`,
     method: 'put',
     data
   })

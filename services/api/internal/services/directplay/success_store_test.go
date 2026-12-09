@@ -88,7 +88,7 @@ func TestTouchSucceededUsesOneConditionalStatement(t *testing.T) {
 			if stub.reads != 0 || stub.execs != 1 {
 				t.Fatalf("round trips reads=%d writes=%d", stub.reads, stub.execs)
 			}
-			for _, clause := range []string{"UPDATE playback_transfer_tasks", "ORDER BY created_at DESC, id DESC", "LIMIT 1", "last_accessed_at IS NULL OR last_accessed_at <="} {
+			for _, clause := range []string{"UPDATE playback_transfer_tasks", "ORDER BY created_at DESC, id DESC", "LIMIT 1", "last_accessed_at IS NULL OR last_accessed_at <=", "AND cleaned_at IS NULL"} {
 				if !strings.Contains(stub.query, clause) {
 					t.Fatalf("missing guard %q in %s", clause, stub.query)
 				}

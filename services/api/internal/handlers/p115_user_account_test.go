@@ -24,6 +24,11 @@ type stubP115UserAccountService struct {
 	concurrencyFn func(context.Context, string, int) (*p115accountpkg.PersonalAccountSummary, error)
 	enabledFn     func(context.Context, string, bool) (*p115accountpkg.PersonalAccountSummary, error)
 	usageFn       func(context.Context, string) (*p115accountpkg.PersonalUsageSummary, error)
+	capacityFn    func(context.Context, string, *int) (*p115accountpkg.PersonalAccountSummary, error)
+}
+
+func (s *stubP115UserAccountService) SetPersonalCleanupCapacity(ctx context.Context, userID string, capacity *int) (*p115accountpkg.PersonalAccountSummary, error) {
+	return s.capacityFn(ctx, userID, capacity)
 }
 
 func (s *stubP115UserAccountService) GetPersonalAccount(ctx context.Context, userID string) (*p115accountpkg.PersonalAccountSummary, error) {

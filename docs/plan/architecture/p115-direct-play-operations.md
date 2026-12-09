@@ -1,6 +1,6 @@
 # 115 直连播放运维与稳定性（阶段二）实现方案
 
-> 状态：草稿（口径已确认，待开发）
+> 状态：已实现，待系统性 review 与真实环境验收
 > 负责人：Ember
 > 更新时间：2026-12-09（按代码核对结果与确认口径重写：取消手工重试与定时巡检，告警改为状态变化分流，清理改为按账号容量上限）
 
@@ -94,7 +94,7 @@
 
 用户端：
 
-- `PUT /api/v1/p115-account/cleanup-capacity`：请求同上，只作用于当前用户自己的个人账号。
+- `PUT /api/v1/user/p115-account/cleanup-capacity`：请求同上，只作用于当前用户自己的个人账号。
 
 账号响应（管理端与用户端现有账号 DTO）新增只读字段：`cleanupCapacityGb`、`transferUsageBytes`、`lastCleanupAt`、`lastCleanupDeletedCount`。
 
@@ -161,6 +161,20 @@ Bot（Internal API，`X-Internal-Secret`）：
 - 管理后台筛选转存任务并查看失败分布。
 - 为测试 playback 账号设置一个略低于当前占用的上限，次日确认只删除最久未访问的 Ember 转存文件，目录中其他文件未受影响。
 - 让测试账号 Cookie 失效，确认所有者只收到一次告警，更换 Cookie 恢复后再次失效会重新告警。
+
+## 实施进度
+
+- [x] 转存任务只读查询与失败分布（`37ba00ba`）：`p115ops.TransferTaskService`、两个管理端接口、115 账号页「转存任务」分段。
+- [x] 账号状态变化分流告警（`9f197394`）：`p115account` 回写成功后产生事件，Gateway 内 `p115alert.Dispatcher` 分流，Bot `/notify/p115-account-alert`；Gateway 容器补 `INTERNAL_API_SECRET`。
+- [x] 按账号容量上限清理：migration `20261209_01_p115_playback_cleanup.sql`、两个容量上限接口、`p115ops.CleanupService` 与每日 04:00 cron、管理端与账号中心设置及占用展示。删除前用 `SearchBySHA1`（带目标目录）实时核对 file ID，满足 Cookie 合同对删除前复核的要求。
+- [ ] 系统性 review。
+- [ ] 手工验证小节三项（需部署后用真实 115 账号执行）。
+
+实现与方案正文的差异：
+
+- 用户端容量上限路径为 `PUT /api/v1/user/p115-account/cleanup-capacity`（与现有 `/user/p115-account/*` 同组）。
+- 管理端容量上限使用独立弹窗，不并入「配置播放账号」；用户端设置项沿用「账号配置」区规则，Cookie 验证通过后才显示。
+- 清理过程中每删除一个文件前都会再次检查账号是否有预留或活跃播放，有则结束该账号本轮。
 
 ## 落地后文档处理
 

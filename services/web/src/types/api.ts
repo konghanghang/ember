@@ -907,6 +907,10 @@ export interface P115Account {
   cooldownUntil?: string
   lastErrorCode?: string
   lastErrorMessage?: string
+  cleanupCapacityGb?: number
+  transferUsageBytes?: number
+  lastCleanupAt?: string
+  lastCleanupDeletedCount?: number
   createdAt: string
   updatedAt: string
 }
@@ -939,6 +943,11 @@ export interface UpdateP115SourceLocationRequest {
 export interface UpdateP115PlaybackConfigRequest {
   targetParentPath: string
   maxConcurrentStreams: number
+}
+
+/** 容量上限写请求；null 表示清除上限（不清理），字段必须显式提交。 */
+export interface UpdateP115CleanupCapacityRequest {
+  cleanupCapacityGb: number | null
 }
 
 export interface P115ValidationResult {
@@ -1018,6 +1027,10 @@ export interface PersonalP115Account {
   lastSucceededAt?: string
   cooldownUntil?: string
   lastErrorCode?: string
+  cleanupCapacityGb?: number
+  transferUsageBytes?: number
+  lastCleanupAt?: string
+  lastCleanupDeletedCount?: number
   createdAt: string
   updatedAt: string
 }

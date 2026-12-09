@@ -158,7 +158,7 @@ UPDATE playback_transfer_tasks
 SET last_accessed_at = ?, updated_at = ?
 WHERE id = (
     SELECT id FROM playback_transfer_tasks
-    WHERE playback_account_id = ? AND sha1 = ? AND size = ? AND status = ?
+    WHERE playback_account_id = ? AND sha1 = ? AND size = ? AND status = ? AND cleaned_at IS NULL
     ORDER BY created_at DESC, id DESC
     LIMIT 1
 )

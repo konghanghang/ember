@@ -165,7 +165,7 @@ services/
 │     │  │  ├─ routing.go        # personal/system 非敏感路由快照与准入后凭证加载
 │     │  │  └─ store.go          # p115_accounts GORM 持久化与 revoked tombstone
 │     │  ├─ p115quota/           # Redis 播放租约、用户归因、转存配额及进程内 fake
-│     │  ├─ p115ops/             # 115 运维：转存任务只读查询与失败分布
+│     │  ├─ p115ops/             # 115 运维：转存任务只读查询与失败分布、playback 容量清理
 │     │  ├─ p115alert/           # 115 账号状态变化告警分发（Gateway 进程内）
 │     │  ├─ directplay/
 │     │  │  ├─ service.go        # 目标查重、秒传、复核与直链候选编排
@@ -828,7 +828,7 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - 下载 URL 策略拒绝使用类型化安全证据；DirectPlay 普通失败日志和 Gateway Info 最终决策在 `host_not_allowed` 时额外记录 `providerRejectedHost`，仅包含最长 253 字符的小写 ASCII hostname，拒绝 IP literal 和其他 URL 组成部分。短期源失败缓存保留该安全字段，命中后仍可诊断被拒主机；普通错误文本与 API 仍使用通用 sentinel。一次性检查器可额外读取固定 reason、scheme，所有出口都禁止 URL path、query、签名、端口值、userinfo 或 IP literal
 - `integrations/p115.CookieHTTPAdapter.HashFileRange`：使用源账号配置 UA 获取签名 URL，按 HeaderMode 在 Provider 内发起最大 1 MiB 的 Range GET，只接受精确 `206/Content-Range/Content-Length` 并只返回大写 SHA1 与读取字节数。`download_url` 与 `source_range` 的 HTTP trace 分开，后者只描述 CDN 请求；Debug `source_range_completed` 用 `sourceDownloadMs/rangeReadMs/durationMs/sourceDownloadCacheHit` 描述两阶段与整次 Hash 读取，仍不记录 URL、Cookie 或源字节。同一源文件连续 Range 读取（preID 与 challenge）在进程内复用源签名下载链接：键为凭证指纹 + pickcode + UA，有效期取 URL 自带过期时间减 `30s` 安全余量并封顶 `5m`，最多 512 条；命中缓存遇 CDN `401/403/410` 或过期时失效并重签一次，仍失败按原路径回退
 - `integrations/p115.CookieHTTPAdapter.DeleteFile`：只发送单个规范化 file ID，并按 Cookie Provider UID 使用进程内共享锁串行删除；真正发 HTTP 前走同一账号数据面 FIFO 限流。不同 UID 可并行，等待支持 context 取消
-- `DeleteFile` 当前只有协议适配与 fake 测试，没有生产业务调用方；第一阶段 playback 专用目录作为持久缓存，Stopped、会话 TTL 和受控写入检查都不自动删除，容量回收推迟到第二阶段
+- `DeleteFile` 只由 API 进程的 `p115ops.CleanupService` 调用：账号所有者设置容量上限（≥200GB）后，每天 `CRON_TIMEZONE` 04:00 按最近访问从旧到新删除 Ember 转存的文件直到降回上限，24 小时内访问过的不删；删除前实时核对 file ID/SHA1/size 与目标目录，Redis 不可用整轮跳过、账号有播放即跳过，账号级 115 故障立即结束本轮并回写运行期健康。Stopped、会话 TTL 与 DirectPlay 播放路径仍不删除文件
 - Cookie HTTP 公共边界：10 秒超时、禁止跟随重定向、响应体限额、网络/HTTP/业务/协议错误分层；downurl 和通用 GET 的响应体读取中断在调用方 context 有效时归入临时不可用（1 分钟冷却），已取消/到期则保留 context 错误；错误不包含 Cookie、URL、响应正文或上游原始文本
 - DirectPlay 每次入口返回仅用于日志的 Timing 快照，成功/失败均附在 Gateway 单条最终决策日志：directPlayMs、prepare/sourceResolve/targetSearch/lockWait/preID/rapidUpload/challenge/targetVerify/transferCommit/downloadURL 的 Ms 与 Calls，以及未分类 otherMs；重复调用累计，未执行阶段省略。使用单调时钟，不改业务时区或控制流。源目录共享任务 Debug 另含 parentResolveMs/listMs/listPages；统计解释见端到端流程第 8.3 节，Gateway durationMs 不等于首帧耗时
 - `integrations/p115/p115cipher`：基于固定提交黑盒输出独立实现上传 `k_ec`/AES-CBC/LZ4、完整签名表单和下载 RSA request/response 变换；上传响应兼容完整 AES blocks 后的 1 至 15 字节短尾部，以及 LZ4 剩余 1–2 字节/零长度头终止语义，没有完整 AES block 或正数截断 LZ4 block 时失败关闭；固定向量不含真实账号信息

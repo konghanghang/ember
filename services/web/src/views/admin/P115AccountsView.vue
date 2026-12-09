@@ -9,6 +9,7 @@ import {
   getP115Accounts,
   replaceP115AccountCookie,
   setP115AccountEnabled,
+  updateP115AccountCleanupCapacity,
   updateP115AccountPlaybackConfig,
   updateP115AccountSourceLocation,
   validateP115Account,
@@ -25,7 +26,13 @@ import type {
   ReplaceP115AccountCookieRequest,
 } from '@/types/api'
 import { formatDateTime } from '@/utils/date'
-import { detectP115CookieAppType } from '@/utils/p115'
+import {
+  cleanupCapacityInputValue,
+  detectP115CookieAppType,
+  formatCleanupCapacityUsage,
+  formatLastCleanup,
+  parseCleanupCapacityInput,
+} from '@/utils/p115'
 import P115TransferTasksPanel from './P115TransferTasksPanel.vue'
 
 type AccountAction = 'validate' | 'enable'
@@ -86,6 +93,12 @@ const playbackConfigDialogVisible = ref(false)
 const playbackConfigAccount = ref<P115Account | null>(null)
 const playbackConfigForm = ref<P115PlaybackConfigForm>({ targetParentPath: '', maxConcurrentStreams: 1 })
 const playbackConfigSubmitting = ref(false)
+
+const cleanupCapacityDialogVisible = ref(false)
+const cleanupCapacityAccount = ref<P115Account | null>(null)
+const cleanupCapacityInput = ref('')
+const cleanupCapacityError = ref('')
+const cleanupCapacitySubmitting = ref(false)
 
 const statusMeta: Record<P115AccountStatus, { label: string; className: string }> = {
   pending: { label: '待验证', className: 'border-amber-100 bg-amber-50 text-amber-700' },
@@ -349,6 +362,45 @@ async function submitPlaybackConfig(): Promise<void> {
   }
 }
 
+/** 打开容量上限弹窗，回填已保存的上限；未设置时留空。 */
+function openCleanupCapacityDialog(account: P115Account): void {
+  if (account.role !== 'playback' || isAccountBusy(account.id)) return
+  cleanupCapacityAccount.value = account
+  cleanupCapacityInput.value = cleanupCapacityInputValue(account.cleanupCapacityGb)
+  cleanupCapacityError.value = ''
+  cleanupCapacityDialogVisible.value = true
+}
+
+/** 关闭容量上限弹窗并丢弃未提交值与校验提示。 */
+function closeCleanupCapacityDialog(): void {
+  cleanupCapacityDialogVisible.value = false
+  cleanupCapacityAccount.value = null
+  cleanupCapacityInput.value = ''
+  cleanupCapacityError.value = ''
+}
+
+/** 前端先拦截非法上限，合法时提交（留空提交 null 清除上限）并刷新摘要。 */
+async function submitCleanupCapacity(): Promise<void> {
+  if (!cleanupCapacityAccount.value || cleanupCapacitySubmitting.value) return
+  const parsed = parseCleanupCapacityInput(cleanupCapacityInput.value)
+  if (!parsed.ok) {
+    cleanupCapacityError.value = parsed.message
+    return
+  }
+  cleanupCapacityError.value = ''
+  cleanupCapacitySubmitting.value = true
+  try {
+    await updateP115AccountCleanupCapacity(cleanupCapacityAccount.value.id, { cleanupCapacityGb: parsed.value })
+    closeCleanupCapacityDialog()
+    ElMessage.success('容量上限已保存')
+    await loadAccounts()
+  } catch {
+    // request 拦截器已展示后端校验或角色错误，保留输入便于修正。
+  } finally {
+    cleanupCapacitySubmitting.value = false
+  }
+}
+
 function openReplaceDialog(account: P115Account): void {
   if (isAccountBusy(account.id)) return
   replaceAccount.value = account
@@ -536,6 +588,18 @@ onMounted(() => {
               <dt class="text-xs text-gray-400">最大播放路数</dt>
               <dd class="mt-1 font-medium tabular-nums text-gray-700">{{ account.maxConcurrentStreams ?? '未配置' }}</dd>
             </div>
+            <div v-if="account.role === 'playback'" class="sm:col-span-2" data-test="cleanup-capacity">
+              <dt class="text-xs text-gray-400">转存容量</dt>
+              <dd class="mt-1 font-medium tabular-nums text-gray-700">
+                {{ formatCleanupCapacityUsage(account.transferUsageBytes, account.cleanupCapacityGb) }}
+              </dd>
+              <dd
+                v-if="formatLastCleanup(account.lastCleanupAt, account.lastCleanupDeletedCount)"
+                class="mt-1 text-xs text-gray-500"
+              >
+                {{ formatLastCleanup(account.lastCleanupAt, account.lastCleanupDeletedCount) }}
+              </dd>
+            </div>
             <div v-if="account.role === 'source'" class="sm:col-span-2">
               <dt class="text-xs text-gray-400">Emby 挂载目录</dt>
               <dd class="mt-1 break-all font-medium text-gray-700">{{ account.embyPathPrefix || '未配置' }}</dd>
@@ -590,6 +654,15 @@ onMounted(() => {
               @click="openPlaybackConfigDialog(account)"
             >
               配置播放账号
+            </button>
+            <button
+              v-if="account.role === 'playback'"
+              type="button"
+              class="cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="isAccountBusy(account.id)"
+              @click="openCleanupCapacityDialog(account)"
+            >
+              容量上限
             </button>
             <button
               type="button"
@@ -781,6 +854,51 @@ onMounted(() => {
             @click="submitPlaybackConfig"
           >
             {{ playbackConfigSubmitting ? '保存中' : '保存播放配置' }}
+          </button>
+        </div>
+      </template>
+    </EmberFormDialog>
+
+    <EmberFormDialog
+      :model-value="cleanupCapacityDialogVisible"
+      title="容量上限"
+      width="520px"
+      @update:model-value="$event ? (cleanupCapacityDialogVisible = true) : closeCleanupCapacityDialog()"
+    >
+      <div class="space-y-2">
+        <label class="block space-y-2 text-sm font-medium text-gray-700">
+          <span>容量上限（GB）</span>
+          <el-input
+            v-model="cleanupCapacityInput"
+            placeholder="例如：500"
+            inputmode="numeric"
+            maxlength="7"
+            class="input-ember"
+            @input="cleanupCapacityError = ''"
+          />
+        </label>
+        <p v-if="cleanupCapacityError" class="text-sm text-red-600" data-test="cleanup-capacity-error">
+          {{ cleanupCapacityError }}
+        </p>
+        <p class="text-xs text-gray-500">超出后每日 04:00 自动删除最久未访问的 Ember 转存文件，留空不清理。</p>
+      </div>
+
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <button
+            type="button"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700"
+            @click="closeCleanupCapacityDialog"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            class="btn-ember cursor-pointer rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+            :disabled="cleanupCapacitySubmitting"
+            @click="submitCleanupCapacity"
+          >
+            {{ cleanupCapacitySubmitting ? '保存中' : '保存容量上限' }}
           </button>
         </div>
       </template>

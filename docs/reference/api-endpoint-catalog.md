@@ -83,6 +83,7 @@
 | POST | `/api/v1/user/p115-account/validate` | 显式验证当前 Cookie；成功进入 `active + disabled` |
 | PUT | `/api/v1/user/p115-account/directory` | 提交已有目录路径，由后端解析并原子保存 path/内部 ID |
 | PUT | `/api/v1/user/p115-account/concurrency` | 保存 `1..100` 且不超过当前正数套餐 `SimultaneousStreamLimit` 的配置值 |
+| PUT | `/api/v1/user/p115-account/cleanup-capacity` | 设置当前用户个人 playback 账号容量上限，请求与校验同管理端 `cleanup-capacity`；个人账号概要另含 `cleanupCapacityGb`、`transferUsageBytes`、`lastCleanupAt`、`lastCleanupDeletedCount` |
 | PUT | `/api/v1/user/p115-account/enabled` | 启停个人账号；启用时原子复验完整状态和当前套餐 |
 | DELETE | `/api/v1/user/p115-account` | 幂等解绑并写入无凭证 `revoked` tombstone；保留 transfer provenance |
 | GET | `/api/v1/user/p115-usage` | 本人播放归因、pending 与小时/自然日转存用量；Redis 故障时计数为 `null` |
@@ -136,6 +137,7 @@
 | PUT | `/api/v1/admin/p115-accounts/:id/enabled` | 设置启用状态；启用要求账号已验证为 `active`（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/source-location` | 更新 source 账号的 `embyPathPrefix/sourceRootId`；playback 调用返回 400（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/playback-config` | 为已验证共享 playback 完整提交 `{targetParentPath,maxConcurrentStreams}`；路径解析与版本条件成立后原子保存（仅管理员 JWT） |
+| PUT | `/api/v1/admin/p115-accounts/:id/cleanup-capacity` | 设置系统 playback 账号容量上限：请求必须为 `{cleanupCapacityGb: number \| null}`，`null` 清除，非空须为 `200..1000000` 的整数；source 账号返回 400（仅管理员 JWT）。账号概要另含 `cleanupCapacityGb`、`transferUsageBytes`、`lastCleanupAt`、`lastCleanupDeletedCount` |
 | GET | `/api/v1/admin/p115/transfer-tasks` | 转存任务只读分页（`status/playbackAccountId/sourceAccountId/startDate/endDate/page/pageSize`，日期为 `CRON_TIMEZONE` 自然日，结束日含当天；响应 `{data,total,page,pageSize}`，不返回 SHA1、目标文件 ID 与目录 ID；仅管理员 JWT） |
 | GET | `/api/v1/admin/p115/transfer-tasks/failure-summary` | 同筛选范围内失败任务按 `lastErrorCode` 计数（无错误码归入 `unknown`，忽略 `status`），响应 `{data:[{code,count}]}`（仅管理员 JWT） |
 | GET | `/api/v1/admin/subscriptions` | 全部订阅 |

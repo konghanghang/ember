@@ -38,8 +38,10 @@ type PlaybackTransferTask struct {
 	StartedAt         time.Time                  `json:"startedAt" gorm:"column:started_at;not null"`
 	CompletedAt       *time.Time                 `json:"completedAt,omitempty" gorm:"column:completed_at"`
 	LastAccessedAt    *time.Time                 `json:"lastAccessedAt,omitempty" gorm:"column:last_accessed_at"`
-	CreatedAt         time.Time                  `json:"createdAt" gorm:"column:created_at;autoCreateTime"`
-	UpdatedAt         time.Time                  `json:"updatedAt" gorm:"column:updated_at;autoUpdateTime"`
+	// CleanedAt 表示该转存文件已被容量清理删除（或确认已不存在），不再计入占用。
+	CleanedAt *time.Time `json:"cleanedAt,omitempty" gorm:"column:cleaned_at"`
+	CreatedAt time.Time  `json:"createdAt" gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt time.Time  `json:"updatedAt" gorm:"column:updated_at;autoUpdateTime"`
 }
 
 // TableName returns the SQL table managed by the playback transfer migration.

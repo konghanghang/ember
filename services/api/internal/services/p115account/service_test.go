@@ -40,6 +40,8 @@ func (c fakeCredentialCipher) Decrypt(ciphertext string) (string, error) {
 
 type fakeAccountStore struct {
 	accounts                            map[string]*models.P115Account
+	cleanupCapacityCalls                int
+	cleanupCapacityID                   string
 	createErr                           error
 	revokeErr                           error
 	getErr                              error
@@ -1037,3 +1039,15 @@ func mutateSourceInput(mutate func(*CreateAccountInput)) CreateAccountInput {
 }
 
 type P115Role = models.P115AccountRole
+
+func (s *fakeAccountStore) UpdateCleanupCapacity(_ context.Context, id string, capacity *int) (*models.P115Account, error) {
+	s.cleanupCapacityCalls++
+	s.cleanupCapacityID = id
+	account, ok := s.accounts[id]
+	if !ok || account.Status == models.P115AccountStatusRevoked {
+		return nil, ErrAccountNotFound
+	}
+	account.CleanupCapacityGB = capacity
+	copy := *account
+	return &copy, nil
+}

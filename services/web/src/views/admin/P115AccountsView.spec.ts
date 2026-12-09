@@ -9,6 +9,7 @@ import {
   getP115Accounts,
   replaceP115AccountCookie,
   setP115AccountEnabled,
+  updateP115AccountCleanupCapacity,
   updateP115AccountPlaybackConfig,
   updateP115AccountSourceLocation,
   validateP115Account,
@@ -20,6 +21,7 @@ vi.mock('@/api/admin', () => ({
   getP115Accounts: vi.fn(),
   replaceP115AccountCookie: vi.fn(),
   setP115AccountEnabled: vi.fn(),
+  updateP115AccountCleanupCapacity: vi.fn(),
   updateP115AccountPlaybackConfig: vi.fn(),
   updateP115AccountSourceLocation: vi.fn(),
   validateP115Account: vi.fn(),
@@ -203,6 +205,7 @@ describe('P115AccountsView', () => {
     vi.mocked(replaceP115AccountCookie).mockResolvedValue(account())
     vi.mocked(updateP115AccountPlaybackConfig).mockResolvedValue(account({ role: 'playback' }))
     vi.mocked(updateP115AccountSourceLocation).mockResolvedValue(account())
+    vi.mocked(updateP115AccountCleanupCapacity).mockResolvedValue(account({ role: 'playback' }))
   })
 
   it('展示安全账号摘要，pending 账号不能直接启用', async () => {
@@ -303,6 +306,80 @@ describe('P115AccountsView', () => {
     expect(zero.text()).toContain('播放中 0')
     expect(zero.text()).toContain('总占用 0')
     zero.unmount()
+  })
+
+  it('播放账号展示转存占用与上限，源账号不展示容量项', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValueOnce({
+      data: [
+        account(),
+        account({
+          id: 'limited',
+          role: 'playback',
+          alias: '有上限',
+          cleanupCapacityGb: 500,
+          transferUsageBytes: 150 * 1024 ** 3,
+          lastCleanupAt: '2026-12-09T04:00:00+08:00',
+          lastCleanupDeletedCount: 3,
+        }),
+        account({ id: 'unlimited', role: 'playback', alias: '无上限', transferUsageBytes: 0 }),
+        account({ id: 'missing', role: 'playback', alias: '占用缺失', cleanupCapacityGb: 300 }),
+      ],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    const cards = wrapper.findAll('article')
+    expect(cards[0].find('[data-test="cleanup-capacity"]').exists()).toBe(false)
+    expect(cards[0].text()).not.toContain('容量上限')
+    expect(cards[1].get('[data-test="cleanup-capacity"]').text()).toContain('转存占用 150.00 GB / 上限 500 GB')
+    expect(cards[1].text()).toContain('删除 3 个文件')
+    expect(cards[2].get('[data-test="cleanup-capacity"]').text()).toContain('转存占用 0 B / 上限 不清理')
+    expect(cards[2].text()).not.toContain('上次清理')
+    expect(cards[3].get('[data-test="cleanup-capacity"]').text()).toContain('转存占用 - / 上限 300 GB')
+  })
+
+  it('容量上限保存时透传数值，留空提交 null', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValue({
+      data: [account({ id: 'playback', role: 'playback', status: 'pending', cleanupCapacityGb: 500 })],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    await findButton(wrapper, '容量上限').trigger('click')
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    expect(dialog.attributes('data-title')).toBe('容量上限')
+    const input = dialog.get('input[placeholder="例如：500"]')
+    expect((input.element as HTMLInputElement).value).toBe('500')
+    await input.setValue(' 800 ')
+    await findButton(wrapper, '保存容量上限').trigger('click')
+    await flushPromises()
+
+    expect(updateP115AccountCleanupCapacity).toHaveBeenLastCalledWith('playback', { cleanupCapacityGb: 800 })
+    expect(wrapper.find('[data-test="form-dialog"]').exists()).toBe(false)
+    expect(ElMessage.success).toHaveBeenCalledWith('容量上限已保存')
+    expect(getP115Accounts).toHaveBeenCalledTimes(2)
+
+    await findButton(wrapper, '容量上限').trigger('click')
+    await wrapper.get('input[placeholder="例如：500"]').setValue('')
+    await findButton(wrapper, '保存容量上限').trigger('click')
+    await flushPromises()
+
+    expect(updateP115AccountCleanupCapacity).toHaveBeenLastCalledWith('playback', { cleanupCapacityGb: null })
+  })
+
+  it.each(['199', '250.5'])('容量上限为 %s 时行内提示且不发请求', async (raw) => {
+    vi.mocked(getP115Accounts).mockResolvedValue({ data: [account({ id: 'playback', role: 'playback' })] })
+    const wrapper = mountView()
+    await flushPromises()
+
+    await findButton(wrapper, '容量上限').trigger('click')
+    await wrapper.get('input[placeholder="例如：500"]').setValue(raw)
+    await findButton(wrapper, '保存容量上限').trigger('click')
+    await flushPromises()
+
+    expect(updateP115AccountCleanupCapacity).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-test="cleanup-capacity-error"]').text()).toBe('容量上限必须留空或不小于 200GB')
+    expect(wrapper.find('[data-test="form-dialog"]').exists()).toBe(true)
   })
 
   it('创建源账号时提交 Emby 挂载目录和 115 源目录', async () => {

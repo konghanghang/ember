@@ -7,6 +7,7 @@ import {
   replacePersonalP115Cookie,
   revokePersonalP115Account,
   setPersonalP115Enabled,
+  updatePersonalP115CleanupCapacity,
   updatePersonalP115Concurrency,
   updatePersonalP115Directory,
   validatePersonalP115Account,
@@ -44,6 +45,16 @@ describe('personal 115 account API', () => {
       [{ url: '/user/p115-account/validate', method: 'post' }],
       [{ url: '/user/p115-account/enabled', method: 'put', data: { enabled: true } }],
       [{ url: '/user/p115-account', method: 'delete' }],
+    ])
+  })
+
+  it('容量上限显式提交数值或 null', async () => {
+    await updatePersonalP115CleanupCapacity(500)
+    await updatePersonalP115CleanupCapacity(null)
+
+    expect(vi.mocked(request).mock.calls).toEqual([
+      [{ url: '/user/p115-account/cleanup-capacity', method: 'put', data: { cleanupCapacityGb: 500 } }],
+      [{ url: '/user/p115-account/cleanup-capacity', method: 'put', data: { cleanupCapacityGb: null } }],
     ])
   })
 })

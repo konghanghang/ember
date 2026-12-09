@@ -21,6 +21,7 @@ type p115AccountService interface {
 	SetEnabled(context.Context, string, bool) (*p115accountpkg.AccountSummary, error)
 	UpdateSourceLocation(context.Context, string, p115accountpkg.SourceLocationInput) (*p115accountpkg.AccountSummary, error)
 	UpdatePlaybackConfig(context.Context, string, p115accountpkg.PlaybackConfigInput) (*p115accountpkg.AccountSummary, error)
+	SetCleanupCapacity(context.Context, string, *int) (*p115accountpkg.AccountSummary, error)
 }
 
 // P115AccountHandler exposes JWT-admin-only account management without returning credentials.
@@ -248,6 +249,8 @@ func handleP115AccountError(c *gin.Context, err error) {
 
 func isP115AccountInputError(err error) bool {
 	return errors.Is(err, p115accountpkg.ErrAccountIDRequired) ||
+		errors.Is(err, p115accountpkg.ErrCleanupCapacityInvalid) ||
+		errors.Is(err, p115accountpkg.ErrCleanupPlaybackOnly) ||
 		errors.Is(err, p115accountpkg.ErrOwnerUserIDRequired) ||
 		errors.Is(err, p115accountpkg.ErrInvalidRole) ||
 		errors.Is(err, p115accountpkg.ErrAliasRequired) ||

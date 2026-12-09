@@ -329,6 +329,8 @@ func initCronJobs() func() {
 		return func() {}
 	}
 
+	p115CleanupCloser := registerP115CleanupCron(c, tz)
+
 	// device-actions-cleanup（每日凌晨 5 点，保留 90 天）
 	if _, err := c.AddFunc("0 5 * * *", func() {
 		removed, err := devicepkg.CleanupOldDeviceActions(context.Background(), 90)
@@ -436,6 +438,9 @@ func initCronJobs() func() {
 
 	return func() {
 		waitForCron(c.Stop().Done(), apiCronShutdownTimeout)
+		if p115CleanupCloser != nil {
+			_ = p115CleanupCloser.Close()
+		}
 	}
 }
 

@@ -24,6 +24,7 @@ type p115UserAccountService interface {
 	UpdatePersonalConcurrency(context.Context, string, int) (*p115accountpkg.PersonalAccountSummary, error)
 	SetPersonalEnabled(context.Context, string, bool) (*p115accountpkg.PersonalAccountSummary, error)
 	RevokePersonalAccount(context.Context, string) error
+	SetPersonalCleanupCapacity(context.Context, string, *int) (*p115accountpkg.PersonalAccountSummary, error)
 }
 
 // GetUsage returns current-user playback attribution and transfer quota usage.
