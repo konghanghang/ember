@@ -487,6 +487,11 @@ func parseApplicationAuthorizationFields(value string, headerKind applicationAut
 		if position == len(value) {
 			break
 		}
+		// 部分客户端（如 VidHub）会使用 "\," 作为参数分隔符。
+		if value[position] == '\\' && position+1 < len(value) && value[position+1] == ',' {
+			position += 2
+			continue
+		}
 		if value[position] != ',' {
 			return nil, newApplicationAuthorizationFailure("expected_comma", key, value, position)
 		}

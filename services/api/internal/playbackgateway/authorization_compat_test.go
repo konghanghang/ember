@@ -474,3 +474,102 @@ func TestGatewayAcceptsCommaJoinedApplicationSchemes(t *testing.T) {
 		})
 	}
 }
+
+// TestGatewayAcceptsEscapedCommaApplicationSeparator verifies that clients
+// such as VidHub emitting backslash-escaped commas ("\,") between application
+// authorization parameters are accepted while conflicting tokens, trailing
+// separators and stray backslashes remain fail-closed.
+func TestGatewayAcceptsEscapedCommaApplicationSeparator(t *testing.T) {
+	tests := []struct {
+		name        string
+		authHeader  string
+		directToken string
+		wantStatus  int
+		wantReason  string
+	}{
+		{
+			name:        "vidhub escaped comma fields with direct token",
+			authHeader:  `Emby UserId="emby-user-1"\, Client="VidHub"\, Device="iPhone"\, DeviceId="dev-1"\, Version="3.0.4"`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusNoContent,
+		},
+		{
+			name:        "escaped comma fields with matching embedded token",
+			authHeader:  `Emby UserId="emby-user-1"\, Client="VidHub"\, Token="` + fixtureAccessToken + `"`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusNoContent,
+		},
+		{
+			name:        "escaped comma fields with conflicting embedded token rejected",
+			authHeader:  `Emby UserId="emby-user-1"\, Client="VidHub"\, Token="other-token"`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusUnauthorized,
+			wantReason:  "reasonCode=token_ambiguous",
+		},
+		{
+			name:        "trailing escaped comma rejected",
+			authHeader:  `Emby Client="VidHub"\,`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusUnauthorized,
+			wantReason:  "reasonCode=token_invalid",
+		},
+		{
+			name:        "stray backslash separator rejected",
+			authHeader:  `Emby Client="VidHub"\ Device="iPhone"`,
+			directToken: fixtureAccessToken,
+			wantStatus:  http.StatusUnauthorized,
+			wantReason:  "reasonCode=token_invalid",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			store := &fakeTokenService{principal: fixturePrincipal()}
+			gateway := newTestGateway(t, "http://upstream.invalid", store, &logs)
+			upstreamCalls := 0
+			gateway.proxy.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				upstreamCalls++
+				return &http.Response{
+					StatusCode: http.StatusNoContent,
+					Header:     make(http.Header),
+					Body:       io.NopCloser(strings.NewReader("")),
+					Request:    request,
+				}, nil
+			})
+
+			request := httptest.NewRequest(http.MethodGet, "/emby/Items/1031627/Images/Logo", nil)
+			request.Header.Set(embyAuthorizationHeader, test.authHeader)
+			if test.directToken != "" {
+				request.Header.Set(accessTokenHeader, test.directToken)
+			}
+			response := httptest.NewRecorder()
+			gateway.ServeHTTP(response, request)
+
+			if response.Code != test.wantStatus {
+				t.Fatalf("status=%d, want %d; logs=%s", response.Code, test.wantStatus, logs.String())
+			}
+			_, resolved := store.snapshot()
+			if test.wantStatus == http.StatusNoContent {
+				if upstreamCalls != 1 || len(resolved) != 1 || resolved[0] != fixtureAccessToken {
+					t.Fatalf("upstreamCalls=%d resolved=%v", upstreamCalls, resolved)
+				}
+			} else {
+				if upstreamCalls != 0 || len(resolved) != 0 {
+					t.Fatalf("rejected request reached upstream=%d resolved=%d", upstreamCalls, len(resolved))
+				}
+				if test.wantReason != "" && !strings.Contains(logs.String(), test.wantReason) {
+					t.Fatalf("logs=%q, want %s", logs.String(), test.wantReason)
+				}
+			}
+			assertSecretsAbsent(t, logs.String(), fixtureAccessToken, "other-token")
+		})
+	}
+
+	metadata, ok := extractApplicationMetadata(http.Header{
+		embyAuthorizationHeader: {`Emby UserId="emby-user-1"\, Client="VidHub"\, Device="iPhone"\, DeviceId="dev-1"\, Version="3.0.4"`},
+	})
+	if !ok || metadata.ClientName != "VidHub" || metadata.DeviceID != "dev-1" {
+		t.Fatalf("metadata=%+v ok=%v, want VidHub/dev-1", metadata, ok)
+	}
+}
