@@ -92,6 +92,7 @@ type playbackProofCache struct {
 	entries       map[playbackProofKey]PlaybackProof
 	intents       map[playbackProofKey]playbackIntentGrant
 	sessions      map[playbackProofKey]playbackSessionBinding
+	suppressions  map[playbackProofKey]playbackRevalidationSuppression
 	maxEntries    int
 	ttl           time.Duration
 	now           func() time.Time
@@ -99,6 +100,14 @@ type playbackProofCache struct {
 	publications  map[*playbackProofPublishGuard]struct{}
 	revalidations map[string]*playbackRevalidationCall
 	lifecycle     map[playbackProofKey]playbackProofLifecycle
+}
+
+// playbackRevalidationSuppression blocks cold-session PlaybackInfo revalidation
+// after an explicit client PlaybackInfo rejection or Stopped event.
+type playbackRevalidationSuppression struct {
+	created  time.Time
+	until    time.Time
+	sequence uint64
 }
 
 // playbackProofLifecycle keeps delivery/stop observations separate from the
@@ -116,6 +125,7 @@ func newPlaybackProofCache(maxEntries int, ttl time.Duration) *playbackProofCach
 		entries: make(map[playbackProofKey]PlaybackProof), maxEntries: maxEntries,
 		intents:      make(map[playbackProofKey]playbackIntentGrant),
 		sessions:     make(map[playbackProofKey]playbackSessionBinding),
+		suppressions: make(map[playbackProofKey]playbackRevalidationSuppression),
 		publications: make(map[*playbackProofPublishGuard]struct{}),
 		lifecycle:    make(map[playbackProofKey]playbackProofLifecycle),
 		ttl:          ttl, now: time.Now,
@@ -251,23 +261,24 @@ func (cache *playbackProofCache) PublishClient(guard *playbackProofPublishGuard,
 	return cache.publishGuarded(guard, proofs, true)
 }
 
-// publishClientEvidence publishes intent and media under the same generation
-// guard. A slow or superseded response cannot resurrect either observation.
-func (cache *playbackProofCache) publishClientEvidence(guard *playbackProofPublishGuard, proofs, intents []PlaybackProof) (int, int, bool) {
-	return cache.publishEvidence(guard, proofs, intents, true)
+// publishClientEvidence publishes intent, media proofs and rejected-source
+// suppressions under the same generation guard. A slow or superseded response
+// cannot resurrect either observation.
+func (cache *playbackProofCache) publishClientEvidence(guard *playbackProofPublishGuard, proofs, intents []PlaybackProof, rejectedKeys []playbackProofKey) (int, int, bool) {
+	return cache.publishEvidence(guard, proofs, intents, rejectedKeys, true)
 }
 
 // publishGuarded applies one current result under the cache lock. Internal
 // results cannot supersede client bodies still being inspected; their final
 // successful or empty client snapshot remains authoritative over those GETs.
 func (cache *playbackProofCache) publishGuarded(guard *playbackProofPublishGuard, proofs []PlaybackProof, client bool) (int, bool) {
-	written, _, published := cache.publishEvidence(guard, proofs, nil, client)
+	written, _, published := cache.publishEvidence(guard, proofs, nil, nil, client)
 	return written, published
 }
 
 // publishEvidence retains bounded client grants separately and only lends them
 // to an independently validated internal media proof of the same identity/path.
-func (cache *playbackProofCache) publishEvidence(guard *playbackProofPublishGuard, proofs, intents []PlaybackProof, client bool) (int, int, bool) {
+func (cache *playbackProofCache) publishEvidence(guard *playbackProofPublishGuard, proofs, intents []PlaybackProof, rejectedKeys []playbackProofKey, client bool) (int, int, bool) {
 	if cache == nil || guard == nil {
 		return 0, 0, false
 	}
@@ -283,6 +294,9 @@ func (cache *playbackProofCache) publishEvidence(guard *playbackProofPublishGuar
 	}
 	now := cache.now().UTC()
 	cache.pruneExpiredLocked(now)
+	if client && len(rejectedKeys) > 0 {
+		cache.recordRevalidationSuppressionsLocked(rejectedKeys, now, cache.ttl)
+	}
 	retained := 0
 	for _, intent := range intents {
 		key := playbackProofKey{intent.MappingID, intent.ItemID, intent.MediaSourceID, intent.PlaySessionID}
@@ -491,6 +505,11 @@ func (cache *playbackProofCache) invalidateItemLocked(mappingID, itemID string, 
 				delete(cache.intents, key)
 			}
 		}
+		for key := range cache.suppressions {
+			if key.mappingID == mappingID && key.itemID == itemID {
+				delete(cache.suppressions, key)
+			}
+		}
 	}
 	for key := range cache.entries {
 		if key.mappingID == mappingID && key.itemID == itemID {
@@ -534,6 +553,49 @@ func (cache *playbackProofCache) pruneExpiredLocked(now time.Time) {
 			delete(cache.lifecycle, key)
 		}
 	}
+	for key, suppression := range cache.suppressions {
+		if !suppression.until.After(now) {
+			delete(cache.suppressions, key)
+		}
+	}
+}
+
+// recordRevalidationSuppressionsLocked records bounded cold-revalidation
+// suppressions for explicitly rejected or stopped sessions. Caller holds cache.mu.
+func (cache *playbackProofCache) recordRevalidationSuppressionsLocked(keys []playbackProofKey, now time.Time, ttl time.Duration) {
+	if cache.maxEntries <= 0 || ttl <= 0 {
+		return
+	}
+	if cache.suppressions == nil {
+		cache.suppressions = make(map[playbackProofKey]playbackRevalidationSuppression)
+	}
+	for _, key := range keys {
+		if key.mappingID == "" || key.itemID == "" || key.playSessionID == "" {
+			continue
+		}
+		makePlaybackCacheRoomLocked(cache.suppressions, key, cache.maxEntries, func(entry playbackRevalidationSuppression) (time.Time, uint64) {
+			return entry.created, entry.sequence
+		})
+		cache.generation++
+		cache.suppressions[key] = playbackRevalidationSuppression{
+			created:  now,
+			until:    now.Add(ttl),
+			sequence: cache.generation,
+		}
+	}
+}
+
+// isRevalidationSuppressedLocked checks both exact source suppression and
+// source-less Stopped suppression for the same mapping/item/session.
+func (cache *playbackProofCache) isRevalidationSuppressedLocked(key playbackProofKey, now time.Time) bool {
+	if entry, ok := cache.suppressions[key]; ok && !now.Before(entry.created) && entry.until.After(now) {
+		return true
+	}
+	wildcard := playbackProofKey{mappingID: key.mappingID, itemID: key.itemID, playSessionID: key.playSessionID}
+	if entry, ok := cache.suppressions[wildcard]; ok && !now.Before(entry.created) && entry.until.After(now) {
+		return true
+	}
+	return false
 }
 
 // invalidateOnDemandItemLocked supersedes internal snapshots only for this

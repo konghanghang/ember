@@ -34,7 +34,7 @@ func TestPlaybackCacheCapacityIsolatesMappings(t *testing.T) {
 						cache.Record([]PlaybackProof{proof})
 					case "intent":
 						guard := cache.BeginClient(mapping, item)
-						_, retained, ok := cache.publishClientEvidence(guard, nil, []PlaybackProof{proof})
+						_, retained, ok := cache.publishClientEvidence(guard, nil, []PlaybackProof{proof}, nil)
 						cache.ReleasePublication(guard)
 						if !ok || retained != 1 {
 							t.Errorf("new intent rejected: retained=%d published=%t", retained, ok)

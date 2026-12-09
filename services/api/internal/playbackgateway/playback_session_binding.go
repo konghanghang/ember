@@ -109,18 +109,41 @@ func (cache *playbackProofCache) updatePlaybackBinding(principal embytoken.Princ
 	}
 }
 
-// stopPlaybackBinding also invalidates pending redirect snapshots. It is
-// independent of whether Redis still contains the stopped session's lease.
+// stopPlaybackBinding also invalidates pending redirect snapshots and records a
+// bounded suppression so a stopped fixed session cannot trigger cold
+// revalidation. It is independent of whether Redis still contains the lease.
 func (cache *playbackProofCache) stopPlaybackBinding(principal embytoken.Principal, item, source, session string) {
 	if cache == nil {
 		return
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
+	if cache.now != nil && principal.MappingID != "" && item != "" && session != "" {
+		now := cache.now().UTC()
+		cache.pruneExpiredLocked(now)
+		ttl := cache.ttl
+		if p115quota.PausedTTL > ttl {
+			ttl = p115quota.PausedTTL
+		}
+		cache.recordRevalidationSuppressionsLocked([]playbackProofKey{{
+			mappingID:     principal.MappingID,
+			itemID:        item,
+			mediaSourceID: source,
+			playSessionID: session,
+		}}, now, ttl)
+	}
 	for guard := range cache.publications {
-		if snapshot := guard.revalidation; snapshot != nil && snapshot.key.itemID == item &&
-			(source == "" || snapshot.key.mediaSourceID == source) &&
-			(snapshot.key.playSessionID == session || snapshot.source.PlaySessionID == session) &&
+		snapshot := guard.revalidation
+		if snapshot == nil || snapshot.key.itemID != item || (source != "" && snapshot.key.mediaSourceID != source) {
+			continue
+		}
+		if snapshot.cold {
+			if snapshot.key.playSessionID == session && playbackRevalidationPrincipalMatches(snapshot.principal, principal) {
+				guard.invalidated = true
+			}
+			continue
+		}
+		if (snapshot.key.playSessionID == session || snapshot.source.PlaySessionID == session) &&
 			playbackProofMatchesPrincipal(snapshot.source, principal) {
 			guard.invalidated = true
 		}

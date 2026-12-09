@@ -454,19 +454,22 @@ mappingId + itemId + mediaSourceId + playSessionId
 - 固定 TTL 为 5 分钟，全局最大 4096 条，每个 mapping 最多 64 条。证明、独立起播许可和播放关联三个存储各自执行此容量合同：超出 mapping 配额，或全局已满且当前 mapping 已有记录时，淘汰同 mapping 最旧记录；新 mapping 在全局满载时淘汰全局最旧记录。起播许可和播放关联满载后接纳新记录，不直接拒绝。最旧按授权/创建时间确定，相同时间按写入顺序；写入和查询仍延迟清理过期项，不启动后台 goroutine。
 - 有资格形成证明的客户端 PlaybackInfo 响应在入口原子使同 `mappingId + itemId` 的旧 proof/两类在途令牌失效，并登记本次客户端观察；终态仅在自己的令牌仍有效时原子替换整个 item。非 `200`、错误或不可用响应以空快照结束，旧内部 GET 不得在其后恢复旧证明；较新客户端观察已开始后，旧客户端成功/失败收尾也不能删除其快照。两类令牌共用有界容量并随实际观察结束释放。内部 GET 保持同 mapping/item/device 内的整 item 快照语义，但只有令牌仍有效时才能原子发布；检查与写入不可分离。
 - 视频请求仍必须先重新执行 `ResolvePrincipal`，再用完全相同的 mapping/item/mediaSource/playSession 查询；缓存不能绕过撤销或用户实时状态。
-- 进程重启会丢失证明和本地活跃关联；已携固定会话却无 proof/live binding 的请求继续 fallback Emby。客户端再次调用 PlaybackInfo，或符合 4.5 的无会话首请求补查成功后，才可重建证明并重新判断 115 资格。多 Gateway 共享 PlaybackInfo 证明仍未实现，也不能把 Redis 当前播放租约误当成持久证明缓存。
+- 进程重启会丢失证明、本地活跃关联和短期拒绝/停止抑制标记；已携固定会话却无 proof/live binding 的受限请求按 4.7 走冷会话按需核验，不再仅因内存丢失而跳过 115。多 Gateway 共享 PlaybackInfo 证明仍未实现，也不能把 Redis 当前播放租约误当成持久证明缓存。
 - Token 和完整 PlaybackInfo 响应不进入日志；完整 Path 按运维授权进入上述 MediaSource 观察与最终视频决策日志。缓存对象只存在于 Gateway 进程内，不序列化为 API。
 - 响应无效、过大、解析失败或没有合格 MediaSource 时，Emby 原始响应仍逐字节返回，只是不产生证明。
 
 MediaSource 观察日志的 proof 结果固定为 `proofAccepted=true + proofRejectReason=none`，或 `proofAccepted=false` 搭配 `identity_invalid`、`item_mismatch`、`path_missing`、`path_invalid`、`container_invalid`、`direct_play_unsupported`。`sizePresent/size` 只说明 Emby 观察值，不产生 proof 拒绝原因。合法 Path 完整记录；超过 proof 上限的异常 Path 使用 `pathTruncated=true` 有界记录。
 
-### 4.7 固定会话的续播重新核验
+### 4.7 固定会话的续播重新核验与冷会话补查
 
-当前原文件资格允许的 `original.mp4/mkv`、显式 static 的 `stream` / `stream.*` 固定会话 GET/HEAD，在 proof 过期或被清理后，仅当存在同完整身份、item/source/session 的 live binding 才补查。全部成功 302 都可建立该有界媒体关联，初始 30 秒；视频请求不延长活动期，只有成功找到既有租约的 Playing/Progress 才按 active/paused 续活。无活跃关联仍回退，不保留额外过期授权缓存。
+当前原文件资格允许的 `original.mp4/mkv`、显式 static 的 `stream` / `stream.*` 固定会话 GET/HEAD，在 proof 过期或缺失后，支持两条受限核验路径：
 
-补查使用当前用户 Token 请求同一 Emby，重新核对路径、容器、已知 Size、本地媒体及播放能力；不扩大文件名、转码/选流、歧义或未知参数的资格。只有新响应与原关联及发布时的当前关联均匹配，才写入原请求 session 的单条内部证明别名；不改客户端请求/响应，不清除其他会话证明，明确清空严格起播许可。其他设备、用户和会话不能借用结果。
+- **活跃会话重验（`verified_live_session`）**：存在同完整身份、item/source/session 的 live binding 时补查；全部成功 302 都可建立该有界媒体关联，初始 30 秒，视频请求不延长活动期，只有成功找到既有租约的 Playing/Progress 才按 active/paused 续活。新响应必须同时匹配原关联与发布时的当前关联。
+- **冷会话按需补查（`cold_session_revalidated`）**：用于网关重启或客户端长间隔/跨天续播复用旧 `PlaySessionId` 且内存无 live binding 的场景（仅当 115 DirectPlay 或本地媒体源已启用，且本次请求尚未执行 4.5 无会话补查时触发）。为防止无 `DeviceProfile` 的内部 `GET PlaybackInfo` 绕过客户端原本的转码判定，同会话近期已被客户端 `PlaybackInfo` 明确拒绝（如 `direct_play_unsupported`，5 分钟有界抑制）或收到显式 `Stopped`（15 分钟有界抑制，支持缺 `MediaSourceId` 通配）时，禁止冷补查并直接回退 Emby；已有其他设备/身份持有的未过期活跃关联同样 fail-closed。
 
-请求合并按固定 session、关联代次和凭证摘要隔离；owner 与等待者有界。单个等待者取消不影响其他人，全部取消则取消共享查询并禁止发布。成功 Stopped、较新客户端响应、关联删除/过期或媒体变化使旧结果失效，旧清理不得删除后来创建的同键请求。失败保持原视频 URL、Range 和 Header 回退，不套用缺失 session 的 plain stream URL 改写。
+两类补查均使用当前用户 Token 请求同一 Emby，重新核对路径、容器、已知 Size（`original.mkv` 仍要求 `Size > 0`）、本地媒体及播放能力；不扩大文件名、转码/选流、歧义或未知参数的资格。发布时仅写入原客户端 `PlaySessionId` 的单条内部证明别名，明确清空严格起播许可（严格模式仅复用已有目标/缓存，兼容模式走 `compatible_request` 子限额，`HEAD` 仍禁转存禁建租约），不改客户端请求/响应，不清除其他会话证明；后续 `Playing`/`Progress`/`Stopped` 自然命中原会话的 Redis 租约并重建 live binding。
+
+请求合并按固定 session、关联代次（或冷会话设备维度）和凭证摘要隔离；owner 与等待者有界。单个等待者取消不影响其他人，全部取消则取消共享查询并禁止发布。成功 Stopped、较新客户端响应、关联删除/过期或媒体变化使旧结果失效，旧清理不得删除后来创建的同键请求。失败保持原视频 URL、Range 和 Header 回退，不套用缺失 session 的 plain stream URL 改写。
 
 ## 5. 原始视频流合同
 

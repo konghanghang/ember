@@ -144,7 +144,6 @@ func TestGatewayStreamFirstRejectsAmbiguousCandidates(t *testing.T) {
 		{"false static", "stream.mkv", "MediaSourceId=source-1&Static=false"},
 		{"duplicate static", "stream.mkv", base + "&static=true"},
 		{"empty session key", "stream.mkv", base + "&playSessionId="},
-		{"cold fixed session", "original.mkv", base + "&Container=mkv&PlaySessionId=client-session"},
 		{"container mismatch", "stream.mkv", base + "&Container=mp4"},
 		{"original container mismatch", "original.mp4", base + "&Container=mkv"},
 		{"empty container", "stream.mkv", base + "&Container="},

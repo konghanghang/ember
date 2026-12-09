@@ -202,7 +202,7 @@ func TestIntentBridgeCannotCrossSessionOrSupersedeClient(t *testing.T) {
 	intent := fixturePlaybackProof("mapping-1", "item-1", "source-1", "session-1")
 	intent.SupportsDirectPlay = false
 	intent.transferIntent = true
-	if _, _, published := g.proofs.publishClientEvidence(old, nil, []PlaybackProof{intent}); published {
+	if _, _, published := g.proofs.publishClientEvidence(old, nil, []PlaybackProof{intent}, nil); published {
 		t.Fatal("old client response restored intent after newer response")
 	}
 	later = publishBridgeProof(t, g, p)
@@ -220,7 +220,7 @@ func TestIntentBridgeStorageBoundedAndExpired(t *testing.T) {
 	for _, item := range []string{"first", "second"} {
 		guard := cache.BeginClient("mapping-1", item)
 		p := fixturePlaybackProof("mapping-1", item, "source-1", "session-1")
-		cache.publishClientEvidence(guard, nil, []PlaybackProof{p})
+		cache.publishClientEvidence(guard, nil, []PlaybackProof{p}, nil)
 		cache.ReleasePublication(guard)
 	}
 	if len(cache.intents) != 1 {

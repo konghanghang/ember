@@ -159,7 +159,8 @@ func (gateway *Gateway) serveVideo(
 	}
 
 	proof, proofReason := gateway.lookupPlaybackProof(principal, info.ItemID, info.MediaSourceID, info.PlaySessionID)
-	if proofReason == "playback_proof_expired" || proofReason == "playback_proof_missing" {
+	if !playbackInfoResolved && (gateway.directPlayService != nil || gateway.localMedia.enabled()) &&
+		(proofReason == "playback_proof_expired" || proofReason == "playback_proof_missing") {
 		if refreshed, reason, attempted := gateway.revalidatePlaybackProof(request, principal, accessToken, info); attempted {
 			if reason == "" {
 				proof, proofReason = refreshed, ""

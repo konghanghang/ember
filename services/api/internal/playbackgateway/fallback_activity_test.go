@@ -83,18 +83,31 @@ func TestFallbackPlaybackActivityRevalidates(t *testing.T) {
 				send("/Progress")
 			}
 			direct.err = nil
+			gateway.proofs.Len()
+			hasLiveBinding := len(gateway.proofs.sessions) > 0
+			if (kind == "matching" || kind == "paused") != hasLiveBinding {
+				t.Fatalf("kind=%s hasLiveBinding=%t", kind, hasLiveBinding)
+			}
 			response := httptest.NewRecorder()
 			gateway.ServeHTTP(response, newVideoRequest("GET", target))
-			want := 206
-			if kind == "matching" || kind == "paused" {
-				want = 302
-			}
-			wantInternal := 0
-			if want == 302 {
-				wantInternal = 1
+			want := 302
+			wantInternal := 1
+			if kind == "stopped" || kind == "early_stop" {
+				want = 206
+				wantInternal = 0
 			}
 			if response.Code != want || internal != wantInternal {
 				t.Fatalf("kind=%s status=%d queries=%d", kind, response.Code, internal)
+			}
+			if kind != "matching" && kind != "paused" && want == 302 {
+				proof, ok := gateway.LookupPlaybackProof(fixturePrincipal(), "item-1", "source-1", "session-1")
+				if !ok {
+					t.Fatalf("kind=%s missing cold-revalidated proof", kind)
+				}
+				gateway.transferTriggerPolicy = transferTriggerPolicyFunc(func(context.Context) (string, error) { return "compatible", nil })
+				if _, trigger := gateway.authorizeVideoTransfer(context.Background(), "GET", proof, fixturePrincipal()); trigger == "session_playback" {
+					t.Fatalf("kind=%s forged confirmed session_playback trigger", kind)
+				}
 			}
 			if kind == "matching" {
 				proof, ok := gateway.LookupPlaybackProof(fixturePrincipal(), "item-1", "source-1", "session-1")

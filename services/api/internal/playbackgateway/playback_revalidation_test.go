@@ -161,7 +161,7 @@ func boundRevalidationGateway(t *testing.T, transport http.RoundTripper) (*Gatew
 // TestFixedSessionRevalidationFailsClosed covers media/protocol failures and
 // ineligible requests while keeping the exact video fallback unchanged.
 func TestFixedSessionRevalidationFailsClosed(t *testing.T) {
-	for _, kind := range []string{"path", "container", "size", "source", "remote", "capabilities", "direct_stream", "zero_mkv_size", "json", "status", "transport", "expired_binding", "stopped", "unknown_query", "transform", "duplicate_static", "wrong_device", "wrong_session", "wrong_principal"} {
+	for _, kind := range []string{"path", "container", "size", "source", "remote", "capabilities", "direct_stream", "zero_mkv_size", "json", "status", "transport", "stopped", "unknown_query", "transform", "duplicate_static", "wrong_device", "wrong_principal"} {
 		t.Run(kind, func(t *testing.T) {
 			target := "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-1&DeviceId=device-1"
 			responseBody := revalidationResponse("mkv", "new-internal")
@@ -197,14 +197,11 @@ func TestFixedSessionRevalidationFailsClosed(t *testing.T) {
 			case "wrong_device":
 				target = strings.Replace(target, "device-1", "other-device", 1)
 				wantCalls = 0
-			case "wrong_session":
-				target = strings.Replace(target, "session-1", "other-session", 1)
-				wantCalls = 0
-			case "expired_binding", "stopped", "wrong_principal":
+			case "stopped", "wrong_principal":
 				wantCalls = 0
 			}
 			calls, fallbacks := 0, 0
-			gateway, clock, direct := boundRevalidationGateway(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			gateway, _, direct := boundRevalidationGateway(t, roundTripFunc(func(request *http.Request) (*http.Response, error) {
 				if strings.Contains(request.URL.Path, "/PlaybackInfo") {
 					calls++
 					if kind == "transport" {
@@ -223,8 +220,6 @@ func TestFixedSessionRevalidationFailsClosed(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusPartialContent, Request: request, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("source-range"))}, nil
 			}))
 			switch kind {
-			case "expired_binding":
-				clock.Advance(2 * time.Minute)
 			case "stopped":
 				gateway.proofs.stopPlaybackBinding(fixturePrincipal(), "item-1", "source-1", "session-1")
 			case "wrong_principal":
@@ -507,6 +502,254 @@ func TestFixedSessionRevalidationSupersedesOlderPlainPublication(t *testing.T) {
 			current, found := gateway.proofs.Lookup("mapping-1", "item-1", "source-1", "session-1")
 			if !found || current.generation != fresh.generation || gateway.proofs.CanCreateTransfer(current, fixturePrincipal()) {
 				t.Fatal("late whole-item publication removed the fixed-session alias")
+			}
+		})
+	}
+}
+
+// TestColdFixedSessionRevalidatesAndBindsOriginalLease verifies that a fixed-session
+// video request without an in-memory proof or live binding (e.g. after gateway
+// restart or long-pause resume) performs a bounded user-token PlaybackInfo check,
+// binds proof and lease to the client's original PlaySessionId, and never grants
+// strict transfer intent.
+func TestColdFixedSessionRevalidatesAndBindsOriginalLease(t *testing.T) {
+	for _, file := range []string{"original.mp4", "original.mkv", "stream.mkv"} {
+		t.Run(file, func(t *testing.T) {
+			keys, err := p115quota.NewKeyDeriver("fixture-root-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			account, _ := keys.PlaybackAccountKey("100")
+			h := &leaseIdentityHarness{keys: keys, account: account, store: p115quota.NewMemoryLeaseStore(), now: time.Now()}
+			container := "mkv"
+			if strings.HasSuffix(file, ".mp4") {
+				container = "mp4"
+			}
+			var logs bytes.Buffer
+			internalCalls, videoFallbacks := 0, 0
+			gateway := newVideoTestGateway(t, "http://emby.invalid", &fakeTokenService{principal: fixturePrincipal()}, h,
+				roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					switch {
+					case strings.Contains(request.URL.Path, "/Sessions/"):
+						return transferIntentHTTPResponse(request, http.StatusNoContent, ""), nil
+					case strings.Contains(request.URL.Path, "/PlaybackInfo"):
+						internalCalls++
+						if request.Method != http.MethodGet || request.Header.Get(accessTokenHeader) != fixtureAccessToken ||
+							request.URL.Query().Get("UserId") != "emby-user-1" || request.URL.Query().Get("api_key") != "" || request.Header.Get("Range") != "" {
+							t.Error("cold revalidation changed the versioned user-token query contract")
+						}
+						return transferIntentHTTPResponse(request, http.StatusOK, revalidationResponse(container, "new-internal-session")), nil
+					default:
+						videoFallbacks++
+						return transferIntentHTTPResponse(request, http.StatusPartialContent, "fallback"), nil
+					}
+				}), &logs)
+			gateway.debugEnabled = func() bool { return true }
+			gateway.playbackSessionService = h
+			gateway.proofs.now = func() time.Time { return h.now }
+
+			target := "/emby/Videos/item-1/" + file + "?MediaSourceId=source-1&PlaySessionId=session-old&DeviceId=device-1"
+			if file == "stream.mkv" {
+				target += "&Static=true"
+			}
+			first := httptest.NewRecorder()
+			gateway.ServeHTTP(first, newVideoRequest(http.MethodGet, target))
+			if first.Code != http.StatusFound || internalCalls != 1 || videoFallbacks != 0 {
+				t.Fatalf("cold redirect status=%d internal=%d fallback=%d", first.Code, internalCalls, videoFallbacks)
+			}
+			if len(h.sessions) != 1 || h.sessions[0] != "session-old" {
+				t.Fatalf("cold lease sessions=%v want=[session-old]", h.sessions)
+			}
+			if !strings.Contains(logs.String(), "reasonCode=cold_session_revalidated") {
+				t.Fatalf("missing cold_session_revalidated log: %s", logs.String())
+			}
+			current, ok := gateway.proofs.Lookup("mapping-1", "item-1", "source-1", "session-old")
+			if !ok || gateway.proofs.CanCreateTransfer(current, fixturePrincipal()) {
+				t.Fatal("cold revalidation missing original-session proof or unexpectedly granted strict transfer intent")
+			}
+			// Second Range request reuses the newly cached proof without another PlaybackInfo call.
+			secondReq := newVideoRequest(http.MethodGet, target)
+			secondReq.Header.Set("Range", "bytes=1024-")
+			second := httptest.NewRecorder()
+			gateway.ServeHTTP(second, secondReq)
+			if second.Code != http.StatusFound || internalCalls != 1 {
+				t.Fatalf("second status=%d internal=%d", second.Code, internalCalls)
+			}
+			// Client progress with original PlaySessionId hits the Redis lease and promotes it to active.
+			sendRevalidationProgress(t, gateway, "session-old", false)
+			if !h.result.Found {
+				t.Fatal("progress event did not find the cold-revalidated lease")
+			}
+			assertSecretsAbsent(t, logs.String(), fixtureAccessToken, "new-internal-session", fixtureRedirectURL)
+		})
+	}
+}
+
+// TestColdFixedSessionBlockedAfterClientPlaybackInfoRejection prevents a cold
+// GET PlaybackInfo (without client DeviceProfile) from overriding a recent
+// client PlaybackInfo that Emby rejected for DirectPlay (e.g. EplayerX).
+func TestColdFixedSessionBlockedAfterClientPlaybackInfoRejection(t *testing.T) {
+	var logs bytes.Buffer
+	clientCalls, coldCalls, fallbacks := 0, 0, 0
+	direct := &fakeDirectPlayService{result: validFixtureRedirectCandidate()}
+	gateway := newVideoTestGateway(t, "http://emby.invalid", &fakeTokenService{principal: fixturePrincipal()}, direct,
+		roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if strings.Contains(request.URL.Path, "/PlaybackInfo") {
+				if request.Method == http.MethodPost {
+					clientCalls++
+					rejected := strings.Replace(revalidationResponse("mkv", "session-rejected"), `"SupportsDirectPlay":true`, `"SupportsDirectPlay":false`, 1)
+					return transferIntentHTTPResponse(request, http.StatusOK, rejected), nil
+				}
+				coldCalls++
+				return transferIntentHTTPResponse(request, http.StatusOK, revalidationResponse("mkv", "cold-internal")), nil
+			}
+			fallbacks++
+			return transferIntentHTTPResponse(request, http.StatusPartialContent, "fallback"), nil
+		}), &logs)
+
+	// Step 1: Client POST PlaybackInfo returns SupportsDirectPlay=false.
+	pbReq := httptest.NewRequest(http.MethodPost, "/emby/Items/item-1/PlaybackInfo?UserId=emby-user-1&IsPlayback=false", strings.NewReader(`{"DeviceProfile":{}}`))
+	pbReq.Header.Set(accessTokenHeader, fixtureAccessToken)
+	pbReq.Header.Set("Content-Type", "application/json")
+	pbRes := httptest.NewRecorder()
+	gateway.ServeHTTP(pbRes, pbReq)
+	if pbRes.Code != http.StatusOK || clientCalls != 1 {
+		t.Fatalf("client PlaybackInfo status=%d calls=%d", pbRes.Code, clientCalls)
+	}
+
+	// Step 2: Client requests original.mkv with that rejected PlaySessionId.
+	videoRes := httptest.NewRecorder()
+	gateway.ServeHTTP(videoRes, newVideoRequest(http.MethodGet, "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-rejected&DeviceId=device-1"))
+	if videoRes.Code != http.StatusPartialContent || coldCalls != 0 || fallbacks != 1 || len(direct.snapshot()) != 0 {
+		t.Fatalf("status=%d coldCalls=%d fallbacks=%d direct=%d", videoRes.Code, coldCalls, fallbacks, len(direct.snapshot()))
+	}
+	assertSingleDecisionLog(t, logs.String(), "fallback", "proof", "playback_proof_missing")
+}
+
+// TestColdFixedSessionBlockedAfterStoppedEvent ensures an explicit Stopped
+// event suppresses cold revalidation for that session (with or without
+// MediaSourceId) and invalidates any in-flight cold revalidation.
+func TestColdFixedSessionBlockedAfterStoppedEvent(t *testing.T) {
+	for _, stopSource := range []string{"source-1", ""} {
+		t.Run("stopSource="+stopSource, func(t *testing.T) {
+			var logs bytes.Buffer
+			coldCalls, fallbacks := 0, 0
+			direct := &fakeDirectPlayService{result: validFixtureRedirectCandidate()}
+			gateway := newVideoTestGateway(t, "http://emby.invalid", &fakeTokenService{principal: fixturePrincipal()}, direct,
+				roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					switch {
+					case strings.Contains(request.URL.Path, "/Sessions/"):
+						return transferIntentHTTPResponse(request, http.StatusNoContent, ""), nil
+					case strings.Contains(request.URL.Path, "/PlaybackInfo"):
+						coldCalls++
+						return transferIntentHTTPResponse(request, http.StatusOK, revalidationResponse("mkv", "cold-internal")), nil
+					default:
+						fallbacks++
+						return transferIntentHTTPResponse(request, http.StatusPartialContent, "fallback"), nil
+					}
+				}), &logs)
+
+			stopBody := fmt.Sprintf(`{"ItemId":"item-1","MediaSourceId":%q,"PlaySessionId":"session-stopped"}`, stopSource)
+			stopReq := httptest.NewRequest(http.MethodPost, "/emby/Sessions/Playing/Stopped", strings.NewReader(stopBody))
+			stopReq.Header.Set(accessTokenHeader, fixtureAccessToken)
+			stopReq.Header.Set("Content-Type", "application/json")
+			stopRes := httptest.NewRecorder()
+			gateway.ServeHTTP(stopRes, stopReq)
+			if stopRes.Code != http.StatusNoContent {
+				t.Fatalf("stop status=%d", stopRes.Code)
+			}
+
+			videoRes := httptest.NewRecorder()
+			gateway.ServeHTTP(videoRes, newVideoRequest(http.MethodGet, "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-stopped&DeviceId=device-1"))
+			if videoRes.Code != http.StatusPartialContent || coldCalls != 0 || fallbacks != 1 || len(direct.snapshot()) != 0 {
+				t.Fatalf("status=%d coldCalls=%d fallbacks=%d direct=%d", videoRes.Code, coldCalls, fallbacks, len(direct.snapshot()))
+			}
+			assertSingleDecisionLog(t, logs.String(), "fallback", "proof", "playback_proof_missing")
+		})
+	}
+}
+
+// TestColdFixedSessionCoalescesConcurrentRequests verifies concurrent video
+// requests for the same cold fixed session share one upstream PlaybackInfo call.
+func TestColdFixedSessionCoalescesConcurrentRequests(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	direct := &fakeDirectPlayService{result: validFixtureRedirectCandidate()}
+	gateway := newVideoTestGateway(t, "http://emby.invalid", &fakeTokenService{principal: fixturePrincipal()}, direct,
+		roundTripFunc(func(request *http.Request) (*http.Response, error) {
+			if strings.Contains(request.URL.Path, "/PlaybackInfo") {
+				if calls.Add(1) == 1 {
+					close(started)
+				}
+				<-release
+				return transferIntentHTTPResponse(request, http.StatusOK, revalidationResponse("mkv", "cold-shared")), nil
+			}
+			return transferIntentHTTPResponse(request, http.StatusPartialContent, "fallback"), nil
+		}), &bytes.Buffer{})
+
+	target := "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-cold&DeviceId=device-1"
+	var wg sync.WaitGroup
+	codes := make([]int, 3)
+	for i := range codes {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			res := httptest.NewRecorder()
+			gateway.ServeHTTP(res, newVideoRequest(http.MethodGet, target))
+			codes[idx] = res.Code
+		}(i)
+	}
+	<-started
+	close(release)
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("cold calls=%d want=1", calls.Load())
+	}
+	for i, code := range codes {
+		if code != http.StatusFound {
+			t.Fatalf("worker %d status=%d want=302", i, code)
+		}
+	}
+}
+
+// TestColdFixedSessionSupersededInFlight verifies that an in-flight cold
+// revalidation cannot publish if Stopped or a newer client PlaybackInfo arrives.
+func TestColdFixedSessionSupersededInFlight(t *testing.T) {
+	for _, action := range []string{"stop", "client_begin"} {
+		t.Run(action, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			direct := &fakeDirectPlayService{result: validFixtureRedirectCandidate()}
+			gateway := newVideoTestGateway(t, "http://emby.invalid", &fakeTokenService{principal: fixturePrincipal()}, direct,
+				roundTripFunc(func(request *http.Request) (*http.Response, error) {
+					close(started)
+					<-release
+					return transferIntentHTTPResponse(request, http.StatusOK, revalidationResponse("mkv", "cold-late")), nil
+				}), &bytes.Buffer{})
+			req := newVideoRequest(http.MethodGet, "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-cold")
+			type result struct {
+				reason    string
+				attempted bool
+			}
+			done := make(chan result, 1)
+			go func() {
+				_, reason, attempted := gateway.revalidatePlaybackProof(req, fixturePrincipal(), fixtureAccessToken, inspectVideoRequest(req))
+				done <- result{reason, attempted}
+			}()
+			<-started
+			switch action {
+			case "stop":
+				gateway.proofs.stopPlaybackBinding(fixturePrincipal(), "item-1", "", "session-cold")
+			case "client_begin":
+				guard := gateway.proofs.BeginClient("mapping-1", "item-1")
+				defer gateway.proofs.ReleasePublication(guard)
+			}
+			close(release)
+			got := <-done
+			if !got.attempted || got.reason != "playback_info_superseded" {
+				t.Fatalf("action=%s attempted=%t reason=%s", action, got.attempted, got.reason)
+			}
+			if _, ok := gateway.proofs.Lookup("mapping-1", "item-1", "source-1", "session-cold"); ok {
+				t.Fatalf("action=%s published superseded cold proof", action)
 			}
 		})
 	}

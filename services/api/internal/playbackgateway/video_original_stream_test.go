@@ -50,6 +50,9 @@ func TestGatewayOriginalMP4UsesExactProof(t *testing.T) {
 			direct := &fakeDirectPlayService{result: validFixtureRedirectCandidate()}
 			gateway := newVideoTestGateway(t, "http://emby.invalid", &fakeTokenService{principal: fixturePrincipal()}, direct,
 				roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					if strings.Contains(r.URL.Path, "/PlaybackInfo") {
+						return &http.Response{StatusCode: http.StatusNotFound, Request: r, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(""))}, nil
+					}
 					upstreamCalls++
 					if r.URL.RequestURI() != test.target || r.Method != method || r.Header.Get("Range") != "bytes=10-" {
 						t.Error("fallback changed the original path, query, method or Range")

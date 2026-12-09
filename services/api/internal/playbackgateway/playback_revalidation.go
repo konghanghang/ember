@@ -12,12 +12,21 @@ import (
 	"github.com/konghang/ember/backend/internal/services/embytoken"
 )
 
-// playbackRevalidationSnapshot identifies an admitted, still-live client
-// session. Its media fields are comparison evidence, never a reusable grant.
+// playbackRevalidationSnapshot identifies either an admitted live client
+// session or a cold fixed-session lookup. Its media fields are comparison
+// evidence, never a reusable grant.
 type playbackRevalidationSnapshot struct {
-	key      playbackProofKey
-	sequence uint64
-	source   PlaybackProof
+	key       playbackProofKey
+	sequence  uint64
+	source    PlaybackProof
+	cold      bool
+	principal embytoken.Principal
+}
+
+func playbackRevalidationPrincipalMatches(a, b embytoken.Principal) bool {
+	return a.MappingID == b.MappingID && a.ServerID == b.ServerID &&
+		a.User.ID == b.User.ID && a.User.EmbyID == b.User.EmbyID &&
+		a.DeviceID == b.DeviceID
 }
 
 type playbackRevalidationWaiter struct{ ctx context.Context }
@@ -104,30 +113,54 @@ func revalidationRequestEligible(request *http.Request, info videoRequestInfo) b
 }
 
 // beginPlaybackRevalidation atomically joins a refresh or captures one exact
-// live binding before creating a bounded publication owner. Missing evidence
-// fails closed; both total owners and owners/waiters per mapping are bounded.
+// live binding (or cold fixed-session guard when not explicitly rejected or
+// stopped) before creating a bounded publication owner. Both total owners and
+// owners/waiters per mapping are bounded.
 func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, principal embytoken.Principal, token string, info videoRequestInfo) (*playbackRevalidationCall, *playbackRevalidationWaiter, bool) {
 	if cache == nil || cache.now == nil || ctx == nil || ctx.Err() != nil || cache.maxEntries <= 0 || cache.ttl <= 0 {
 		return nil, nil, false
 	}
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	now := cache.now()
-	cache.pruneExpiredLocked(now)
-	key := playbackProofKey{principal.MappingID, info.ItemID, info.MediaSourceID, info.PlaySessionID}
-	binding, exists := cache.sessions[key]
-	if !exists || now.Before(binding.created) || !binding.until.After(now) || !playbackProofMatchesPrincipal(binding.source, principal) || binding.source.ClientName != principal.ClientName ||
-		!strings.EqualFold(binding.source.Container, info.Container) {
+	if !validProofValue(principal.MappingID, maxProofMappingIDBytes, false) ||
+		!validProofValue(info.ItemID, maxProofItemIDBytes, false) ||
+		!validProofValue(info.MediaSourceID, maxProofMediaSourceIDBytes, false) ||
+		!validProofValue(info.PlaySessionID, maxProofPlaySessionIDBytes, false) {
 		return nil, nil, false
 	}
-	if current, exists := cache.entries[key]; exists && playbackProofMatchesPrincipal(current, principal) &&
-		!now.Before(current.AuthorizedAt) && current.ExpiresAt.After(now) && matchingIntentMedia(binding.source, current) {
-		done := make(chan struct{})
-		close(done)
-		return &playbackRevalidationCall{done: done, result: current, finished: true}, nil, false
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	now := cache.now().UTC()
+	cache.pruneExpiredLocked(now)
+	key := playbackProofKey{principal.MappingID, info.ItemID, info.MediaSourceID, info.PlaySessionID}
+	if cache.isRevalidationSuppressedLocked(key, now) {
+		return nil, nil, false
 	}
+	binding, exists := cache.sessions[key]
+	var snapshot *playbackRevalidationSnapshot
+	var flightKey string
 	tokenHash := sha256.Sum256([]byte(token))
-	flightKey := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%d\x00%x", key.mappingID, key.itemID, key.mediaSourceID, key.playSessionID, binding.sequence, tokenHash)
+	if exists {
+		if now.Before(binding.created) || !binding.until.After(now) || !playbackProofMatchesPrincipal(binding.source, principal) || binding.source.ClientName != principal.ClientName ||
+			!strings.EqualFold(binding.source.Container, info.Container) {
+			return nil, nil, false
+		}
+		if current, ok := cache.entries[key]; ok && playbackProofMatchesPrincipal(current, principal) &&
+			!now.Before(current.AuthorizedAt) && current.ExpiresAt.After(now) && matchingIntentMedia(binding.source, current) {
+			done := make(chan struct{})
+			close(done)
+			return &playbackRevalidationCall{done: done, result: current, finished: true}, nil, false
+		}
+		snapshot = &playbackRevalidationSnapshot{key: key, sequence: binding.sequence, source: binding.source}
+		flightKey = fmt.Sprintf("live\x00%s\x00%s\x00%s\x00%s\x00%d\x00%x", key.mappingID, key.itemID, key.mediaSourceID, key.playSessionID, binding.sequence, tokenHash)
+	} else {
+		if current, ok := cache.entries[key]; ok && playbackProofMatchesPrincipal(current, principal) &&
+			!now.Before(current.AuthorizedAt) && current.ExpiresAt.After(now) {
+			done := make(chan struct{})
+			close(done)
+			return &playbackRevalidationCall{done: done, result: current, finished: true}, nil, false
+		}
+		snapshot = &playbackRevalidationSnapshot{key: key, cold: true, principal: principal}
+		flightKey = fmt.Sprintf("cold\x00%s\x00%s\x00%s\x00%s\x00%s\x00%x", key.mappingID, key.itemID, key.mediaSourceID, key.playSessionID, principal.DeviceID, tokenHash)
+	}
 	waiter := &playbackRevalidationWaiter{ctx: ctx}
 	if call := cache.revalidations[flightKey]; call != nil {
 		if len(call.waiters) >= maxPlaybackEntriesPerMapping {
@@ -146,8 +179,7 @@ func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, 
 		return nil, nil, false
 	}
 	shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), onDemandPlaybackInfoTimeout)
-	guard := &playbackProofPublishGuard{mappingID: principal.MappingID, itemID: info.ItemID, deviceID: principal.DeviceID,
-		revalidation: &playbackRevalidationSnapshot{key: key, sequence: binding.sequence, source: binding.source}}
+	guard := &playbackProofPublishGuard{mappingID: principal.MappingID, itemID: info.ItemID, deviceID: principal.DeviceID, revalidation: snapshot}
 	call := &playbackRevalidationCall{key: flightKey, done: make(chan struct{}), ctx: shared, cancel: cancel, guard: guard,
 		waiters: map[*playbackRevalidationWaiter]struct{}{waiter: {}}}
 	if cache.revalidations == nil {
@@ -187,8 +219,12 @@ func (gateway *Gateway) runPlaybackRevalidation(request *http.Request, principal
 		}
 		gateway.proofs.finishPlaybackRevalidation(call, principal, selected, reason)
 		if call.reason == "" {
-			gateway.debugf("[PlaybackGateway] level=debug code=playback_info_revalidated requestId=%s itemRef=%s sessionRef=%s reasonCode=verified_live_session",
-				diagnosticRequestID(request.Context()), diagnosticItemRef(principal, info.ItemID), diagnosticSessionRef(principal, info.PlaySessionID))
+			revalidatedReason := "verified_live_session"
+			if call.guard.revalidation != nil && call.guard.revalidation.cold {
+				revalidatedReason = "cold_session_revalidated"
+			}
+			gateway.debugf("[PlaybackGateway] level=debug code=playback_info_revalidated requestId=%s itemRef=%s sessionRef=%s reasonCode=%s",
+				diagnosticRequestID(request.Context()), diagnosticItemRef(principal, info.ItemID), diagnosticSessionRef(principal, info.PlaySessionID), revalidatedReason)
 		}
 	}()
 	gateway.debugf("[PlaybackGateway] level=debug code=playback_info_revalidation_started requestId=%s itemRef=%s sessionRef=%s",
@@ -199,10 +235,21 @@ func (gateway *Gateway) runPlaybackRevalidation(request *http.Request, principal
 		return
 	}
 	reason = "media_identity_mismatch"
+	snapshot := call.guard.revalidation
 	for _, proof := range proofs {
-		if proof.MediaSourceID != info.MediaSourceID || !matchingIntentMedia(call.guard.revalidation.source, proof) ||
+		if proof.MediaSourceID != info.MediaSourceID ||
 			!playbackProofMatchesPrincipal(proof, principal) || !validPlaybackProof(proof) ||
 			(info.OriginalStream && !originalStreamProofMatchesRequest(request, proof, info.Container)) {
+			continue
+		}
+		if snapshot.cold {
+			if proof.IsRemote {
+				continue
+			}
+			if !info.OriginalStream && info.Container != "" && (proof.Container == "" || !strings.EqualFold(proof.Container, info.Container)) {
+				continue
+			}
+		} else if !matchingIntentMedia(snapshot.source, proof) {
 			continue
 		}
 		if device, present := singleBoundedQueryValue(request.URL.Query(), "DeviceId", maxProofDeviceIDBytes); present && device != proof.DeviceID {
@@ -230,14 +277,21 @@ func (cache *playbackProofCache) finishPlaybackRevalidation(call *playbackRevali
 	}
 	snapshot := call.guard.revalidation
 	if reason == "" {
-		now := cache.now()
-		binding, exists := cache.sessions[snapshot.key]
+		now := cache.now().UTC()
 		_, registered := cache.publications[call.guard]
 		current, replaced := cache.entries[snapshot.key]
-		if !registered || call.guard.invalidated || !exists || binding.sequence != snapshot.sequence ||
-			now.Before(binding.created) || !binding.until.After(now) || !playbackProofMatchesPrincipal(binding.source, principal) ||
-			!matchingIntentMedia(snapshot.source, fresh) || !matchingIntentMedia(binding.source, fresh) ||
-			(replaced && current.ExpiresAt.After(now)) {
+		admitted := false
+		superseded := !registered || call.guard.invalidated || (replaced && current.ExpiresAt.After(now))
+		if snapshot.cold {
+			superseded = superseded || cache.isRevalidationSuppressedLocked(snapshot.key, now)
+		} else {
+			binding, exists := cache.sessions[snapshot.key]
+			superseded = superseded || !exists || binding.sequence != snapshot.sequence ||
+				now.Before(binding.created) || !binding.until.After(now) || !playbackProofMatchesPrincipal(binding.source, principal) ||
+				!matchingIntentMedia(snapshot.source, fresh) || !matchingIntentMedia(binding.source, fresh)
+			admitted = binding.leaseBacked
+		}
+		if superseded {
 			reason = "playback_info_superseded"
 		} else {
 			// Older whole-item responses would remove this exact-session alias.
@@ -255,7 +309,7 @@ func (cache *playbackProofCache) finishPlaybackRevalidation(call *playbackRevali
 			fresh.transferIntentUntil = time.Time{}
 			cache.recordLocked([]PlaybackProof{fresh}, now)
 			call.result = cache.entries[snapshot.key]
-			cache.lifecycle[snapshot.key] = playbackProofLifecycle{generation: call.result.generation, admitted: binding.leaseBacked}
+			cache.lifecycle[snapshot.key] = playbackProofLifecycle{generation: call.result.generation, admitted: admitted}
 		}
 	}
 	call.reason, call.finished = reason, true

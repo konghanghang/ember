@@ -203,17 +203,25 @@ func (gateway *Gateway) observePlaybackInfoResponse(response *http.Response, rou
 		)
 		return nil
 	}
-	proofs, intents, observations, ok := buildPlaybackEvidence(decodedPrefix, routeContext)
+	proofs, intents, rejectedKeys, observations, ok := buildPlaybackEvidence(decodedPrefix, routeContext)
 	gateway.logPlaybackInfoMediaSourceObservations(
 		routeContext.principal.MappingID,
 		routeContext.playbackInfoItemID,
 		observations,
 	)
 	if !ok {
+		if len(rejectedKeys) > 0 {
+			_, _, published := gateway.proofs.publishClientEvidence(guard, nil, nil, rejectedKeys)
+			replaced = true
+			if !published {
+				gateway.debugf("[PlaybackGateway] code=playback_info_proof_skipped reasonCode=playback_info_superseded")
+				return nil
+			}
+		}
 		gateway.logger.Printf("[PlaybackGateway] code=playback_info_response_unusable")
 		return nil
 	}
-	written, retained, published := gateway.proofs.publishClientEvidence(guard, proofs, intents)
+	written, retained, published := gateway.proofs.publishClientEvidence(guard, proofs, intents, rejectedKeys)
 	replaced = true
 	if !published {
 		gateway.debugf("[PlaybackGateway] code=playback_info_proof_skipped reasonCode=playback_info_superseded")
@@ -340,23 +348,25 @@ func buildPlaybackProofs(
 	body []byte,
 	routeContext requestRouteContext,
 ) ([]PlaybackProof, []playbackInfoMediaSourceObservation, bool) {
-	proofs, _, observations, _ := buildPlaybackEvidence(body, routeContext)
+	proofs, _, _, observations, _ := buildPlaybackEvidence(body, routeContext)
 	return proofs, observations, len(proofs) > 0
 }
 
 // buildPlaybackEvidence separates explicit client intent from media capability.
-// Unsupported sources can describe intent, but never become playable proofs.
-func buildPlaybackEvidence(body []byte, routeContext requestRouteContext) ([]PlaybackProof, []PlaybackProof, []playbackInfoMediaSourceObservation, bool) {
+// Unsupported sources can describe intent, but never become playable proofs;
+// rejected source keys are also returned to suppress cold revalidation.
+func buildPlaybackEvidence(body []byte, routeContext requestRouteContext) ([]PlaybackProof, []PlaybackProof, []playbackProofKey, []playbackInfoMediaSourceObservation, bool) {
 	var payload playbackInfoResponsePayload
 	if err := json.Unmarshal(body, &payload); err != nil || payload.ErrorCode != "" ||
 		!validProofValue(payload.PlaySessionID, maxProofPlaySessionIDBytes, false) ||
 		len(payload.MediaSources) == 0 || len(payload.MediaSources) > maxPlaybackInfoMediaSources ||
 		routeContext.principal == nil {
-		return nil, nil, nil, false
+		return nil, nil, nil, nil, false
 	}
 	seen := make(map[string]struct{}, len(payload.MediaSources))
 	proofs := make([]PlaybackProof, 0, len(payload.MediaSources))
 	var intents []PlaybackProof
+	var rejectedKeys []playbackProofKey
 	observations := make([]playbackInfoMediaSourceObservation, 0, len(payload.MediaSources))
 	principal := routeContext.principal
 	for _, source := range payload.MediaSources {
@@ -364,7 +374,7 @@ func buildPlaybackEvidence(body []byte, routeContext requestRouteContext) ([]Pla
 			continue
 		}
 		if _, duplicate := seen[source.ID]; duplicate {
-			return nil, nil, nil, false
+			return nil, nil, nil, nil, false
 		}
 		seen[source.ID] = struct{}{}
 		mediaPath, pathTruncated := boundedRequestLogValue(source.Path, maxProofPathBytes)
@@ -382,6 +392,7 @@ func buildPlaybackEvidence(body []byte, routeContext requestRouteContext) ([]Pla
 		}
 		if source.ItemID != "" && source.ItemID != routeContext.playbackInfoItemID {
 			observation.ProofRejectReason = "item_mismatch"
+			rejectedKeys = append(rejectedKeys, playbackProofKey{principal.MappingID, routeContext.playbackInfoItemID, source.ID, payload.PlaySessionID})
 			observations = append(observations, observation)
 			continue
 		}
@@ -407,10 +418,12 @@ func buildPlaybackEvidence(body []byte, routeContext requestRouteContext) ([]Pla
 			observation.ProofAccepted = true
 			observation.ProofRejectReason = "none"
 			proofs = append(proofs, proof)
+		} else {
+			rejectedKeys = append(rejectedKeys, playbackProofKey{principal.MappingID, routeContext.playbackInfoItemID, source.ID, payload.PlaySessionID})
 		}
 		observations = append(observations, observation)
 	}
-	return proofs, intents, observations, len(proofs) > 0 || len(intents) > 0
+	return proofs, intents, rejectedKeys, observations, len(proofs) > 0 || len(intents) > 0
 }
 
 // playbackInfoItemID matches the fixed case-insensitive PlaybackInfo segments
