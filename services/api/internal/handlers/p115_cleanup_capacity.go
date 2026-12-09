@@ -70,7 +70,7 @@ func (h *P115AccountHandler) UpdateCleanupCapacity(c *gin.Context) {
 }
 
 // UpdateCleanupCapacity 设置当前用户个人 playback 账号的容量上限。
-// PUT /api/v1/p115-account/cleanup-capacity
+// PUT /api/v1/user/p115-account/cleanup-capacity
 func (h *P115UserAccountHandler) UpdateCleanupCapacity(c *gin.Context) {
 	userID, ok := p115CurrentUserID(c)
 	if !ok {

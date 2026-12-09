@@ -641,7 +641,7 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 | StartedAt | time.Time | startedAt | 本次任务开始时间 |
 | CompletedAt | *time.Time | completedAt | `succeeded` / `failed` 终态时间 |
 | LastAccessedAt | *time.Time | lastAccessedAt | 成功创建时间或复用访问的采样时间；复用按 1 分钟限频，时间不倒退；已清理记录不再刷新 |
-| CleanedAt | *time.Time | cleanedAt | 容量清理删除该文件或确认其已不在目标目录的时间；非空后不计入转存占用。迁移 `20261209_01_p115_playback_cleanup.sql`，部分索引 `idx_playback_transfer_tasks_cleanup` |
+| CleanedAt | *time.Time | cleanedAt | 容量清理删除该文件或确认其已不在目标目录的时间；非空后不计入转存占用。迁移 `20261209_01_p115_playback_cleanup.sql`，部分索引 `idx_playback_transfer_tasks_cleanup`；管理端列表另有 `idx_playback_transfer_tasks_started_at`（`20261209_02`） |
 | CreatedAt | time.Time | createdAt | 创建时间 |
 | UpdatedAt | time.Time | updatedAt | 更新时间 |
 

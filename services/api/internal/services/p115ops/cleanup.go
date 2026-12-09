@@ -131,6 +131,10 @@ func (s *CleanupService) cleanAccount(ctx context.Context, ref CleanupAccountRef
 			break
 		}
 		freed, removed, err := s.cleanCandidate(ctx, account, parentID, candidate)
+		if errors.Is(err, errStopAccount) {
+			log.Printf("[P115Cleanup] 结束当前账号 accountId=%s deleted=%d", ref.AccountID, deleted)
+			return nil
+		}
 		if err != nil {
 			return err
 		}
@@ -168,8 +172,9 @@ func (s *CleanupService) cleanCandidate(
 		return s.markCleaned(ctx, candidate, false)
 	}
 	if !containsFileID(files, candidate.TargetFileID) {
-		log.Printf("[P115Cleanup] 跳过文件 ID 不一致的记录 taskId=%s", candidate.TaskID)
-		return 0, false, nil
+		// 目标目录按 SHA1+size 最多唯一匹配；ID 不同说明记录里的文件已不在，只收口记录、不删除现存文件
+		log.Printf("[P115Cleanup] 记录文件已被替换，标记已清理 taskId=%s", candidate.TaskID)
+		return s.markCleaned(ctx, candidate, false)
 	}
 	if stop, err := s.accountBusy(ctx, account); err != nil || stop {
 		if err == nil {
@@ -208,7 +213,16 @@ func (s *CleanupService) accountBusy(ctx context.Context, account p115account.Ac
 	return busy, nil
 }
 
-// handleProviderError 账号级故障回写运行期健康并结束本轮；单文件错误只跳过该条。
+// cleanupStopScope 表示一次 115 错误影响的范围。
+type cleanupStopScope int
+
+const (
+	skipItem    cleanupStopScope = iota // 只跳过当前文件
+	stopAccount                         // 结束当前账号，继续处理后续账号
+	stopRun                             // 结束整轮
+)
+
+// handleProviderError 回写账号级健康结果并按影响范围返回：限流/风控/取消结束整轮，凭证失效与 115 不可用只结束当前账号。
 func (s *CleanupService) handleProviderError(
 	ctx context.Context,
 	account p115account.ActiveAccountCredential,
@@ -216,34 +230,38 @@ func (s *CleanupService) handleProviderError(
 	stage string,
 	err error,
 ) error {
-	stop, outcome := classifyCleanupProviderError(err)
-	log.Printf("[P115Cleanup] 115 请求失败 stage=%s taskId=%s stop=%t errorType=%T", stage, candidate.TaskID, stop, err)
-	if !stop {
-		return nil
-	}
+	scope, outcome := classifyCleanupProviderError(err)
+	log.Printf("[P115Cleanup] 115 请求失败 stage=%s taskId=%s scope=%d errorType=%T", stage, candidate.TaskID, scope, err)
 	if outcome != "" {
 		if reportErr := s.accounts.ReportRuntimeHealth(ctx, account, outcome); reportErr != nil {
 			log.Printf("[P115Cleanup] 回写运行期健康失败 accountId=%s outcome=%s errorType=%T", account.Credential.AccountID, outcome, reportErr)
 		}
 	}
-	return errStopRun
+	switch scope {
+	case stopRun:
+		return errStopRun
+	case stopAccount:
+		return errStopAccount
+	default:
+		return nil
+	}
 }
 
-// classifyCleanupProviderError 区分需要结束本轮的账号级故障与只影响单个文件的错误。
-func classifyCleanupProviderError(err error) (bool, p115account.RuntimeHealthOutcome) {
+// classifyCleanupProviderError 把 115 错误映射为影响范围与需要回写的运行期健康结果。
+func classifyCleanupProviderError(err error) (cleanupStopScope, p115account.RuntimeHealthOutcome) {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-		return true, ""
-	case errors.Is(err, p115integration.ErrCredentialRejected):
-		return true, p115account.RuntimeHealthCredentialRejected
+		return stopRun, ""
 	case errors.Is(err, p115integration.ErrProviderRateLimited):
-		return true, p115account.RuntimeHealthProviderRateLimited
+		return stopRun, p115account.RuntimeHealthProviderRateLimited
 	case errors.Is(err, p115integration.ErrProviderRiskControl):
-		return true, p115account.RuntimeHealthProviderRiskControl
+		return stopRun, p115account.RuntimeHealthProviderRiskControl
+	case errors.Is(err, p115integration.ErrCredentialRejected):
+		return stopAccount, p115account.RuntimeHealthCredentialRejected
 	case errors.Is(err, p115integration.ErrProviderUnavailable):
-		return true, p115account.RuntimeHealthProviderUnavailable
+		return stopAccount, p115account.RuntimeHealthProviderUnavailable
 	default:
-		return false, ""
+		return skipItem, ""
 	}
 }
 
@@ -323,8 +341,9 @@ func (s gormCleanupStore) RecordResult(ctx context.Context, accountID string, at
 
 func (s gormCleanupStore) cleanableScope(ctx context.Context, accountID, targetParentID string) *gorm.DB {
 	return s.database(ctx).Model(&models.PlaybackTransferTask{}).
-		Where("playback_account_id = ? AND target_parent_id = ? AND status = ? AND cleaned_at IS NULL AND target_file_id IS NOT NULL",
-			accountID, targetParentID, models.PlaybackTransferTaskStatusSucceeded)
+		// status 用字面量以匹配部分索引 idx_playback_transfer_tasks_cleanup 的谓词
+		Where("playback_account_id = ? AND target_parent_id = ? AND status = 'succeeded' AND cleaned_at IS NULL AND target_file_id IS NOT NULL",
+			accountID, targetParentID)
 }
 
 // TransferUsageReader 返回供账号概要使用的转存占用读取函数。

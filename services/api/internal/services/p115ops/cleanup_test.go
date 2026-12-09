@@ -178,18 +178,32 @@ func TestCleanupMarksMissingFileWithoutDeleting(t *testing.T) {
 	}
 }
 
-func TestCleanupSkipsFileIDMismatch(t *testing.T) {
+func TestCleanupMarksStaleRecordWhenDirectoryHoldsDifferentFileID(t *testing.T) {
 	a, b := candidate("a", 40), candidate("b", 40)
 	service, _, provider, store := newCleanupFixture(200, 250, a, b)
-	provider.files["sha-a"] = []p115integration.File{{ID: "other-file", ParentID: "900", Size: a.Size}}
+	// 目录里同内容的唯一文件 ID 已不是记录里的 ID：记录对应的文件已不存在
+	provider.files["sha-a"] = []p115integration.File{{ID: "newer-file", ParentID: "900", Size: a.Size}}
 	service.Run(context.Background())
-	if len(provider.deleted) != 1 || provider.deleted[0] != "f-b" {
-		t.Fatalf("mismatched file must be skipped, next candidate deleted: %v", provider.deleted)
-	}
-	for _, id := range store.cleaned {
-		if id == "a" {
-			t.Fatal("mismatched candidate must not be marked cleaned")
+
+	for _, id := range provider.deleted {
+		if id == "newer-file" || id == "f-a" {
+			t.Fatalf("stale record must not delete any file, deleted=%v", provider.deleted)
 		}
+	}
+	if len(store.cleaned) < 1 || store.cleaned[0] != "a" {
+		t.Fatalf("stale record must be marked cleaned first: %v", store.cleaned)
+	}
+	if len(provider.deleted) != 1 || provider.deleted[0] != "f-b" {
+		t.Fatalf("freed size counts, next candidate still needed: %v", provider.deleted)
+	}
+}
+
+func TestCleanupChecksBusyImmediatelyBeforeEachDelete(t *testing.T) {
+	service, accounts, provider, _ := newCleanupFixture(200, 300, candidate("a", 40), candidate("b", 40), candidate("c", 40))
+	service.Run(context.Background())
+	// 1 次账号入口检查 + 每个实际删除前 1 次检查
+	if len(provider.deleted) != 3 || accounts.busyCalls != 1+len(provider.deleted) {
+		t.Fatalf("busy must be rechecked before every delete: deleted=%v busyCalls=%d", provider.deleted, accounts.busyCalls)
 	}
 }
 
@@ -228,21 +242,45 @@ func TestCleanupSkipsBusyAccountAndStopsWhenPlaybackStarts(t *testing.T) {
 	}
 }
 
-func TestCleanupStopsRunAndReportsHealthOnRateLimit(t *testing.T) {
-	service, accounts, provider, store := newCleanupFixture(200, 300, candidate("a", 40), candidate("b", 40))
-	provider.deleteErr = map[string]error{"f-a": p115integration.ErrProviderRateLimited}
+// addSecondAccount 追加一个同样超限的账号，用于判断故障是否扩散到后续账号。
+func addSecondAccount(accounts *fakeCleanupAccounts, provider *fakeCleanupProvider, store *fakeCleanupStore) {
 	store.accounts = append(store.accounts, CleanupAccountRef{AccountID: "pb2", CapacityGB: 200})
 	accounts.creds["pb2"] = playbackCred("pb2")
 	store.usage["pb2"] = 300 * gib
-	store.candidates["pb2"] = []CleanupCandidate{candidate("z", 200)}
-	provider.files["sha-z"] = targetFile(candidate("z", 200))
+	z := candidate("z", 200)
+	store.candidates["pb2"] = []CleanupCandidate{z}
+	provider.files["sha-z"] = targetFile(z)
+}
 
-	service.Run(context.Background())
-	if len(provider.deleted) != 0 {
-		t.Fatalf("rate limit must stop the whole run: %v", provider.deleted)
+func TestCleanupStopsRunAndReportsHealthOnRateLimit(t *testing.T) {
+	for _, err := range []error{p115integration.ErrProviderRateLimited, p115integration.ErrProviderRiskControl} {
+		service, accounts, provider, store := newCleanupFixture(200, 300, candidate("a", 40), candidate("b", 40))
+		provider.deleteErr = map[string]error{"f-a": err}
+		addSecondAccount(accounts, provider, store)
+
+		service.Run(context.Background())
+		if len(provider.deleted) != 0 {
+			t.Fatalf("%v must stop the whole run: %v", err, provider.deleted)
+		}
+		if len(accounts.reported) != 1 {
+			t.Fatalf("%v must be reported to runtime health: %v", err, accounts.reported)
+		}
 	}
-	if len(accounts.reported) != 1 || accounts.reported[0] != p115account.RuntimeHealthProviderRateLimited {
-		t.Fatalf("rate limit must be reported to runtime health: %v", accounts.reported)
+}
+
+func TestCleanupAccountFailureOnlyStopsThatAccount(t *testing.T) {
+	for _, err := range []error{p115integration.ErrCredentialRejected, p115integration.ErrProviderUnavailable} {
+		service, accounts, provider, store := newCleanupFixture(200, 300, candidate("a", 40), candidate("b", 40))
+		provider.deleteErr = map[string]error{"f-a": err}
+		addSecondAccount(accounts, provider, store)
+
+		service.Run(context.Background())
+		if len(provider.deleted) != 1 || provider.deleted[0] != "f-z" {
+			t.Fatalf("%v must stop only the failing account: deleted=%v", err, provider.deleted)
+		}
+		if len(accounts.reported) != 1 {
+			t.Fatalf("%v must be reported to runtime health: %v", err, accounts.reported)
+		}
 	}
 }
 
@@ -267,21 +305,22 @@ func TestCleanupSkipsUnavailableAccount(t *testing.T) {
 func TestClassifyCleanupProviderError(t *testing.T) {
 	cases := []struct {
 		err     error
-		stop    bool
+		scope   cleanupStopScope
 		outcome p115account.RuntimeHealthOutcome
 	}{
-		{p115integration.ErrCredentialRejected, true, p115account.RuntimeHealthCredentialRejected},
-		{p115integration.ErrProviderRateLimited, true, p115account.RuntimeHealthProviderRateLimited},
-		{p115integration.ErrProviderRiskControl, true, p115account.RuntimeHealthProviderRiskControl},
-		{p115integration.ErrProviderUnavailable, true, p115account.RuntimeHealthProviderUnavailable},
-		{context.DeadlineExceeded, true, ""},
-		{p115integration.ErrProviderRejected, false, ""},
-		{errors.New("other"), false, ""},
+		{p115integration.ErrProviderRateLimited, stopRun, p115account.RuntimeHealthProviderRateLimited},
+		{p115integration.ErrProviderRiskControl, stopRun, p115account.RuntimeHealthProviderRiskControl},
+		{context.DeadlineExceeded, stopRun, ""},
+		{context.Canceled, stopRun, ""},
+		{p115integration.ErrCredentialRejected, stopAccount, p115account.RuntimeHealthCredentialRejected},
+		{p115integration.ErrProviderUnavailable, stopAccount, p115account.RuntimeHealthProviderUnavailable},
+		{p115integration.ErrProviderRejected, skipItem, ""},
+		{errors.New("other"), skipItem, ""},
 	}
 	for _, tc := range cases {
-		stop, outcome := classifyCleanupProviderError(tc.err)
-		if stop != tc.stop || outcome != tc.outcome {
-			t.Errorf("%v: stop=%v outcome=%q", tc.err, stop, outcome)
+		scope, outcome := classifyCleanupProviderError(tc.err)
+		if scope != tc.scope || outcome != tc.outcome {
+			t.Errorf("%v: scope=%v outcome=%q", tc.err, scope, outcome)
 		}
 	}
 }

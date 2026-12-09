@@ -308,7 +308,7 @@ Bot 进程当前仍主要依赖环境变量启动；`.env.example` 保留启动�
 
 ### `INTERNAL_API_SECRET`
 
-- 用途：API 与 Bot 之间的内部接口鉴权；`ember-gateway` 也用它调用 Bot `/notify/p115-account-alert` 推送 115 账号状态告警（Gateway 缺少该值时告警请求会被 Bot 拒绝，播放不受影响）
+- 用途：API 与 Bot 之间的内部接口鉴权；`ember-gateway`（播放回写）与 `ember-api`（容量清理 cron）也用它调用 Bot `/notify/p115-account-alert` 推送 115 账号状态告警（Gateway 缺少该值时告警请求会被 Bot 拒绝，播放不受影响）
 - 使用方式：`X-Internal-Secret` 请求头
 - 约束：API 与 Bot 启动期都会校验非空、长度至少 32 字符，并拒绝 `.env.example` 占位值
 - 备注：这是服务间信任根，不应放进设置中心

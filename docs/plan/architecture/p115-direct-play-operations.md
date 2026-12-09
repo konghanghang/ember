@@ -167,7 +167,7 @@ Bot（Internal API，`X-Internal-Secret`）：
 - [x] 转存任务只读查询与失败分布（`37ba00ba`）：`p115ops.TransferTaskService`、两个管理端接口、115 账号页「转存任务」分段。
 - [x] 账号状态变化分流告警（`9f197394`）：`p115account` 回写成功后产生事件，Gateway 内 `p115alert.Dispatcher` 分流，Bot `/notify/p115-account-alert`；Gateway 容器补 `INTERNAL_API_SECRET`。
 - [x] 按账号容量上限清理：migration `20261209_01_p115_playback_cleanup.sql`、两个容量上限接口、`p115ops.CleanupService` 与每日 04:00 cron、管理端与账号中心设置及占用展示。删除前用 `SearchBySHA1`（带目标目录）实时核对 file ID，满足 Cookie 合同对删除前复核的要求。
-- [ ] 系统性 review。
+- [x] 系统性 review（无 P0/P1）及 P2/P3 修复。
 - [ ] 手工验证小节三项（需部署后用真实 115 账号执行）。
 
 实现与方案正文的差异：
@@ -175,6 +175,10 @@ Bot（Internal API，`X-Internal-Secret`）：
 - 用户端容量上限路径为 `PUT /api/v1/user/p115-account/cleanup-capacity`（与现有 `/user/p115-account/*` 同组）。
 - 管理端容量上限使用独立弹窗，不并入「配置播放账号」；用户端设置项沿用「账号配置」区规则，Cookie 验证通过后才显示。
 - 清理过程中每删除一个文件前都会再次检查账号是否有预留或活跃播放，有则结束该账号本轮。
+- 错误范围：限流、风控、超时/取消结束整轮；凭证失效与 115 不可用只结束当前账号；删除被拒只跳过该文件。
+- 目录内同内容唯一文件的 ID 与记录不同时，视为记录文件已不在，只标记 `cleaned_at`、不删除现存文件。
+- 新增 migration `20261209_02` 为管理端列表补 `started_at` 索引。
+- 已知项：转存任务时间按浏览器时区展示（沿用全站写法），清理 cron 注册暂无单测。
 
 ## 落地后文档处理
 

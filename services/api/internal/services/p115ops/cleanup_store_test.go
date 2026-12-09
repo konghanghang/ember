@@ -32,12 +32,12 @@ func useMockGlobalDB(t *testing.T) sqlmock.Sqlmock {
 	return mock
 }
 
-const cleanableWhere = `WHERE \(?playback_account_id = \$1 AND target_parent_id = \$2 AND status = \$3 AND cleaned_at IS NULL AND target_file_id IS NOT NULL\)?`
+const cleanableWhere = `WHERE \(?playback_account_id = \$1 AND target_parent_id = \$2 AND status = 'succeeded' AND cleaned_at IS NULL AND target_file_id IS NOT NULL\)?`
 
 func TestGormCleanupStoreUsageOnlyCountsCleanableTasks(t *testing.T) {
 	mock := useMockGlobalDB(t)
 	mock.ExpectQuery(`SELECT COALESCE\(SUM\(size\), 0\) FROM "playback_transfer_tasks" `+cleanableWhere).
-		WithArgs("pb", "900", "succeeded").
+		WithArgs("pb", "900").
 		WillReturnRows(sqlmock.NewRows([]string{"coalesce"}).AddRow(int64(5) << 30))
 
 	total, err := gormCleanupStore{}.TransferUsage(context.Background(), "pb", "900")
@@ -54,8 +54,8 @@ func TestGormCleanupStoreCandidatesOrderOldestFirstAndExcludeRecent(t *testing.T
 	cutoff := time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
 	fileID := "file-1"
 	mock.ExpectQuery(`SELECT \* FROM "playback_transfer_tasks" `+cleanableWhere+
-		` AND COALESCE\(last_accessed_at, completed_at, started_at\) < \$4 ORDER BY COALESCE\(last_accessed_at, completed_at, started_at\) ASC, id ASC LIMIT \$5`).
-		WithArgs("pb", "900", "succeeded", cutoff, 500).
+		` AND COALESCE\(last_accessed_at, completed_at, started_at\) < \$3 ORDER BY COALESCE\(last_accessed_at, completed_at, started_at\) ASC, id ASC LIMIT \$4`).
+		WithArgs("pb", "900", cutoff, 500).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "sha1", "size", "target_file_id", "target_parent_id"}).
 			AddRow("task-1", "sha", int64(10), fileID, "900"))
 
