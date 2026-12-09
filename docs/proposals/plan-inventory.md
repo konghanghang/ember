@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-09（归档用户端播放记录与正在播放实施计划）
+> 更新时间：2026-12-09（移除已取消的 Telegram 通知静音规则与站内通知中心待开发计划）
 
 本清单只回答三件事：
 
@@ -100,7 +100,7 @@
 
 ## B. 当前 `docs/plan/` 状态复核
 
-以下为分批历史记录，数量及未验收边界只描述当时版本；当前 8 份现行实施稿以本节末表格为准。
+以下为分批历史记录，数量及未验收边界只描述当时版本；当前 6 份现行实施稿以本节末表格为准。
 
 2026-09-05 继续核对代码、测试和稳定文档；115 用户自有账号、套餐来源、Redis 播放租约与转存配额已完成阶段 0–3 代码、fake/race/全量验证和稳定文档同步。新增 PostgreSQL migration 已在专用 `EMBER_INTEGRATION_DATABASE_URL` 环境实际执行并通过；本机也已使用占位配置完成包含 `gateway`、`bot` profile 的 `docker compose config --quiet`，但这不替代目标部署环境的实际 `.env` 验证。未获真实外部验证授权，因此个人 Cookie/Redis/客户端链路仍未验收。Gateway 本地媒体直出已按产品边界撤销并归档，不再列为现行计划。
 
@@ -123,10 +123,8 @@
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
 | [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) | 待开发 | 从 DirectPlay 总计划拆出：转存任务查询/重试与失败趋势、主动账号健康告警、单 Gateway playback 文件安全清理尚未实现 | 按单 Gateway 独立排期实施 |
 | [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证；Go 语言基线已升至 1.24，5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
-| [Telegram 通知静音规则](../plan/bot-telegram/notification-mute-rules.md) | 待开发 | 已有订阅结果通知，但没有事件规则、用户偏好和统一静音入口 | 继续保留实施计划 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 待开发 | 已有人工设备处置，未发现风险记录、自动判定和告警闭环 | 继续保留实施计划 |
-| [站内通知中心](../plan/console-admin/in-app-notification-center.md) | 待开发 | 已有 Telegram 消息引用表不等于站内通知，未读/已读 API 与页面未实现 | 继续保留实施计划 |
 | [媒体去重与质量治理](../plan/media-subscription/media-dedupe-and-quality-governance.md) | 待开发 | 已有质量报告，未发现重复版本组、评分、保留建议和忽略能力 | 继续保留实施计划 |
 
 历史快照（2026-10-04）：当时新增分组观看保号后为 11 份实施稿，观看保号当时仅完成规则记录；当前实现与验收状态以本节表格为准，不沿用该历史判断。
@@ -245,7 +243,7 @@
 
 ## 当前结论
 
-截至 2026-12-09，`docs/plan/` 共 8 份现行实施稿：7 份待开发、1 份观察期（无进行中计划）；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
+截至 2026-12-09，`docs/plan/` 共 6 份现行实施稿：5 份待开发、1 份观察期（无进行中计划）；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
 
 10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 

@@ -275,14 +275,12 @@ docs/plan/architecture/observability-and-security-baseline.md
 
 1. `access-auth/registration-user-capacity.md`
    - 成本相对低，能直接解决中小型 Emby 服容量控制问题。
-2. `console-admin/in-app-notification-center.md`
-   - 先建立站内事件承载层，避免通知继续只依赖 Telegram。
-3. `bot-telegram/notification-mute-rules.md`
-   - 应复用统一通知事件类型，不单独再造一套分散规则。
-4. `console-admin/device-risk-automation.md`
+2. `console-admin/device-risk-automation.md`
    - 依赖更好的任务状态、审计和通知基础，放在可观测性之后更稳妥。
-5. `media-subscription/media-dedupe-and-quality-governance.md`
+3. `media-subscription/media-dedupe-and-quality-governance.md`
    - 有运营价值，但不应先于发布、测试和核心复杂度治理。
+
+站内通知中心与 Telegram 通知静音规则已于 2026-12-09 取消并删除，现阶段通知统一走 Telegram Bot。
 
 `subscription-manual-moviepilot-dispatch.md` 已完成状态复核、正文收口和正式归档，不再参与未完成功能排序。
 

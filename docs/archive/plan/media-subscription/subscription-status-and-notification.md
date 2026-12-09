@@ -29,7 +29,7 @@
 
 - 拒绝后重新提交：见 `docs/archive/plan/media-subscription/subscription-resubmission-after-rejection.md`
 - 多管理员 Telegram 审批消息同步：见 `docs/archive/plan/bot-telegram/subscription-admin-message-sync.md`
-- 站内通知中心：见 `docs/plan/console-admin/in-app-notification-center.md`
+- 站内通知中心：见 `docs/plan/console-admin/in-app-notification-center.md`（该计划已于 2026-12-09 取消并删除）
 
 因此这份文档不再承担现行实现说明职责。
 

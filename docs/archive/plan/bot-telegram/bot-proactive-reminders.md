@@ -19,7 +19,7 @@
 1. **限时权益到期预警**：对当前生效的限时权益（排除永久权益与已封禁用户），在到期前配置的提前天数窗口内，向已绑定 Telegram 的用户发送私聊提醒。
 2. **保号临检预警**：对开启保号规则且当前生效的分组权益，在首次检查日或周期考核窗口临近且当前尚未达标时，向已绑定 Telegram 的用户发送私聊提醒。
 3. **严格幂等与防刷屏**：同一用户、同一权益、同一提醒周期/档位仅发送一次，定时任务重复执行或服务重启不重复推送。
-4. **预留静音规则接入点**：定义稳定事件类型，后续可直接接入 `docs/plan/bot-telegram/notification-mute-rules.md` 的个人通知偏好开关。
+4. **预留静音规则接入点**：定义稳定事件类型，后续可直接接入 `docs/plan/bot-telegram/notification-mute-rules.md` 的个人通知偏好开关（该计划已于 2026-12-09 取消并删除）。
 
 ## 非目标
 
@@ -39,7 +39,7 @@
   - `docs/reference/bot-architecture-reference.md`
   - `docs/reference/playback-reporting-api-contract.md`
   - `docs/plan/bot-telegram/group-checkin-retention.md`
-  - `docs/plan/bot-telegram/notification-mute-rules.md`
+  - `docs/plan/bot-telegram/notification-mute-rules.md`（该计划已于 2026-12-09 取消并删除）
 - 相关服务/模型：
   - `services/api/internal/app/cron.go`
   - `services/api/internal/services/system/expiry.go`
@@ -96,7 +96,7 @@
 - 定时任务入口：
   - 在 `services/api/internal/app/cron.go` 注册提醒扫描任务（按 `CRON_TIMEZONE` 每日固定时段执行，避开凌晨 0 点边界与保号正式扣减时段，例如业务时区上午时段），并支持管理员在后台/测试中按需触发。
 - 与其他计划的边界：
-  - 事件名固定为 `entitlement_expiring_soon` 与 `watch_retention_warning`，未来 `notification-mute-rules.md` 落地后，Bot 在上述两个端点发送前直接查个人静音规则即可无缝兼容。
+  - 事件名固定为 `entitlement_expiring_soon` 与 `watch_retention_warning`，未来 `notification-mute-rules.md` 落地后，Bot 在上述两个端点发送前直接查个人静音规则即可无缝兼容。（静音规则计划已于 2026-12-09 取消并删除，事件名约定仍保留）
   - 若 `group-checkin-retention.md` 已落地，保号预警同时判断观看与签到任一已达标即跳过提醒；未落地前仅判断观看门槛。
 
 ### 4. 关键流程
