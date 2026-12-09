@@ -214,5 +214,114 @@ class AdminOpsHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIn("设备已离线或已注销", q_dev.edit_message_text.await_args.args[0])
 
 
+
+def _p115_alert(**overrides) -> dict:
+    payload = {
+        "event": "expired",
+        "recipient": "admin",
+        "accountAlias": "播放账号A",
+        "accountKind": "system",
+        "accountRole": "playback",
+        "reasonCode": "credential_rejected",
+        "occurredAt": "2026-12-09 13:00:00",
+    }
+    payload.update(overrides)
+    return payload
+
+
+class P115AccountAlertTestCase(unittest.IsolatedAsyncioTestCase):
+    async def _send_admin(self, payload: dict, bot=None):
+        bot = bot or SimpleNamespace(send_message=AsyncMock())
+        with patch.object(
+            admin_ops_handler.runtime_settings_service, "get_chat_ids", AsyncMock(return_value=(90001, -1002))
+        ):
+            res = await admin_ops_handler.send_p115_account_alert_notification(bot, payload)
+        return bot, res
+
+    async def test_admin_messages_distinguish_three_events(self) -> None:
+        cases = [
+            (_p115_alert(), ["115 账号 Cookie 已失效", "已自动停用", "115 账号管理", "Cookie 被 115 拒绝"]),
+            (
+                _p115_alert(event="error", accountKind="personal", accountRole="source", reasonCode="provider_protocol_error"),
+                ["115 响应格式不兼容", "请管理员排查", "个人账号", "源账号"],
+            ),
+            (_p115_alert(event="cooling_down", reasonCode="provider_rate_limited"), ["115 账号进入冷却", "接口限流", "自动恢复", "24 小时"]),
+            (_p115_alert(event="cooling_down", reasonCode="provider_unavailable"), ["服务暂不可用"]),
+            (_p115_alert(event="cooling_down", reasonCode="provider_risk_control"), ["账号风控"]),
+        ]
+        for payload, keywords in cases:
+            with self.subTest(event=payload["event"], reason=payload["reasonCode"]):
+                bot, res = await self._send_admin(payload)
+                self.assertEqual(res, {"ok": True, "sent": True})
+                kwargs = bot.send_message.await_args.kwargs
+                self.assertEqual(kwargs["chat_id"], 90001)
+                self.assertEqual(kwargs["parse_mode"], "HTML")
+                text = kwargs["text"]
+                for keyword in keywords + ["播放账号A", "2026-12-09 13:00:00"]:
+                    self.assertIn(keyword, text)
+                self.assertNotIn("账号中心", text)
+
+    async def test_owner_alert_only_sends_private_message_to_owner(self) -> None:
+        bot = SimpleNamespace(send_message=AsyncMock())
+        get_chat_ids = AsyncMock(return_value=(90001, -1002))
+        with patch.object(admin_ops_handler.runtime_settings_service, "get_chat_ids", get_chat_ids):
+            res = await admin_ops_handler.send_p115_account_alert_notification(
+                bot, _p115_alert(recipient="owner", ownerTelegramId=123456789, accountKind="personal")
+            )
+        self.assertEqual(res, {"ok": True, "sent": True})
+        get_chat_ids.assert_not_awaited()
+        bot.send_message.assert_awaited_once()
+        kwargs = bot.send_message.await_args.kwargs
+        self.assertEqual(kwargs["chat_id"], 123456789)
+        self.assertIn("账号中心", kwargs["text"])
+        self.assertNotIn("115 账号管理", kwargs["text"])
+
+    async def test_validate_rejects_unknown_event_recipient_and_missing_owner_id(self) -> None:
+        validate = admin_ops_handler.validate_p115_account_alert
+        self.assertIsNone(validate(_p115_alert()))
+        self.assertIsNone(validate(_p115_alert(recipient="owner", ownerTelegramId=123456789)))
+        self.assertEqual(validate(_p115_alert(event="active")), "invalid_event")
+        self.assertEqual(validate(_p115_alert(recipient="group")), "invalid_recipient")
+        for bad_id in (None, 0, -5, "abc", True):
+            with self.subTest(owner_id=bad_id):
+                self.assertEqual(
+                    validate(_p115_alert(recipient="owner", ownerTelegramId=bad_id)), "invalid_owner_telegram_id"
+                )
+        self.assertEqual(validate(["not", "dict"]), "invalid_payload")
+
+    async def test_alias_is_html_escaped(self) -> None:
+        bot, _ = await self._send_admin(_p115_alert(accountAlias="<b>A&B</b>"))
+        text = bot.send_message.await_args.kwargs["text"]
+        self.assertIn("&lt;b&gt;A&amp;B&lt;/b&gt;", text)
+        self.assertNotIn("<b>A&B</b>", text)
+
+    async def test_admin_not_configured_skips_send(self) -> None:
+        bot = SimpleNamespace(send_message=AsyncMock())
+        with patch.object(admin_ops_handler.runtime_settings_service, "get_chat_ids", AsyncMock(return_value=(None, None))):
+            res = await admin_ops_handler.send_p115_account_alert_notification(bot, _p115_alert())
+        self.assertEqual(res, {"ok": True, "sent": False, "reason": "admin_not_configured"})
+        bot.send_message.assert_not_called()
+
+    async def test_telegram_send_error_is_logged_not_raised(self) -> None:
+        bot = SimpleNamespace(send_message=AsyncMock(side_effect=RuntimeError("private-telegram-detail")))
+        with self.assertLogs(admin_ops_handler.logger, level="WARNING") as logs:
+            _, res = await self._send_admin(_p115_alert(event="error", reasonCode="provider_protocol_error"), bot=bot)
+        self.assertEqual(res, {"ok": False, "sent": False, "error": "telegram_send_failed", "errorCode": "telegram_send_failed"})
+        rendered = " ".join(logs.output)
+        self.assertIn("RuntimeError", rendered)
+        self.assertIn("event=error", rendered)
+        self.assertNotIn("private-telegram-detail", rendered)
+
+    async def test_format_error_is_logged_not_raised(self) -> None:
+        bot = SimpleNamespace(send_message=AsyncMock())
+        with (
+            patch.object(admin_ops_handler, "format_p115_account_alert", side_effect=ValueError("boom")),
+            self.assertLogs(admin_ops_handler.logger, level="ERROR"),
+        ):
+            _, res = await self._send_admin(_p115_alert(), bot=bot)
+        self.assertEqual(res["error"], "format_failed")
+        bot.send_message.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

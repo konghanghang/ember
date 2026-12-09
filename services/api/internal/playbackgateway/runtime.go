@@ -22,6 +22,7 @@ import (
 	"github.com/konghang/ember/backend/internal/services/directplay"
 	"github.com/konghang/ember/backend/internal/services/embytoken"
 	"github.com/konghang/ember/backend/internal/services/p115account"
+	"github.com/konghang/ember/backend/internal/services/p115alert"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 	"gorm.io/gorm"
@@ -322,8 +323,31 @@ func newProductionDirectPlayService(
 		}
 		return nil, nil, nil, ErrRuntimeDependency
 	}
-	return service, service, closer, nil
+	// 账号运行期状态变化告警在 Gateway 进程内产生，经 Bot 推送给所有者或管理员。
+	alerts, alertCloser := p115alert.NewDispatcherFromURL(redisURL)
+	accounts.SetAlertSink(alerts)
+	return service, service, joinClosers(closer, alertCloser), nil
 }
+
+// joinClosers 依次关闭多个可选资源，返回第一个错误。
+func joinClosers(closers ...io.Closer) io.Closer {
+	return closerFunc(func() error {
+		var first error
+		for _, c := range closers {
+			if c == nil {
+				continue
+			}
+			if err := c.Close(); err != nil && first == nil {
+				first = err
+			}
+		}
+		return first
+	})
+}
+
+type closerFunc func() error
+
+func (f closerFunc) Close() error { return f() }
 
 // Handler returns the fully composed mux for in-process contract tests and
 // later embedding. It does not start the server.

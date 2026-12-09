@@ -161,6 +161,7 @@ type Service struct {
 	keyDeriver        *p115quota.KeyDeriver
 	businessTimezone  *time.Location
 	now               func() time.Time
+	alertSink         AccountAlertSink
 }
 
 // NewService builds the production account service without reading environment variables internally.

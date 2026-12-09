@@ -1240,3 +1240,60 @@ def format_device_risk_alert(data: dict, *, resolved_text: str | None = None) ->
     if resolved_text:
         lines.extend(["", f"处置结果：{escape(resolved_text)}"])
     return clamp_telegram_html("\n".join(lines))
+
+
+_P115_ALERT_TITLES = {
+    "expired": "🔑 <b>115 账号 Cookie 已失效</b>",
+    "error": "⚠️ <b>115 响应格式不兼容</b>",
+    "cooling_down": "⏳ <b>115 账号进入冷却</b>",
+}
+_P115_ACCOUNT_KIND_LABELS = {"system": "系统账号", "personal": "个人账号"}
+_P115_ACCOUNT_ROLE_LABELS = {"source": "源账号", "playback": "播放账号"}
+_P115_REASON_LABELS = {
+    "credential_rejected": "Cookie 被 115 拒绝",
+    "provider_protocol_error": "115 响应格式不兼容",
+    "provider_rate_limited": "接口限流",
+    "provider_unavailable": "服务暂不可用",
+    "provider_risk_control": "账号风控",
+}
+
+
+def _p115_alert_hint(event: str, recipient: str) -> str:
+    """按事件与接收人返回告警末尾的处置提示。"""
+    if event == "expired":
+        if recipient == "owner":
+            return "该账号已自动停用，请在账号中心更换 Cookie 并重新验证。"
+        return "该账号已自动停用，请前往「115 账号管理」更换 Cookie 并重新验证。"
+    if event == "error":
+        return "请管理员排查 115 接口响应变化。"
+    return "冷却结束后将自动恢复；同一账号同一原因 24 小时内只告警一次。"
+
+
+def format_p115_account_alert(data: dict) -> str:
+    """格式化 115 账号告警（expired / error / cooling_down）。
+
+    调用方需先校验 event 与 recipient；类型、用途与原因遇到未知值时回退为原值转义展示，
+    不包含 Cookie、Token 或路径等敏感信息。
+    """
+    event = str(data.get("event") or "")
+    recipient = str(data.get("recipient") or "")
+    alias = escape(str(data.get("accountAlias") or "未命名账号"))
+    kind_raw = str(data.get("accountKind") or "")
+    role_raw = str(data.get("accountRole") or "")
+    reason_raw = str(data.get("reasonCode") or "")
+    kind = escape(_P115_ACCOUNT_KIND_LABELS.get(kind_raw, kind_raw or "未知"))
+    role = escape(_P115_ACCOUNT_ROLE_LABELS.get(role_raw, role_raw or "未知"))
+    reason = escape(_P115_REASON_LABELS.get(reason_raw, reason_raw or "未知"))
+    occurred_at = escape(str(data.get("occurredAt") or "-"))
+
+    lines = [
+        _P115_ALERT_TITLES[event],
+        "",
+        f"账号：<b>{alias}</b>",
+        f"类型：{kind} · {role}",
+        f"原因：{reason}",
+        f"时间：<code>{occurred_at}</code>",
+        "",
+        _p115_alert_hint(event, recipient),
+    ]
+    return clamp_telegram_html("\n".join(lines))

@@ -500,6 +500,23 @@ func (n *BotNotifier) NotifyDeviceRisk(data DeviceRiskNotification) {
 	n.post("/notify/device-risk", data)
 }
 
+// P115AccountAlertNotification 是 115 账号状态告警载荷；recipient=owner 时只私聊 OwnerTelegramID。
+type P115AccountAlertNotification struct {
+	Event           string `json:"event"`
+	Recipient       string `json:"recipient"`
+	OwnerTelegramID int64  `json:"ownerTelegramId,omitempty"`
+	AccountAlias    string `json:"accountAlias"`
+	AccountKind     string `json:"accountKind"`
+	AccountRole     string `json:"accountRole"`
+	ReasonCode      string `json:"reasonCode"`
+	OccurredAt      string `json:"occurredAt"`
+}
+
+// NotifyP115AccountAlert 推送 115 账号状态告警（fire-and-forget）。
+func (n *BotNotifier) NotifyP115AccountAlert(data P115AccountAlertNotification) {
+	n.post("/notify/p115-account-alert", data)
+}
+
 // GroupVerifyPassRequest 是网页验证通过后通知 Bot 解禁并清理验证消息的载荷。
 type GroupVerifyPassRequest struct {
 	VerificationID  string `json:"verificationId"`

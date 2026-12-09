@@ -88,6 +88,7 @@ cp .env.example .env.local
 - `POST /notify/user-disabled`
 - `POST /notify/payment`
 - `POST /notify/ranking`
+- `POST /notify/p115-account-alert`（由 Gateway 调用，推送 115 账号状态告警）
 
 以上入口都要求 `X-Internal-Secret`。
 

@@ -59,6 +59,8 @@ from app.handlers.admin_ops_handler import (
     handle_admin_user_callback,
     send_device_risk_notification,
     send_media_gap_summary_notification,
+    send_p115_account_alert_notification,
+    validate_p115_account_alert,
 )
 from app.handlers.group_moderation_handler import (
     apply_group_ban_unban,
@@ -708,6 +710,21 @@ async def notify_device_risk(request: Request):
 
     data = await request.json()
     return await send_device_risk_notification(tg_app.bot, data)
+
+
+@app.post("/notify/p115-account-alert")
+async def notify_p115_account_alert(request: Request):
+    """接收 115 账号告警；事件、接收人或所有者 ID 非法返回 400，发送失败只记日志。"""
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    error_code = validate_p115_account_alert(data)
+    if error_code is not None:
+        logger.warning("拒绝 115 账号告警请求 errorCode=%s", error_code)
+        return JSONResponse(status_code=400, content={"ok": False, "sent": False, "error": error_code})
+    return await send_p115_account_alert_notification(tg_app.bot, data)
 
 
 @app.post("/internal/group-verify/pass")

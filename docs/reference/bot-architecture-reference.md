@@ -37,6 +37,7 @@ Telegram 用户操作 → Telegram → Bot Polling → Bot 处理 → 调用 Go 
 | `POST /notify/retention-reminder` | 接收观看保号临检预警私聊通知（返回 `{ok, sent, errorCode?}`） |
 | `POST /notify/media-gap-summary` | 接收缺集扫描新增摘要并推送管理员（零新增静默） |
 | `POST /notify/device-risk` | 接收设备异常告警并向管理员推送带短 token 一键注销按钮卡片 |
+| `POST /notify/p115-account-alert` | 接收 Gateway 发出的 115 账号状态告警：`recipient=admin` 发管理员 Chat，`recipient=owner` 只私聊 `ownerTelegramId`；未知 `event`/`recipient` 或 owner 缺少合法 ID 返回 400，发送失败返回 200 并带 `errorCode` |
 | `POST /internal/group-verify/pass` / `expire` | 执行入群验证通过解禁或超时处置 |
 | `POST /internal/group-bans/unban` | 后台解除指定成员群封禁 |
 | `POST /internal/keyword-rules/refresh` | 刷新群聊关键词自动回复内存缓存 |

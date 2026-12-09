@@ -14,6 +14,7 @@ from app.formatters.message_formatter import (
     format_admin_user_detail,
     format_device_risk_alert,
     format_media_gap_summary,
+    format_p115_account_alert,
 )
 from app.runtime_settings import runtime_settings_service
 
@@ -441,6 +442,95 @@ async def send_device_risk_notification(bot, data: dict) -> dict:
         parse_mode="HTML",
         reply_markup=markup,
         link_preview_options=LinkPreviewOptions(is_disabled=True),
+    )
+    return {"ok": True, "sent": True}
+
+
+_P115_ALERT_EVENTS = frozenset({"expired", "error", "cooling_down"})
+_P115_ALERT_RECIPIENTS = frozenset({"admin", "owner"})
+
+
+def _parse_owner_telegram_id(raw: object) -> int:
+    """解析账号所有者 Telegram ID；缺失、布尔值或非正整数返回 0。"""
+    if isinstance(raw, bool):
+        return 0
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return 0
+    return value if value > 0 else 0
+
+
+def validate_p115_account_alert(data: object) -> str | None:
+    """校验 115 账号告警请求体，返回错误码；合法时返回 None。"""
+    if not isinstance(data, dict):
+        return "invalid_payload"
+    if data.get("event") not in _P115_ALERT_EVENTS:
+        return "invalid_event"
+    recipient = data.get("recipient")
+    if recipient not in _P115_ALERT_RECIPIENTS:
+        return "invalid_recipient"
+    if recipient == "owner" and _parse_owner_telegram_id(data.get("ownerTelegramId")) <= 0:
+        return "invalid_owner_telegram_id"
+    return None
+
+
+async def send_p115_account_alert_notification(bot, data: dict) -> dict:
+    """推送已校验的 115 账号告警：admin 发往配置管理员，owner 仅私聊 ownerTelegramId。
+
+    格式化或 Telegram 发送失败只记日志并返回 ok=false，不向上抛出。
+    """
+    event = data.get("event")
+    recipient = data.get("recipient")
+    log_ctx = (
+        event,
+        recipient,
+        data.get("accountKind"),
+        data.get("accountRole"),
+        data.get("reasonCode"),
+    )
+    if recipient == "owner":
+        chat_id = _parse_owner_telegram_id(data.get("ownerTelegramId"))
+    else:
+        chat_id, _ = await runtime_settings_service.get_chat_ids()
+        if chat_id is None:
+            logger.warning(
+                "管理员 Chat ID 未配置，跳过 115 账号告警 event=%s recipient=%s accountKind=%s accountRole=%s reasonCode=%s",
+                *log_ctx,
+            )
+            return {"ok": True, "sent": False, "reason": "admin_not_configured"}
+
+    try:
+        text = format_p115_account_alert(data)
+    except Exception as err:
+        logger.error(
+            "格式化 115 账号告警失败 event=%s recipient=%s accountKind=%s accountRole=%s reasonCode=%s errorType=%s",
+            *log_ctx,
+            type(err).__name__,
+        )
+        return {"ok": False, "sent": False, "error": "format_failed", "errorCode": "format_failed"}
+
+    try:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            parse_mode="HTML",
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+    except Exception as err:
+        # 只记录异常类型与目标，避免把外部响应原文写进日志
+        logger.warning(
+            "发送 115 账号告警失败 event=%s recipient=%s accountKind=%s accountRole=%s reasonCode=%s chatId=%s errorType=%s",
+            *log_ctx,
+            chat_id,
+            type(err).__name__,
+        )
+        return {"ok": False, "sent": False, "error": "telegram_send_failed", "errorCode": "telegram_send_failed"}
+
+    logger.info(
+        "115 账号告警已发送 event=%s recipient=%s accountKind=%s accountRole=%s reasonCode=%s chatId=%s",
+        *log_ctx,
+        chat_id,
     )
     return {"ok": True, "sent": True}
 

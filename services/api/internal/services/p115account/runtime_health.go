@@ -38,13 +38,21 @@ type runtimeCredentialRef struct {
 	expectedUpdatedAt     time.Time
 	expectedConfigVersion int64
 	lastHealthySuccess    time.Time
+	// 以下为状态变化告警所需的读取时快照。
+	previousStatus models.P115AccountStatus
+	ownerUserID    string
+	alias          string
 }
 
 // runtimeRefForAccount captures CAS guards and the last clean success from the
 // credential read. A later control write, error or probe requires a fresh sample.
 func runtimeRefForAccount(account *models.P115Account, ciphertext string) runtimeCredentialRef {
 	ref := runtimeCredentialRef{accountID: account.ID, expectedCiphertext: ciphertext,
-		expectedUpdatedAt: account.UpdatedAt, expectedConfigVersion: account.ConfigVersion}
+		expectedUpdatedAt: account.UpdatedAt, expectedConfigVersion: account.ConfigVersion,
+		previousStatus: account.Status, alias: account.Alias}
+	if account.OwnerUserID != nil {
+		ref.ownerUserID = *account.OwnerUserID
+	}
 	if account.Status == models.P115AccountStatusActive && account.CooldownUntil == nil &&
 		account.LastErrorCode == nil && account.LastErrorMessage == nil && account.LastSucceededAt != nil &&
 		account.LastSucceededAt.Equal(account.UpdatedAt) {
@@ -91,6 +99,7 @@ func (s *Service) ReportRuntimeHealth(
 	}
 	log.Printf("[P115Account] 运行期健康已更新 accountId=%s role=%s outcome=%s status=%s",
 		ref.accountID, account.Role, outcome, mutation.Status)
+	s.emitStatusAlert(account, mutation)
 	return nil
 }
 

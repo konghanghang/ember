@@ -360,6 +360,47 @@ class RankingNotificationEndpointTestCase(unittest.IsolatedAsyncioTestCase):
         notify.assert_not_awaited()
 
 
+class P115AccountAlertEndpointTestCase(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _request(payload, secret: str | None = None):
+        return types.SimpleNamespace(
+            headers={"X-Internal-Secret": secret if secret is not None else os.environ["INTERNAL_API_SECRET"]},
+            json=AsyncMock(return_value=payload),
+        )
+
+    async def test_rejects_invalid_internal_secret_before_parsing(self) -> None:
+        request = self._request({"event": "expired", "recipient": "admin"}, secret="wrong-secret")
+        with patch.object(server, "send_p115_account_alert_notification", AsyncMock()) as notify:
+            response = await server.notify_p115_account_alert(request)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.content, {"error": "unauthorized"})
+        request.json.assert_not_awaited()
+        notify.assert_not_awaited()
+
+    async def test_invalid_payload_returns_400_without_sending(self) -> None:
+        cases = {
+            "invalid_event": {"event": "disabled", "recipient": "admin"},
+            "invalid_recipient": {"event": "expired", "recipient": "group"},
+            "invalid_owner_telegram_id": {"event": "expired", "recipient": "owner"},
+        }
+        for error_code, payload in cases.items():
+            with self.subTest(error_code=error_code):
+                with patch.object(server, "send_p115_account_alert_notification", AsyncMock()) as notify:
+                    response = await server.notify_p115_account_alert(self._request(payload))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.content, {"ok": False, "sent": False, "error": error_code})
+                notify.assert_not_awaited()
+
+    async def test_valid_payload_dispatches_and_returns_handler_result(self) -> None:
+        payload = {"event": "cooling_down", "recipient": "admin", "reasonCode": "provider_rate_limited"}
+        with patch.object(
+            server, "send_p115_account_alert_notification", AsyncMock(return_value={"ok": True, "sent": True})
+        ) as notify:
+            response = await server.notify_p115_account_alert(self._request(payload))
+        self.assertEqual(response, {"ok": True, "sent": True})
+        notify.assert_awaited_once_with(server.tg_app.bot, payload)
+
+
 class ServerWebhookRetryTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_safe_request_log_uses_route_template_without_query(self) -> None:
         request = types.SimpleNamespace(
