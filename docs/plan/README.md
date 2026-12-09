@@ -37,7 +37,7 @@
 截至 2026-12-09，`docs/plan/` 共 6 份现行实施稿：5 份待开发、1 份处于观察期（无进行中计划）。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
-- [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md)（待开发；从 DirectPlay 总计划拆出，覆盖转存任务查询/重试、主动账号健康告警与单 Gateway playback 文件安全清理）
+- [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md)（口径已确认，待开发；转存任务只读查询与失败分布、账号状态变化分流告警、按账号容量上限清理 Ember 转存文件）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）

@@ -121,7 +121,7 @@
 | 文档 | 盘点结论 | 主要证据或剩余项 | 建议动作 |
 |------|----------|------------------|----------|
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
-| [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) | 待开发 | 从 DirectPlay 总计划拆出：转存任务查询/重试与失败趋势、主动账号健康告警、单 Gateway playback 文件安全清理尚未实现 | 按单 Gateway 独立排期实施 |
+| [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) | 口径已确认，待开发 | 2026-12-09 重写：取消手工重试与定时巡检；转存任务只读查询与失败分布、账号状态变化分流告警、按账号容量上限（≥200GB）清理 Ember 转存文件均未实现 | 按单 Gateway 实施，需 migration 与系统性 review |
 | [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证；Go 语言基线已升至 1.24，5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 待开发 | 已有人工设备处置，未发现风险记录、自动判定和告警闭环 | 继续保留实施计划 |
