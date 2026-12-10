@@ -2,7 +2,7 @@
 
 > 状态：口径已确认，待开发
 > 负责人：Ember
-> 更新时间：2026-12-10（第二轮系统性复审修订：判定数据源、规则优先级、Redis 角色判定、共享配置拆表、按车主统计结算、作废权益、容量公式、排队与换车、清理前置条件、Gateway 日志与合同枚举）
+> 更新时间：2026-12-10（第三轮系统性复审修订：乘客索引维护、平台级结算分母与补算、私家优先的容量公式、规则表补行、实时判定兜底、排队对账、车位模式不可作默认分组、替换 Cookie 关闭共享）
 
 ## 背景
 
@@ -69,13 +69,18 @@ Ember 的 115 直连播放目前只有两种账号来源：
 | 车位容量 | `min(车主有效路数 − 1, P115_SEAT_MAX_PER_ACCOUNT)`，不小于 0 |
 | 车主类型权益 | 车主持有的、模式为 `personal` 的有效分组权益（不论是否被更高等级分组盖过） |
 | 乘客类型权益 | 乘客持有的、模式与车位类型匹配（`pool_seat↔pool`、`private_seat↔private`）的有效分组权益 |
-| 账号可服务 | 账号未 revoked、`enabled`、状态为 `active` 或冷却中，共享开启，车主有效分组为 `personal` 且有效，车位容量 `>= 1` |
-| 车位可服务 | 账号可服务、乘客 `is_active`、乘客有效分组模式与车位类型匹配、车位未被标记 `overflowed` |
+| 账号可服务 | 车主存在、`is_active` 且未被 Emby 硬禁用（`emby_disabled` / `emby_access_disabled`），账号未 revoked、`enabled`、状态为 `active` 或冷却中，共享开启，车主有效分组为 `personal` 且有效，车位容量 `>= 1` |
+| 车位可服务 | 账号可服务，乘客存在、`is_active` 且未被 Emby 硬禁用，乘客有效分组模式与车位类型匹配，车位未被标记 `overflowed` 且不在私家保留期 |
+| 私家占用 | `active` 私家车位数，含保留期与 `overflowed` 车位；车主调低私家车位数时以此校验 |
+| 私家有效占用 | 私家占用减去 `overflowed` 车位数 |
+| 公共占用 | `active` 公共车位数 |
 
 数据源分两类，差异为现有权益投影延迟（最长到下一次每日过期任务），与现有到期用户的播放行为一致：
 
 - **路由实时判定**：读投影 `users.plan_group` 与 `users.resource_access_granted`，与 Gateway 现有门控同源。
-- **对账、采样、结算与钩子**：对用户 holdings 实时执行 `entitlement.Resolve(now)`，判定“有效分组”“类型权益是否有效”“是否作废”。
+- **对账、采样、结算与钩子**：对用户 holdings 实时执行 `entitlement.Resolve(now)`，判定“有效分组”“类型权益是否有效”“是否作废”。车位服务复用 `Reconcile` 的等级补全逻辑（抽为共用 helper）；遇到 `ErrGroupsNotReady` 时跳过该用户并记日志，**不据此结束车位、不出队**，结算记 `failed`。
+- 分配与健康采样同时要求投影模式与实时模式都匹配车位类型，避免投影延迟期间分配给路由上仍走其他模式的乘客或多计车主健康。
+- 管理员永远不作为车主或乘客；车位模式不能被设为默认分组或注册分组，因此 `plan_group` 为空的用户不会落入车位模式。
 
 ## 方案设计
 
@@ -85,6 +90,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 - 在账号中心 115 页签（`P115AccountSection`）新增“车队”分段，仅当个人账号已启用且有效分组为 `personal` 时显示。
 - 开启共享的前置条件：车位容量 `>= 1`、账号已配置清理容量上限、确认风险提示（一句：多人共用 115 会员可能触发风控或违反 115 使用条款，风险由车主承担）。共享开启期间不能清空清理容量上限。
+- 替换 Cookie 时自动关闭共享（公共乘客回到排队，私家车位结束并通知乘客）；新账号验证并启用后，需重新确认风险提示再开启。
 - 可设置公共车位数与私家车位数，两者之和不超过车位容量；调低私家车位数到当前私家乘客数以下时拒绝保存，需先移除乘客；调低公共车位数时最晚上车的公共乘客先下车并换车。
 - 可生成、撤销一次性私家车位邀请码，可移除私家乘客；不能移除单个公共乘客。
 - 可查看乘客列表：用户名（脱敏）、车位类型、上车时间、当前播放路数、近期设备数；不展示 IP。
@@ -97,7 +103,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 - 可查看车位状态（类型、车主昵称脱敏、可服务/不可服务/排队/保留中）和同车人数。
 - 公共车位退车等于换车：立即回到排队，30 天内不再分配到原车主；私家车位退车即结束。
 - 隐私告知（一句）：邀请码输入处、首次分配通知与车位视图中说明“车主可以看到你观看过的文件名和设备数量”；建议管理员在车位套餐描述中写明同一内容。
-- 乘客视图不显示个人账号绑定流程；现有 `/p115-account`、`/p115-usage` 对乘客按乘客视图返回，不再报错。
+- 乘客视图不显示个人账号绑定流程；曾作为车主、仍绑定个人账号的乘客只能停用或解绑该账号，不能启用。现有 `/p115-account`、`/p115-usage` 对乘客按乘客视图返回，不再报错。
 
 **必须保持不变**
 
@@ -109,15 +115,16 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 新增 SQL migration（`infrastructure/database/YYYYMMDD_NN_p115_shared_seats.sql`，幂等）；GORM 模型显式列名；新表登记 `tableChecks`，新列与索引登记指纹：
 
-- `plan_groups`：DROP 后重建 `ck_plan_groups_p115_playback_mode`，允许 `personal|system|pool_seat|private_seat`；历史数据不回填。
+- `plan_groups`：DROP 后重建 `ck_plan_groups_p115_playback_mode`，允许 `personal|system|pool_seat|private_seat`；历史数据不回填。车位模式不能设为默认分组，也不能作为兑换码 `registrationPlanGroup`（服务层校验）。
 - `p115_seat_hosts`（共享配置独立成表，避免写 `p115_accounts` 打断健康 CAS 与路由版本）：`account_id`（PK，FK `p115_accounts` `RESTRICT`）、`host_user_id`（FK `SET NULL`）、`sharing_enabled`、`pool_seat_count`、`private_seat_count`、`risk_acknowledged_at`、`unavailable_since`、`created_at`、`updated_at`。
 - `p115_seats`：`id`、`host_account_id`（FK `RESTRICT`）、`host_user_id`（快照，FK `SET NULL`）、`passenger_user_id`（FK `SET NULL`）、`kind(private|pool)`、`status(active|ended)`、`overflowed`、`overflowed_at`、`passenger_expired_at`、`joined_at`、`ended_at`、`end_reason`。partial unique：每个乘客至多一条 `active`。不物理删除。
 - `p115_seat_queue`：`passenger_user_id`（PK，FK `CASCADE`）、`queued_at`。
 - `p115_seat_exclusions`：`passenger_user_id`（FK `CASCADE`）、`host_user_id`（FK `CASCADE`）、`until`；唯一键 `(passenger_user_id, host_user_id)`。
 - `p115_seat_invites`：`id`、`host_account_id`（FK `RESTRICT`）、`code_hash`（SHA-256）、`expires_at`、`used_by_user_id`（FK `SET NULL`）、`used_at`、`revoked_at`。
 - `p115_seat_host_hour_samples`：`host_account_id`（FK `RESTRICT`）、`host_user_id`（FK `SET NULL`）、`hour_start`（`timestamptz`，按 `CRON_TIMEZONE` 整点）、`healthy_pool_seats`、`host_plan_group`（审计快照）。唯一键 `(host_account_id, hour_start)`，upsert；保留 35 天。
+- `p115_seat_cron_runs`：`hour_start`（PK，`timestamptz`）、`completed_at`；每小时任务完成时写入，作为结算的平台运行小时分母，保留 35 天。
 - `p115_seat_credit_days`：`id`、`host_user_id`（FK `SET NULL`）、`host_account_id`（FK `RESTRICT`）、`credit_date`、`slot`、`healthy_hours`、`sampled_hours`、`day_hours`、`granted_plan_group`、`status(pending|credited|skipped|failed)`、`reason`、`source_key`、`attempts`。唯一键 `(host_account_id, credit_date, slot)` 与 `source_key`。
-- `p115_seat_notifications`：`dedupe_key`（唯一）、`sent_at`；通知去重先插入后发送，保留 35 天。
+- `p115_seat_notifications`：`dedupe_key`（唯一）、`sent_at`；先插入后发送，语义为至多一次，发送失败只记日志不重试；保留 35 天。
 - 运行期配置（设置中心数据库配置，禁用环境变量回退，范围校验，沿用五秒配置缓存口径）：
 
 | 键 | 默认 | 范围 | 含义 |
@@ -126,7 +133,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 | `P115_SEAT_CREDIT_MAX_SEATS` | 1 | 0..10 | 每个车主每日结算名额，0 关闭结算 |
 | `P115_SEAT_CREDIT_HEALTHY_HOURS` | 20 | 1..24 | 每 24 个采样小时所需健康小时数，按比例折算 |
 | `P115_SEAT_REASSIGN_GRACE_HOURS` | 24 | 1..168 | 公共车位换车宽限 |
-| `P115_SEAT_PRIVATE_RETAIN_DAYS` | 7 | 1..30 | 乘客类型权益失效后私家车位保留天数 |
+| `P115_SEAT_PRIVATE_RETAIN_DAYS` | 7 | 3..30 | 乘客类型权益失效后私家车位保留天数 |
 | `P115_SEAT_EXCLUSION_DAYS` | 30 | 1..365 | 退车或强制下车后不再分配到原车主的天数 |
 | `P115_SEAT_ACCOUNT_HOURLY_LIMIT` | 30 | 1..100 | 全车乘客每小时转存总量 |
 | `P115_SEAT_ACCOUNT_DAILY_LIMIT` | 300 | 1..1000 | 全车乘客每日转存总量 |
@@ -141,25 +148,26 @@ Ember 的 115 直连播放目前只有两种账号来源：
 - `POST /api/v1/user/p115-seats/host/invites`、`DELETE /api/v1/user/p115-seats/host/invites/:id`。
 - `DELETE /api/v1/user/p115-seats/host/passengers/:seatId`：移除私家乘客；公共车位返回 `403`。
 - `GET /api/v1/user/p115-seats/host/credits`：结算记录分页。
-- `GET /api/v1/user/p115-seat`：乘客车位或排队状态。
+- `GET /api/v1/user/p115-seat`：`{state: none|queued|seated|retained, kind, hostDisplayName, serviceable, unavailableReason, queuedAt, joinedAt, retainUntil, passengerCount}`。
 - `POST /api/v1/user/p115-seat/join`：`{inviteCode}`，仅 `private_seat` 用户。
 - `DELETE /api/v1/user/p115-seat`：退车（公共车位按换车处理）。
-- 既有 `GET /api/v1/user/p115-account`、`GET /api/v1/user/p115-usage`：车位模式用户按乘客视图返回；个人账号清理容量接口在共享开启时拒绝清空。
+- 既有 `GET /api/v1/user/p115-account`、`GET /api/v1/user/p115-usage`：车位模式用户按乘客视图返回（账号接口新增 `viewer: owner|passenger` 与只读的车位摘要，用量接口返回乘客本人的租约与转存用量，计数口径不变）；个人账号清理容量接口在共享开启时拒绝清空。
 
 管理 API（管理员 JWT）：
 
 - `GET /api/v1/admin/p115-seats`、`POST /api/v1/admin/p115-seats/:seatId/end`（公共车位按换车处理并排除原车主）。
-- `GET /api/v1/admin/p115-seat-credits`，可对 `failed` 手动重试。
-- 分组保存：存在 `active` 车位且车主或乘客当前有效分组为该分组时，拒绝修改其 `p115PlaybackMode`。
+- `GET /api/v1/admin/p115-seat-credits`；`POST /api/v1/admin/p115-seat-credits/:id/retry` 手动重试 `failed` 记录。管理端页面为 `/console/p115-seats`（车位与结算两个分段）。
+- 分组保存：存在 `active` 车位（含保留期）或排队成员、且其当前有效分组为该分组时，拒绝修改其 `p115PlaybackMode`；创建、编辑、切换默认分组与创建兑换码时拒绝把车位模式设为默认或注册分组。
 
 内部边界：
 
 - 新服务包 `services/p115seat`：车位关系、邀请、排队与分配、换车、对账、采样、结算、通知编排；只依赖 `p115account`、`entitlement` 的读写接口，不调用 115。
 - `routing_store` 为车位模式新增显式分支（按车位的 `host_account_id` 查询车主账号），**禁止落入查询管理员共享账号的 else 分支**；`validatePlaybackRouteAccount` 增加车位归属校验；`validatePersonalPlanPolicy` / `applyPersonalPlanPolicy` 扩展车位模式。
-- 回调与进程：`p115account` 通过注入的回调接口通知车位服务，只在 API 进程注入；解绑（revoked）在同一事务内关闭共享并结束车位。Gateway 进程不写车位、不发通知，运行期状态变化由每小时对账收口。
-- 分组变化钩子入口：注册授予、支付履约、兑换码兑换、管理员权益调整、权益到期对账、观看保号作废、分组等级与模式变更、用户启停与删除；钩子只加快生效，失败不阻塞原业务。
+- 回调与进程：`p115account` 通过注入的回调接口通知车位服务，只在 API 进程注入；解绑（revoked）与替换 Cookie 在同一事务内关闭共享并结束车位；用户删除在删除事务内结束其全部车位（两种身份）。Gateway 进程不写车位、不发通知，运行期状态变化由每小时对账收口。
+- 分组变化钩子入口：所有权益授予与调整入口（注册授予、管理员建用户、管理员换组 `TransferLocked`、支付履约与争议处理、兑换码兑换、管理员权益调整）、权益到期对账、观看保号作废、分组等级与模式变更、用户启停与删除；钩子只加快生效，失败不阻塞原业务。
+- 锁：车位相关写入统一锁 `p115_seat_hosts` 行（不锁 `p115_accounts`，避免与 Gateway 健康 CAS 和冷却探测争锁），顺序为车主行 → 乘客用户行；开启共享与清空清理容量都先锁同一 `p115_seat_hosts` 行，防止写偏斜。
 - `p115quota`：新增账号乘客索引与车位转存范围，会话值格式不变（见流程）。
-- `playbackgateway`：`appendRoutingDecisionContext` 放行 `playbackMode=pool_seat|private_seat`、`playbackAccountOwner=seat_host` 与 `seatId`、`concurrencyScope`；`recordPlaybackSource` 写入车位归属值。
+- `playbackgateway`：`appendRoutingDecisionContext` 放行 `playbackMode=pool_seat|private_seat`、`playbackAccountOwner=seat_host` 与 `seatId`、`concurrencyScope`；`recordPlaybackSource` 写入车位归属值。`seatId` 只进入 Gateway 本地日志，不进入采集脚本。
 - 通知：Go `BotNotifier` 新增车位事件方法，Bot 新增对应 `/notify/*` 入口与模板。
 
 ### 4. 关键流程
@@ -174,63 +182,69 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 | 优先级 | 条件 | 公共车位 | 私家车位 |
 |---|---|---|---|
-| 1 | 乘客被禁用（`is_active=false`） | 立即结束 | 立即结束 |
-| 2 | 车主解绑、关闭共享，或车主类型权益仍有效但车主有效分组模式不是 `personal`（被更高分组盖过或管理员改模式） | 立即结束，乘客回到排队 | 立即结束，通知乘客 |
-| 3 | 乘客类型权益已失效（不论是否还有其他分组） | 立即结束，空位释放 | 保留，记录 `passenger_expired_at`；保留期内类型权益恢复则恢复，期满结束并通知车主 |
-| 4 | 乘客类型权益仍有效，但有效分组模式与车位类型不匹配（被更高分组盖过、`private_seat↔pool_seat` 互转或管理员改模式） | 立即结束；新模式为 `pool_seat` 时进入排队 | 立即结束；新模式为 `pool_seat` 时进入排队 |
-| 5 | 账号不可服务（Cookie 失效、停用、error、pending、车主类型权益失效、车位容量为 0） | 记录 `unavailable_since`；超过宽限期结束并回到排队 | 只通知车主和乘客，不自动结束 |
-| 6 | 车位容量 `>= 1` 但小于有效占用 | 按超额算法处理 | 按超额算法处理 |
-| 7 | 其他 | 可服务 | 可服务 |
+| 1 | 乘客不存在（已删除）、`is_active=false` 或 Emby 硬禁用 | 立即结束 | 立即结束 |
+| 2 | 乘客有效分组模式为 `personal`（转为车主） | 立即结束 | 立即结束 |
+| 3 | 车主不存在、解绑、替换 Cookie、关闭共享，或车主类型权益仍有效但车主有效分组模式不是 `personal`（被更高分组盖过） | 立即结束，乘客回到排队 | 立即结束，通知乘客 |
+| 4 | 乘客类型权益已失效（不论是否还有其他非 `personal` 分组） | 立即结束，空位释放 | 保留，记录 `passenger_expired_at`；保留期内类型权益恢复则恢复，期满结束并通知车主 |
+| 5 | 乘客类型权益仍有效，但有效分组模式与车位类型不匹配（被更高分组盖过或 `private_seat↔pool_seat` 互转） | 立即结束；新模式为 `pool_seat` 时进入排队 | 立即结束；新模式为 `pool_seat` 时进入排队 |
+| 6 | 账号不可服务（车主被禁用或 Emby 硬禁用、Cookie 失效、停用、error、车主类型权益失效、车位容量为 0） | 记录 `unavailable_since`；超过宽限期结束并回到排队 | 只通知车主和乘客，不自动结束 |
+| 7 | 车位容量 `>= 1` 但小于有效占用 | 按超额算法处理 | 按超额算法处理 |
+| 8 | 其他 | 可服务 | 可服务 |
+
+容量为 0 表示账号当前无法服务任何乘客（与故障同类，车主调回并发即可恢复），走宽限；容量仍 `>= 1` 但变小表示车主主动缩减，按禁止超卖规则立即让位。车主被禁用或 Emby 硬禁用期间不计健康。
 
 **容量与超额算法**（均在车主账号行锁内计算，`overflowed` 车位不计入有效占用）
 
-- 可用私家 = `min(私家配置, 容量) − 私家有效占用`；可用公共 = `min(公共配置, 容量 − 私家有效占用) − 公共有效占用`。上车与分配都按此公式复核。
-- 超额数 = 有效占用 − 容量：先按“最晚上车”结束公共车位（乘客回到排队），剩余超额再按“最晚上车”把私家车位标记 `overflowed` 并通知车主；容量恢复后按“最早上车”解除 `overflowed`。
+- 可用私家 = `min(私家配置, 容量) − 私家有效占用`；可用公共 = `min(公共配置, 容量 − 私家占用) − 公共占用`（扣除全部私家，含 `overflowed` 与保留期，保证私家优先恢复）。上车与分配都按此公式复核。
+- 任何分配前，先在同一把锁内按“最早上车”解除 `overflowed`，直到 `公共占用 + 私家有效占用 = 容量` 或没有可解除的车位。
+- 超额数 = `公共占用 + 私家有效占用 − 容量`：先按“最晚上车”结束公共车位（乘客回到排队），剩余超额再按“最晚上车”把私家车位标记 `overflowed` 并通知车主。
 
 **乘客播放路由**
 
 1. 乘客先通过合同 §8 的全部门控与 PlaybackInfo 证明（含 §4.7 补查），车位逻辑不放宽任何既有检查；读取投影分组，模式为车位模式时查询其 `active` 车位。
 2. 车位不可服务或不存在时回退 Emby，决策日志新增固定枚举 `fallback/direct_play/seat_missing`（无车位或排队）与 `seat_unavailable`（车位不可服务），附 `seatId`。
 3. 账号归属校验：账号 `owner` 必须等于车位的 `host_user_id`；其余条件沿用 `validatePlaybackRouteAccount`。
-4. 并发准入（Redis 单脚本原子判定）：账号总占用 `<` 车主有效路数；账号乘客合计 `<` 车主有效路数 − 1；乘客本人占用 `<` 乘客分组正数 `SimultaneousStreamLimit`（0 不限）。**角色由“会话指纹是否在账号乘客索引中”判定，会话值格式不变**；乘客 reserve 时同时写入乘客索引，release / stop / 过期清理同步移除，transition / confirm 不改变索引；部署前已存在的会话不在索引中，按车主处理，回滚时旧代码忽略该索引。拒绝沿用 `fallback/direct_play/account_concurrency_exceeded`，补充 `concurrencyScope=account|passengers|passenger`。
-5. 转存准入：乘客本人分组额度为总额；附加范围为 `seat-account-<accountId>`（全车乘客小时/每日总量）与兼容模式下的 `compat-user-<乘客>`，不使用车主的 `compat-account-*`，附加范围仍不超过 2 个。车主本人转存只走自己的额度与原兼容范围。范围拒绝按类型返回独立错误与日志码（`seat_quota_exceeded` / `compatibility_quota_exceeded`）。
+4. 并发准入（Redis 单脚本原子判定）：账号总占用 `<` 车主有效路数；账号乘客合计 `<` 车主有效路数 − 1；乘客本人占用 `<` 乘客分组正数 `SimultaneousStreamLimit`（0 不限）。**角色由“会话指纹在账号乘客索引中且分数大于当前时间”判定，会话值格式不变**。乘客索引是与账号 leases 同分数（过期时间）的 ZSET，作为第 6 个 key 传给 reserve / transition / release / stop / confirm / usage 全部脚本：乘客会话在所有写入账号 leases 分数的位置（reserve 新建与续期、confirm、transition）同步 ZADD 并与其他索引一起 PEXPIRE，在 release / stop / 过期清理路径同步删除；`MemoryLeaseStore` 同样实现。部署前已存在的会话不在索引中，按车主处理；回滚时旧代码忽略该索引。拒绝沿用 `fallback/direct_play/account_concurrency_exceeded`，补充 `concurrencyScope=account|passengers|passenger`。
+5. 转存准入：乘客本人分组额度为总额；附加范围为 `seat-account-<accountId>`（全车乘客小时/每日总量，按账号 ID 计；同一 115 账号解绑重绑后额度重新计算，属于接受的边界）与兼容模式下的 `compat-user-<乘客>`，不使用车主的 `compat-account-*`，附加范围仍不超过 2 个。车主本人转存只走自己的额度与原兼容范围。范围拒绝按类型返回独立错误与日志码（`seat_quota_exceeded` / `compatibility_quota_exceeded`）。
 6. 转存写入车主目标目录，任务 `playback_account_id` 记车主账号，转存日志带 `seatId` 与乘客 `userId`；随后复用查重、302 与容量清理。
 
 **公共车位排队与分配**
 
-1. 入队：乘客成为 `pool_seat` 且无 `active` 车位时写入 `p115_seat_queue`，`queued_at` 为当前时间；公共车位因系统原因结束（宽限换车、超额、车主不合格）时以原 `joined_at` 重新入队，优先于新乘客；乘客主动退车或被强制下车时以当前时间重新入队。
+1. 入队：乘客成为 `pool_seat` 且无 `active` 车位时写入 `p115_seat_queue`，`queued_at` 为首次发现的时间；公共车位因系统原因结束（宽限换车、超额、车主不合格）时以原 `joined_at` 重新入队，优先于新乘客；乘客主动退车或被强制下车时以当前时间重新入队。
 2. 触发：入队、空位出现、车主增加公共车位数或容量恢复、每小时任务。
 3. 按 `queued_at` 先到先分配；为每位乘客选择候选车主：账号可服务、可用公共 `> 0`、不在 `p115_seat_exclusions` 有效期内、近 30 天与乘客在 `emby_access_tokens` 无相同非空 `device_id`；按可用公共数降序、近 7 天健康采样比例降序、账号 ID 排序。
-4. 事务内锁定车主账号与乘客，复核后写入车位并出队；提交后通知双方。
+4. 事务内按锁顺序锁定车主行与乘客，复核后写入车位并出队；提交后通知双方。
 5. 乘客主动退车或被管理员强制下车时写入排除记录，有效期 `P115_SEAT_EXCLUSION_DAYS`。
 
 **私家车位上车**
 
 1. 邀请码为 16 字节随机值（展示为 base32），只存 SHA-256；同一用户每小时最多 10 次尝试，连续 5 次失败锁定 1 小时；错误不区分不存在、过期或已用。
-2. 在车主账号行锁内复核：邀请码有效、账号可服务、可用私家 `> 0`、乘客模式为 `private_seat` 且类型权益有效、乘客无 `active` 车位；成功后邀请码作废。
+2. 在 `p115_seat_hosts` 行锁内复核：邀请码有效、账号可服务、可用私家 `> 0`、乘客模式为 `private_seat` 且类型权益有效、乘客无 `active` 车位；成功后邀请码作废。
 
 **每小时任务（`CRON_ENABLED`，每小时第 5 分钟，`CRON_TIMEZONE`）**
 
-1. 按规则表对账全部 `active` 车位，维护 `unavailable_since`、`overflowed`、`passenger_expired_at`，执行超额算法。
-2. 为每个开启共享的车主 upsert 本小时采样：`healthy_pool_seats` = 当前可服务且账号状态为 `active`（冷却中不计）的公共车位数，并记录车主有效分组快照。采样为该时刻瞬时状态。
-3. 执行排队分配；清理过期的采样、通知去重与排除记录。
+1. 按规则表对账全部 `active` 车位，维护 `unavailable_since`、`overflowed`、`passenger_expired_at`，执行超额与解除算法。
+2. 排队对账：有效模式为 `pool_seat`、无 `active` 车位且不在队中的用户入队；不再是 `pool_seat` 或类型权益失效的用户出队。
+3. 为每个开启共享的车主 upsert 本小时采样：`healthy_pool_seats` = 当前可服务且账号状态为 `active`（冷却中不计）的公共车位数，并记录车主有效分组快照。采样为该时刻瞬时状态。
+4. 执行排队分配；清理过期的采样、运行记录、通知去重与排除记录。
+5. 写入 `p115_seat_cron_runs` 本小时记录。
 
 **逐日结算（`CRON_ENABLED`，每日 00:30，`CRON_TIMEZONE`）**
 
-1. 为前一自然日、每个当日有采样的车主生成名额 `slot = 1..N`（N 为当日配置）：`healthy_hours(slot)` = 当日 `healthy_pool_seats >= slot` 的小时数；`sampled_hours` = 当日采样条数；`day_hours` = 当日实际小时数（夏令时 23 或 25）。
-2. 判定：`sampled_hours < 12` → `skipped(insufficient_samples)` 并输出平台侧告警日志；`healthy_hours / sampled_hours < P115_SEAT_CREDIT_HEALTHY_HOURS / 24` → `skipped(below_threshold)`；否则 `pending`。不达标也写记录，车主可见原因。平台停机缺失的小时不计入分母。
-3. 处理近 7 天内全部 `pending` / `failed`：在车主用户行锁事务中实时 `Resolve` 车主当前有效分组：
+1. 对近 7 天内、当日有该车主采样但尚无任何名额记录的（账号, 日期）补生成名额 `slot = 1..N`（N 为生成时配置），漏跑的日期因此会被补算：`healthy_hours(slot)` = 当日 `healthy_pool_seats >= slot` 的小时数；`sampled_hours` = 当日平台运行小时数（`p115_seat_cron_runs` 条数），车主未开共享、无采样的运行小时按 0 计；`day_hours` = 当日实际小时数，仅作审计。
+2. 判定：平台运行小时 `< 12` → `skipped(insufficient_samples)` 并输出平台侧告警日志；`healthy_hours / sampled_hours < P115_SEAT_CREDIT_HEALTHY_HOURS / 24` → `skipped(below_threshold)`；否则 `pending`。不达标也写记录，车主可见原因。平台停机缺失的小时不计入分母，车主关闭共享的小时计入分母。
+3. 处理近 7 天内全部 `pending` / `failed`：在车主用户行锁事务中实时 `Resolve`（含等级补全）车主当前有效分组；授予失败时事务回滚，在独立事务中把记录写为 `failed`：
    - `host_user_id` 为空（车主已删除）→ `skipped(host_deleted)`；
    - 有效分组模式不是 `personal` 或无有效权益 → `skipped(group_not_personal)`；
-   - 该分组 holding 已被观看保号作废 → `skipped(retention_invalidated)`；
+   - 该分组 holding 已被观看保号作废 → `skipped(retention_invalidated)`（防御性分支：`Resolve` 本身已跳过作废 holding，正常情况下不会命中）；
    - 调用 `GrantLocked` 授予当前有效分组 1 天，`source_key = p115-seat-credit:<accountId>:<date>:<slot>`：成功 → `credited`，写入 `granted_plan_group`；`ErrAlreadyOwned` → `skipped(permanent)`；`ErrGroupsNotReady` 或其他错误 → `failed`、`attempts + 1`，超过 7 天不再自动重试，由管理员手动处理。
 4. 提交后按需触发 Emby Policy 同步与通知，失败沿用现有失败记录机制。
 
 **通知（API 进程车位服务编排，提交后 fire-and-forget，去重键写入 `p115_seat_notifications`）**
 
-- 乘客：上车、下车（含原因）、换车完成、车位不可服务持续超过 1 小时、私家车位保留期到期前 2 天（一次）。
+- 乘客：上车、下车（含原因）、换车完成、车位不可服务持续超过 1 小时、私家车位保留期到期前 2 天（一次；保留天数下限为 3）。
 - 车主：公共乘客变动、账号不可服务持续超过 1 小时（补足 `p115alert` 只通知 `expired` 的缺口）、私家车位超额待处理、结算失败（每条记录首次失败一次）。
-- 不可服务类去重键为 `(车位或账号, unavailable_since)`，超额为 `(车位, overflowed_at)`；由每小时任务检测，不跟随冷却抖动。用户未绑定 Telegram 时跳过并记录日志。
+- 发送语义为至多一次。不可服务类去重键为 `(车位或账号, unavailable_since)`，超额为 `(车位, overflowed_at)`；由每小时任务检测，不跟随冷却抖动。用户未绑定 Telegram 时跳过并记录日志。
 
 **容量清理调整**
 
@@ -248,15 +262,16 @@ Ember 的 115 直连播放目前只有两种账号来源：
 - 兼容范围语义：账号级兼容上限 `P115_COMPAT_ACCOUNT_*` 只约束车主本人的兼容转存；账号整体兼容转存上限变为车主兼容额度加车位总量，需写入配置参考。
 - Provider 数据面限流按 Provider UID 共享，乘客的转存与取链会消耗车主的令牌，可能增加车主起播延迟（未证实）；由车位转存总量与路数限制约束，上线后观察。
 - 防套利：分配排除与车主有设备重叠的乘客；公共车位定价不低于车主分组日均价格由管理员负责。
+- 名额与车位转存范围按账号 ID 计：车主同日解绑重绑可产生两份名额记录，属于接受的低概率边界。
 - 兼容性：`personal` / `system` 现有测试保持通过；车位模式不会落入管理员共享账号查询分支。
 
 ## 影响范围
 
-- API：模型与 migration（含 CHECK 重建、`tableChecks`、指纹）；`p115account`（路由显式分支、策略校验、回调接口、用户接口乘客视图、清理容量清空限制）；`p115quota`（乘客索引、车位转存范围、错误区分，Lua 与内存 fake）；`directplay`（车位路由、诊断归属值、转存归因日志）；`playbackgateway`（日志白名单、`playbacksource`）；`p115ops` 清理规则；`payment` 分组模式校验与修改保护；各分组变化钩子；新服务 `p115seat`；用户与管理 API；两个定时任务；`BotNotifier` 新方法；关键路径日志（`userId`、`seatId`、`hostAccountId`、分支原因）。
-- Web：账号中心 115 页签 `P115AccountSection` 的车主“车队”分段与乘客视图；管理端车位与结算列表；`PlanGroupsView` 的 `isValidP115Policy`、模式选项与标签；`types/api.ts` 模式类型。前端实现必须遵守 Ember 风格，设计与交互基线以 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md) 为准，提示文案遵守文案克制规则。
+- API：模型与 migration（含 CHECK 重建、`tableChecks`、指纹）；`p115account`（路由显式分支、策略校验、回调接口、用户接口乘客视图、清理容量清空限制）；`p115quota`（乘客索引、车位转存范围、错误区分，Lua 与内存 fake）；`directplay`（车位路由、诊断归属值、转存归因日志）；`playbackgateway`（日志白名单、`playbacksource`）；`p115ops` 清理规则；`payment` 分组模式校验与修改保护、默认分组与注册分组限制；兑换码注册分组校验；各分组变化钩子；新服务 `p115seat`；用户与管理 API；两个定时任务；`BotNotifier` 新方法；关键路径日志（`userId`、`seatId`、`hostAccountId`、分支原因）。
+- Web：账号中心 115 页签 `P115AccountSection` 的车主“车队”分段与乘客视图；管理端 `/console/p115-seats` 车位与结算列表；`PlanGroupsView` 的 `isValidP115Policy`、模式选项与标签；`types/api.ts` 模式类型。前端实现必须遵守 Ember 风格，设计与交互基线以 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md) 为准，提示文案遵守文案克制规则。
 - Bot：车位通知 `/notify/*` 入口与模板。
-- 配置/部署：9 个设置中心配置项，无新环境变量；两个定时任务受 `CRON_ENABLED` 控制；`scripts/gateway-capture/logs.py` 放行 `seatId`、`concurrencyScope` 与新枚举值。
-- 文档：`docs/system-architecture.md`；`docs/reference/emby-playback-proxy-contract.md`（§8 并发口径；§9 新增 `seat_missing` / `seat_unavailable`、`concurrencyScope`、`local` 行，并把 `fallback/direct_play` 行补齐到与代码一致）；`docs/reference/p115-playback-end-to-end-flow.md`（并发门控口径、车位路由）；`docs/reference/configuration-reference.md`（新配置与兼容范围语义）；API 参考。
+- 配置/部署：9 个设置中心配置项，无新环境变量；两个定时任务受 `CRON_ENABLED` 控制；`scripts/gateway-capture/logs.py` 只放行 `concurrencyScope` 与新枚举值，不放行 `seatId`。
+- 文档：`docs/system-architecture.md`；`docs/reference/emby-playback-proxy-contract.md`（§8 并发口径；§9 新增 `seat_missing` / `seat_unavailable` 与 `concurrencyScope`，`local` 行沿用的 reasonCode 补充车位枚举，并把 `fallback/direct_play` 行补齐到与代码一致）；`docs/reference/p115-playback-end-to-end-flow.md`（并发门控口径、车位路由）；`docs/reference/configuration-reference.md`（新配置与兼容范围语义）；API 参考。
 
 ## 验证方式
 
@@ -269,11 +284,12 @@ Ember 的 115 直连播放目前只有两种账号来源：
 API（`services/api`：`go test ./...`、`go vet ./...`、`go build ./...`，先写失败测试，外部依赖全部 fake）必须覆盖：
 
 - 路由：车位可服务各分支、归属校验、车位模式永不选中管理员共享账号、旧模式值回退、`personal` / `system` 回归；新增 `reasonCode` 与 `concurrencyScope` 的固定枚举合同测试；§4.7 补查后乘客角色不丢失。
-- 并发：乘客合计、车主保留 1 路、乘客本人上限；Lua 与 `MemoryLeaseStore` 在全部脚本上的乘客索引一致性与释放路径；部署前旧会话按车主处理、回滚兼容。
+- 并发：乘客合计、车主保留 1 路、乘客本人上限；Lua 与 `MemoryLeaseStore` 在全部脚本上的乘客索引一致性与释放路径；乘客播放超过 30 秒与超过 16 分钟后乘客合计和车主保留路不变；部署前旧会话按车主处理、回滚兼容。
 - 转存：车位范围与兼容模式叠加、车主兼容额度不受乘客影响、错误码区分。
-- 状态流转：规则表每一行及优先级，含 `private_seat` 到期回落到默认 `system` 分组时进入保留期、车主 `personal` 到期回落时进入宽限、容量降为 0 走宽限、超额算法、互转、排队与排除期、用户删除。
-- 分配与邀请：并发分配不超卖、容量公式、设备重叠排除、FIFO、邀请码限流与锁定。
-- 采样与结算：采样幂等与补跑、夏令时、名额统计、阈值与 `insufficient_samples`、作废权益跳过、当前分组授予、各错误映射、7 天重试窗口、`source_key` 幂等。
+- 状态流转：规则表每一行及优先级，含乘客删除与 Emby 硬禁用、车主禁用、乘客转为车主、替换 Cookie 关闭共享，含 `private_seat` 到期回落到默认 `system` 分组时进入保留期、车主 `personal` 到期回落时进入宽限、容量降为 0 走宽限、超额算法、互转、排队与排除期、用户删除。
+- 分配与邀请：并发分配不超卖、容量公式、`overflowed` 私家优先于公共分配恢复、保留期车位计入占用、设备重叠排除、FIFO、排队对账入队与出队、邀请码限流与锁定。
+- 实时判定：`ErrGroupsNotReady` 时不结束车位、不出队、结算记 `failed`；投影与实时模式不一致时不分配、不计健康；车位模式不能设为默认或注册分组。
+- 采样与结算：采样幂等与补跑、平台运行小时分母、关闭共享小时计入分母、漏跑日期补生成、夏令时、名额统计、阈值与 `insufficient_samples`、授予失败在独立事务写 `failed`、作废权益跳过、当前分组授予、各错误映射、7 天重试窗口、`source_key` 幂等。
 - 共享配置写入不改变 `p115_accounts` 的 `updated_at` / `config_version`；钩子缺失时每小时对账兜底；共享与非共享账号的清理差异；共享开启时禁止清空清理容量。
 
 PostgreSQL 集成（`EMBER_INTEGRATION_DATABASE_URL` 隔离库）：migration 幂等与 CHECK 重建、partial unique、外键删除语义、并发分配、结算幂等。
