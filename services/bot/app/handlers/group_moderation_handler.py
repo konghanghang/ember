@@ -313,6 +313,10 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
         return
     if await _is_group_or_bot_admin(context.bot, chat_id, target.id):
         return
+    if settings.group_verify_skip_premium and getattr(target, "is_premium", None) is True:
+        logger.info("Premium 用户免入群验证 chatId=%s userId=%s", chat_id, target.id)
+        await _send_welcome_after_verify(context.bot, chat_id, _display_name(target))
+        return
 
     try:
         await context.bot.restrict_chat_member(

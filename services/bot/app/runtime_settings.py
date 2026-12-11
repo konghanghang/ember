@@ -19,6 +19,7 @@ runtime_settings_keys = [
     "TELEGRAM_MINI_APP_ENABLED",
     "TELEGRAM_MINI_APP_URL",
     "telegram_group_verify_enabled",
+    "telegram_group_verify_skip_premium",
     "turnstile_expected_hostname",
 ]
 
@@ -81,6 +82,7 @@ class RuntimeSettings:
     mini_app_url: str = ""
     bot_username: str = ""
     group_verify_enabled: bool = False
+    group_verify_skip_premium: bool = False
     turnstile_expected_hostname: str = ""
 
 
@@ -170,6 +172,11 @@ class RuntimeSettingsService:
                         settings["telegram_group_verify_enabled"].strip().lower() == "true"
                         if "telegram_group_verify_enabled" in settings
                         else current.group_verify_enabled
+                    ),
+                    group_verify_skip_premium=(
+                        settings["telegram_group_verify_skip_premium"].strip().lower() == "true"
+                        if "telegram_group_verify_skip_premium" in settings
+                        else current.group_verify_skip_premium
                     ),
                     turnstile_expected_hostname=(
                         settings["turnstile_expected_hostname"].strip()

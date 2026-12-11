@@ -74,5 +74,23 @@ class RuntimeSettingsServiceTestCase(unittest.IsolatedAsyncioTestCase):
             self.assertIsNone((await service.get(force_refresh=True)).group_chat_id)
 
 
+    async def test_group_verify_skip_premium_parses_and_keeps_cache_when_missing(self) -> None:
+        service = RuntimeSettingsService(ttl_seconds=30)
+        with patch("app.runtime_settings.api_client.get_settings", AsyncMock(return_value={})):
+            self.assertFalse((await service.get(force_refresh=True)).group_verify_skip_premium)
+
+        with patch(
+            "app.runtime_settings.api_client.get_settings",
+            AsyncMock(return_value={"telegram_group_verify_skip_premium": "true"}),
+        ):
+            self.assertTrue((await service.get(force_refresh=True)).group_verify_skip_premium)
+        with patch("app.runtime_settings.api_client.get_settings", AsyncMock(return_value={})):
+            self.assertTrue((await service.get(force_refresh=True)).group_verify_skip_premium)
+        with patch(
+            "app.runtime_settings.api_client.get_settings",
+            AsyncMock(return_value={"telegram_group_verify_skip_premium": "false"}),
+        ):
+            self.assertFalse((await service.get(force_refresh=True)).group_verify_skip_premium)
+
 if __name__ == "__main__":
     unittest.main()

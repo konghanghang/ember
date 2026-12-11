@@ -40,6 +40,7 @@ def _make_settings(**overrides):
         mini_app_url="https://ember.example.com",
         bot_username="ember_test_bot",
         group_verify_enabled=True,
+        group_verify_skip_premium=False,
         turnstile_expected_hostname="ember.example.com",
     )
     defaults.update(overrides)
@@ -184,6 +185,59 @@ def test_handle_group_keyword_message_auto_deletes_trigger_and_reply(monkeypatch
         assert sorted(scheduled) == [(-100123456, 42, 30), (-100123456, 99, 30)]
 
     asyncio.run(run())
+
+
+def _run_new_member_join(monkeypatch, *, skip_premium, user):
+    async def run():
+        monkeypatch.setattr(
+            mod.runtime_settings_service,
+            "get",
+            AsyncMock(return_value=_make_settings(group_verify_skip_premium=skip_premium)),
+        )
+        monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
+        welcome = AsyncMock()
+        monkeypatch.setattr(mod, "_send_welcome_after_verify", welcome)
+        create = AsyncMock(return_value=None)
+        monkeypatch.setattr(mod.api_client, "create_group_verification", create)
+
+        bot = SimpleNamespace(restrict_chat_member=AsyncMock())
+        update = SimpleNamespace(
+            chat_member=SimpleNamespace(
+                chat=SimpleNamespace(id=-100123456),
+                from_user=user,
+                old_chat_member=SimpleNamespace(status=mod.ChatMember.LEFT),
+                new_chat_member=SimpleNamespace(status=mod.ChatMember.MEMBER, user=user),
+            )
+        )
+        await mod.handle_group_chat_member(update, SimpleNamespace(bot=bot))
+        return bot.restrict_chat_member, create, welcome
+
+    return asyncio.run(run())
+
+
+def test_group_join_skips_verification_for_premium_when_enabled(monkeypatch):
+    user = SimpleNamespace(id=77, is_bot=False, is_premium=True, full_name="Premium 用户", username="vip")
+
+    restrict, create, welcome = _run_new_member_join(monkeypatch, skip_premium=True, user=user)
+
+    restrict.assert_not_awaited()
+    create.assert_not_awaited()
+    welcome.assert_awaited_once()
+    assert welcome.await_args.args[1:] == (-100123456, "Premium 用户")
+
+
+def test_group_join_still_verifies_when_skip_disabled_or_not_premium(monkeypatch):
+    cases = [
+        (False, SimpleNamespace(id=77, is_bot=False, is_premium=True, full_name="A", username="")),
+        (True, SimpleNamespace(id=78, is_bot=False, is_premium=False, full_name="B", username="")),
+        (True, SimpleNamespace(id=79, is_bot=False, full_name="C", username="")),
+    ]
+    for skip_premium, user in cases:
+        restrict, create, welcome = _run_new_member_join(monkeypatch, skip_premium=skip_premium, user=user)
+
+        restrict.assert_awaited_once()
+        create.assert_awaited_once()
+        welcome.assert_not_awaited()
 
 
 def test_handle_start_group_verify_rejects_other_user_and_sends_webapp_for_owner(monkeypatch):

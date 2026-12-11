@@ -498,6 +498,7 @@ func TestRuntimeManagedConfigDefinitionsDisableEnvFallback(t *testing.T) {
 		"TV_CALENDAR_SYNC_SCHEDULE",
 		"TELEGRAM_ADMIN_CHAT_ID",
 		"TELEGRAM_GROUP_CHAT_ID",
+		"telegram_group_verify_skip_premium",
 		"turnstile_login_enabled",
 		"turnstile_site_key",
 		"turnstile_expected_hostname",

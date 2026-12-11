@@ -52,6 +52,7 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 | `telegram_group_verify_timeout_seconds` | 否 | 否 | 入群网页验证超时时长（秒，范围 30–600，默认 `120`） |
 | `telegram_group_verify_timeout_action` | 否 | 否 | 入群验证超时处置动作：`kick`（仅移出，允许重进）或 `ban`（封禁） |
 | `telegram_group_verify_ban_seconds` | 否 | 否 | 超时动作选择 `ban` 时的封禁秒数，`0` 表示永久封禁 |
+| `telegram_group_verify_skip_premium` | 否 | 否 | 入群验证开启时，Telegram Premium 用户（`is_premium=true`）免验证直接放行并发送欢迎语，不写验证记录（默认 `false`） |
 | `email_verification` | 否 | 否 | 是否启用注册邮箱验证码 |
 | `registration_allowed_email_domains` | 否 | 否 | 注册邮箱域名白名单（multiline，每行一个域名，精确匹配，不做后缀匹配）；留空表示不限制 |
 | `turnstile_login_enabled` | 否 | 否 | 是否启用登录 Turnstile 人机校验 |

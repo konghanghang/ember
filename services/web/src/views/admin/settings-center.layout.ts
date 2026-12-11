@@ -142,7 +142,8 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
           'telegram_group_verify_enabled',
           'telegram_group_verify_timeout_seconds',
           'telegram_group_verify_timeout_action',
-          'telegram_group_verify_ban_seconds'
+          'telegram_group_verify_ban_seconds',
+          'telegram_group_verify_skip_premium'
         ]
       }
     ]
@@ -258,7 +259,8 @@ const DEPENDENT_ITEM_RULES: Record<string, { parentKey: string; expectedValue: b
   TELEGRAM_RETENTION_REMINDER_LEAD_DAYS: { parentKey: 'TELEGRAM_RETENTION_REMINDER_ENABLED', expectedValue: true },
   telegram_group_verify_timeout_seconds: { parentKey: 'telegram_group_verify_enabled', expectedValue: true },
   telegram_group_verify_timeout_action: { parentKey: 'telegram_group_verify_enabled', expectedValue: true },
-  telegram_group_verify_ban_seconds: { parentKey: 'telegram_group_verify_enabled', expectedValue: true }
+  telegram_group_verify_ban_seconds: { parentKey: 'telegram_group_verify_enabled', expectedValue: true },
+  telegram_group_verify_skip_premium: { parentKey: 'telegram_group_verify_enabled', expectedValue: true }
 }
 
 export const LOGIN_PROTECTION_AFFECTING_KEYS = new Set([
