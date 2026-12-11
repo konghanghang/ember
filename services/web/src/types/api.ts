@@ -35,6 +35,35 @@ export interface MediaLibraryOption {
   itemCount?: number
 }
 
+/** 全局默认媒体库顺序；libraries 已按展示顺序排列（已保存顺序在前，未保存的库追加在末尾）。 */
+export interface DefaultMediaLibraryOrder {
+  configured: boolean
+  libraries: MediaLibraryOption[]
+}
+
+export interface DefaultMediaLibraryOrderApplyPreview {
+  affectedUserCount: number
+}
+
+export type DefaultMediaLibraryOrderApplyState = 'idle' | 'running' | 'completed'
+
+export interface DefaultMediaLibraryOrderApplyFailure {
+  userId: string
+  username: string
+  error: string
+}
+
+/** 默认顺序批量应用的最近一次状态，进度只保存在 API 进程内存。 */
+export interface DefaultMediaLibraryOrderApplyStatus {
+  status: DefaultMediaLibraryOrderApplyState
+  total: number
+  completed: number
+  failed: number
+  startedAt?: string
+  finishedAt?: string
+  failures: DefaultMediaLibraryOrderApplyFailure[]
+}
+
 export type EmbyPolicySyncStatus = 'pending' | 'processing' | 'synced' | 'partial_failed' | 'failed' | 'out_of_sync'
 
 export type PlanGroupMediaLibraryUpdateMode = 'deferred' | 'batch'

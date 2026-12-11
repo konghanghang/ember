@@ -174,6 +174,44 @@ class ApiClientRetryTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(url.endswith("/api/v1/internal/telegram/media-libraries/preferences"))
         self.assertEqual(request_mock.await_args.kwargs["json"], {"telegramId": 1001})
 
+    async def test_get_media_library_order_posts_telegram_id(self) -> None:
+        request = httpx.Request("POST", "https://example.com")
+        response = httpx.Response(200, request=request, json={"data": {"libraries": []}})
+
+        with patch.object(api_client, "_request", AsyncMock(return_value=(response, 12.0))) as request_mock:
+            payload = await api_client.get_media_library_order(1001)
+
+        self.assertEqual(payload, {"data": {"libraries": []}})
+        _, method, url = request_mock.await_args.args
+        self.assertEqual(method, "POST")
+        self.assertTrue(url.endswith("/api/v1/internal/telegram/media-libraries/order"))
+        self.assertEqual(request_mock.await_args.kwargs["json"], {"telegramId": 1001})
+        self.assertEqual(request_mock.await_args.kwargs["headers"], api_client._INTERNAL_HEADERS)
+
+    async def test_update_media_library_order_puts_full_id_list(self) -> None:
+        request = httpx.Request("PUT", "https://example.com")
+        response = httpx.Response(200, request=request, json={"data": {"libraries": [{"id": "b"}, {"id": "a"}]}})
+
+        with patch.object(api_client, "_request", AsyncMock(return_value=(response, 12.0))) as request_mock:
+            payload = await api_client.update_media_library_order(1001, ["b", "a"])
+
+        self.assertEqual(payload["data"]["libraries"][0]["id"], "b")
+        _, method, url = request_mock.await_args.args
+        self.assertEqual(method, "PUT")
+        self.assertTrue(url.endswith("/api/v1/internal/telegram/media-libraries/order"))
+        self.assertEqual(request_mock.await_args.kwargs["json"], {"telegramId": 1001, "libraryIds": ["b", "a"]})
+
+    async def test_media_library_order_surfaces_error_status(self) -> None:
+        for status in (400, 404, 503):
+            request = httpx.Request("PUT", "https://example.com")
+            response = httpx.Response(status, request=request, json={"error": "失败原因"})
+            with self.subTest(status=status), patch.object(api_client, "_request", AsyncMock(return_value=(response, 1.0))):
+                payload = await api_client.update_media_library_order(1001, ["a"])
+            self.assertEqual(payload, {"error": "失败原因", "status": status})
+
+        with patch.object(api_client, "_request", AsyncMock(return_value=(None, 1.0))):
+            self.assertIsNone(await api_client.get_media_library_order(1001))
+
     async def test_search_tmdb_uses_internal_proxy_headers(self) -> None:
         request = httpx.Request("GET", "https://example.com")
         response = httpx.Response(200, request=request, json={"data": [], "total": 0})

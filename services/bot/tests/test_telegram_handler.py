@@ -1121,6 +1121,198 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         query.answer.assert_awaited_once_with("操作失败：同步任务处理中", show_alert=True)
         message.reply_text.assert_not_called()
 
+    def _order_payload(self, *ids: str) -> dict:
+        names = {"a" * 32: "电影", "b" * 32: "剧集", "c" * 32: "动漫"}
+        return {"data": {"libraries": [{"id": item, "name": names[item], "type": "movies"} for item in ids]}}
+
+    def _order_query(self, data: str) -> _StubQuery:
+        message = _StubMessage(chat_id=1001, user_id=1001, message_id=88, text="旧面板", text_html="<b>旧面板</b>")
+        return _StubQuery(data=data, user_id=1001, message=message)
+
+    async def test_library_settings_panel_has_order_button(self) -> None:
+        _text, keyboard = telegram_handler._format_library_settings({"libraries": []})
+
+        callbacks = [button.callback_data for button in keyboard.inline_keyboard[-1]]
+        self.assertEqual(callbacks, [telegram_handler.LIBRARY_RESET_CALLBACK, telegram_handler.LIBRARY_ORDER_OPEN_CALLBACK])
+
+    async def test_format_library_order_disables_boundary_moves(self) -> None:
+        ids = ["a" * 32, "b" * 32, "c" * 32]
+        items = telegram_handler._library_order_items(self._order_payload(*ids))
+
+        text, keyboard = telegram_handler._format_library_order(items)
+
+        self.assertIn("1. 电影", text)
+        self.assertIn("3. 动漫", text)
+        rows = keyboard.inline_keyboard
+        self.assertEqual(len(rows), 4)
+        noop = telegram_handler.LIBRARY_ORDER_NOOP_CALLBACK
+        self.assertEqual(rows[0][0].callback_data, noop)
+        self.assertTrue(rows[0][2].callback_data.startswith(f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}d:0:"))
+        self.assertTrue(rows[1][0].callback_data.startswith(f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}u:1:"))
+        self.assertEqual(rows[2][2].callback_data, noop)
+        self.assertEqual(rows[-1][0].callback_data, telegram_handler.LIBRARY_ORDER_BACK_CALLBACK)
+        for row in rows:
+            for button in row:
+                self.assertLessEqual(len(button.callback_data.encode("utf-8")), 64)
+                self.assertNotIn("a" * 32, button.callback_data)
+
+    async def test_library_order_open_renders_current_order(self) -> None:
+        query = self._order_query(telegram_handler.LIBRARY_ORDER_OPEN_CALLBACK)
+        payload = self._order_payload("b" * 32, "a" * 32)
+
+        with patch.object(telegram_handler.api_client, "get_media_library_order", AsyncMock(return_value=payload)) as order_mock:
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        order_mock.assert_awaited_once_with(1001)
+        text = query.edit_message_text.await_args.kwargs["text"]
+        self.assertLess(text.index("剧集"), text.index("电影"))
+        query.answer.assert_awaited_once_with()
+
+    async def test_library_order_move_puts_swapped_full_list(self) -> None:
+        ids = ["a" * 32, "b" * 32, "c" * 32]
+        fingerprint = telegram_handler._library_order_fingerprint(ids)
+        query = self._order_query(f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}d:0:{fingerprint}")
+        moved = ["b" * 32, "a" * 32, "c" * 32]
+
+        with (
+            patch.object(telegram_handler.api_client, "get_media_library_order", AsyncMock(return_value=self._order_payload(*ids))),
+            patch.object(
+                telegram_handler.api_client,
+                "update_media_library_order",
+                AsyncMock(return_value=self._order_payload(*moved)),
+            ) as update_mock,
+        ):
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        update_mock.assert_awaited_once_with(1001, moved)
+        text = query.edit_message_text.await_args.kwargs["text"]
+        self.assertIn("1. 剧集", text)
+        self.assertIn("2. 电影", text)
+        query.answer.assert_awaited_once_with("已调整")
+
+    async def test_library_order_move_up_last_item(self) -> None:
+        ids = ["a" * 32, "b" * 32, "c" * 32]
+        fingerprint = telegram_handler._library_order_fingerprint(ids)
+        query = self._order_query(f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}u:2:{fingerprint}")
+
+        with (
+            patch.object(telegram_handler.api_client, "get_media_library_order", AsyncMock(return_value=self._order_payload(*ids))),
+            patch.object(
+                telegram_handler.api_client,
+                "update_media_library_order",
+                AsyncMock(return_value=self._order_payload("a" * 32, "c" * 32, "b" * 32)),
+            ) as update_mock,
+        ):
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        update_mock.assert_awaited_once_with(1001, ["a" * 32, "c" * 32, "b" * 32])
+
+    async def test_library_order_stale_panel_refreshes_without_write(self) -> None:
+        stale = telegram_handler._library_order_fingerprint(["a" * 32, "b" * 32])
+        query = self._order_query(f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}d:0:{stale}")
+
+        with (
+            patch.object(
+                telegram_handler.api_client,
+                "get_media_library_order",
+                AsyncMock(return_value=self._order_payload("b" * 32, "a" * 32)),
+            ),
+            patch.object(telegram_handler.api_client, "update_media_library_order", AsyncMock()) as update_mock,
+        ):
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        update_mock.assert_not_awaited()
+        query.edit_message_text.assert_awaited_once()
+        query.answer.assert_awaited_once_with("媒体库顺序已变化，已刷新", show_alert=True)
+
+    async def test_library_order_boundary_move_does_not_write(self) -> None:
+        ids = ["a" * 32, "b" * 32]
+        fingerprint = telegram_handler._library_order_fingerprint(ids)
+        query = self._order_query(f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}u:0:{fingerprint}")
+
+        with (
+            patch.object(telegram_handler.api_client, "get_media_library_order", AsyncMock(return_value=self._order_payload(*ids))),
+            patch.object(telegram_handler.api_client, "update_media_library_order", AsyncMock()) as update_mock,
+        ):
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        update_mock.assert_not_awaited()
+        query.answer.assert_awaited_once()
+
+    async def test_library_order_write_errors_answer_with_feedback(self) -> None:
+        ids = ["a" * 32, "b" * 32]
+        fingerprint = telegram_handler._library_order_fingerprint(ids)
+        cases = [
+            ({"error": "媒体库集合不一致", "status": 400}, telegram_handler.LIBRARY_ORDER_CHANGED_TEXT),
+            ({"error": "upstream", "status": 503}, telegram_handler.LIBRARY_ORDER_UNAVAILABLE_TEXT),
+            (None, telegram_handler.LIBRARY_ORDER_UNAVAILABLE_TEXT),
+            ({"error": "未绑定 Emby 账号", "status": 404}, "未绑定 Emby 账号"),
+        ]
+        for result, expected in cases:
+            query = self._order_query(f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}d:0:{fingerprint}")
+            with (
+                self.subTest(expected=expected),
+                patch.object(telegram_handler.api_client, "get_media_library_order", AsyncMock(return_value=self._order_payload(*ids))),
+                patch.object(telegram_handler.api_client, "update_media_library_order", AsyncMock(return_value=result)),
+            ):
+                await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+                self.assertIn(expected, query.edit_message_text.await_args.kwargs["text"])
+                query.answer.assert_awaited_once_with(f"操作失败：{expected}", show_alert=True)
+
+    async def test_library_order_read_error_answers_even_if_edit_fails(self) -> None:
+        query = self._order_query(telegram_handler.LIBRARY_ORDER_OPEN_CALLBACK)
+        query.edit_message_text.side_effect = RuntimeError("edit failed")
+
+        with patch.object(
+            telegram_handler.api_client,
+            "get_media_library_order",
+            AsyncMock(return_value={"error": "未绑定 Emby 账号", "status": 404}),
+        ):
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        query.answer.assert_awaited_once_with("操作失败：未绑定 Emby 账号", show_alert=True)
+
+    async def test_library_order_back_returns_to_settings_panel(self) -> None:
+        query = self._order_query(telegram_handler.LIBRARY_ORDER_BACK_CALLBACK)
+        settings = {"data": {"enabledCount": 1, "templateCount": 1, "libraries": [{"id": "lib-a", "name": "电影", "enabled": True}]}}
+
+        with patch.object(
+            telegram_handler.api_client,
+            "get_media_library_settings",
+            AsyncMock(return_value=settings),
+        ) as settings_mock:
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        settings_mock.assert_awaited_once_with(1001)
+        self.assertIn("媒体库显示设置", query.edit_message_text.await_args.kwargs["text"])
+        query.answer.assert_awaited_once_with()
+
+    async def test_library_order_noop_and_invalid_callbacks_only_answer(self) -> None:
+        for data, expected_args, expected_kwargs in [
+            (telegram_handler.LIBRARY_ORDER_NOOP_CALLBACK, (), {}),
+            (f"{telegram_handler.LIBRARY_ORDER_MOVE_PREFIX}x:abc", ("操作无效",), {"show_alert": True}),
+        ]:
+            query = self._order_query(data)
+            with (
+                self.subTest(data=data),
+                patch.object(telegram_handler.api_client, "get_media_library_order", AsyncMock()) as order_mock,
+            ):
+                await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+            order_mock.assert_not_awaited()
+            query.answer.assert_awaited_once_with(*expected_args, **expected_kwargs)
+
+    async def test_library_order_callback_rejects_group_chat(self) -> None:
+        message = _StubMessage(chat_id=-1001, user_id=1001, chat_type="group")
+        query = _StubQuery(data=telegram_handler.LIBRARY_ORDER_OPEN_CALLBACK, user_id=1001, message=message)
+
+        with patch.object(telegram_handler.api_client, "get_media_library_order", AsyncMock()) as order_mock:
+            await telegram_handler.handle_libraries_callback(_StubUpdate(callback_query=query), None)
+
+        order_mock.assert_not_awaited()
+        query.answer.assert_awaited_once_with("请在私聊中使用此功能", show_alert=True)
+
     async def test_handle_start_without_args_sends_main_menu(self) -> None:
         message = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")
         update = _StubUpdate(message=message)

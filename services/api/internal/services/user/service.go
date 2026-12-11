@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/models"
@@ -57,6 +58,7 @@ type UserServiceDeps struct {
 	RecordPolicyFailure       func(userID, reason string, cause error) error
 	RevokeUserTokens          func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
 	RevokePersonalP115Account func(context.Context, string) error
+	ApplyDefaultViewOrder     func(user *models.User)
 }
 
 // UserService 用户服务
@@ -80,6 +82,7 @@ type UserService struct {
 	recordPolicyFailure       func(userID, reason string, cause error) error
 	revokeUserTokens          func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
 	revokePersonalP115Account func(context.Context, string) error
+	applyDefaultViewOrder     func(user *models.User)
 }
 
 func NewUserService() *UserService {
@@ -111,6 +114,7 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 		recordPolicyFailure:       deps.RecordPolicyFailure,
 		revokeUserTokens:          deps.RevokeUserTokens,
 		revokePersonalP115Account: deps.RevokePersonalP115Account,
+		applyDefaultViewOrder:     deps.ApplyDefaultViewOrder,
 	}
 
 	if service.emailVerifier == nil {
@@ -233,7 +237,18 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 			return revoker.RevokePersonalAccount(ctx, userID)
 		}
 	}
+	if service.applyDefaultViewOrder == nil {
+		service.applyDefaultViewOrder = scheduleDefaultViewOrder
+	}
 	return service
+}
+
+// scheduleDefaultViewOrder 异步为新用户写入全局默认媒体库顺序，失败只记日志。
+func scheduleDefaultViewOrder(user *models.User) {
+	target := policypkg.ViewOrderTargetUser{ID: user.ID, Username: user.Username, EmbyID: user.EmbyID, PlanGroup: user.PlanGroup}
+	async.SafeGo("user.applyDefaultViewOrder", func() {
+		policypkg.GetSharedDefaultViewOrderService().ApplyToNewUser(target)
+	})
 }
 
 func (s *UserService) getEmailVerifier() emailVerifier {

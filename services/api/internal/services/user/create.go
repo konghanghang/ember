@@ -94,6 +94,9 @@ func (s *UserService) CreateUserByAdmin(req *AdminCreateUserRequest) (*UserView,
 		s.cleanupAdminCreatedLocalUser(user.ID, username)
 		return nil, err
 	}
+	if s.applyDefaultViewOrder != nil {
+		s.applyDefaultViewOrder(user)
+	}
 
 	log.Printf("[User] 后台创建用户成功: userID=%s username=%s embyId=%s planGroup=%s neverExpire=%t expiresAt=%s",
 		user.ID, user.Username, user.EmbyID, planGroup.Key, req.NeverExpire, formatAdminCreateExpiryForLog(user.ExpiresAt))

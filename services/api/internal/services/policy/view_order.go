@@ -9,6 +9,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/models"
+	"gorm.io/gorm"
 )
 
 var (
@@ -36,8 +37,9 @@ type UserViewOrder struct {
 
 // ViewOrderService 读写 Emby UserConfiguration.OrderedViews；顺序只保存在 Emby，Ember 不落库。
 type ViewOrderService struct {
-	emby          viewOrderEmbyClient
-	resolveEmbyID func(userID string) (string, error)
+	emby                  viewOrderEmbyClient
+	resolveEmbyID         func(userID string) (string, error)
+	resolveTelegramUserID func(telegramID int64) (string, error)
 }
 
 // NewViewOrderService 使用数据库中的用户绑定关系创建媒体库顺序服务。
@@ -47,7 +49,7 @@ func NewViewOrderService(emby viewOrderEmbyClient) *ViewOrderService {
 
 // NewViewOrderServiceWithDeps 以可替换的 Emby 客户端与用户映射创建服务，供测试注入。
 func NewViewOrderServiceWithDeps(emby viewOrderEmbyClient, resolve func(userID string) (string, error)) *ViewOrderService {
-	return &ViewOrderService{emby: emby, resolveEmbyID: resolve}
+	return &ViewOrderService{emby: emby, resolveEmbyID: resolve, resolveTelegramUserID: lookupTelegramUserID}
 }
 
 // GetUserViewOrder 返回用户当前可见媒体库，顺序以 Emby Views 返回为准。
@@ -91,6 +93,24 @@ func (s *ViewOrderService) SaveUserViewOrder(userID string, libraryIDs []string)
 	log.Printf("[ViewOrder] 已保存用户媒体库顺序: userId=%s embyId=%s libraries=%d", userID, embyID, len(ordered))
 
 	return s.GetUserViewOrder(userID)
+}
+
+// GetTelegramUserViewOrder 按 telegramId 定位绑定用户后读取其媒体库顺序。
+func (s *ViewOrderService) GetTelegramUserViewOrder(telegramID int64) (*UserViewOrder, error) {
+	userID, err := s.resolveTelegramUserID(telegramID)
+	if err != nil {
+		return nil, err
+	}
+	return s.GetUserViewOrder(userID)
+}
+
+// SaveTelegramUserViewOrder 按 telegramId 定位绑定用户后保存其媒体库顺序，校验与写入语义同用户端。
+func (s *ViewOrderService) SaveTelegramUserViewOrder(telegramID int64, libraryIDs []string) (*UserViewOrder, error) {
+	userID, err := s.resolveTelegramUserID(telegramID)
+	if err != nil {
+		return nil, err
+	}
+	return s.SaveUserViewOrder(userID, libraryIDs)
 }
 
 // readViews 读取用户 Views；顺序以 Guid 标识，任一视图缺少 Guid 时不继续读写。
@@ -196,4 +216,16 @@ func lookupUserEmbyID(userID string) (string, error) {
 		return "", err
 	}
 	return user.EmbyID, nil
+}
+
+// lookupTelegramUserID 返回绑定该 telegramId 的本地用户 ID；未绑定时返回 ErrTelegramNotBound。
+func lookupTelegramUserID(telegramID int64) (string, error) {
+	var user models.User
+	if err := db.DB.Select("id").Where("telegram_id = ?", telegramID).First(&user).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", ErrTelegramNotBound
+		}
+		return "", err
+	}
+	return user.ID, nil
 }

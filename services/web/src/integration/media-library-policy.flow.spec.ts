@@ -209,6 +209,7 @@ function mountPlanGroupsView() {
         },
       },
       stubs: {
+        DefaultLibraryOrderCard: true,
         EmberEmptyStateCard: passthroughStub,
         EmberFormDialog: passthroughStub,
         EmberPageHeaderCard: passthroughStub,

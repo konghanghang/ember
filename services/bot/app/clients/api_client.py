@@ -459,6 +459,67 @@ async def reset_media_library_preferences(telegram_id: int) -> Optional[dict]:
     return {"error": payload.get("error", "恢复分组默认失败"), "status": response.status_code}
 
 
+async def get_media_library_order(telegram_id: int) -> Optional[dict]:
+    """查询 Telegram 绑定用户当前首页媒体库顺序，返回后端完整 DTO。"""
+    endpoint = "get_media_library_order"
+    url = f"{API_URL}/api/v1/internal/telegram/media-libraries/order"
+    response, elapsed_ms = await _request(
+        endpoint,
+        "POST",
+        url,
+        timeout=_DEFAULT_TIMEOUT,
+        headers=_INTERNAL_HEADERS,
+        json={"telegramId": telegram_id},
+        log_fields={"telegramId": telegram_id},
+    )
+    if response is None:
+        return None
+
+    payload = _load_json(
+        response,
+        endpoint,
+        "POST",
+        elapsed_ms=elapsed_ms,
+        telegramId=telegram_id,
+    )
+    if payload is None:
+        return None
+    if response.status_code == 200:
+        return payload
+    return {"error": payload.get("error", "查询媒体库顺序失败"), "status": response.status_code}
+
+
+async def update_media_library_order(telegram_id: int, library_ids: list[str]) -> Optional[dict]:
+    """按完整库 ID 列表覆盖写入首页媒体库顺序，集合校验由 Go API 负责。"""
+    endpoint = "update_media_library_order"
+    url = f"{API_URL}/api/v1/internal/telegram/media-libraries/order"
+    response, elapsed_ms = await _request(
+        endpoint,
+        "PUT",
+        url,
+        timeout=_DEFAULT_TIMEOUT,
+        headers=_INTERNAL_HEADERS,
+        json={"telegramId": telegram_id, "libraryIds": list(library_ids)},
+        log_fields={"telegramId": telegram_id, "libraryCount": len(library_ids)},
+    )
+    if response is None:
+        return None
+
+    payload = _load_json(
+        response,
+        endpoint,
+        "PUT",
+        elapsed_ms=elapsed_ms,
+        telegramId=telegram_id,
+        libraryCount=len(library_ids),
+    )
+    if payload is None:
+        return None
+    if response.status_code == 200:
+        return payload
+    return {"error": payload.get("error", "调整媒体库顺序失败"), "status": response.status_code}
+
+
 async def get_setting(key: str) -> str | None:
     endpoint = "get_setting"
     url = f"{API_URL}/api/v1/internal/settings/{key}"

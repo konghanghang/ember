@@ -179,7 +179,8 @@ services/
 │     │  ├─ policy/
 │     │  │  ├─ effective_policy.go # 普通用户 Emby Policy 统一重算入口
 │     │  │  ├─ media_library_settings.go # 分组媒体库模板、用户偏好和同步批次
-│     │  │  └─ view_order.go     # 用户首页媒体库顺序（按 Views Guid 读写 Emby OrderedViews，不落库）
+│     │  │  ├─ view_order.go     # 用户首页媒体库顺序（按 Views Guid 读写 Emby OrderedViews，不落库）
+│     │  │  └─ default_view_order.go # 全局默认媒体库顺序、新用户写入与进程内批量应用
 │     │  ├─ device.go            # DeviceService（设备管理）
 │     │  ├─ tvcalendar/
 │     │  │  └─ service.go        # TVCalendarService（追剧日历）
@@ -290,6 +291,7 @@ services/
 │  │        ├─ RedemptionHistoryView.vue # 兑换历史
 │  │        ├─ PaymentCenterView.vue # 计费中心（付费方案 + 支付记录 + 兑换码 + 兑换记录 + 套餐分组）
 │  │        ├─ PlanGroupsView.vue # 用户分组 / 权益模板管理
+│  │        ├─ DefaultLibraryOrderCard.vue # 套餐分组页顶部「默认媒体库顺序」卡片（排序、批量应用进度与重试）
 │  │        ├─ SettingsView.vue  # 设置中心
 │  │        ├─ AdminConfigItemField.vue / useAdminConfigEditor.ts # 设置中心与群管入群设置共用的配置项渲染与草稿保存
 │  │        ├─ TelegramModerationView.vue # Telegram 群管（入群设置 + 关键词回复 + 验证记录 + 封禁名单）
@@ -682,6 +684,14 @@ Stripe 一次性支付流程管理。
 - 开放注册试用为 0 不创建权益；邀请码注册只发码指定组的期限；管理员可对指定组延长、设到期日/永久或撤销。
 - 存量用户按当前授权回填，不重放支付。空期限按既有永久语义映射，分组不自动猜等级；已持有权益和历史记录保留，旧码统一失效，新码不受迁移重跑影响。
 - 具体升级步骤见 [权益改版升级说明](runbooks/entitlements-upgrade.md)。
+
+### 5.16.2 默认媒体库顺序（`services/policy/default_view_order.go`）
+
+- 全局默认顺序存于 `settings` 表键 `emby_default_view_order`（媒体库 `Guid` 的 JSON 数组），不注册进设置中心；缺失或空数组视为未配置，无表结构变更。
+- 管理端读取时列出 Emby 当前全部媒体库：已保存顺序在前，未列入的库按现有媒体库接口的名称排序追加，已删除的库自动丢弃；保存要求提交当前全部库的完整排列，否则 `400`。
+- 新用户：后台创建在 `syncEmbyPolicy` 之后、自助注册在 `persistRegisteredUser` 之后，以 `async.SafeGo` 异步写入；可见库按数据库 `resolveEnabledLibraryIDs` 计算，顺序为默认顺序中的可见库再追加其余可见库，只替换 `OrderedViews` 后整体回写。未配置跳过，失败只记日志，不影响创建结果。
+- 批量应用：目标为 `role=user` 且已绑定 `emby_id` 的用户（含禁用与过期），快照默认顺序与用户后串行写入，不并发访问 Emby；状态只保存在进程内存（`completed` 为已处理数，含失败），重启后丢失，进程内互斥只在单个 API 实例内有效。重试只处理上次失败用户并使用当前默认顺序。
+- Bot 通过 Internal API 按 `telegramId` 复用 `ViewOrderService` 读写用户自己的顺序。
 
 ### 5.17 错误定义（按业务拆分）
 

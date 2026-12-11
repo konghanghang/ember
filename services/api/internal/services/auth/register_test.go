@@ -437,3 +437,30 @@ func TestPermanentInviteRegistration(t *testing.T) {
 		t.Errorf("permanent invite must have no expiry, got %v", user.ExpiresAt)
 	}
 }
+
+func TestApplyRegisteredUserDefaultViewOrderInvokesHook(t *testing.T) {
+	var hooked *models.User
+	service := &AuthService{applyDefaultViewOrderFn: func(user *models.User) { hooked = user }}
+	planGroup := "DEFAULT"
+	user := &models.User{ID: "user_1", EmbyID: "emby_1", PlanGroup: &planGroup}
+
+	service.applyRegisteredUserDefaultViewOrder(user)
+	if hooked != user {
+		t.Fatalf("expected hook to receive registered user, got %+v", hooked)
+	}
+
+	(&AuthService{}).applyRegisteredUserDefaultViewOrder(user)
+	service.applyRegisteredUserDefaultViewOrder(nil)
+	if hooked != user {
+		t.Fatalf("nil user must not invoke hook")
+	}
+}
+
+func TestNewAuthServiceWithDepsWiresDefaultViewOrderHook(t *testing.T) {
+	called := false
+	service := NewAuthServiceWithDeps(AuthServiceDeps{ApplyDefaultViewOrder: func(*models.User) { called = true }})
+	service.applyRegisteredUserDefaultViewOrder(&models.User{ID: "user_1"})
+	if !called {
+		t.Fatalf("injected default view order hook must be used")
+	}
+}

@@ -101,7 +101,7 @@ cp .env.example .env.local
 
 - `/bind`
 - `/info`
-- `/libraries`
+- `/libraries`（含「调整顺序」面板）
 - `/redeem`
 - `/resetpw`
 - `/search`（电影直接确认订阅，电视剧先选季再确认）

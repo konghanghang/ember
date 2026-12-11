@@ -10,6 +10,7 @@ import (
 	"github.com/konghang/ember/backend/internal/apiroutes"
 	"github.com/konghang/ember/backend/internal/common"
 	apihandlers "github.com/konghang/ember/backend/internal/handlers"
+	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 )
 
 func TestPasswordResetClosedLoopRoutesAreRegistered(t *testing.T) {
@@ -236,5 +237,66 @@ func TestP115CleanupCapacityRoutesRequireLogin(t *testing.T) {
 		if recorder.Code != http.StatusUnauthorized {
 			t.Fatalf("expected cleanup capacity route to require login: target=%s status=%d", target, recorder.Code)
 		}
+	}
+}
+
+type routeTestTelegramViewOrder struct{ calls int }
+
+func (f *routeTestTelegramViewOrder) GetTelegramUserViewOrder(int64) (*policypkg.UserViewOrder, error) {
+	f.calls++
+	return &policypkg.UserViewOrder{Libraries: []policypkg.UserViewOrderItem{}}, nil
+}
+
+func (f *routeTestTelegramViewOrder) SaveTelegramUserViewOrder(int64, []string) (*policypkg.UserViewOrder, error) {
+	f.calls++
+	return &policypkg.UserViewOrder{Libraries: []policypkg.UserViewOrderItem{}}, nil
+}
+
+func TestMediaLibraryOrderRoutesAreRegisteredAndDispatched(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	t.Setenv("INTERNAL_API_SECRET", "0123456789abcdef0123456789abcdef")
+	if err := common.InitInternalAPISecret(); err != nil {
+		t.Fatalf("InitInternalAPISecret() error = %v", err)
+	}
+
+	telegramOrder := &routeTestTelegramViewOrder{}
+	router := gin.New()
+	registerRoutes(router, &appHandlers{
+		mediaLibraryOrder: apihandlers.NewMediaLibraryOrderHandlerWithDeps(policypkg.NewDefaultViewOrderService(policypkg.DefaultViewOrderDeps{}), telegramOrder),
+	})
+
+	registered := make(map[string]struct{})
+	for _, route := range router.Routes() {
+		registered[route.Method+" "+route.Path] = struct{}{}
+	}
+	expected := []string{
+		"GET /api/v1/admin/media-libraries/default-order",
+		"PUT /api/v1/admin/media-libraries/default-order",
+		"GET /api/v1/admin/media-libraries/default-order/apply-preview",
+		"POST /api/v1/admin/media-libraries/default-order/apply",
+		"GET /api/v1/admin/media-libraries/default-order/apply-status",
+		"POST /api/v1/admin/media-libraries/default-order/apply-retry-failed",
+		"POST /api/v1/internal/telegram/media-libraries/order",
+		"PUT /api/v1/internal/telegram/media-libraries/order",
+		"PUT /api/v1/internal/telegram/media-libraries/:libraryId/toggle",
+	}
+	for _, route := range expected {
+		if _, ok := registered[route]; !ok {
+			t.Fatalf("route is not registered: %s", route)
+		}
+	}
+
+	for _, method := range []string{http.MethodPost, http.MethodPut} {
+		req := httptest.NewRequest(method, "/api/v1/internal/telegram/media-libraries/order", strings.NewReader(`{"telegramId":1,"libraryIds":[]}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Internal-Secret", "0123456789abcdef0123456789abcdef")
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, req)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("%s order route must reach order handler: status=%d body=%s", method, recorder.Code, recorder.Body.String())
+		}
+	}
+	if telegramOrder.calls != 2 {
+		t.Fatalf("expected order handler to be called twice, got %d", telegramOrder.calls)
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/konghang/ember/backend/internal/services/p115ops"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
+	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 )
 
 type multiCloser []io.Closer
@@ -59,6 +60,7 @@ type appHandlers struct {
 	p115Account         *handlers.P115AccountHandler
 	p115TransferTask    *handlers.P115TransferTaskHandler
 	p115UserAccount     *handlers.P115UserAccountHandler
+	mediaLibraryOrder   *handlers.MediaLibraryOrderHandler
 }
 
 func newAppHandlers() (*appHandlers, error) {
@@ -120,5 +122,6 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		p115Account:         handlers.NewP115AccountHandler(p115AccountService),
 		p115TransferTask:    handlers.NewP115TransferTaskHandler(p115ops.NewTransferTaskService()),
 		p115UserAccount:     handlers.NewP115UserAccountHandler(p115AccountService),
+		mediaLibraryOrder:   handlers.NewMediaLibraryOrderHandler(policypkg.GetSharedDefaultViewOrderService()),
 	}, nil
 }

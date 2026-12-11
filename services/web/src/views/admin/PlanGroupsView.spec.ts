@@ -208,6 +208,7 @@ function mountView(actionRows?: ManagedPlanGroup[], realNumericInputs = false) {
         },
       },
       stubs: {
+        DefaultLibraryOrderCard: true,
         EmberEmptyStateCard: passthroughStub,
         EmberFormDialog: passthroughStub,
         EmberPageHeaderCard: passthroughStub,

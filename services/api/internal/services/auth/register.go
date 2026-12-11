@@ -6,12 +6,14 @@ import (
 	"log"
 	"strings"
 
+	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/common"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	emailpkg "github.com/konghang/ember/backend/internal/services/email"
+	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 	userpkg "github.com/konghang/ember/backend/internal/services/user"
 )
@@ -58,6 +60,7 @@ func (s *AuthService) RegisterUser(req *RegisterUserRequest) (*RegisterUserRespo
 		return nil, err
 	}
 
+	s.applyRegisteredUserDefaultViewOrder(user)
 	s.notifyNewRegistration(*user, prepared.mode)
 
 	token, err := common.GenerateToken(user.ID, user.Username, "user", common.ComputePasswordSignature(user.Password))
@@ -70,6 +73,22 @@ func (s *AuthService) RegisterUser(req *RegisterUserRequest) (*RegisterUserRespo
 		User:             user,
 		PolicySyncStatus: policySyncStatus,
 	}, nil
+}
+
+// applyRegisteredUserDefaultViewOrder 在注册落库与 Policy 同步之后触发默认媒体库顺序写入；钩子不返回错误，不影响注册结果。
+func (s *AuthService) applyRegisteredUserDefaultViewOrder(user *models.User) {
+	if s.applyDefaultViewOrderFn == nil || user == nil {
+		return
+	}
+	s.applyDefaultViewOrderFn(user)
+}
+
+// scheduleRegisteredUserDefaultViewOrder 异步为注册用户写入全局默认媒体库顺序，失败只记日志。
+func scheduleRegisteredUserDefaultViewOrder(user *models.User) {
+	target := policypkg.ViewOrderTargetUser{ID: user.ID, Username: user.Username, EmbyID: user.EmbyID, PlanGroup: user.PlanGroup}
+	async.SafeGo("auth.applyDefaultViewOrder", func() {
+		policypkg.GetSharedDefaultViewOrderService().ApplyToNewUser(target)
+	})
 }
 
 // createEmbyUserForRegistration 创建注册用户对应的 Emby 账号。

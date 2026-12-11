@@ -52,13 +52,16 @@ func handlePolicyError(c *gin.Context, err error) {
 		errors.Is(err, policypkg.ErrLibraryIDInvalid),
 		errors.Is(err, policypkg.ErrLibraryOutsideTemplate),
 		errors.Is(err, policypkg.ErrPolicyTemplateInvalid),
-		errors.Is(err, policypkg.ErrUserEmbyNotBound):
+		errors.Is(err, policypkg.ErrUserEmbyNotBound),
+		errors.Is(err, policypkg.ErrDefaultViewOrderNotConfigured),
+		errors.Is(err, policypkg.ErrDefaultViewOrderNoFailures):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, policypkg.ErrViewOrderMismatch):
 		c.JSON(http.StatusBadRequest, gin.H{"error": policypkg.ErrViewOrderMismatch.Error()})
 	case errors.Is(err, policypkg.ErrViewOrderUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": policypkg.ErrViewOrderUnavailable.Error()})
-	case errors.Is(err, policypkg.ErrActivePolicySyncTask):
+	case errors.Is(err, policypkg.ErrActivePolicySyncTask),
+		errors.Is(err, policypkg.ErrDefaultViewOrderBatchRunning):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, policypkg.ErrPlanGroupNotFound),
 		errors.Is(err, policypkg.ErrDefaultPlanGroupNotFound),

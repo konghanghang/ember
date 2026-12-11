@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import logging
 import secrets
 import time
@@ -72,6 +73,12 @@ LIBRARY_CALLBACK_PREFIX = "lib:toggle:"
 LIBRARY_DISABLE_CONFIRM_PREFIX = "lib:confirm:"
 LIBRARY_DISABLE_CANCEL_CALLBACK = "lib:cancel"
 LIBRARY_RESET_CALLBACK = "lib:reset"
+LIBRARY_ORDER_OPEN_CALLBACK = "lib:order"
+LIBRARY_ORDER_BACK_CALLBACK = "lib:order:back"
+LIBRARY_ORDER_NOOP_CALLBACK = "lib:order:noop"
+LIBRARY_ORDER_MOVE_PREFIX = "lib:order:mv:"
+LIBRARY_ORDER_UNAVAILABLE_TEXT = "媒体库顺序暂不可用，请稍后重试"
+LIBRARY_ORDER_CHANGED_TEXT = "媒体库已变化，请重新打开 /libraries"
 LIBRARY_TOKEN_TTL_SECONDS = 900
 LIBRARY_PANEL_DELETE_DELAY_SECONDS = 300
 _library_token_map: dict[str, tuple[str, float]] = {}
@@ -265,7 +272,10 @@ def _format_library_settings(settings: dict[str, Any]) -> tuple[str, InlineKeybo
             [InlineKeyboardButton(button_text[:64], callback_data=f"{LIBRARY_CALLBACK_PREFIX}{token}")]
         )
 
-    keyboard_rows.append([InlineKeyboardButton("↩️ 恢复分组默认", callback_data=LIBRARY_RESET_CALLBACK)])
+    keyboard_rows.append([
+        InlineKeyboardButton("↩️ 恢复分组默认", callback_data=LIBRARY_RESET_CALLBACK),
+        InlineKeyboardButton("🔀 调整顺序", callback_data=LIBRARY_ORDER_OPEN_CALLBACK),
+    ])
     return "\n".join(lines), InlineKeyboardMarkup(keyboard_rows)
 
 
@@ -296,6 +306,116 @@ async def _edit_library_error(query, error_text: str) -> None:
     text = f"{text}\n\n❌ {escape(error_text)}"
     reply_markup = getattr(message, "reply_markup", None)
     await query.edit_message_text(text=text, parse_mode="HTML", reply_markup=reply_markup)
+
+
+def _library_order_items(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """从顺序 DTO 中提取 id/name 列表，丢弃缺少 id 的异常项，保持后端返回顺序。"""
+    libraries = _unwrap_payload_data(payload).get("libraries", [])
+    if not isinstance(libraries, list):
+        return []
+
+    items: list[dict[str, str]] = []
+    for item in libraries:
+        if not isinstance(item, dict):
+            continue
+        library_id = str(item.get("id") or "").strip()
+        if not library_id:
+            continue
+        items.append({"id": library_id, "name": str(item.get("name") or library_id).strip()})
+    return items
+
+
+def _library_order_fingerprint(library_ids: list[str]) -> str:
+    """生成顺序指纹，写进 callbackData 用于识别面板展示的顺序是否已过期。"""
+    return hashlib.sha1("\x1f".join(library_ids).encode("utf-8")).hexdigest()[:8]
+
+
+def _format_library_order(items: list[dict[str, str]]) -> tuple[str, InlineKeyboardMarkup]:
+    """渲染媒体库顺序面板：每行 ⬆️ / 序号名称 / ⬇️，首行不可上移、末行不可下移。"""
+    lines = ["🔀 <b>媒体库显示顺序</b>", ""]
+    if not items:
+        lines.append("当前没有可调整顺序的媒体库。")
+    for index, item in enumerate(items, start=1):
+        lines.append(f"{index}. {escape(item['name'])}")
+
+    # callbackData 只携带位置下标和顺序指纹，避免 32 位 Guid 撑爆 64 字节限制
+    fingerprint = _library_order_fingerprint([item["id"] for item in items])
+    last_index = len(items) - 1
+    keyboard_rows: list[list[InlineKeyboardButton]] = []
+    for index, item in enumerate(items):
+        up_button = (
+            InlineKeyboardButton("⬆️", callback_data=f"{LIBRARY_ORDER_MOVE_PREFIX}u:{index}:{fingerprint}")
+            if index > 0
+            else InlineKeyboardButton("·", callback_data=LIBRARY_ORDER_NOOP_CALLBACK)
+        )
+        down_button = (
+            InlineKeyboardButton("⬇️", callback_data=f"{LIBRARY_ORDER_MOVE_PREFIX}d:{index}:{fingerprint}")
+            if index < last_index
+            else InlineKeyboardButton("·", callback_data=LIBRARY_ORDER_NOOP_CALLBACK)
+        )
+        name_button = InlineKeyboardButton(f"{index + 1}. {item['name']}"[:64], callback_data=LIBRARY_ORDER_NOOP_CALLBACK)
+        keyboard_rows.append([up_button, name_button, down_button])
+
+    keyboard_rows.append([InlineKeyboardButton("↩️ 返回", callback_data=LIBRARY_ORDER_BACK_CALLBACK)])
+    return "\n".join(lines), InlineKeyboardMarkup(keyboard_rows)
+
+
+def _parse_library_order_move(callback_data: str) -> tuple[str, int, str] | None:
+    """解析 lib:order:mv:<u|d>:<index>:<fingerprint>，格式非法时返回 None。"""
+    parts = callback_data[len(LIBRARY_ORDER_MOVE_PREFIX):].split(":")
+    if len(parts) != 3:
+        return None
+    direction, raw_index, fingerprint = parts
+    if direction not in ("u", "d") or not raw_index.isdigit() or not fingerprint:
+        return None
+    return direction, int(raw_index), fingerprint
+
+
+def _move_library_id(library_ids: list[str], index: int, direction: str) -> list[str] | None:
+    """把指定位置的库与相邻项交换，越界（首项上移 / 末项下移）时返回 None。"""
+    target = index - 1 if direction == "u" else index + 1
+    if not (0 <= index < len(library_ids)) or not (0 <= target < len(library_ids)):
+        return None
+    moved = list(library_ids)
+    moved[index], moved[target] = moved[target], moved[index]
+    return moved
+
+
+def _library_order_error_text(result: dict[str, Any] | None, *, on_write: bool) -> str:
+    """把顺序接口失败映射为用户可读提示：写入 400 表示库集合已变化，503 / 无响应为暂不可用。"""
+    if result is None:
+        return LIBRARY_ORDER_UNAVAILABLE_TEXT
+    status = result.get("status")
+    if on_write and status == 400:
+        return LIBRARY_ORDER_CHANGED_TEXT
+    if status == 503:
+        return LIBRARY_ORDER_UNAVAILABLE_TEXT
+    return str(result.get("error") or "操作失败")
+
+
+async def _edit_library_panel(query, text: str, keyboard: InlineKeyboardMarkup) -> None:
+    """编辑媒体库面板消息；编辑失败只记日志，保证调用方仍能应答 callback。"""
+    try:
+        await query.edit_message_text(text=text, parse_mode="HTML", reply_markup=keyboard)
+    except Exception as err:
+        logger.warning(
+            "媒体库面板消息编辑失败 telegramId=%s errorType=%s",
+            query.from_user.id,
+            type(err).__name__,
+        )
+
+
+async def _fail_library_order(query, error_text: str) -> None:
+    """在原消息追加错误并弹窗提示，编辑失败也必须结束 callback 加载态。"""
+    try:
+        await _edit_library_error(query, error_text)
+    except Exception as err:
+        logger.warning(
+            "媒体库顺序错误提示编辑失败 telegramId=%s errorType=%s",
+            query.from_user.id,
+            type(err).__name__,
+        )
+    await query.answer(f"操作失败：{error_text}", show_alert=True)
 
 
 async def _call_api_and_reply(
@@ -1315,6 +1435,10 @@ async def handle_libraries_callback(update: Update, context: ContextTypes.DEFAUL
         await query.answer("请在私聊中使用此功能", show_alert=True)
         return
 
+    if query.data == LIBRARY_ORDER_OPEN_CALLBACK or query.data.startswith("lib:order:"):
+        await _handle_library_order_callback(query)
+        return
+
     if query.data == LIBRARY_RESET_CALLBACK:
         result = await api_client.reset_media_library_preferences(query.from_user.id)
     elif query.data == LIBRARY_DISABLE_CANCEL_CALLBACK:
@@ -1382,6 +1506,77 @@ async def handle_libraries_callback(update: Update, context: ContextTypes.DEFAUL
     text, keyboard = _format_library_settings(_unwrap_payload_data(result))
     await query.edit_message_text(text=text, parse_mode="HTML", reply_markup=keyboard)
     await query.answer("已更新")
+
+
+async def _handle_library_order_callback(query) -> None:
+    """处理媒体库顺序面板的打开、返回与上移/下移，所有分支都会应答 callback。"""
+    data = query.data
+    telegram_id = query.from_user.id
+
+    if data == LIBRARY_ORDER_NOOP_CALLBACK:
+        await query.answer()
+        return
+
+    if data == LIBRARY_ORDER_BACK_CALLBACK:
+        result = await api_client.get_media_library_settings(telegram_id)
+        if result is None or "error" in result:
+            error_text = "媒体库设置暂不可用，请稍后重试" if result is None else str(result.get("error") or "操作失败")
+            await _fail_library_order(query, error_text)
+            return
+        text, keyboard = _format_library_settings(_unwrap_payload_data(result))
+        await _edit_library_panel(query, text, keyboard)
+        await query.answer()
+        return
+
+    move = None
+    if data != LIBRARY_ORDER_OPEN_CALLBACK:
+        move = _parse_library_order_move(data) if data.startswith(LIBRARY_ORDER_MOVE_PREFIX) else None
+        if move is None:
+            await query.answer("操作无效", show_alert=True)
+            return
+
+    # 每次操作都以后端当前顺序为准，避免基于过期面板计算
+    current = await api_client.get_media_library_order(telegram_id)
+    if current is None or "error" in current:
+        logger.warning(
+            "读取媒体库顺序失败 telegramId=%s status=%s",
+            telegram_id,
+            "-" if current is None else current.get("status", "-"),
+        )
+        await _fail_library_order(query, _library_order_error_text(current, on_write=False))
+        return
+
+    items = _library_order_items(current)
+    if move is None:
+        text, keyboard = _format_library_order(items)
+        await _edit_library_panel(query, text, keyboard)
+        await query.answer()
+        return
+
+    direction, index, fingerprint = move
+    library_ids = [item["id"] for item in items]
+    moved_ids = _move_library_id(library_ids, index, direction)
+    if moved_ids is None or fingerprint != _library_order_fingerprint(library_ids):
+        # 面板展示的顺序与后端不一致时只刷新，不写入
+        text, keyboard = _format_library_order(items)
+        await _edit_library_panel(query, text, keyboard)
+        await query.answer("媒体库顺序已变化，已刷新", show_alert=True)
+        return
+
+    result = await api_client.update_media_library_order(telegram_id, moved_ids)
+    if result is None or "error" in result:
+        logger.warning(
+            "写入媒体库顺序失败 telegramId=%s libraryCount=%d status=%s",
+            telegram_id,
+            len(moved_ids),
+            "-" if result is None else result.get("status", "-"),
+        )
+        await _fail_library_order(query, _library_order_error_text(result, on_write=True))
+        return
+
+    text, keyboard = _format_library_order(_library_order_items(result))
+    await _edit_library_panel(query, text, keyboard)
+    await query.answer("已调整")
 
 
 async def handle_redeem(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

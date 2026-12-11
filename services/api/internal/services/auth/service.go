@@ -68,6 +68,7 @@ type AuthServiceDeps struct {
 	Compensation               *accountpkg.EmbyCompensation
 	NewCompensation            func() *accountpkg.EmbyCompensation
 	RevokeUserTokens           func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
+	ApplyDefaultViewOrder      func(user *models.User)
 }
 
 // AuthService 认证服务
@@ -89,6 +90,7 @@ type AuthService struct {
 	compensation               *accountpkg.EmbyCompensation
 	newCompensation            func() *accountpkg.EmbyCompensation
 	revokeUserTokensFn         func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
+	applyDefaultViewOrderFn    func(user *models.User)
 
 	// Emby 绑定 hook：默认走 db.DB，测试时由 newAuthServiceForBinding 注入。
 	findUserByIDForBindingFn func(userID string) (*models.User, error)
@@ -134,6 +136,7 @@ func NewAuthServiceWithDeps(deps AuthServiceDeps) *AuthService {
 		compensation:               deps.Compensation,
 		newCompensation:            deps.NewCompensation,
 		revokeUserTokensFn:         deps.RevokeUserTokens,
+		applyDefaultViewOrderFn:    deps.ApplyDefaultViewOrder,
 	}
 
 	if service.notifier == nil {
@@ -209,6 +212,9 @@ func NewAuthServiceWithDeps(deps AuthServiceDeps) *AuthService {
 			}
 			return revoker.RevokeUserTokens(ctx, userID, reason, actor)
 		}
+	}
+	if service.applyDefaultViewOrderFn == nil {
+		service.applyDefaultViewOrderFn = scheduleRegisteredUserDefaultViewOrder
 	}
 	return service
 }

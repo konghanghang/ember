@@ -141,6 +141,77 @@ func TestCreateUserByAdmin(t *testing.T) {
 			t.Fatalf("expected emby rollback delete, got %q", client.lastDeleteUserID)
 		}
 	})
+
+	t.Run("success triggers default view order hook after policy sync", func(t *testing.T) {
+		client := &stubUserEmbyClient{createUserResp: newTestEmbyUser("emby_3", "ember")}
+		var steps []string
+		var hooked *models.User
+		service := &UserService{
+			findUserByUsername: notFoundUserByName,
+			findUserByEmail:    notFoundUserByEmail,
+			getPlanGroupByKey:  getPlanGroup,
+			newEmbyClient:      func() embyClient { return client },
+			createUser: func(user *models.User) error {
+				user.ID = "user_3"
+				return nil
+			},
+			findUserByID: func(string) (*models.User, error) { return &models.User{ID: "user_3"}, nil },
+			applyPolicy: func(string, string) error {
+				steps = append(steps, "policy")
+				return nil
+			},
+			applyDefaultViewOrder: func(user *models.User) {
+				steps = append(steps, "view_order")
+				hooked = user
+			},
+		}
+
+		resp, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+			Username:    "ember",
+			Email:       "ember@example.com",
+			Password:    "secret123",
+			PlanGroup:   "VIP_A",
+			NeverExpire: true,
+		})
+		if err != nil || resp == nil {
+			t.Fatalf("expected success, got %v", err)
+		}
+		if len(steps) != 2 || steps[0] != "policy" || steps[1] != "view_order" {
+			t.Fatalf("default view order must run after policy sync, got %v", steps)
+		}
+		if hooked == nil || hooked.ID != "user_3" || hooked.EmbyID != "emby_3" || hooked.PlanGroup == nil || *hooked.PlanGroup != "VIP_A" {
+			t.Fatalf("unexpected hooked user: %+v", hooked)
+		}
+		if client.lastDeleteUserID != "" {
+			t.Fatalf("successful creation must not roll back emby user")
+		}
+	})
+
+	t.Run("persistence failure does not trigger default view order hook", func(t *testing.T) {
+		client := &stubUserEmbyClient{createUserResp: newTestEmbyUser("emby_4", "ember")}
+		hooked := false
+		service := &UserService{
+			findUserByUsername:    notFoundUserByName,
+			findUserByEmail:       notFoundUserByEmail,
+			getPlanGroupByKey:     getPlanGroup,
+			newEmbyClient:         func() embyClient { return client },
+			createUser:            func(*models.User) error { return errors.New("boom") },
+			applyDefaultViewOrder: func(*models.User) { hooked = true },
+		}
+
+		if _, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+			Username:    "ember",
+			Email:       "ember@example.com",
+			Password:    "secret123",
+			PlanGroup:   "VIP_A",
+			NeverExpire: true,
+		}); err == nil {
+			t.Fatalf("expected create failure")
+		}
+		if hooked {
+			t.Fatalf("failed creation must not write default view order")
+		}
+	})
 }
 
 func newTestEmbyUser(id, name string) *embyint.EmbyUser {

@@ -37,6 +37,9 @@ import type {
   MediaQualityLowDetailItem,
   MediaQualityLibrary,
   MediaQualityReport,
+  DefaultMediaLibraryOrder,
+  DefaultMediaLibraryOrderApplyPreview,
+  DefaultMediaLibraryOrderApplyStatus,
   MediaLibraryOption,
   MediaLibrarySyncApplyRequest,
   MediaLibrarySyncApplyResult,
@@ -418,6 +421,52 @@ export function getAdminMediaLibraries(): Promise<{ data: MediaLibraryOption[] }
   return request({
     url: '/admin/media-libraries',
     method: 'get'
+  })
+}
+
+export function getDefaultMediaLibraryOrder(): Promise<{ data: DefaultMediaLibraryOrder }> {
+  return request({
+    url: '/admin/media-libraries/default-order',
+    method: 'get'
+  })
+}
+
+/** 保存默认顺序，libraryIds 必须是当前全部媒体库的完整排列。 */
+export function updateDefaultMediaLibraryOrder(libraryIds: string[]): Promise<{ data: DefaultMediaLibraryOrder }> {
+  return request({
+    url: '/admin/media-libraries/default-order',
+    method: 'put',
+    data: { libraryIds }
+  })
+}
+
+export function getDefaultMediaLibraryOrderApplyPreview(): Promise<{ data: DefaultMediaLibraryOrderApplyPreview }> {
+  return request({
+    url: '/admin/media-libraries/default-order/apply-preview',
+    method: 'get'
+  })
+}
+
+export function applyDefaultMediaLibraryOrder(): Promise<{ data: DefaultMediaLibraryOrderApplyStatus }> {
+  return request({
+    url: '/admin/media-libraries/default-order/apply',
+    method: 'post'
+  })
+}
+
+/** 读取批量应用进度；用于挂载与短轮询，错误由调用方计数处理，不逐次弹提示。 */
+export function getDefaultMediaLibraryOrderApplyStatus(): Promise<{ data: DefaultMediaLibraryOrderApplyStatus }> {
+  return request({
+    url: '/admin/media-libraries/default-order/apply-status',
+    method: 'get',
+    silent: true
+  })
+}
+
+export function retryFailedDefaultMediaLibraryOrderApply(): Promise<{ data: DefaultMediaLibraryOrderApplyStatus }> {
+  return request({
+    url: '/admin/media-libraries/default-order/apply-retry-failed',
+    method: 'post'
   })
 }
 

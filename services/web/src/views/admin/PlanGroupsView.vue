@@ -26,6 +26,7 @@ import {
   updatePlanGroupEmbyPolicyTemplate,
   updatePlanGroupMediaLibraries
 } from '@/api/admin'
+import DefaultLibraryOrderCard from './DefaultLibraryOrderCard.vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue'
@@ -622,6 +623,8 @@ async function saveRanks() {
         </div>
       </template>
     </EmberPageHeaderCard>
+
+    <DefaultLibraryOrderCard />
 
     <div class="grid gap-4 lg:grid-cols-3">
       <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">

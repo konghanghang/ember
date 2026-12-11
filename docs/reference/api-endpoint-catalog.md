@@ -167,6 +167,12 @@
 | POST | `/api/v1/admin/devices/logout/:deviceId` | 强制注销设备 |
 | POST | `/api/v1/admin/devices/blacklist/logout-all` | 批量注销黑名单设备 |
 | GET | `/api/v1/admin/media-libraries` | Emby 当前媒体库列表，用于配置分组模板；过滤系统生成的 `boxsets` 合集入口 |
+| GET | `/api/v1/admin/media-libraries/default-order` | 全局默认媒体库顺序（`{configured, libraries}`，已保存顺序在前，未列入的库追加） |
+| PUT | `/api/v1/admin/media-libraries/default-order` | 保存默认顺序（请求体 `{libraryIds}` 须为当前全部媒体库的完整排列，否则 `400`）；只影响之后的新用户 |
+| GET | `/api/v1/admin/media-libraries/default-order/apply-preview` | 批量应用影响人数（`role=user` 且已绑定 Emby） |
+| POST | `/api/v1/admin/media-libraries/default-order/apply` | 启动后台批量应用到现有用户；未配置 `400`，运行中 `409` |
+| GET | `/api/v1/admin/media-libraries/default-order/apply-status` | 最近一次批量状态（`status/total/completed/failed/failures`，`completed` 含失败；进程内存，重启后为 `idle`） |
+| POST | `/api/v1/admin/media-libraries/default-order/apply-retry-failed` | 仅重试最近一次失败用户；无失败 `400`，运行中 `409` |
 | GET | `/api/v1/admin/plan-groups` | 用户分组 / 权益模板列表（含订阅额度、`personal|system` 115 路由和小时/每日转存额度） |
 | POST | `/api/v1/admin/plan-groups` | 创建用户分组与默认 Emby 权益模板；115 策略缺省为 `personal / 5 / 10` |
 | PUT | `/api/v1/admin/plan-groups/:key` | 更新用户分组、默认分组、订阅额度和 115 路由/转存额度 |
@@ -243,6 +249,8 @@
 | POST | `/api/v1/internal/telegram/media-libraries` | Bot 查询绑定用户媒体库偏好 |
 | PUT | `/api/v1/internal/telegram/media-libraries/:libraryId/toggle` | Bot 切换单个媒体库显示状态 |
 | DELETE | `/api/v1/internal/telegram/media-libraries/preferences` | Bot 恢复分组默认媒体库偏好 |
+| POST | `/api/v1/internal/telegram/media-libraries/order` | Bot 按 `telegramId` 读取用户首页媒体库顺序 |
+| PUT | `/api/v1/internal/telegram/media-libraries/order` | Bot 按 `telegramId` 保存完整顺序（`{telegramId, libraryIds}`，集合不一致 `400`，Emby 不可用 `503`） |
 | POST | `/api/v1/internal/telegram/reject-request/enqueue` | Bot 入队拒绝待确认记录（请求体必须携带 `chatId`、`adminUserId`、`subscriptionId`） |
 | POST | `/api/v1/internal/telegram/reject-request/peek` | 非破坏读取同一 `chatId + adminUserId` 最近点击的未过期记录，直接返回现有记录字段；无记录 404 |
 | POST | `/api/v1/internal/telegram/reject-request/complete` | 提交 `pendingRequestId/chatId/adminUserId/reason`，事务内完成拒绝；返回 `subscriptionId/status/changed/rejectReason`，终态重放不重复通知 |
