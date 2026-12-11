@@ -1,8 +1,8 @@
 # 媒体库显示顺序实现方案
 
-> 状态：第一期代码已完成、待部署验收；第二期待第一期出口条件满足后开始
+> 状态：第一期代码已完成，客户端顺序生效与其他用户配置保留已验收，新增库位置待验证；第一期交互合并与统一 Guid 方案（方案 B）口径及前置验证已通过，待实施；第二期待第一期出口条件满足后开始
 > 负责人：Ember
-> 更新时间：2026-12-11
+> 更新时间：2026-12-11（Emby 4.9.3.0 只读验证通过，确认统一使用 Guid）
 
 ## 背景
 
@@ -41,6 +41,9 @@
 - 现有批量机制：`EmbyPolicySyncBatch/Task` 由 `sync_worker.go` 处理，执行体固定为 `ApplyEffectiveUserPolicy`，`plan_group_key` 非空，语义专属 Policy 同步。
 - `plan_group_media_libraries.sort_order` 只记录管理员提交模板时的库列表次序，用于 Ember 内展示，不写入 Emby，与本方案的 `OrderedViews` 无关。
 - 配置存储：`settings` 表为键值结构（`key`、`value text`）。
+- 媒体库 ID 统一口径（2026-12-11 Emby `4.9.3.0` 只读实测确认）：
+  - `VirtualFolders[].ItemId` 与 `Views.Items[].Id` 为同一数字型条目 ID；`VirtualFolders[].Guid` 与 `Views.Items[].Guid` 为同一 32 位 GUID（与 `Policy.EnabledFolders` 及勾选卡片 ID 同源）。
+  - Emby Web 原生保存 `UserConfiguration.OrderedViews` 时整组按 32 位 `Guid` 覆盖（不残留旧 `ItemId`），且 `Views` 返回顺序与 `OrderedViews` 中的 `Guid` 顺序严格一致，未列入的视图排在末尾；整体回写后原有其他配置完整保留。详见 [用户与条目路由合同补充](../../reference/emby-user-policy-and-item-route-contract.md)。
 - 现有入口：Web 账户中心「媒体库偏好」页签（`AccountCenterView.vue`）；Bot `/libraries` 面板（`telegram_handler.py` 的 `handle_libraries` / `handle_libraries_callback`）；管理端媒体库模板位于计费中心「套餐分组」。
 
 ## 方案设计
@@ -51,7 +54,7 @@
 
 - 管理端：计费中心「套餐分组」页顶部新增「默认媒体库顺序」卡片，列出全部 Emby 媒体库，支持拖拽及上移/下移，保存后仅影响之后的新用户。卡片内提供「应用到所有现有用户」按钮，二次确认弹窗显示影响人数，确认后创建批量任务并展示进度与失败数，支持重试失败项。
 - 新用户：注册或后台创建成功后，首页顺序按默认顺序中该用户可见的库排列；写入失败不影响账号创建。
-- Web 账户中心：「媒体库偏好」页签新增「显示顺序」区域，按 Emby 当前顺序列出用户可见的库，每行上移/下移按钮调整（不引入拖拽依赖，移动端与键盘均可操作），点击保存写回 Emby；切到该页签时才首次读取，可见媒体库保存后自动重新读取。
+- Web 账户中心：「媒体库偏好」页签复用可见库勾选卡片，分两种模式（见第 6 节「第一期交互合并」）；不再保留独立的「显示顺序」卡片。切到该页签时才首次读取，可见媒体库保存后自动重新读取。
 - Bot：`/libraries` 面板新增「调整顺序」按钮，进入顺序面板，每个库一行配上移/下移按钮，点击即写回并刷新消息。
 - 保持不变：可见媒体库勾选、Policy 同步、注册与后台创建的成功/失败/回滚语义。
 
@@ -67,7 +70,7 @@ Emby 集成（`internal/integrations/emby`）：
 
 - `GetUserConfigurationRaw(embyUserID)`：`GET /Users/{Id}` 读取 `Configuration`，以 `map[string]any` 保留全部字段；缺失时返回 `ErrEmbyUserConfigurationMissing`。
 - `SetUserConfigurationRaw(embyUserID, configuration)`：`POST /Users/{Id}/Configuration` 整体写回。
-- 合并与校验在 `services/policy/view_order.go` 的 `ViewOrderService`：只替换 `OrderedViews`，提交顺序在前，原 `OrderedViews` 中未提交的 ID 按原相对顺序追加。
+- 合并与校验在 `services/policy/view_order.go` 的 `ViewOrderService`：顺序服务统一使用 `Views` 的 32 位 `Guid` 作为库 ID（与 `VirtualFolders` / `EnabledFolders` 同源）；`Views` 解析补充 `Guid` 字段，不改变 `Id` 语义（管理端媒体浏览仍以 `Id` 查询条目）；只替换 `OrderedViews`，提交顺序在前，合并时同时清理本次提交库对应的旧条目（兼容 `Guid` 与历史 `ItemId` 两种形式），再将原 `OrderedViews` 中未提交的 ID 按原相对顺序追加。
 
 Ember API（列表与字段遵守 `data` / camelCase 规范）：
 
@@ -122,9 +125,20 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 - 提交顺序与可见库不一致（库权限刚变化）：返回参数错误，前端提示刷新重试。
 - 兼容性：不修改 Policy 同步、可见库偏好、注册与后台创建的现有失败与回滚语义。
 
-### 6. 分期交付
+### 6. 第一期交互合并
 
-整个功能依赖一个未证实前提：Emby 按 `OrderedViews` 排序 `/Users/{UserId}/Views` 返回结果，且用户常用客户端按该顺序展示首页。为先验证前提再投入其余开发，按两期交付。
+第一期上线的独立「显示顺序」卡片（每行上移/下移）占位过大，改为复用上方可见库勾选卡片，勾选与排序分模式进行。口径于 2026-12-11 确认。
+
+- 勾选模式（默认）：勾选与「保存偏好」保持现状；已启用的库按首页当前顺序排列，未启用的库排在其后。新增「调整顺序」按钮，存在未保存勾选或 Policy 同步中时置灰。
+- 排序模式：点击「调整顺序」进入，只显示已启用的库，勾选禁用，通过卡片手柄拖拽排序；底部为「保存顺序 / 取消」，保存成功或取消后回到勾选模式。
+- 拖拽使用 SortableJS（支持触屏），仅手柄可拖，点击卡片不触发排序；撤销本方案原「不引入拖拽依赖」的约束，第二期管理端默认顺序卡片复用同一依赖。
+- 后端：顺序服务改用 `Views` 的 32 位 `Guid` 作为库 ID，与勾选卡片及 `EnabledFolders` 保持同一套 ID；`Views` 解析补充 `Guid` 字段，`Id` 语义不变，管理端媒体浏览链路不受影响；媒体库偏好接口不再额外补充“视图 ID”字段，直接按首页当前顺序返回；保存仍走 `PUT /api/v1/user/media-libraries/order`，集合校验不变。合并 `OrderedViews` 时，先把本次提交的库对应的旧条目（无论 `Guid` 还是历史 `ItemId` 形式）清掉，再将原 `OrderedViews` 中未在本次提交里的条目按原相对顺序追加，不丢弃。前端提交时，`Views` 中对不上勾选卡片的库按其当前相对位置一并提交，保证通过集合校验。第一期已保存过 `ItemId` 的测试账号上线后在 Ember 重新保存一次顺序即可，不写迁移脚本。
+- 前置验证（已通过，2026-12-11）：已在 Emby `4.9.3.0` 只读验证 `VirtualFolders`、`Users/{Id}` 与 `Users/{UserId}/Views?IncludeExternalContent=false`——确认 `ItemId == Views.Items[].Id`、`Guid == Views.Items[].Guid`，且 Emby Web 原生保存会将 `OrderedViews` 整组覆盖为 32 位 `Guid`、`Views` 返回顺序与其严格一致、其他配置完整保留；结论已补入 [用户与条目路由合同补充](../../reference/emby-user-policy-and-item-route-contract.md)，按统一 `Guid` 方案（方案 B）实施。
+- 保持不变：可见库勾选、Policy 同步与保存失败语义，顺序保存接口与校验。
+
+### 7. 分期交付
+
+整个功能依赖两个前提：Emby 按 `OrderedViews` 排序 `/Users/{UserId}/Views` 返回结果（2026-12-11 已实测证实），以及用户常用客户端按该顺序展示首页（第一期 `ItemId` 写法下已确认，`Guid` 写法上线后复验 Infuse，更多客户端兼容范围仍待记录）。为先验证前提再投入其余开发，按两期交付。
 
 第一期（验证核心前提）：
 
@@ -132,6 +146,7 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 - Emby 集成：`GetUserConfigurationRaw`、`SetUserConfigurationRaw`。（已完成）
 - 用户接口：`GET/PUT /api/v1/user/media-libraries/order`。（已完成）
 - Web 账户中心「媒体库偏好」页签的显示顺序区域。（已完成）
+- 交互合并：勾选卡片复用与排序模式 + 顺序接口统一改用 `Guid`（见第 6 节）。（口径与前置验证均已通过，待实施）
 - 出口条件：部署后用测试账号在 Web 调整顺序，确认 Infuse 等常用客户端首页随之变化，且字幕、音轨等其他用户配置未被清空；结论记入合同文档与客户端兼容矩阵。
 
 第二期（第一期出口条件满足后开始）：
@@ -166,9 +181,10 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 
 第一期：
 
-- 以测试账号在 Web 调整顺序，确认常用第三方客户端（如 Infuse）首页随之变化；不遵守时记录客户端范围。
-- 确认其他用户配置（字幕、音轨偏好）未被清空。
-- 新增媒体库后，未在 `OrderedViews` 中的库显示位置（**未证实**，验收时记录）。
+- 以测试账号在 Web 调整顺序，确认常用第三方客户端（如 Infuse）首页随之变化；不遵守时记录客户端范围。（2026-12-11 用户确认第一期顺序调整生效；`Guid` 写法上线后复验 Infuse 首页同步）
+- 确认其他用户配置（字幕、音轨偏好）未被清空。（2026-12-11 只读核对 Emby `Users/{Id}` 确认原有配置项完整保留）
+- 新增媒体库后，未在 `OrderedViews` 中的库显示位置（2026-12-11 实测未列入 `OrderedViews` 的 `boxsets` 排在末尾；新增普通媒体库待验证并记录）。
+- 交互合并后：勾选模式卡片顺序与首页一致；存在未保存勾选或同步中时无法进入排序模式；排序模式拖拽（含触屏）保存后客户端顺序变化，取消不产生写入。
 
 第二期：
 

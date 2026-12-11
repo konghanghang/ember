@@ -45,7 +45,7 @@
 
 ## 用户配置与媒体库显示顺序
 
-2026-12-11 为[媒体库显示顺序方案](../plan/media-subscription/emby-library-view-order.md)读取同一固定 OpenAPI，未调用真实 Emby。
+2026-12-11 为[媒体库显示顺序方案](../plan/media-subscription/emby-library-view-order.md)读取同一固定 OpenAPI，并于同日在 Emby `4.9.3.0` 上完成只读实测比对（`VirtualFolders`、`Users/{Id}` 与 `Users/{UserId}/Views`）。
 
 | Method / path | 请求 | 成功响应 |
 | --- | --- | --- |
@@ -59,8 +59,13 @@
 - `UserConfiguration.OrderedViews` 为 string 数组；SDK 未给出字段说明。同一对象还包含音轨 / 字幕语言、`SubtitleMode`、`LatestItemsExcludes`、`MyMediaExcludes`、`HidePlayedIn*`、`RememberAudioSelections`、`EnableNextEpisodeAutoPlay`、`ResumeRewindSeconds` 等用户偏好。
 - Configuration 写入是完整 DTO，没有 revision / 条件写声明。Ember 必须读取 `UserDto.Configuration` 原始对象、只替换 `OrderedViews` 后整体写回，不能用固定结构体重建请求体；读到写之间的并发修改会被后写覆盖。`Configuration` 缺失时不写入，避免以空对象覆盖用户偏好。
 - `POST /Users/{Id}/Configuration/Partial` 请求体仅声明为二进制流，语义不明，不使用。
-- 写入后 Ember 直接以 `Views` 返回顺序作为用户当前顺序。以下行为**未证实**，待部署后验收记录：Emby 是否按 `OrderedViews` 排序 `Views` 返回结果；未列入 `OrderedViews` 的视图显示位置；Infuse 等第三方客户端首页是否遵守该顺序。
-- Ember 列表沿用 `GetUserViews` 的过滤（`IncludeExternalContent=false`，排除系统合集类型）。保存时提交顺序在前，原 `OrderedViews` 中未出现在提交列表里的 ID 按原相对顺序追加，避免丢弃 Ember 未展示的视图位置。
+- 2026-12-11 Emby `4.9.3.0` 只读实测确认：
+  - `GET /emby/Library/VirtualFolders` 返回的 `ItemId` 与 `GET /emby/Users/{UserId}/Views?IncludeExternalContent=false` 返回的 `Items[].Id` 为同一数字型条目 ID（全库用户与部分可见库用户下均一一对应）；`VirtualFolders[].Guid` 与 `Views.Items[].Guid` 为同一 32 位 GUID（与 `UserPolicy.EnabledFolders` 相同体系）。
+  - Emby Web 原生保存「主屏幕」媒体库顺序时，会将 `UserConfiguration.OrderedViews` 整组按 32 位 `Guid` 覆盖写入（不会残留先前写入的数字型 `ItemId` 条目），且 `GET /Users/{UserId}/Views?IncludeExternalContent=false` 返回顺序与 `OrderedViews` 中的 `Guid` 顺序逐项一致；未列入 `OrderedViews` 的视图（如 `boxsets`）排在末尾。
+  - 通过 `POST /Users/{Id}/Configuration` 整体回写仅替换 `OrderedViews` 后，实测用户原有其他配置（字幕模式、音轨记忆、自动连播、快退秒数等）均完整保留，未被清空。
+- Ember 统一采用 32 位 `Guid` 作为媒体库顺序接口与 `OrderedViews` 的库 ID（与 `VirtualFolders` 勾选卡片、`EnabledFolders` 保持同一套 ID）。`Views` 解析补充读取 `Items[].Guid`，`Id` 语义不变：管理端媒体浏览（`GetAdminLibraryContext` → `GetLibraryItems`）继续以 `Id` 作为条目 ID，只有顺序服务改用 `Guid`。合并写回原 `OrderedViews` 时，先同时移除本次提交库对应的旧条目（兼容 `Guid` 与历史 `ItemId` 两种形式），再将原 `OrderedViews` 中未在本次提交里的条目按原相对顺序追加，避免丢弃 Ember 未展示的视图位置或残留历史重复项。
+- 写入后 Ember 直接以 `Views` 返回顺序作为用户当前顺序。以下行为仍**未证实**，待继续验证记录：新增媒体库且未列入 `OrderedViews` 时的显示位置；`Guid` 写法下更多第三方客户端（含 Infuse）的首页同步兼容范围。
+- Ember 列表沿用 `GetUserViews` 的过滤（`IncludeExternalContent=false`，排除系统合集类型）。
 
 ## 回归要求与证据边界
 

@@ -44,7 +44,7 @@
 - [Telegram 配置按职责重新归位](./console-admin/telegram-settings-regroup.md)（已实现，待浏览器手工验收；设置中心保留 Telegram 接入，入群验证与欢迎语移至群管「入群设置」）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
-- [媒体库显示顺序](./media-subscription/emby-library-view-order.md)（第一期 Web 自助排序代码已完成，待部署验证客户端是否遵守 Emby `OrderedViews`；第二期全局默认顺序、新用户写入、批量应用与 Bot 待开始）
+- [媒体库显示顺序](./media-subscription/emby-library-view-order.md)（第一期客户端顺序生效与其他用户配置保留已验收，新增库位置待验证；勾选卡片复用 + 排序模式与统一 `Guid` 方案前置验证已通过，待实施；第二期全局默认顺序、新用户写入、批量应用与 Bot 待开始）
 
 最近已完成归档的实施稿包括：
 
