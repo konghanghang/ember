@@ -100,7 +100,7 @@ func TestGatewayTransferIntentRequiresSuccessfulMatchingResponse(t *testing.T) {
 		body   string
 	}{
 		{"upstream failure", http.StatusBadGateway, transferIntentResponse},
-		{"wrong item", http.StatusOK, strings.Replace(transferIntentResponse, `"item-1"`, `"other"`, 1)},
+		{"invalid item", http.StatusOK, strings.Replace(transferIntentResponse, `"item-1"`, `"bad\nitem"`, 1)},
 		{"error response", http.StatusOK, strings.Replace(transferIntentResponse, `"PlaySessionId"`, `"ErrorCode":"NotAllowed","PlaySessionId"`, 1)},
 		{"empty session", http.StatusOK, strings.Replace(transferIntentResponse, `"session-1"`, `""`, 1)},
 	} {

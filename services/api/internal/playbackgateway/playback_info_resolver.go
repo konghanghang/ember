@@ -323,7 +323,7 @@ func parseOnDemandPlaybackInfo(
 			selected = source
 		}
 	}
-	if selected == nil || selected.ItemID != "" && selected.ItemID != itemID {
+	if selected == nil || selected.ItemID != "" && !validProofValue(selected.ItemID, maxProofItemIDBytes, false) {
 		return onDemandPlaybackInfo{}, nil, errOnDemandPlaybackInfoInvalid
 	}
 	container, ok := normalizedContainer(selected.Container)
@@ -335,6 +335,7 @@ func parseOnDemandPlaybackInfo(
 		fallbackURL, _ = parseEmbyDirectStreamURL(
 			selected.DirectStreamURL,
 			itemID,
+			selected.ItemID,
 			mediaSourceID,
 			payload.PlaySessionID,
 			container,
@@ -465,6 +466,7 @@ func appendRawQueryValue(rawQuery, key, value string) string {
 func parseEmbyDirectStreamURL(
 	rawURL string,
 	itemID string,
+	sourceItemID string,
 	mediaSourceID string,
 	playSessionID string,
 	container string,
@@ -485,7 +487,7 @@ func parseEmbyDirectStreamURL(
 		return nil, false
 	}
 	pathInfo := videoPath(target)
-	if pathInfo.ItemID != itemID {
+	if pathInfo.ItemID != itemID && (sourceItemID == "" || pathInfo.ItemID != sourceItemID) {
 		return nil, false
 	}
 	query, err := url.ParseQuery(target.RawQuery)

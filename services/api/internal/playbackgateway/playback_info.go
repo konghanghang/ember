@@ -390,8 +390,9 @@ func buildPlaybackEvidence(body []byte, routeContext requestRouteContext) ([]Pla
 		if source.Size != nil {
 			observation.Size = *source.Size
 		}
-		if source.ItemID != "" && source.ItemID != routeContext.playbackInfoItemID {
-			observation.ProofRejectReason = "item_mismatch"
+		// Emby 多版本合并条目的副版本 ItemId 为副版本自身 ID，允许与路径主条目 ID 不同，非空时仅校验有界合法格式。
+		if source.ItemID != "" && !validProofValue(source.ItemID, maxProofItemIDBytes, false) {
+			observation.ProofRejectReason = "identity_invalid"
 			rejectedKeys = append(rejectedKeys, playbackProofKey{principal.MappingID, routeContext.playbackInfoItemID, source.ID, payload.PlaySessionID})
 			observations = append(observations, observation)
 			continue

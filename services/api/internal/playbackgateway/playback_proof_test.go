@@ -91,6 +91,51 @@ func TestBuildPlaybackProofsTreatsEmbySizeAsObservationOnly(t *testing.T) {
 	}
 }
 
+func TestBuildPlaybackProofsAcceptsMergedAlternateVersionItemID(t *testing.T) {
+	principal := fixturePrincipal()
+	body := []byte(`{
+		"MediaSources": [
+			{"Id":"mediasource_480548","ItemId":"480548","Path":"/mnt/source/ep01-2160p.mp4","Container":"mp4","Size":1024,"SupportsDirectPlay":true,"SupportsDirectStream":true},
+			{"Id":"mediasource_1000599","ItemId":"1000599","Path":"/mnt/source/ep01-1080p.mkv","Container":"mkv","Size":2048,"SupportsDirectPlay":true,"SupportsDirectStream":true}
+		],
+		"PlaySessionId":"session-merged"
+	}`)
+
+	proofs, observations, ok := buildPlaybackProofs(body, requestRouteContext{
+		principal: &principal, playbackInfoItemID: "480548", playbackInfoEligible: true,
+	})
+	if !ok || len(proofs) != 2 || len(observations) != 2 {
+		t.Fatalf("proofs=%+v observations=%+v ok=%t", proofs, observations, ok)
+	}
+	if proofs[0].ItemID != "480548" || proofs[0].MediaSourceID != "mediasource_480548" ||
+		proofs[1].ItemID != "480548" || proofs[1].MediaSourceID != "mediasource_1000599" {
+		t.Fatalf("unexpected proofs=%+v", proofs)
+	}
+	for i, obs := range observations {
+		if !obs.ProofAccepted || obs.ProofRejectReason != "none" {
+			t.Fatalf("observation[%d]=%+v, want accepted", i, obs)
+		}
+	}
+}
+
+func TestBuildPlaybackProofsRejectsInvalidMediaSourceItemID(t *testing.T) {
+	principal := fixturePrincipal()
+	body := []byte(`{
+		"MediaSources": [
+			{"Id":"mediasource_1000599","ItemId":"bad\nitem","Path":"/mnt/source/ep01-1080p.mkv","Container":"mkv","Size":2048,"SupportsDirectPlay":true}
+		],
+		"PlaySessionId":"session-invalid"
+	}`)
+
+	proofs, observations, ok := buildPlaybackProofs(body, requestRouteContext{
+		principal: &principal, playbackInfoItemID: "480548", playbackInfoEligible: true,
+	})
+	if ok || len(proofs) != 0 || len(observations) != 1 ||
+		observations[0].ProofAccepted || observations[0].ProofRejectReason != "identity_invalid" {
+		t.Fatalf("proofs=%+v observations=%+v ok=%t", proofs, observations, ok)
+	}
+}
+
 func TestPlaybackProofCacheInvalidatesOnlyTargetMappingItem(t *testing.T) {
 	cache := newPlaybackProofCache(8, time.Minute)
 	cache.Record([]PlaybackProof{

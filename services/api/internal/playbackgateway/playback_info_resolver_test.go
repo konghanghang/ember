@@ -351,7 +351,7 @@ func TestParseOnDemandPlaybackInfoRejectsIdentityAmbiguity(t *testing.T) {
 		body string
 	}{
 		{name: "media source mismatch", body: `{"MediaSources":[{"Id":"other-source","ItemId":"item-1","Container":"mkv"}],"PlaySessionId":"session-1"}`},
-		{name: "item mismatch", body: `{"MediaSources":[{"Id":"source-1","ItemId":"other-item","Container":"mkv"}],"PlaySessionId":"session-1"}`},
+		{name: "invalid item id", body: `{"MediaSources":[{"Id":"source-1","ItemId":"bad\nitem","Container":"mkv"}],"PlaySessionId":"session-1"}`},
 		{name: "duplicate source", body: `{"MediaSources":[{"Id":"source-1","Container":"mkv"},{"Id":"source-1","Container":"mkv"}],"PlaySessionId":"session-1"}`},
 		{name: "missing play session", body: `{"MediaSources":[{"Id":"source-1","Container":"mkv"}]}`},
 		{name: "unsafe container", body: `{"MediaSources":[{"Id":"source-1","Container":"mkv&api_key=value"}],"PlaySessionId":"session-1"}`},
@@ -365,9 +365,34 @@ func TestParseOnDemandPlaybackInfoRejectsIdentityAmbiguity(t *testing.T) {
 	}
 }
 
+func TestParseOnDemandPlaybackInfoAcceptsMergedAlternateVersionItemID(t *testing.T) {
+	for _, directStreamPath := range []string{
+		"/Videos/480548/stream.mkv?Static=true&MediaSourceId=mediasource_1000599&PlaySessionId=session-merged",
+		"/Videos/1000599/stream.mkv?Static=true&MediaSourceId=mediasource_1000599&PlaySessionId=session-merged",
+	} {
+		body := fmt.Sprintf(`{
+			"MediaSources": [
+				{"Id":"mediasource_480548","ItemId":"480548","Path":"/mnt/media/ep01-2160p.mp4","Container":"mp4","Size":1024,"SupportsDirectPlay":true,"SupportsDirectStream":true},
+				{"Id":"mediasource_1000599","ItemId":"1000599","Path":"/mnt/media/ep01-1080p.mkv","Container":"mkv","Size":2048,"SupportsDirectPlay":true,"SupportsDirectStream":true,"DirectStreamUrl":%q}
+			],
+			"PlaySessionId":"session-merged"
+		}`, directStreamPath)
+
+		info, proofs, err := parseOnDemandPlaybackInfo([]byte(body), fixturePrincipal(), "480548", "mediasource_1000599")
+		if err != nil {
+			t.Fatalf("directStreamPath=%s err=%v", directStreamPath, err)
+		}
+		if info.PlaySessionID != "session-merged" || info.Container != "mkv" || !info.MediaSource.ProofAccepted ||
+			info.FallbackURL == nil || len(proofs) != 2 || proofs[1].ItemID != "480548" || proofs[1].MediaSourceID != "mediasource_1000599" {
+			t.Fatalf("directStreamPath=%s info=%+v proofs=%+v", directStreamPath, info, proofs)
+		}
+	}
+}
+
 func TestParseEmbyDirectStreamURLNormalizesAndRemovesURLToken(t *testing.T) {
 	target, ok := parseEmbyDirectStreamURL(
 		"/Videos/item-1/stream.mkv?Static=true&MediaSourceId=source-1&api_key=fixture-url-token",
+		"item-1",
 		"item-1",
 		"source-1",
 		"session-1",
@@ -397,7 +422,7 @@ func TestParseEmbyDirectStreamURLRejectsUnsafeOrMismatchedTargets(t *testing.T) 
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			if target, ok := parseEmbyDirectStreamURL(test.target, "item-1", "source-1", "session-1", "mkv"); ok || target != nil {
+			if target, ok := parseEmbyDirectStreamURL(test.target, "item-1", "item-1", "source-1", "session-1", "mkv"); ok || target != nil {
 				t.Fatalf("target=%v ok=%t", target, ok)
 			}
 		})
