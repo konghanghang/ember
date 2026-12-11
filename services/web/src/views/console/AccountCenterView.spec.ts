@@ -8,8 +8,10 @@ import {
   applyCurrentUserMediaLibraryPolicySync,
   generateTelegramBindCode,
   getUserMediaLibraries,
+  getUserMediaLibraryOrder,
   resetUserMediaLibraryPreferences,
   sendEmailChangeCode,
+  updateUserMediaLibraryOrder,
   updateUserMediaLibraries,
   updatePassword
 } from '@/api/console'
@@ -27,6 +29,10 @@ vi.mock('@/api/console', () => ({
   unbindTelegram: vi.fn(),
   updateUserMediaLibraries: vi.fn(),
   updatePassword: vi.fn(),
+}))
+
+vi.mock('sortablejs', () => ({
+  default: { create: () => ({ option: vi.fn(), destroy: vi.fn() }) },
 }))
 
 vi.mock('@/api/entitlements', () => ({
@@ -220,6 +226,22 @@ type AccountCenterSetupState = {
  */
 function setupStateOf(wrapper: VueWrapper): AccountCenterSetupState {
   return (wrapper.vm.$ as unknown as { setupState: AccountCenterSetupState }).setupState
+}
+
+function mediaLibrarySettingsWith(libraries: Array<[string, string, boolean]>) {
+  return {
+    data: {
+      userId: 'u1',
+      embyId: 'emby_1',
+      planGroup: 'VIP',
+      planGroupName: 'VIP',
+      customized: true,
+      templateCount: libraries.length,
+      enabledCount: libraries.filter(([, , enabled]) => enabled).length,
+      policySyncStatus: 'synced',
+      libraries: libraries.map(([id, name, enabled]) => ({ id, name, type: 'Movie', itemCount: 1, inGroupTemplate: true, enabled })),
+    },
+  } as never
 }
 
 function mountView() {
@@ -592,6 +614,68 @@ describe('AccountCenterView 媒体库偏好', () => {
 
     expect(updateUserMediaLibraries).toHaveBeenCalledWith(['lib_movie'])
     expect(ElMessage.success).toHaveBeenCalledWith('媒体库偏好已保存')
+  })
+
+  it('勾选卡片按首页顺序排列，未启用的库排在其后', async () => {
+    vi.mocked(getUserMediaLibraries).mockResolvedValueOnce(mediaLibrarySettingsWith([
+      ['lib_anime', '动漫', false],
+      ['lib_movie', '电影', true],
+      ['lib_series', '剧集', true],
+    ]))
+    vi.mocked(getUserMediaLibraryOrder).mockResolvedValueOnce({
+      data: { libraries: [{ id: 'lib_series', name: '剧集', type: 'tvshows' }, { id: 'lib_movie', name: '电影', type: 'movies' }] },
+    } as never)
+
+    const wrapper = mountView()
+    await flushPromises()
+    await switchAccountTab(wrapper, '媒体库偏好')
+    await flushPromises()
+
+    const cardIds = wrapper.findAll('#account-media-libraries [data-library-id]').map(card => card.attributes('data-library-id'))
+    expect(cardIds).toEqual(['lib_series', 'lib_movie', 'lib_anime'])
+  })
+
+  it('调整顺序进入排序模式：只展示首页库、禁用勾选，保存后回到勾选模式', async () => {
+    vi.mocked(getUserMediaLibraries).mockResolvedValueOnce(mediaLibrarySettingsWith([
+      ['lib_movie', '电影', true],
+      ['lib_series', '剧集', true],
+      ['lib_anime', '动漫', false],
+    ]))
+    const homeOrder = [{ id: 'lib_movie', name: '电影', type: 'movies' }, { id: 'lib_series', name: '剧集', type: 'tvshows' }]
+    vi.mocked(getUserMediaLibraryOrder).mockResolvedValueOnce({ data: { libraries: homeOrder } } as never)
+    vi.mocked(updateUserMediaLibraryOrder).mockResolvedValueOnce({
+      data: { libraries: [homeOrder[1], homeOrder[0]] },
+    } as never)
+
+    const wrapper = mountView()
+    await flushPromises()
+    await switchAccountTab(wrapper, '媒体库偏好')
+    await flushPromises()
+
+    const startButton = () => wrapper.find('[data-test="library-order-start"]')
+    setupStateOf(wrapper).selectedMediaLibraryIds = ['lib_movie']
+    await flushPromises()
+    expect(startButton().attributes('disabled')).toBeDefined()
+    setupStateOf(wrapper).selectedMediaLibraryIds = ['lib_movie', 'lib_series']
+    await flushPromises()
+    expect(startButton().attributes('disabled')).toBeUndefined()
+
+    await startButton().trigger('click')
+    await flushPromises()
+
+    const sortCards = wrapper.findAll('[data-test="library-sort-card"]')
+    expect(sortCards.map(card => card.attributes('data-library-id'))).toEqual(['lib_movie', 'lib_series'])
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(false)
+    expect(wrapper.findAll('button').some(button => button.text().includes('保存偏好'))).toBe(false)
+
+    await wrapper.findAll('[data-test="library-sort-handle"]')[0].trigger('keydown', { key: 'ArrowDown' })
+    await wrapper.find('[data-test="library-order-save"]').trigger('click')
+    await flushPromises()
+
+    expect(updateUserMediaLibraryOrder).toHaveBeenCalledWith(['lib_series', 'lib_movie'])
+    expect(wrapper.find('[data-test="library-sort-grid"]').exists()).toBe(false)
+    const cardIds = wrapper.findAll('#account-media-libraries [data-library-id]').map(card => card.attributes('data-library-id'))
+    expect(cardIds).toEqual(['lib_series', 'lib_movie', 'lib_anime'])
   })
 
   it('取消勾选媒体库后保存只提交仍启用的媒体库', async () => {

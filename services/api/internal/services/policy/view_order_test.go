@@ -38,9 +38,9 @@ func newViewOrderTestService(client *fakeViewOrderClient, embyID string) *ViewOr
 
 func threeViews() []embyint.EmbyLibrary {
 	return []embyint.EmbyLibrary{
-		{ID: "lib_a", Name: "电影", Type: "movies"},
-		{ID: "lib_b", Name: "剧集", Type: "tvshows"},
-		{ID: "lib_c", Name: "动漫", Type: "tvshows"},
+		{ID: "101", Guid: "lib_a", Name: "电影", Type: "movies"},
+		{ID: "102", Guid: "lib_b", Name: "剧集", Type: "tvshows"},
+		{ID: "103", Guid: "lib_c", Name: "动漫", Type: "tvshows"},
 	}
 }
 
@@ -85,10 +85,46 @@ func TestSaveUserViewOrderReplacesOnlyOrderedViewsAndKeepsHiddenEntries(t *testi
 	}
 }
 
+func TestSaveUserViewOrderDropsLegacyItemIDEntriesOfSubmittedLibraries(t *testing.T) {
+	client := &fakeViewOrderClient{
+		views: threeViews(),
+		config: map[string]any{
+			"OrderedViews": []any{"101", "boxset_x", "lib_b", "103"},
+		},
+	}
+	svc := newViewOrderTestService(client, "emby_1")
+
+	if _, err := svc.SaveUserViewOrder("u_1", []string{"lib_c", "lib_a", "lib_b"}); err != nil {
+		t.Fatalf("SaveUserViewOrder error: %v", err)
+	}
+	want := []string{"lib_c", "lib_a", "lib_b", "boxset_x"}
+	if got := client.written["OrderedViews"]; !reflect.DeepEqual(got, want) {
+		t.Fatalf("want OrderedViews %v, got %v", want, got)
+	}
+}
+
+func TestViewOrderRejectsViewsWithoutGuid(t *testing.T) {
+	views := threeViews()
+	views[1].Guid = ""
+	client := &fakeViewOrderClient{views: views, config: map[string]any{}}
+	svc := newViewOrderTestService(client, "emby_1")
+
+	if _, err := svc.GetUserViewOrder("u_1"); !errors.Is(err, ErrViewOrderUnavailable) {
+		t.Fatalf("expected ErrViewOrderUnavailable on read, got %v", err)
+	}
+	if _, err := svc.SaveUserViewOrder("u_1", []string{"lib_a", "lib_b", "lib_c"}); !errors.Is(err, ErrViewOrderUnavailable) {
+		t.Fatalf("expected ErrViewOrderUnavailable on save, got %v", err)
+	}
+	if client.writeCalls != 0 {
+		t.Fatalf("views without Guid must not be written")
+	}
+}
+
 func TestSaveUserViewOrderRejectsMismatchedLibrarySet(t *testing.T) {
 	cases := map[string][]string{
 		"missing":   {"lib_a", "lib_b"},
 		"extra":     {"lib_a", "lib_b", "lib_c", "lib_x"},
+		"itemId":    {"101", "lib_b", "lib_c"},
 		"duplicate": {"lib_a", "lib_a", "lib_b"},
 		"blank":     {"lib_a", "", "lib_b"},
 	}

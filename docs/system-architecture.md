@@ -179,7 +179,7 @@ services/
 │     │  ├─ policy/
 │     │  │  ├─ effective_policy.go # 普通用户 Emby Policy 统一重算入口
 │     │  │  ├─ media_library_settings.go # 分组媒体库模板、用户偏好和同步批次
-│     │  │  └─ view_order.go     # 用户首页媒体库顺序（只读写 Emby OrderedViews，不落库）
+│     │  │  └─ view_order.go     # 用户首页媒体库顺序（按 Views Guid 读写 Emby OrderedViews，不落库）
 │     │  ├─ device.go            # DeviceService（设备管理）
 │     │  ├─ tvcalendar/
 │     │  │  └─ service.go        # TVCalendarService（追剧日历）
@@ -272,7 +272,7 @@ services/
 │  │     ├─ console/             # 统一控制台（admin + user 共享布局）
 │  │     │  ├─ Layout.vue        # 控制台布局
 │  │     │  ├─ DashboardView.vue # 概览页（会员状态 / 媒体统计 / 服务器入口 / 最近入库摘要 / Emby 桥接）
-│  │     │  ├─ AccountCenterView.vue # 账号中心（邮箱 / 密码 / Telegram 绑定 / 媒体库偏好与显示顺序 / 115 播放账号）
+│  │     │  ├─ AccountCenterView.vue # 账号中心（邮箱 / 密码 / Telegram 绑定 / 媒体库偏好与排序模式 / 115 播放账号）
 │  │     │  ├─ ProfileAnalyticsView.vue # 我的画像
 │  │     │  ├─ SubscriptionsView.vue  # 求片订阅
 │  │     │  ├─ NewSubscriptionView.vue # 新建订阅
@@ -487,7 +487,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 | `GetMediaStats` | `GET /emby/Items/Counts` | 媒体库统计 |
 | `GetLibraries` | `GET /emby/Library/VirtualFolders/Query` / `GET /emby/Library/VirtualFolders` | 媒体库列表；过滤 Emby 系统生成的 `boxsets` 合集入口 |
 | `GetAdminLibraryContext` | `GET /emby/Users` + `GET /emby/Users/{adminUserId}/Views` | 返回确定的管理员 ID 和同一用户上下文下的媒体库视图；找不到管理员直接失败 |
-| `GetUserConfigurationRaw` / `SetUserConfigurationRaw` | `GET /emby/Users/{id}` / `POST /emby/Users/{id}/Configuration` | 读取完整用户配置并整体回写；媒体库顺序只替换 `OrderedViews`，`Configuration` 缺失时不写入 |
+| `GetUserConfigurationRaw` / `SetUserConfigurationRaw` | `GET /emby/Users/{id}` / `POST /emby/Users/{id}/Configuration` | 读取完整用户配置并整体回写；媒体库顺序只替换 `OrderedViews`（写入库 `Guid`，同时清理本次提交库的旧 `ItemId` 条目），`Configuration` 缺失时不写入 |
 | `GetUserLibraryItemsByIDs` | `GET /emby/Users/{adminUserId}/Items?ParentId=...&Ids=...&Recursive=true` | 在同一管理员上下文中查询候选条目与所选媒体库的交集，避免混用用户 Views 与全局 Items |
 | `GetUsers` | `GET /emby/Users` | 连接测试 |
 | `GetDevices` | `GET /emby/Devices` | 设备列表 |

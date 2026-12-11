@@ -14,13 +14,14 @@ import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import EmberSegmentTabs from '@/components/ember/layout/EmberSegmentTabs.vue'
 import P115AccountSection from '@/components/account/P115AccountSection.vue'
-import MediaLibraryOrderSection from '@/components/console/MediaLibraryOrderSection.vue'
+import MediaLibrarySortGrid, { type MediaLibrarySortCard } from '@/components/console/MediaLibrarySortGrid.vue'
 import { formatDateTime } from '@/utils/date'
 import { isConflictError } from '@/utils/api-error'
 import { copyToClipboard as copyTextToClipboard } from '@/utils/clipboard'
 import { resolveAccountPolicySyncPresentation } from '@/utils/policy-sync'
 import { formatMediaLibrarySummary } from '@/utils/media-library'
 import { useAuthStore } from '@/store/auth'
+import { useMediaLibraryOrder } from './useMediaLibraryOrder'
 import { useUserStore } from '@/store/user'
 import { getRegistrationMode } from '@/api/auth'
 import { bindAdminEmbyAccount, getAdminEmbyUsers, unbindAdminEmbyAccount } from '@/api/admin'
@@ -184,6 +185,46 @@ const mediaLibrarySyncing = computed(() => {
   return status === 'pending' || status === 'processing'
 })
 const mediaLibraryOutOfSync = computed(() => mediaLibrarySettings.value?.policySyncStatus === 'out_of_sync')
+
+const {
+  draft: mediaLibraryOrderDraft,
+  sorting: sortingMediaLibraries,
+  loading: loadingMediaLibraryOrder,
+  saving: savingMediaLibraryOrder,
+  orderIndex: mediaLibraryOrderIndex,
+  dirty: mediaLibraryOrderDirty,
+  startSorting: startSortingMediaLibraries,
+  move: moveMediaLibrary,
+  cancelSorting: cancelSortingMediaLibraries,
+  saveSorting: saveMediaLibraryOrder
+} = useMediaLibraryOrder(() => activeTab.value === 'media', () => mediaLibraryOrderReloadKey.value)
+
+/** 勾选卡片按首页顺序排列；不在首页的库保持模板内相对顺序排在其后。 */
+const orderedMediaLibraries = computed(() => {
+  const libraries = mediaLibrarySettings.value?.libraries ?? []
+  const orderIndex = mediaLibraryOrderIndex.value
+  return libraries
+    .map((library, position) => ({ library, rank: orderIndex.get(library.id) ?? orderIndex.size + position }))
+    .sort((a, b) => a.rank - b.rank)
+    .map(entry => entry.library)
+})
+
+/** 排序模式只展示首页可见的库，卡片摘要沿用勾选卡片的统计。 */
+const mediaLibrarySortCards = computed<MediaLibrarySortCard[]>(() => {
+  const byId = new Map((mediaLibrarySettings.value?.libraries ?? []).map(library => [library.id, library]))
+  return mediaLibraryOrderDraft.value.map((item) => {
+    const library = byId.get(item.id)
+    return {
+      id: item.id,
+      name: library?.name ?? item.name,
+      summary: library ? formatMediaLibrarySummary(library) : ''
+    }
+  })
+})
+
+const canStartSortingMediaLibraries = computed(() =>
+  !mediaLibraryDirty.value && !mediaLibrarySyncing.value && !loadingMediaLibraryOrder.value
+)
 
 const normalizeMediaLibraryIdKey = (ids: string[]) => [...ids].map(id => id.trim()).filter(Boolean).sort().join('\0')
 
@@ -1018,9 +1059,16 @@ onMounted(() => {
               有未保存更改
             </p>
 
-            <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <MediaLibrarySortGrid
+              v-if="sortingMediaLibraries"
+              :items="mediaLibrarySortCards"
+              :disabled="savingMediaLibraryOrder"
+              @move="moveMediaLibrary"
+            />
+
+            <div v-else class="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <div
-                v-for="library in mediaLibrarySettings?.libraries"
+                v-for="library in orderedMediaLibraries"
                 :key="library.id"
                 :data-library-id="library.id"
                 class="flex min-h-[4.75rem] items-start gap-3 rounded-2xl border border-gray-200 bg-gray-50/60 p-4 transition-colors"
@@ -1042,7 +1090,41 @@ onMounted(() => {
               </div>
             </div>
 
-            <div class="flex flex-col-reverse gap-3 border-t border-gray-100 pt-5 sm:flex-row sm:justify-end">
+            <div
+              v-if="sortingMediaLibraries"
+              class="flex flex-col-reverse gap-3 border-t border-gray-100 pt-5 sm:flex-row sm:justify-end"
+            >
+              <button
+                type="button"
+                data-test="library-order-cancel"
+                class="h-11 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                :disabled="savingMediaLibraryOrder"
+                @click="cancelSortingMediaLibraries"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                data-test="library-order-save"
+                class="btn-ember h-11 rounded-xl px-5 text-sm font-semibold cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
+                :disabled="savingMediaLibraryOrder || !mediaLibraryOrderDirty"
+                @click="saveMediaLibraryOrder"
+              >
+                {{ savingMediaLibraryOrder ? '保存中...' : '保存顺序' }}
+              </button>
+            </div>
+
+            <div v-else class="flex flex-col-reverse gap-3 border-t border-gray-100 pt-5 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                data-test="library-order-start"
+                class="h-11 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60 sm:mr-auto"
+                :disabled="!canStartSortingMediaLibraries"
+                :title="mediaLibraryDirty ? '先保存勾选再调整顺序' : undefined"
+                @click="startSortingMediaLibraries"
+              >
+                {{ loadingMediaLibraryOrder ? '读取中...' : '调整顺序' }}
+              </button>
               <button
                 type="button"
                 class="h-11 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 cursor-pointer disabled:cursor-not-allowed disabled:opacity-60"
@@ -1061,10 +1143,6 @@ onMounted(() => {
               </button>
             </div>
 
-            <MediaLibraryOrderSection
-              :active="activeTab === 'media'"
-              :reload-key="mediaLibraryOrderReloadKey"
-            />
           </template>
         </div>
       </div>

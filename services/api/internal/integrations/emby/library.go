@@ -33,6 +33,8 @@ type EmbyLibrary struct {
 	Name      string `json:"name"`
 	Type      string `json:"type"`
 	ItemCount int    `json:"itemCount"`
+	// Guid 仅由用户 Views 填充，供 OrderedViews 使用；ID 仍是条目 ID
+	Guid string `json:"-"`
 }
 
 // EmbyAdminLibraryContext 绑定同一个管理员用户和其可见媒体库视图。
@@ -74,6 +76,7 @@ type EmbyLibraryItem struct {
 type embyViewsResponse struct {
 	Items []struct {
 		ID             string `json:"Id"`
+		Guid           string `json:"Guid"`
 		Name           string `json:"Name"`
 		Type           string `json:"Type"`
 		CollectionType string `json:"CollectionType"`
@@ -292,6 +295,7 @@ func (s *EmbyService) GetUserViews(userID string) ([]EmbyLibrary, error) {
 			ID:   id,
 			Name: name,
 			Type: libraryType,
+			Guid: strings.TrimSpace(item.Guid),
 		})
 	}
 	return views, nil

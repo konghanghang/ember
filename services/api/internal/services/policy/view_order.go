@@ -22,7 +22,7 @@ type viewOrderEmbyClient interface {
 	SetUserConfigurationRaw(embyUserID string, configuration map[string]any) error
 }
 
-// UserViewOrderItem 是用户首页可见的单个媒体库视图。
+// UserViewOrderItem 是用户首页可见的单个媒体库视图，ID 为媒体库 Guid（与 EnabledFolders 同源）。
 type UserViewOrderItem struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -56,23 +56,23 @@ func (s *ViewOrderService) GetUserViewOrder(userID string) (*UserViewOrder, erro
 	if err != nil {
 		return nil, err
 	}
-	views, err := s.emby.GetUserViews(embyID)
+	views, err := s.readViews(userID, embyID)
 	if err != nil {
-		return nil, unavailableViewOrder("read_views", userID, embyID, err)
+		return nil, err
 	}
 	return buildUserViewOrder(views), nil
 }
 
 // SaveUserViewOrder 校验提交集合与当前可见库一致后，只替换 OrderedViews 并整体写回 Emby。
-// 原 OrderedViews 中未在本次提交里的 ID（如未展示的合集视图）按原相对顺序追加，避免丢失其位置。
+// 原 OrderedViews 中本次提交库的旧条目（Guid 或历史 ItemId 形式）先移除，其余 ID（如未展示的合集视图）按原相对顺序追加。
 func (s *ViewOrderService) SaveUserViewOrder(userID string, libraryIDs []string) (*UserViewOrder, error) {
 	embyID, err := s.embyIDFor(userID)
 	if err != nil {
 		return nil, err
 	}
-	views, err := s.emby.GetUserViews(embyID)
+	views, err := s.readViews(userID, embyID)
 	if err != nil {
-		return nil, unavailableViewOrder("read_views", userID, embyID, err)
+		return nil, err
 	}
 	ordered, ok := normalizeSubmittedViewOrder(libraryIDs, views)
 	if !ok {
@@ -84,13 +84,27 @@ func (s *ViewOrderService) SaveUserViewOrder(userID string, libraryIDs []string)
 	if err != nil {
 		return nil, unavailableViewOrder("read_configuration", userID, embyID, err)
 	}
-	configuration["OrderedViews"] = mergeOrderedViews(ordered, configuration["OrderedViews"])
+	configuration["OrderedViews"] = mergeOrderedViews(ordered, legacyItemIDs(views), configuration["OrderedViews"])
 	if err := s.emby.SetUserConfigurationRaw(embyID, configuration); err != nil {
 		return nil, unavailableViewOrder("write_configuration", userID, embyID, err)
 	}
 	log.Printf("[ViewOrder] 已保存用户媒体库顺序: userId=%s embyId=%s libraries=%d", userID, embyID, len(ordered))
 
 	return s.GetUserViewOrder(userID)
+}
+
+// readViews 读取用户 Views；顺序以 Guid 标识，任一视图缺少 Guid 时不继续读写。
+func (s *ViewOrderService) readViews(userID, embyID string) ([]embyint.EmbyLibrary, error) {
+	views, err := s.emby.GetUserViews(embyID)
+	if err != nil {
+		return nil, unavailableViewOrder("read_views", userID, embyID, err)
+	}
+	for _, view := range views {
+		if view.Guid == "" {
+			return nil, unavailableViewOrder("read_views", userID, embyID, fmt.Errorf("视图缺少 Guid: itemId=%s", view.ID))
+		}
+	}
+	return views, nil
 }
 
 func (s *ViewOrderService) embyIDFor(userID string) (string, error) {
@@ -108,7 +122,7 @@ func (s *ViewOrderService) embyIDFor(userID string) (string, error) {
 func buildUserViewOrder(views []embyint.EmbyLibrary) *UserViewOrder {
 	items := make([]UserViewOrderItem, 0, len(views))
 	for _, view := range views {
-		items = append(items, UserViewOrderItem{ID: view.ID, Name: view.Name, Type: view.Type})
+		items = append(items, UserViewOrderItem{ID: view.Guid, Name: view.Name, Type: view.Type})
 	}
 	return &UserViewOrder{Libraries: items}
 }
@@ -120,7 +134,7 @@ func normalizeSubmittedViewOrder(libraryIDs []string, views []embyint.EmbyLibrar
 	}
 	visible := make(map[string]struct{}, len(views))
 	for _, view := range views {
-		visible[view.ID] = struct{}{}
+		visible[view.Guid] = struct{}{}
 	}
 	seen := make(map[string]struct{}, len(libraryIDs))
 	ordered := make([]string, 0, len(libraryIDs))
@@ -138,10 +152,22 @@ func normalizeSubmittedViewOrder(libraryIDs []string, views []embyint.EmbyLibrar
 	return ordered, true
 }
 
-func mergeOrderedViews(ordered []string, previous any) []string {
+// legacyItemIDs 返回可见库的条目 ID，用于清理第一期以 ItemId 写入 OrderedViews 的旧条目。
+func legacyItemIDs(views []embyint.EmbyLibrary) []string {
+	ids := make([]string, 0, len(views))
+	for _, view := range views {
+		ids = append(ids, view.ID)
+	}
+	return ids
+}
+
+func mergeOrderedViews(ordered, dropped []string, previous any) []string {
 	merged := append([]string{}, ordered...)
-	seen := make(map[string]struct{}, len(ordered))
+	seen := make(map[string]struct{}, len(ordered)+len(dropped))
 	for _, id := range ordered {
+		seen[id] = struct{}{}
+	}
+	for _, id := range dropped {
 		seen[id] = struct{}{}
 	}
 	for _, id := range stringSlicePolicyValue(previous) {

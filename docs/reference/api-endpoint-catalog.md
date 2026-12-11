@@ -51,8 +51,8 @@
 | GET | `/api/v1/user/media-libraries` | 当前登录用户媒体库偏好与分组模板 |
 | PUT | `/api/v1/user/media-libraries` | 保存当前登录用户媒体库偏好（请求体 `{enabledLibraryIds}`） |
 | DELETE | `/api/v1/user/media-libraries/preferences` | 清除当前登录用户媒体库偏好，恢复分组默认 |
-| GET | `/api/v1/user/media-libraries/order` | 当前登录用户首页媒体库顺序（按 Emby `Views` 实时返回；Emby 不可用返回 `503`） |
-| PUT | `/api/v1/user/media-libraries/order` | 保存首页媒体库顺序到 Emby `OrderedViews`（请求体 `{libraryIds}`，须与当前可见库一一对应，否则 `400`） |
+| GET | `/api/v1/user/media-libraries/order` | 当前登录用户首页媒体库顺序（按 Emby `Views` 实时返回，`id` 为媒体库 `Guid`；Emby 不可用返回 `503`） |
+| PUT | `/api/v1/user/media-libraries/order` | 保存首页媒体库顺序到 Emby `OrderedViews`（请求体 `{libraryIds}` 为媒体库 `Guid`，须与当前可见库一一对应，否则 `400`） |
 | GET | `/api/v1/rankings/latest` | 最新已生成的整期排行（`period`）；当前周期生成后立即可读，空榜也有批次 |
 | GET | `/api/v1/rankings/history` | 按日期查询整期历史排行（`period` + `date`） |
 | GET | `/api/v1/plans` | 当前登录用户可购方案列表（认证兼容别名，按用户有效套餐分组过滤） |

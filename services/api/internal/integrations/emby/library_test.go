@@ -238,8 +238,8 @@ func TestGetUserViewsUsesVersionedContract(t *testing.T) {
 				items := []map[string]string{}
 				if scenario == "libraries" {
 					items = []map[string]string{
-						{"Id": "movie", "Name": "电影库", "CollectionType": "movies"},
-						{"Id": "series", "Name": "剧集库", "CollectionType": "tvshows"},
+						{"Id": "movie", "Guid": "guid_movie", "Name": "电影库", "CollectionType": "movies"},
+						{"Id": "series", "Guid": "guid_series", "Name": "剧集库", "CollectionType": "tvshows"},
 					}
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"Items": items, "TotalRecordCount": len(items)})
@@ -263,6 +263,10 @@ func TestGetUserViewsUsesVersionedContract(t *testing.T) {
 			}
 			if len(libraries) != want {
 				t.Fatalf("libraries=%v want count=%d", libraries, want)
+			}
+			// Guid 供媒体库顺序使用，Id 仍是条目 ID，管理端媒体浏览依赖它查询条目
+			if scenario == "libraries" && (libraries[0].ID != "movie" || libraries[0].Guid != "guid_movie") {
+				t.Fatalf("Views must keep Id and expose Guid, got %+v", libraries[0])
 			}
 		})
 	}
