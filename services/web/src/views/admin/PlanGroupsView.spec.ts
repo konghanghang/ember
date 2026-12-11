@@ -571,6 +571,56 @@ describe('PlanGroupsView', () => {
     wrapper.unmount()
   })
 
+  it('模板中已在 Emby 删除的媒体库不计入勾选，提示将移除，保存只提交仍存在的库', async () => {
+    vi.mocked(getAdminMediaLibraries).mockResolvedValue({
+      data: [
+        { id: 'lib_movie', name: '电影', type: 'Movie' },
+        { id: 'lib_series', name: '剧集', type: 'Series' },
+      ],
+    } as never)
+    vi.mocked(getPlanGroupMediaLibraries).mockResolvedValue({
+      data: {
+        planGroupKey: 'vip',
+        planGroupName: 'VIP',
+        libraries: [
+          { id: 'lib_movie', name: '电影', type: 'Movie' },
+          { id: 'lib_deleted', name: '纪录片', type: 'Movie' },
+        ],
+        libraryCount: 2,
+        affectedUserCount: 0,
+      },
+    } as never)
+    vi.mocked(updatePlanGroupMediaLibraries).mockResolvedValueOnce({
+      data: { mode: 'deferred', affectedUserCount: 0, outOfSyncUserCount: 0, status: 'synced' },
+    } as never)
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    await setupStateOf(wrapper).openMediaDialog({
+      key: 'vip',
+      name: 'VIP',
+      description: '',
+      isDefault: false,
+      sortOrder: 0,
+      p115PlaybackMode: 'personal',
+      p115TransferHourlyLimit: 5,
+      p115TransferDailyLimit: 10,
+    })
+    await flushPromises()
+
+    expect(setupStateOf(wrapper).selectedLibraryIds).toEqual(['lib_movie'])
+    expect(wrapper.text()).toContain('1 个媒体库')
+    expect(wrapper.text()).toContain('纪录片 已不在 Emby 中，保存后从模板移除')
+
+    await setupStateOf(wrapper).handleSaveMediaLibraries(false)
+    await flushPromises()
+
+    expect(updatePlanGroupMediaLibraries).toHaveBeenCalledWith('vip', ['lib_movie'], false)
+
+    wrapper.unmount()
+  })
+
   it('仅保存媒体库模板时不启动批次轮询并提示待同步用户数', async () => {
     vi.mocked(updatePlanGroupMediaLibraries).mockResolvedValueOnce({
       data: {

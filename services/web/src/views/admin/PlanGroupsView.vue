@@ -71,6 +71,8 @@ const policyDialogVisible = ref(false)
 const selectedGroup = ref<ManagedPlanGroup | null>(null)
 const allLibraries = ref<MediaLibraryOption[]>([])
 const selectedLibraryIds = ref<string[]>([])
+/** 模板里保存过、但 Emby 当前已不存在的媒体库，保存时随勾选集合一起移除。 */
+const removedTemplateLibraries = ref<MediaLibraryOption[]>([])
 
 const createForm = ref({
   key: '',
@@ -356,6 +358,7 @@ const openMediaDialog = async (group: ManagedPlanGroup) => {
   mediaDialogVisible.value = true
   loadingTemplate.value = true
   selectedLibraryIds.value = []
+  removedTemplateLibraries.value = []
 
   try {
     const [libraryRes, settingRes] = await Promise.all([
@@ -363,7 +366,11 @@ const openMediaDialog = async (group: ManagedPlanGroup) => {
       getPlanGroupMediaLibraries(group.key)
     ])
     allLibraries.value = libraryRes.data ?? []
-    selectedLibraryIds.value = resolveSelectedLibraryIds(settingRes.data?.libraries ?? [])
+    // 勾选集合只保留 Emby 当前存在的库，否则已删除的库会随保存提交并被后端拒绝
+    const availableIds = new Set(allLibraries.value.map(library => library.id))
+    const savedLibraries = settingRes.data?.libraries ?? []
+    selectedLibraryIds.value = resolveSelectedLibraryIds(savedLibraries).filter(id => availableIds.has(id))
+    removedTemplateLibraries.value = savedLibraries.filter(library => !availableIds.has(library.id))
   } catch {
     // request interceptor 已负责错误提示；弹窗保留，允许管理员重试。
   } finally {
@@ -1045,6 +1052,14 @@ async function saveRanks() {
             </div>
             <el-tag type="info" effect="light" round>{{ selectedLibraryIds.length }} 个媒体库</el-tag>
           </div>
+
+          <p
+            v-if="removedTemplateLibraries.length > 0"
+            data-test="removed-template-libraries"
+            class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-sm text-amber-700"
+          >
+            {{ removedTemplateLibraries.map(library => library.name).join('、') }} 已不在 Emby 中，保存后从模板移除
+          </p>
 
           <EmberEmptyStateCard
             v-if="!loadingTemplate && allLibraries.length === 0"
