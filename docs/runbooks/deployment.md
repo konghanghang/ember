@@ -168,9 +168,9 @@ curl http://localhost:8080/health
 生产环境建议在 `.env` 中显式覆盖避免依赖默认值漂移：
 
 ```env
-EMBER_API_IMAGE=ghcr.io/konghanghang/ember-api:v2.6.2
-EMBER_WEB_IMAGE=ghcr.io/konghanghang/ember-web:v2.6.2
-EMBER_BOT_IMAGE=ghcr.io/konghanghang/ember-bot:v2.6.2
+EMBER_API_IMAGE=ghcr.io/konghanghang/ember-api:v2.6.3
+EMBER_WEB_IMAGE=ghcr.io/konghanghang/ember-web:v2.6.3
+EMBER_BOT_IMAGE=ghcr.io/konghanghang/ember-bot:v2.6.3
 ```
 
 适用场景：
