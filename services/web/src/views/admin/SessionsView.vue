@@ -214,7 +214,7 @@ onUnmounted(() => {
 
       <template #actions>
         <div class="flex flex-wrap items-center gap-3">
-          <div class="flex items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 shadow-sm">
+          <div class="flex h-[42px] items-center gap-2 rounded-xl border border-gray-200 bg-gray-50 px-3">
             <span class="text-xs font-semibold text-gray-500">自动刷新</span>
             <el-switch v-model="autoRefresh" aria-label="切换活跃会话自动刷新" />
             <span class="text-xs text-gray-400">10s</span>
@@ -224,11 +224,11 @@ onUnmounted(() => {
             type="button"
             @click="fetchSessions()"
             :disabled="loading || refreshing"
-            class="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2 font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
+            class="inline-flex h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-60"
             aria-label="刷新活跃会话列表"
           >
             <span v-if="refreshing" class="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-ember"></span>
-            <el-icon v-else :size="18"><RefreshRight /></el-icon>
+            <el-icon v-else :size="16"><RefreshRight /></el-icon>
             刷新
           </button>
         </div>
