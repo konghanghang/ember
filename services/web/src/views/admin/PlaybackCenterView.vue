@@ -22,8 +22,8 @@ const tabs: Array<{ key: PlaybackTab; label: string; icon: typeof DataLine }> = 
 const activeTab = computed<PlaybackTab>(() => {
   const tab = route.query.tab
   if (tab === 'history') return 'history'
-  if (tab === 'sessions') return 'sessions'
-  return 'profiles'
+  if (tab === 'profiles') return 'profiles'
+  return 'sessions'
 })
 
 const activeComponent = computed(() => (
@@ -53,7 +53,7 @@ watch(
     await router.replace({
       query: {
         ...route.query,
-        tab: 'profiles'
+        tab: 'sessions'
       }
     })
   },

@@ -8,6 +8,7 @@ import RedemptionCodesView from './RedemptionCodesView.vue'
 import RedemptionHistoryView from './RedemptionHistoryView.vue'
 import UserCenterView from './UserCenterView.vue'
 import PlanGroupsView from './PlanGroupsView.vue'
+import SessionsView from './SessionsView.vue'
 
 const routeState = vi.hoisted(() => ({
   query: {} as Record<string, string | string[] | undefined>,
@@ -163,5 +164,21 @@ describe('计费中心非法分段', () => {
     })
     expect(wrapper.findComponent(segmentTabsStub).props('modelValue')).toBe('plans')
     expect(routerReplace).toHaveBeenCalledWith({ query: { tab: 'plans', source: 'bookmark' } })
+  })
+})
+
+
+describe('播放中心默认分段', () => {
+  it.each([[undefined], ['unknown']])('tab 为 %s 时默认展示实时会话', (tab) => {
+    routeState.query = tab === undefined ? {} : { tab }
+    routerReplace.mockClear()
+    const wrapper = shallowMount(PlaybackCenterView, {
+      global: { stubs: { EmberPageHeaderCard: pageHeaderStub, EmberSegmentTabs: segmentTabsStub } },
+    })
+    expect(wrapper.findComponent(segmentTabsStub).props('modelValue')).toBe('sessions')
+    expect(wrapper.findComponent(SessionsView).exists()).toBe(true)
+    if (tab !== undefined) {
+      expect(routerReplace).toHaveBeenCalledWith({ query: { tab: 'sessions' } })
+    }
   })
 })

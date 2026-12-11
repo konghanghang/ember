@@ -181,7 +181,7 @@ const handleBack = () => {
     router.back()
     return
   }
-  router.push({ name: 'console-playback' })
+  router.push({ name: 'console-playback', query: { tab: 'profiles' } })
 }
 
 const handleViewHistory = () => {
