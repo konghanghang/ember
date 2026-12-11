@@ -92,25 +92,45 @@ def test_handle_group_keyword_message_replies_and_respects_cooldown(monkeypatch)
             ),
         )
 
-        reply_text = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=99))
-        update = SimpleNamespace(
-            message=SimpleNamespace(
-                chat_id=-100123456,
-                chat=SimpleNamespace(type="supergroup"),
-                from_user=SimpleNamespace(id=55, is_bot=False),
-                text="怎么续费啊",
-                reply_text=reply_text,
+        def make_update(user_id: int, reply_text: AsyncMock) -> SimpleNamespace:
+            return SimpleNamespace(
+                message=SimpleNamespace(
+                    chat_id=-100123456,
+                    chat=SimpleNamespace(type="supergroup"),
+                    from_user=SimpleNamespace(id=user_id, is_bot=False),
+                    text="怎么续费啊",
+                    reply_text=reply_text,
+                )
             )
-        )
+
+        first_reply = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=99))
+        other_reply = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=100))
         context = SimpleNamespace(bot=SimpleNamespace())
 
-        await mod.handle_group_keyword_message(update, context)
-        await mod.handle_group_keyword_message(update, context)
+        await mod.handle_group_keyword_message(make_update(55, first_reply), context)
+        await mod.handle_group_keyword_message(make_update(55, first_reply), context)
+        await mod.handle_group_keyword_message(make_update(66, other_reply), context)
 
-        assert reply_text.await_count == 1
-        assert "请私聊使用 /buy" in reply_text.await_args.args[0]
+        assert first_reply.await_count == 1
+        assert "请私聊使用 /buy" in first_reply.await_args.args[0]
+        assert other_reply.await_count == 1
 
     asyncio.run(run())
+
+
+def test_keyword_cooldown_is_per_user_and_expires(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(mod.time, "monotonic", lambda: now[0])
+    cache = mod.KeywordRulesCache(ttl_seconds=60)
+
+    assert cache.allow_and_mark_cooldown(-100123456, 55, "rule_1", 60)
+    assert not cache.allow_and_mark_cooldown(-100123456, 55, "rule_1", 60)
+    assert cache.allow_and_mark_cooldown(-100123456, 66, "rule_1", 60)
+    assert cache.allow_and_mark_cooldown(-100123456, 55, "rule_2", 60)
+
+    now[0] += 60
+    assert cache.allow_and_mark_cooldown(-100123456, 55, "rule_1", 60)
+    assert set(cache._cooldowns) == {(-100123456, 55, "rule_1")}
 
 
 def test_handle_start_group_verify_rejects_other_user_and_sends_webapp_for_owner(monkeypatch):

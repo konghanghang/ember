@@ -58,14 +58,14 @@ _restored_permissions = ChatPermissions(
 
 
 class KeywordRulesCache:
-    """群聊关键词规则的内存 TTL 缓存与单群冷却记录。"""
+    """群聊关键词规则的内存 TTL 缓存与按用户计的冷却记录。"""
 
     def __init__(self, ttl_seconds: float = KEYWORD_RULES_CACHE_TTL_SECONDS) -> None:
         self._ttl_seconds = ttl_seconds
         self._rules: list[dict[str, Any]] = []
         self._expires_at: float = 0.0
         self._lock = asyncio.Lock()
-        self._cooldowns: dict[tuple[int, str], float] = {}
+        self._cooldowns: dict[tuple[int, int, str], float] = {}
 
     def invalidate(self) -> None:
         """收到后台规则变更通知后立即失效本地缓存。"""
@@ -87,15 +87,16 @@ class KeywordRulesCache:
             self._expires_at = time.monotonic() + self._ttl_seconds
             return self._rules
 
-    def allow_and_mark_cooldown(self, chat_id: int, rule_id: str, cooldown_seconds: int) -> bool:
-        """检查规则在当前群是否处于冷却期；未冷却时记录本次触发时间并返回 True。"""
+    def allow_and_mark_cooldown(self, chat_id: int, user_id: int, rule_id: str, cooldown_seconds: int) -> bool:
+        """检查该用户在当前群对此规则是否处于冷却期；未冷却时记录本次触发时间并返回 True。"""
         if cooldown_seconds <= 0:
             return True
         now = time.monotonic()
-        key = (chat_id, rule_id)
-        until = self._cooldowns.get(key, 0.0)
-        if now < until:
+        key = (chat_id, user_id, rule_id)
+        if now < self._cooldowns.get(key, 0.0):
             return False
+        # 冷却记录随发言用户增长，写入前清理已到期条目
+        self._cooldowns = {k: until for k, until in self._cooldowns.items() if until > now}
         self._cooldowns[key] = now + cooldown_seconds
         return True
 
@@ -479,7 +480,7 @@ async def handle_group_keyword_message(update: Update, context: ContextTypes.DEF
 
         rule_id = str(rule.get("id") or "")
         cooldown = int(rule.get("cooldownSeconds") or 0)
-        if not keyword_rules_cache.allow_and_mark_cooldown(message.chat_id, rule_id, cooldown):
+        if not keyword_rules_cache.allow_and_mark_cooldown(message.chat_id, message.from_user.id, rule_id, cooldown):
             return
 
         reply_markup = None
