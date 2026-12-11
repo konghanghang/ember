@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import DefaultLibraryOrderCard from './DefaultLibraryOrderCard.vue'
+import { useDefaultOrderApply } from './useDefaultOrderApply'
 import type { DefaultMediaLibraryOrder, DefaultMediaLibraryOrderApplyStatus } from '@/types/api'
 import {
   applyDefaultMediaLibraryOrder,
@@ -56,8 +57,16 @@ function conflictError() {
   return { response: { status: 409 } }
 }
 
+/** 批量应用状态由页面持有，这里用宿主组件模拟页面把状态传给卡片。 */
+const CardHost = defineComponent({
+  setup() {
+    const apply = useDefaultOrderApply()
+    return () => h(DefaultLibraryOrderCard, { apply })
+  },
+})
+
 function mountCard() {
-  return mount(DefaultLibraryOrderCard, {
+  return mount(CardHost, {
     global: { stubs: { 'el-icon': iconStub } },
   })
 }

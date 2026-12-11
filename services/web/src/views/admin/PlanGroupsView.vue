@@ -11,7 +11,8 @@ import {
   FolderOpened,
   Plus,
   Refresh,
-  Setting
+  Setting,
+  Sort
 } from '@element-plus/icons-vue'
 import {
   createPlanGroup,
@@ -27,6 +28,7 @@ import {
   updatePlanGroupMediaLibraries
 } from '@/api/admin'
 import DefaultLibraryOrderCard from './DefaultLibraryOrderCard.vue'
+import { useDefaultOrderApply } from './useDefaultOrderApply'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue'
@@ -68,6 +70,9 @@ const SYNC_POLL_MAX_ERRORS = 5
 const dialogVisible = ref(false)
 const editDialogVisible = ref(false)
 const mediaDialogVisible = ref(false)
+const defaultOrderDialogVisible = ref(false)
+/** 默认顺序批量应用由页面持有，弹窗关闭后仍继续轮询并在页头按钮展示进度。 */
+const defaultOrderApply = useDefaultOrderApply()
 const policyDialogVisible = ref(false)
 const selectedGroup = ref<ManagedPlanGroup | null>(null)
 const allLibraries = ref<MediaLibraryOption[]>([])
@@ -614,6 +619,18 @@ async function saveRanks() {
             <span>权益等级</span>
           </button>
           <button
+            type="button"
+            data-test="default-order-entry"
+            @click="defaultOrderDialogVisible = true"
+            class="inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 cursor-pointer"
+          >
+            <el-icon><Sort /></el-icon>
+            <span>默认顺序</span>
+            <span v-if="defaultOrderApply.progressLabel" class="text-xs font-medium tabular-nums text-ember">
+              · {{ defaultOrderApply.progressLabel }}
+            </span>
+          </button>
+          <button
             @click="dialogVisible = true"
             class="btn-ember inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99] cursor-pointer"
           >
@@ -623,8 +640,6 @@ async function saveRanks() {
         </div>
       </template>
     </EmberPageHeaderCard>
-
-    <DefaultLibraryOrderCard />
 
     <div class="grid gap-4 lg:grid-cols-3">
       <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
@@ -1212,5 +1227,8 @@ async function saveRanks() {
         >{{ rankSaving ? '保存中…' : '保存并校验' }}</button>
       </div>
     </template>
+  </EmberFormDialog>
+  <EmberFormDialog v-model="defaultOrderDialogVisible" title="默认媒体库顺序" width="760px">
+    <DefaultLibraryOrderCard :apply="defaultOrderApply" />
   </EmberFormDialog>
 </template>

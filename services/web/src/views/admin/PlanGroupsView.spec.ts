@@ -12,6 +12,7 @@ import {
   createPlanGroup,
   deletePlanGroup,
   getAdminMediaLibraries,
+  getDefaultMediaLibraryOrderApplyStatus,
   getEmbyPolicySyncBatch,
   getPlanGroupEmbyPolicyTemplate,
   getPlanGroupMediaLibraries,
@@ -34,6 +35,7 @@ vi.mock('@/api/admin', () => ({
   deletePlanGroup: vi.fn(),
   getAdminMediaLibraries: vi.fn(),
   getEmbyPolicySyncBatch: vi.fn(),
+  getDefaultMediaLibraryOrderApplyStatus: vi.fn(),
   getPlanGroupEmbyPolicyTemplate: vi.fn(),
   getPlanGroupMediaLibraries: vi.fn(),
   getPlanGroups: vi.fn(),
@@ -138,6 +140,7 @@ function createBatch(overrides: Partial<EmbyPolicySyncBatchDetail> = {}): EmbyPo
 
 // 视图在测试中被直接驱动的 setup 内部成员（ref 已解包）。
 type PlanGroupsSetupState = {
+  defaultOrderDialogVisible: boolean
   activeSyncBatch: EmbyPolicySyncBatchDetail | null
   selectedGroup: ManagedPlanGroup | null
   selectedLibraryIds: string[]
@@ -190,6 +193,12 @@ function setupStateOf(wrapper: VueWrapper): PlanGroupsSetupState {
 }
 
 /** 保留真实数字控件时，同时验证其挂载限值处理不会替用户填写保号门槛。 */
+const headerStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h('div', [slots.actions?.(), slots.default?.()])
+  },
+})
+
 function mountView(actionRows?: ManagedPlanGroup[], realNumericInputs = false) {
   const actionColumnStub = defineComponent({
     props: ['label'],
@@ -211,7 +220,7 @@ function mountView(actionRows?: ManagedPlanGroup[], realNumericInputs = false) {
         DefaultLibraryOrderCard: true,
         EmberEmptyStateCard: passthroughStub,
         EmberFormDialog: passthroughStub,
-        EmberPageHeaderCard: passthroughStub,
+        EmberPageHeaderCard: headerStub,
         EmberTableCard: passthroughStub,
         'el-checkbox': checkboxStub,
         'el-form': passthroughStub,
@@ -239,6 +248,9 @@ describe('PlanGroupsView', () => {
     vi.mocked(getAdminMediaLibraries).mockResolvedValue({ data: [] })
     vi.mocked(getPlanGroupMediaLibraries).mockResolvedValue({ data: null } as never)
     vi.mocked(getPlanGroupEmbyPolicyTemplate).mockResolvedValue({ data: null } as never)
+    vi.mocked(getDefaultMediaLibraryOrderApplyStatus).mockResolvedValue({
+      data: { status: 'idle', total: 0, completed: 0, failed: 0, failures: [] },
+    } as never)
     vi.mocked(createPlanGroup).mockResolvedValue({} as never)
     vi.mocked(deletePlanGroup).mockResolvedValue({} as never)
     vi.mocked(updatePlanGroup).mockResolvedValue({} as never)
@@ -417,6 +429,45 @@ describe('PlanGroupsView', () => {
     expect(wrapper.text()).not.toContain('lib_series_internal_id')
 
     wrapper.unmount()
+  })
+
+  it('默认顺序从页头入口打开弹窗，页面不再平铺默认顺序卡片', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+
+    const entry = wrapper.find('[data-test="default-order-entry"]')
+    expect(entry.text()).toContain('默认顺序')
+    expect(entry.text()).not.toContain('应用中')
+    expect(setupStateOf(wrapper).defaultOrderDialogVisible).toBe(false)
+
+    await entry.trigger('click')
+
+    expect(setupStateOf(wrapper).defaultOrderDialogVisible).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('批量应用运行中时入口按钮显示进度，弹窗未打开也会轮询到完成并提示', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.mocked(getDefaultMediaLibraryOrderApplyStatus)
+        .mockResolvedValueOnce({ data: { status: 'running', total: 15, completed: 3, failed: 0, failures: [] } } as never)
+        .mockResolvedValueOnce({ data: { status: 'completed', total: 15, completed: 15, failed: 0, failures: [] } } as never)
+
+      const wrapper = mountView()
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="default-order-entry"]').text()).toContain('应用中 3/15')
+      expect(setupStateOf(wrapper).defaultOrderDialogVisible).toBe(false)
+
+      await vi.advanceTimersByTimeAsync(2000)
+      await flushPromises()
+
+      expect(wrapper.find('[data-test="default-order-entry"]').text()).not.toContain('应用中')
+      expect(ElMessage.success).toHaveBeenCalledWith('默认顺序已应用到现有用户')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('默认分组不允许触发删除', async () => {

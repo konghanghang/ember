@@ -291,7 +291,7 @@ services/
 │  │        ├─ RedemptionHistoryView.vue # 兑换历史
 │  │        ├─ PaymentCenterView.vue # 计费中心（付费方案 + 支付记录 + 兑换码 + 兑换记录 + 套餐分组）
 │  │        ├─ PlanGroupsView.vue # 用户分组 / 权益模板管理
-│  │        ├─ DefaultLibraryOrderCard.vue # 套餐分组页顶部「默认媒体库顺序」卡片（排序、批量应用进度与重试）
+│  │        ├─ DefaultLibraryOrderCard.vue / useDefaultOrderApply.ts # 套餐分组页头「默认顺序」弹窗（排序、批量应用进度与重试；批量状态由页面持有，弹窗关闭后继续轮询，运行中入口按钮显示进度）
 │  │        ├─ SettingsView.vue  # 设置中心
 │  │        ├─ AdminConfigItemField.vue / useAdminConfigEditor.ts # 设置中心与群管入群设置共用的配置项渲染与草稿保存
 │  │        ├─ TelegramModerationView.vue # Telegram 群管（入群设置 + 关键词回复 + 验证记录 + 封禁名单）
