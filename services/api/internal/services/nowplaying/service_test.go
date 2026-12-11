@@ -248,7 +248,7 @@ func TestActiveSessionsResolvesGatewayRecordAndFallback(t *testing.T) {
 		t.Fatalf("ActiveSessions error: %v", err)
 	}
 	if len(got) != 3 {
-		t.Fatalf("admin view keeps Emby order and all sessions, got %d", len(got))
+		t.Fatalf("admin view keeps all sessions, got %d", len(got))
 	}
 	if got[0].Source == nil || *got[0].Source != (playbacksource.Record{Source: playbacksource.SourceP115Transfer, AccountOwner: "personal", CacheHit: true}) {
 		t.Fatalf("gateway record not applied: %+v", got[0].Source)
@@ -258,6 +258,36 @@ func TestActiveSessionsResolvesGatewayRecordAndFallback(t *testing.T) {
 	}
 	if got[2].Source != nil {
 		t.Fatalf("idle session must not carry source: %+v", got[2].Source)
+	}
+}
+
+func TestActiveSessionsSortsByStableKeys(t *testing.T) {
+	named := func(sess embyint.EmbySession, userName, deviceName string) embyint.EmbySession {
+		sess.UserName = userName
+		sess.DeviceName = deviceName
+		return sess
+	}
+	svc := newTestService(func() ([]embyint.EmbySession, error) {
+		return []embyint.EmbySession{
+			{ID: "idle-a", UserName: "alice", DeviceName: "TV"},
+			named(playingSession("s-bob", "emby-b", "dev-1", "item-1", "/m/a.mkv", "2026-12-09T07:00:00Z"), "bob", "TV"),
+			named(playingSession("s-alice-tv", "emby-a", "dev-2", "item-2", "/m/b.mkv", "2026-12-09T06:00:00Z"), "Alice", "TV"),
+			named(playingSession("s-alice-ipad-2", "emby-a", "dev-3", "item-3", "/m/c.mkv", "2026-12-09T05:00:00Z"), "alice", "iPad"),
+			named(playingSession("s-alice-ipad-1", "emby-a", "dev-4", "item-4", "/m/d.mkv", "2026-12-09T08:00:00Z"), "alice", "iPad"),
+		}, nil
+	}, playbacksource.NoopStore{}, nil)
+
+	got, err := svc.ActiveSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ActiveSessions error: %v", err)
+	}
+	want := []string{"s-alice-ipad-1", "s-alice-ipad-2", "s-alice-tv", "s-bob", "idle-a"}
+	ids := make([]string, 0, len(got))
+	for _, sess := range got {
+		ids = append(ids, sess.ID)
+	}
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
+		t.Fatalf("want order %v, got %v", want, ids)
 	}
 }
 

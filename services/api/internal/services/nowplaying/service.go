@@ -89,13 +89,15 @@ func NewServiceWithDeps(
 	return &Service{fetch: fetch, sources: sources, resolveEmbyUserID: resolve, now: time.Now}
 }
 
-// ActiveSessions 返回全服会话（保持 Emby 原顺序），播放中会话带已解析来源；供管理端使用。
+// ActiveSessions 返回全服会话，按稳定键排序避免轮询时列表跳动，播放中会话带已解析来源；供管理端使用。
 func (s *Service) ActiveSessions(ctx context.Context) ([]Session, error) {
 	sessions, err := s.loadSessions()
 	if err != nil {
 		return nil, err
 	}
-	return s.resolveSources(ctx, sessions), nil
+	resolved := s.resolveSources(ctx, sessions)
+	sortSessionsStable(resolved)
+	return resolved, nil
 }
 
 // UserSessions 返回 Ember 用户 userID 名下正在播放的会话，按最近活跃倒序；未绑定 Emby 时返回空列表。
@@ -237,6 +239,24 @@ func toUserSession(sess Session) UserSession {
 		}
 	}
 	return out
+}
+
+// sortSessionsStable 按播放中优先、用户名（忽略大小写）、设备名、会话 ID 排序；
+// 只用播放期间不变的字段，避免 Emby 按活跃时间返回导致刷新时顺序抖动。
+func sortSessionsStable(sessions []Session) {
+	sort.SliceStable(sessions, func(i, j int) bool {
+		a, b := sessions[i], sessions[j]
+		if aPlaying, bPlaying := a.NowPlayingItem != nil, b.NowPlayingItem != nil; aPlaying != bPlaying {
+			return aPlaying
+		}
+		if c := strings.Compare(strings.ToLower(a.UserName), strings.ToLower(b.UserName)); c != 0 {
+			return c < 0
+		}
+		if c := strings.Compare(strings.ToLower(a.DeviceName), strings.ToLower(b.DeviceName)); c != 0 {
+			return c < 0
+		}
+		return a.ID < b.ID
+	})
 }
 
 // activityTime 解析 Emby LastActivityDate；无法解析时视为最早，排在末尾。
