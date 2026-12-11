@@ -133,6 +133,59 @@ def test_keyword_cooldown_is_per_user_and_expires(monkeypatch):
     assert set(cache._cooldowns) == {(-100123456, 55, "rule_1")}
 
 
+def test_handle_group_keyword_message_auto_deletes_trigger_and_reply(monkeypatch):
+    async def run():
+        monkeypatch.setattr(mod, "keyword_rules_cache", mod.KeywordRulesCache(ttl_seconds=60))
+        monkeypatch.setattr(
+            mod.runtime_settings_service,
+            "get",
+            AsyncMock(return_value=_make_settings()),
+        )
+        monkeypatch.setattr(
+            mod.api_client,
+            "list_keyword_rules",
+            AsyncMock(
+                return_value={
+                    "data": [
+                        {
+                            "id": "rule_1",
+                            "matchType": "contains",
+                            "pattern": "续费",
+                            "replyText": "请私聊使用 /buy",
+                            "cooldownSeconds": 0,
+                            "deleteAfterSeconds": 30,
+                            "enabled": True,
+                        }
+                    ]
+                }
+            ),
+        )
+        scheduled = []
+
+        async def fake_delete_later(bot, chat_id, message_id, delay_seconds):
+            scheduled.append((chat_id, message_id, delay_seconds))
+
+        monkeypatch.setattr(mod, "_delete_later", fake_delete_later)
+
+        update = SimpleNamespace(
+            message=SimpleNamespace(
+                chat_id=-100123456,
+                message_id=42,
+                chat=SimpleNamespace(type="supergroup"),
+                from_user=SimpleNamespace(id=55, is_bot=False),
+                text="怎么续费啊",
+                reply_text=AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=99)),
+            )
+        )
+
+        await mod.handle_group_keyword_message(update, SimpleNamespace(bot=SimpleNamespace()))
+        await asyncio.sleep(0)
+
+        assert sorted(scheduled) == [(-100123456, 42, 30), (-100123456, 99, 30)]
+
+    asyncio.run(run())
+
+
 def test_handle_start_group_verify_rejects_other_user_and_sends_webapp_for_owner(monkeypatch):
     async def run():
         monkeypatch.setattr(

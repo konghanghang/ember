@@ -502,6 +502,8 @@ async def handle_group_keyword_message(update: Update, context: ContextTypes.DEF
             )
             delete_after = int(rule.get("deleteAfterSeconds") or 0)
             if delete_after > 0:
+                # 到期同时删除用户触发消息与 Bot 回复
+                asyncio.create_task(_delete_later(context.bot, message.chat_id, message.message_id, delete_after))
                 asyncio.create_task(_delete_later(context.bot, sent.chat_id, sent.message_id, delete_after))
         except Exception as err:
             logger.warning("关键词自动回复失败 chatId=%s ruleId=%s err=%s", message.chat_id, rule_id, err)
