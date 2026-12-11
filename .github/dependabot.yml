@@ -1,17 +1,19 @@
 version: 2
 
-# 每周检查一次；小版本与补丁合并为一个 PR，大版本单独提出
+# 每月检查一次；仅跟进向后兼容的小版本与补丁分组更新，大版本升级由人工按需规划
 updates:
   - package-ecosystem: gomod
     directory: /services/api
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
     commit-message:
       prefix: "chore(api)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       api-minor:
         update-types: [minor, patch]
@@ -19,20 +21,22 @@ updates:
   - package-ecosystem: npm
     directory: /services/web
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
     commit-message:
       prefix: "chore(web)"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       # vitest 与 @vitest/* 存在严格 peer 版本约束，必须成组升级
       vitest:
         patterns:
           - "vitest"
           - "@vitest/*"
-        update-types: [major, minor, patch]
+        update-types: [minor, patch]
       web-minor:
         exclude-patterns:
           - "vitest"
@@ -42,8 +46,7 @@ updates:
   - package-ecosystem: pip
     directory: /services/bot
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
@@ -51,6 +54,8 @@ updates:
       prefix: "chore(bot)"
     # python-telegram-bot 22.8 要求 httpx<0.29
     ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
       - dependency-name: httpx
         versions: [">=0.29.0"]
     groups:
@@ -60,8 +65,7 @@ updates:
   - package-ecosystem: docker
     directory: /services/api
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
@@ -69,8 +73,10 @@ updates:
       prefix: "chore(api)"
     # 语言运行时版本需与 CI 同步手动升级，此处只接受补丁更新
     ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
       - dependency-name: golang
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+        update-types: ["version-update:semver-minor"]
     groups:
       api-docker:
         update-types: [minor, patch]
@@ -78,8 +84,7 @@ updates:
   - package-ecosystem: docker
     directory: /services/web
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
@@ -87,8 +92,10 @@ updates:
       prefix: "chore(web)"
     # 语言运行时版本需与 CI 同步手动升级，此处只接受补丁更新
     ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
       - dependency-name: node
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+        update-types: ["version-update:semver-minor"]
     groups:
       web-docker:
         update-types: [minor, patch]
@@ -96,8 +103,7 @@ updates:
   - package-ecosystem: docker
     directory: /services/bot
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
@@ -105,8 +111,10 @@ updates:
       prefix: "chore(bot)"
     # 语言运行时版本需与 CI 同步手动升级，此处只接受补丁更新
     ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
       - dependency-name: python
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+        update-types: ["version-update:semver-minor"]
     groups:
       bot-docker:
         update-types: [minor, patch]
@@ -114,13 +122,15 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
-      day: monday
+      interval: monthly
       time: "09:00"
       timezone: Asia/Shanghai
     open-pull-requests-limit: 3
     commit-message:
       prefix: "ci"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       actions-minor:
         update-types: [minor, patch]
