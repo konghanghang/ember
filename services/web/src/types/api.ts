@@ -131,6 +131,17 @@ export interface UserMediaLibrarySettings {
   pendingSyncTaskId?: string
 }
 
+export interface UserMediaLibraryOrderItem {
+  id: string
+  name: string
+  type: string
+}
+
+/** 用户首页媒体库顺序，以 Emby 实时返回为准。 */
+export interface UserMediaLibraryOrder {
+  libraries: UserMediaLibraryOrderItem[]
+}
+
 export interface MediaLibrarySyncPreviewResult {
   planGroupKey: PlanGroup
   totalUsers: number

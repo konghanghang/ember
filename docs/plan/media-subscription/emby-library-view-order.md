@@ -1,6 +1,6 @@
 # 媒体库显示顺序实现方案
 
-> 状态：口径已确认，待开发（分两期，第一期未开始）
+> 状态：第一期代码已完成、待部署验收；第二期待第一期出口条件满足后开始
 > 负责人：Ember
 > 更新时间：2026-12-11
 
@@ -51,7 +51,7 @@
 
 - 管理端：计费中心「套餐分组」页顶部新增「默认媒体库顺序」卡片，列出全部 Emby 媒体库，支持拖拽及上移/下移，保存后仅影响之后的新用户。卡片内提供「应用到所有现有用户」按钮，二次确认弹窗显示影响人数，确认后创建批量任务并展示进度与失败数，支持重试失败项。
 - 新用户：注册或后台创建成功后，首页顺序按默认顺序中该用户可见的库排列；写入失败不影响账号创建。
-- Web 账户中心：「媒体库偏好」页签新增「显示顺序」区域，按 Emby 当前顺序列出用户可见的库，支持拖拽及上移/下移，点击保存写回 Emby。
+- Web 账户中心：「媒体库偏好」页签新增「显示顺序」区域，按 Emby 当前顺序列出用户可见的库，每行上移/下移按钮调整（不引入拖拽依赖，移动端与键盘均可操作），点击保存写回 Emby；切到该页签时才首次读取，可见媒体库保存后自动重新读取。
 - Bot：`/libraries` 面板新增「调整顺序」按钮，进入顺序面板，每个库一行配上移/下移按钮，点击即写回并刷新消息。
 - 保持不变：可见媒体库勾选、Policy 同步、注册与后台创建的成功/失败/回滚语义。
 
@@ -65,8 +65,9 @@
 
 Emby 集成（`internal/integrations/emby`）：
 
-- `GetUserConfigurationRaw(embyUserID)`：`GET /Users/{Id}` 读取 `Configuration`，以 `map[string]any` 保留全部字段。
-- `UpdateUserViewOrder(embyUserID, orderedIDs)`：读取原始配置、只替换 `OrderedViews`、`POST /Users/{Id}/Configuration` 整体写回。
+- `GetUserConfigurationRaw(embyUserID)`：`GET /Users/{Id}` 读取 `Configuration`，以 `map[string]any` 保留全部字段；缺失时返回 `ErrEmbyUserConfigurationMissing`。
+- `SetUserConfigurationRaw(embyUserID, configuration)`：`POST /Users/{Id}/Configuration` 整体写回。
+- 合并与校验在 `services/policy/view_order.go` 的 `ViewOrderService`：只替换 `OrderedViews`，提交顺序在前，原 `OrderedViews` 中未提交的 ID 按原相对顺序追加。
 
 Ember API（列表与字段遵守 `data` / camelCase 规范）：
 
@@ -93,7 +94,7 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 1. 后台创建在 `syncEmbyPolicy` 成功后、注册在 `persistRegisteredUser` 成功后调用同一服务方法。
 2. 读取 `emby_default_view_order`；为空则直接返回。
 3. 用 `resolveEnabledLibraryIDs` 得到用户可见库，按默认顺序过滤出交集；可见但不在默认顺序中的库追加在末尾，保持其原相对顺序。
-4. 调用 `UpdateUserViewOrder` 写入。失败只记日志（`userId`、`embyId`、可见库数量、错误），不改变创建结果。
+4. 复用 `ViewOrderService` 的读取—替换—回写逻辑写入。失败只记日志（`userId`、`embyId`、可见库数量、错误），不改变创建结果。
 
 批量应用到现有用户：
 
@@ -106,7 +107,7 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 用户自助调整：
 
 1. 读取：`GET /Users/{UserId}/Views?IncludeExternalContent=false` 获取当前可见库与顺序。
-2. 保存：校验提交集合与当前可见库集合一致后调用 `UpdateUserViewOrder`。
+2. 保存：校验提交集合与当前可见库集合一致后读取配置、替换 `OrderedViews` 并整体回写，再重新读取 `Views` 返回。
 3. Bot 上移/下移在 Bot 侧计算新顺序后提交完整列表。
 
 ### 5. 失败路径与边界条件
@@ -127,10 +128,10 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 
 第一期（验证核心前提）：
 
-- 补 Emby Configuration 合同到 `docs/reference/`。
-- Emby 集成：`GetUserConfigurationRaw`、`UpdateUserViewOrder`。
-- 用户接口：`GET/PUT /api/v1/user/media-libraries/order`。
-- Web 账户中心「媒体库偏好」页签的显示顺序区域。
+- 补 Emby Configuration 合同到 `docs/reference/`。（已完成）
+- Emby 集成：`GetUserConfigurationRaw`、`SetUserConfigurationRaw`。（已完成）
+- 用户接口：`GET/PUT /api/v1/user/media-libraries/order`。（已完成）
+- Web 账户中心「媒体库偏好」页签的显示顺序区域。（已完成）
 - 出口条件：部署后用测试账号在 Web 调整顺序，确认 Infuse 等常用客户端首页随之变化，且字幕、音轨等其他用户配置未被清空；结论记入合同文档与客户端兼容矩阵。
 
 第二期（第一期出口条件满足后开始）：

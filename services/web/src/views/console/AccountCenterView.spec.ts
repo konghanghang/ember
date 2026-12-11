@@ -21,6 +21,8 @@ vi.mock('@/api/console', () => ({
   sendEmailChangeCode: vi.fn(),
   generateTelegramBindCode: vi.fn(),
   getUserMediaLibraries: vi.fn(),
+  getUserMediaLibraryOrder: vi.fn(() => Promise.resolve({ data: { libraries: [] } })),
+  updateUserMediaLibraryOrder: vi.fn(),
   resetUserMediaLibraryPreferences: vi.fn(),
   unbindTelegram: vi.fn(),
   updateUserMediaLibraries: vi.fn(),

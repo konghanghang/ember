@@ -43,9 +43,29 @@
 
 `Root` 虽返回单个 DTO，仍不能按请求尾段字面值建立动态 ItemId 快照。修复路由分类时，应先识别这些静态路径，再保留动态详情现有 ID 兼容性；不据字段名猜测 ID 只能是数字。
 
+## 用户配置与媒体库显示顺序
+
+2026-12-11 为[媒体库显示顺序方案](../plan/media-subscription/emby-library-view-order.md)读取同一固定 OpenAPI，未调用真实 Emby。
+
+| Method / path | 请求 | 成功响应 |
+| --- | --- | --- |
+| `GET /Users/{Id}` | path 用户 ID | `200`，`UserDto`，其 `Configuration` 为 `UserConfiguration` |
+| `POST /Users/{Id}/Configuration` | JSON `UserConfiguration`（完整对象） | `200` |
+| `GET /Users/{UserId}/Views` | path 用户 ID；query `IncludeExternalContent`（boolean，必填） | `200`，`QueryResult_BaseItemDto` |
+
+关键约束：
+
+- 上述接口声明 `apikeyauth` / `embyauth`，Ember 使用管理凭据访问，列出 `400/401/403/404/500` 错误响应。
+- `UserConfiguration.OrderedViews` 为 string 数组；SDK 未给出字段说明。同一对象还包含音轨 / 字幕语言、`SubtitleMode`、`LatestItemsExcludes`、`MyMediaExcludes`、`HidePlayedIn*`、`RememberAudioSelections`、`EnableNextEpisodeAutoPlay`、`ResumeRewindSeconds` 等用户偏好。
+- Configuration 写入是完整 DTO，没有 revision / 条件写声明。Ember 必须读取 `UserDto.Configuration` 原始对象、只替换 `OrderedViews` 后整体写回，不能用固定结构体重建请求体；读到写之间的并发修改会被后写覆盖。`Configuration` 缺失时不写入，避免以空对象覆盖用户偏好。
+- `POST /Users/{Id}/Configuration/Partial` 请求体仅声明为二进制流，语义不明，不使用。
+- 写入后 Ember 直接以 `Views` 返回顺序作为用户当前顺序。以下行为**未证实**，待部署后验收记录：Emby 是否按 `OrderedViews` 排序 `Views` 返回结果；未列入 `OrderedViews` 的视图显示位置；Infuse 等第三方客户端首页是否遵守该顺序。
+- Ember 列表沿用 `GetUserViews` 的过滤（`IncludeExternalContent=false`，排除系统合集类型）。保存时提交顺序在前，原 `OrderedViews` 中未出现在提交列表里的 ID 按原相对顺序追加，避免丢弃 Ember 未展示的视图位置。
+
 ## 回归要求与证据边界
 
 - 用固定 fixture / fake transport 验证请求 method、path、JSON 与错误映射；不请求真实 Emby。
 - Policy 测试保留非托管字段，并用屏障证明本地并发执行顺序；不能把 mock 的条件写能力添加到真实合同中。
 - 条目测试覆盖三种静态端点与真实动态详情，确认原始响应透明、静态路径不产生错误快照诊断。
+- Configuration 测试确认写回保留全部非 `OrderedViews` 字段、`Configuration` 缺失时不发起写入。
 - 本合同补充不代表上述 issue 已修复，也不证明真实服务器权限、超时后写入结果或全部 4.9 版本行为。

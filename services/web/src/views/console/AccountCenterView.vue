@@ -14,6 +14,7 @@ import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import EmberSegmentTabs from '@/components/ember/layout/EmberSegmentTabs.vue'
 import P115AccountSection from '@/components/account/P115AccountSection.vue'
+import MediaLibraryOrderSection from '@/components/console/MediaLibraryOrderSection.vue'
 import { formatDateTime } from '@/utils/date'
 import { isConflictError } from '@/utils/api-error'
 import { copyToClipboard as copyTextToClipboard } from '@/utils/clipboard'
@@ -107,6 +108,7 @@ const loadingMediaLibraries = ref(false)
 const savingMediaLibraries = ref(false)
 const resettingMediaLibraries = ref(false)
 const applyingCurrentMediaLibraryPolicy = ref(false)
+const mediaLibraryOrderReloadKey = ref(0)
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -205,6 +207,7 @@ const applyMediaLibrarySettings = (settings: UserMediaLibrarySettings) => {
     .map(item => item.id)
   selectedMediaLibraryIds.value = enabledIds
   savedMediaLibraryIds.value = [...enabledIds]
+  mediaLibraryOrderReloadKey.value += 1
 }
 
 const showMediaLibrarySaveResult = (settings: UserMediaLibrarySettings, syncedMessage: string) => {
@@ -1057,6 +1060,11 @@ onMounted(() => {
                 {{ savingMediaLibraries ? '保存中...' : '保存偏好' }}
               </button>
             </div>
+
+            <MediaLibraryOrderSection
+              :active="activeTab === 'media'"
+              :reload-key="mediaLibraryOrderReloadKey"
+            />
           </template>
         </div>
       </div>

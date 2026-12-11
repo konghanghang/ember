@@ -256,6 +256,8 @@ func registerAuthenticatedRoutes(api *gin.RouterGroup, h *appHandlers) {
 	authenticated.GET("/user/media-libraries", h.user.GetUserMediaLibraries)
 	authenticated.PUT("/user/media-libraries", h.user.UpdateUserMediaLibraries)
 	authenticated.DELETE("/user/media-libraries/preferences", h.user.ResetUserMediaLibraryPreferences)
+	authenticated.GET("/user/media-libraries/order", h.user.GetUserMediaLibraryOrder)
+	authenticated.PUT("/user/media-libraries/order", h.user.UpdateUserMediaLibraryOrder)
 	authenticated.POST("/user/emby-policy-sync/apply-current", h.user.ApplyCurrentUserMediaLibraryPolicy)
 
 	authenticated.GET("/rankings/latest", h.ranking.GetLatestRanking)

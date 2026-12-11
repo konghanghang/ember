@@ -29,6 +29,7 @@ import type {
   TVCalendarWeeklyData,
   TVCalendarWeekOffset,
   TelegramBindCodeResponse,
+  UserMediaLibraryOrder,
   UserMediaLibrarySettings,
   UserInfo,
   UserPlaybackHistoryQuery,
@@ -167,6 +168,22 @@ export function updateUserMediaLibraries(enabledLibraryIds: string[]): Promise<{
     url: '/user/media-libraries',
     method: 'put',
     data: { enabledLibraryIds }
+  })
+}
+
+export function getUserMediaLibraryOrder(): Promise<{ data: UserMediaLibraryOrder }> {
+  return request({
+    url: '/user/media-libraries/order',
+    method: 'get',
+    silent: true
+  })
+}
+
+export function updateUserMediaLibraryOrder(libraryIds: string[]): Promise<{ data: UserMediaLibraryOrder }> {
+  return request({
+    url: '/user/media-libraries/order',
+    method: 'put',
+    data: { libraryIds }
   })
 }
 

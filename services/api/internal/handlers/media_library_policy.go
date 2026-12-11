@@ -21,6 +21,10 @@ type updateUserLibrariesRequest struct {
 	EnabledLibraryIDs []string `json:"enabledLibraryIds"`
 }
 
+type updateUserViewOrderRequest struct {
+	LibraryIDs []string `json:"libraryIds"`
+}
+
 type telegramMediaLibrariesRequest struct {
 	TelegramID int64 `json:"telegramId" binding:"required"`
 }
@@ -50,6 +54,10 @@ func handlePolicyError(c *gin.Context, err error) {
 		errors.Is(err, policypkg.ErrPolicyTemplateInvalid),
 		errors.Is(err, policypkg.ErrUserEmbyNotBound):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+	case errors.Is(err, policypkg.ErrViewOrderMismatch):
+		c.JSON(http.StatusBadRequest, gin.H{"error": policypkg.ErrViewOrderMismatch.Error()})
+	case errors.Is(err, policypkg.ErrViewOrderUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": policypkg.ErrViewOrderUnavailable.Error()})
 	case errors.Is(err, policypkg.ErrActivePolicySyncTask):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	case errors.Is(err, policypkg.ErrPlanGroupNotFound),
@@ -194,6 +202,43 @@ func (h *UserHandler) UpdateUserMediaLibraries(c *gin.Context) {
 		return
 	}
 	resp, err := newPolicyService().SaveUserMediaLibraryPreferences(userID.(string), req.EnabledLibraryIDs)
+	if err != nil {
+		handlePolicyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": resp})
+}
+
+// GetUserMediaLibraryOrder 返回当前用户首页媒体库顺序，以 Emby 实时返回为准。
+// GET /api/v1/user/media-libraries/order
+func (h *UserHandler) GetUserMediaLibraryOrder(c *gin.Context) {
+	userID, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
+		return
+	}
+	resp, err := policypkg.NewViewOrderService(embyint.GetSharedService()).GetUserViewOrder(userID.(string))
+	if err != nil {
+		handlePolicyError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": resp})
+}
+
+// UpdateUserMediaLibraryOrder 保存当前用户首页媒体库顺序到 Emby。
+// PUT /api/v1/user/media-libraries/order
+func (h *UserHandler) UpdateUserMediaLibraryOrder(c *gin.Context) {
+	userID, exists := c.Get("userID")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
+		return
+	}
+	var req updateUserViewOrderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		return
+	}
+	resp, err := policypkg.NewViewOrderService(embyint.GetSharedService()).SaveUserViewOrder(userID.(string), req.LibraryIDs)
 	if err != nil {
 		handlePolicyError(c, err)
 		return
