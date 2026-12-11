@@ -203,8 +203,8 @@ make test-gateway-contract
 | 入口 | 检查范围 | CI 运行环境 |
 | --- | --- | --- |
 | `scripts/test/gateway-capture.sh` | 采集工具离线测试，以及专项 runner/契约校验器自身的受控测试 | 固定 Ubuntu 24.04，Python 3.9、3.11 两个独立矩阵项，显式 `PYTHON=python` |
-| `scripts/test/gateway-race.sh` | Gateway、DirectPlay、115 账号、配额与 Provider 五包；`-race -skip 'Integration\|PostgreSQL' -count=1 -timeout=180s` | Go 1.26.11，无数据库服务 |
-| `scripts/test/gateway-contract.sh` | Go 实际诊断日志经过 Python 过滤与摘要，锁定字段、原因、脱敏、缓存快照、可信会话关联及只读预热日志 | Go 1.26.11 + Python 3.11，无数据库服务 |
+| `scripts/test/gateway-race.sh` | Gateway、DirectPlay、115 账号、配额与 Provider 五包；`-race -skip 'Integration\|PostgreSQL' -count=1 -timeout=180s` | Go 1.26.12，无数据库服务 |
+| `scripts/test/gateway-contract.sh` | Go 实际诊断日志经过 Python 过滤与摘要，锁定字段、原因、脱敏、缓存快照、可信会话关联及只读预热日志 | Go 1.26.12 + Python 3.11，无数据库服务 |
 
 专项使用 fake/mock，不启动项目服务，不读取 `.env`，Go 入口清空 `EMBER_INTEGRATION_DATABASE_URL`。Python 入口默认使用 `python3`；需要指定已有解释器时设置 `PYTHON=/path/to/python`，无效显式值直接失败。普通 Go 包测试仍不依赖 Python，`scripts/gateway-capture/` 的独立复制运行仍不依赖 Go。
 

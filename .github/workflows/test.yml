@@ -124,7 +124,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache-dependency-path: services/api/go.sum
 
       - name: Download dependencies
@@ -214,7 +214,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache-dependency-path: services/api/go.sum
 
       - name: Install dependencies
@@ -371,7 +371,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache-dependency-path: services/api/go.sum
 
       - name: Run offline Gateway race checks
@@ -398,7 +398,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache-dependency-path: services/api/go.sum
 
       - name: Setup Python
