@@ -106,6 +106,8 @@ const emptyStub = defineComponent({
   },
 })
 
+const SYNC_BATCH_STORAGE_KEY = 'ember:plan-group-sync-batches'
+
 function createBatch(overrides: Partial<EmbyPolicySyncBatchDetail> = {}): EmbyPolicySyncBatchDetail {
   return {
     id: 'batch_failed',
@@ -141,10 +143,8 @@ function createBatch(overrides: Partial<EmbyPolicySyncBatchDetail> = {}): EmbyPo
 // 视图在测试中被直接驱动的 setup 内部成员（ref 已解包）。
 type PlanGroupsSetupState = {
   defaultOrderDialogVisible: boolean
-  activeSyncBatch: EmbyPolicySyncBatchDetail | null
   selectedGroup: ManagedPlanGroup | null
   selectedLibraryIds: string[]
-  syncPollErrorCount: number
   createForm: {
     key: string
     name: string
@@ -180,7 +180,6 @@ type PlanGroupsSetupState = {
   handleUpdate: () => Promise<void>
   handleDelete: (group: ManagedPlanGroup) => Promise<void>
   handleSaveMediaLibraries: (applyToExistingUsers?: boolean) => Promise<void>
-  pollSyncBatch: (batchId: string) => Promise<void>
 }
 
 /**
@@ -243,6 +242,7 @@ function mountView(actionRows?: ManagedPlanGroup[], realNumericInputs = false) {
 describe('PlanGroupsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    window.localStorage.clear()
     routeState.route.query = {}
     vi.mocked(getPlanGroups).mockResolvedValue({ data: [] })
     vi.mocked(getAdminMediaLibraries).mockResolvedValue({ data: [] })
@@ -334,40 +334,85 @@ describe('PlanGroupsView', () => {
     }
   })
 
-  it('失败同步批次展示失败用户摘要并允许重试失败项', async () => {
+  it('刷新后从 localStorage 恢复失败批次，展示失败用户并可重试同一批次', async () => {
+    window.localStorage.setItem(SYNC_BATCH_STORAGE_KEY, JSON.stringify(['batch_failed']))
     vi.mocked(retryFailedEmbyPolicySyncBatch).mockResolvedValue({
-      data: { batchId: 'batch_retry', affectedUserCount: 2, status: 'pending' },
+      data: { batchId: 'batch_failed', affectedUserCount: 2, status: 'pending' },
     })
-    vi.mocked(getEmbyPolicySyncBatch).mockResolvedValue({
-      data: createBatch({
-        id: 'batch_retry',
-        status: 'pending',
-        pendingCount: 2,
-        failedCount: 0,
-        failedUsers: [],
-        finishedAt: null,
-      }),
-    })
+    vi.mocked(getEmbyPolicySyncBatch)
+      .mockResolvedValueOnce({ data: createBatch() })
+      .mockResolvedValueOnce({
+        data: createBatch({ status: 'pending', pendingCount: 2, failedCount: 0, failedUsers: [], finishedAt: null }),
+      })
 
     const wrapper = mountView()
     await flushPromises()
 
-    setupStateOf(wrapper).activeSyncBatch = createBatch()
-    await nextTick()
-
-    expect(wrapper.text()).toContain('重试失败项')
     expect(wrapper.text()).toContain('失败用户')
     expect(wrapper.text()).toContain('alice')
     expect(wrapper.text()).toContain('Emby 写入失败')
 
-    const retryButton = wrapper.findAll('button').find(item => item.text().includes('重试失败项'))
-    expect(retryButton, '未找到重试失败项按钮').toBeTruthy()
-    await retryButton!.trigger('click')
+    await wrapper.find('[data-test="sync-batch-retry"]').trigger('click')
     await flushPromises()
 
     expect(retryFailedEmbyPolicySyncBatch).toHaveBeenCalledWith('batch_failed')
-    expect(getEmbyPolicySyncBatch).toHaveBeenCalledWith('batch_retry')
+    expect(getEmbyPolicySyncBatch).toHaveBeenCalledTimes(2)
     expect(ElMessage.success).toHaveBeenCalledWith('已提交 2 个失败项重试')
+    expect(wrapper.find('[data-test="sync-batch-retry"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('多个同步批次并排展示，关闭失败批次后从 localStorage 移除', async () => {
+    window.localStorage.setItem(SYNC_BATCH_STORAGE_KEY, JSON.stringify(['batch_a', 'batch_b']))
+    vi.mocked(getEmbyPolicySyncBatch).mockImplementation(async (id: string) => ({
+      data: createBatch({ id, planGroupKey: id === 'batch_a' ? 'vip' : 'svip' }),
+    }))
+
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-test="sync-batch-card"]')).toHaveLength(2)
+
+    await wrapper.findAll('[data-test="sync-batch-dismiss"]')[0].trigger('click')
+
+    expect(wrapper.findAll('[data-test="sync-batch-card"]')).toHaveLength(1)
+    expect(JSON.parse(window.localStorage.getItem(SYNC_BATCH_STORAGE_KEY) ?? '[]')).toEqual(['batch_b'])
+
+    wrapper.unmount()
+  })
+
+  it('保存模板并同步现有用户后记录批次，成功后移除并刷新分组', async () => {
+    vi.mocked(updatePlanGroupMediaLibraries).mockResolvedValueOnce({
+      data: { mode: 'batch', batchId: 'batch_new', affectedUserCount: 2, status: 'pending' },
+    } as never)
+    vi.mocked(getEmbyPolicySyncBatch).mockResolvedValueOnce({
+      data: createBatch({ id: 'batch_new', status: 'synced', syncedCount: 2, failedCount: 0, failedUsers: [] }),
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    vi.mocked(getPlanGroups).mockClear()
+
+    setupStateOf(wrapper).selectedGroup = {
+      key: 'vip',
+      name: 'VIP',
+      description: '',
+      isDefault: false,
+      sortOrder: 0,
+      p115PlaybackMode: 'personal',
+      p115TransferHourlyLimit: 5,
+      p115TransferDailyLimit: 10,
+    }
+    setupStateOf(wrapper).selectedLibraryIds = ['lib_movie']
+    await setupStateOf(wrapper).handleSaveMediaLibraries(true)
+    await flushPromises()
+
+    expect(getEmbyPolicySyncBatch).toHaveBeenCalledWith('batch_new', { silent: true })
+    expect(ElMessage.success).toHaveBeenCalledWith('用户同步已完成')
+    expect(wrapper.find('[data-test="sync-batch-card"]').exists()).toBe(false)
+    expect(window.localStorage.getItem(SYNC_BATCH_STORAGE_KEY)).toBeNull()
+    expect(getPlanGroups).toHaveBeenCalled()
 
     wrapper.unmount()
   })
@@ -381,7 +426,8 @@ describe('PlanGroupsView', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(getEmbyPolicySyncBatch).toHaveBeenCalledWith('batch_failed')
+    expect(getEmbyPolicySyncBatch).toHaveBeenCalledWith('batch_failed', { silent: true })
+    expect(JSON.parse(window.localStorage.getItem(SYNC_BATCH_STORAGE_KEY) ?? '[]')).toEqual(['batch_failed'])
     expect(wrapper.text()).toContain('Emby Policy 同步')
     expect(wrapper.text()).toContain('失败用户')
     expect(wrapper.text()).toContain('alice')
@@ -703,39 +749,8 @@ describe('PlanGroupsView', () => {
 
     expect(updatePlanGroupMediaLibraries).toHaveBeenCalledWith('vip', ['lib_movie'], false)
     expect(ElMessage.success).toHaveBeenCalledWith('模板已保存，3 个用户待同步')
-    expect(setupStateOf(wrapper).activeSyncBatch).toBeNull()
-
-    wrapper.unmount()
-  })
-
-  it('轮询遇瞬时错误不立即停摆，连续超过上限才停止', async () => {
-    vi.mocked(getEmbyPolicySyncBatch).mockRejectedValueOnce(new Error('network'))
-      .mockRejectedValueOnce(new Error('network'))
-      .mockResolvedValueOnce({
-        data: createBatch({ status: 'synced', syncedCount: 2, failedCount: 0, failedUsers: [] }),
-      })
-
-    const wrapper = mountView()
-    await flushPromises()
-
-    // 预置一个非终态批次，验证瞬时错误不会清空已展示的批次摘要。
-    setupStateOf(wrapper).activeSyncBatch = createBatch({ status: 'pending' })
-    await nextTick()
-
-    // 第一次、第二次失败：累计错误计数，但批次状态保持。
-    await setupStateOf(wrapper).pollSyncBatch('batch_failed')
-    expect(setupStateOf(wrapper).syncPollErrorCount).toBe(1)
-    expect(setupStateOf(wrapper).activeSyncBatch).not.toBeNull()
-
-    await setupStateOf(wrapper).pollSyncBatch('batch_failed')
-    expect(setupStateOf(wrapper).syncPollErrorCount).toBe(2)
-
-    // 第三次成功：错误计数清零，终态正常推进。
-    await setupStateOf(wrapper).pollSyncBatch('batch_failed')
-    await flushPromises()
-
-    expect(setupStateOf(wrapper).syncPollErrorCount).toBe(0)
-    expect(ElMessage.success).toHaveBeenCalledWith('用户同步已完成')
+    expect(wrapper.find('[data-test="sync-batch-card"]').exists()).toBe(false)
+    expect(window.localStorage.getItem(SYNC_BATCH_STORAGE_KEY)).toBeNull()
 
     wrapper.unmount()
   })

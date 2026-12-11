@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { isConflictError, isMessageBoxCancel } from './api-error'
+import { isConflictError, isMessageBoxCancel, isNotFoundError } from './api-error'
 
 describe('isConflictError', () => {
   it('识别 axios 风格的 409 响应', () => {
@@ -15,6 +15,15 @@ describe('isConflictError', () => {
     expect(isConflictError('conflict')).toBe(false)
     expect(isConflictError(null)).toBe(false)
     expect(isConflictError(undefined)).toBe(false)
+  })
+})
+
+describe('isNotFoundError', () => {
+  it('只识别 axios 风格的 404 响应', () => {
+    expect(isNotFoundError({ response: { status: 404 } })).toBe(true)
+    expect(isNotFoundError({ response: { status: 409 } })).toBe(false)
+    expect(isNotFoundError(new Error('404'))).toBe(false)
+    expect(isNotFoundError(null)).toBe(false)
   })
 })
 

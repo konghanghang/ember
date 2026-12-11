@@ -507,10 +507,11 @@ export function updatePlanGroupEmbyPolicyTemplate(
   })
 }
 
-export function getEmbyPolicySyncBatch(id: string): Promise<{ data: EmbyPolicySyncBatchDetail }> {
+export function getEmbyPolicySyncBatch(id: string, options: { silent?: boolean } = {}): Promise<{ data: EmbyPolicySyncBatchDetail }> {
   return request({
     url: `/admin/emby-policy-sync-batches/${encodeURIComponent(id)}`,
-    method: 'get'
+    method: 'get',
+    silent: options.silent === true
   })
 }
 

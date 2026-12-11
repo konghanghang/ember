@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { validateWatchRetention } from '@/utils/watch-retention'
 import { setEntitlementRanks } from '@/api/entitlements'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -12,23 +12,23 @@ import {
   Plus,
   Refresh,
   Setting,
-  Sort
+  Sort,
+  Close
 } from '@element-plus/icons-vue'
 import {
   createPlanGroup,
   deletePlanGroup,
   getAdminMediaLibraries,
-  getEmbyPolicySyncBatch,
   getPlanGroupEmbyPolicyTemplate,
   getPlanGroupMediaLibraries,
   getPlanGroups,
-  retryFailedEmbyPolicySyncBatch,
   updatePlanGroup,
   updatePlanGroupEmbyPolicyTemplate,
   updatePlanGroupMediaLibraries
 } from '@/api/admin'
 import DefaultLibraryOrderCard from './DefaultLibraryOrderCard.vue'
 import { useDefaultOrderApply } from './useDefaultOrderApply'
+import { isTerminalSyncStatus, useTrackedSyncBatches } from './useTrackedSyncBatches'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import EmberMetricCard from '@/components/ember/data-display/EmberMetricCard.vue'
@@ -41,7 +41,6 @@ import type {
   CreatePlanGroupRequest,
   EmbyPolicySyncBatchCreated,
   EmbyPolicySyncBatchDetail,
-  EmbyPolicySyncStatus,
   ManagedPlanGroup,
   MediaLibraryOption,
   PlanGroupEmbyPolicyTemplateUpdateRequest,
@@ -58,14 +57,7 @@ const savingLibraries = ref(false)
 const savingLibrariesMode = ref<'deferred' | 'batch' | null>(null)
 const savingPolicy = ref(false)
 const loadingTemplate = ref(false)
-const retryingSyncBatch = ref(false)
 const groups = ref<ManagedPlanGroup[]>([])
-const activeSyncBatch = ref<EmbyPolicySyncBatchDetail | null>(null)
-const syncPollingTimer = ref<number | null>(null)
-const syncTerminalNotified = ref(false)
-const syncPollErrorCount = ref(0)
-// 轮询连续失败上限：瞬时错误不终止轮询，但连续失败超过该值后停止，避免后端长期不可用时静默空转。
-const SYNC_POLL_MAX_ERRORS = 5
 
 const dialogVisible = ref(false)
 const editDialogVisible = ref(false)
@@ -124,33 +116,19 @@ const policyForm = ref<PlanGroupEmbyPolicyTemplateUpdateRequest>({
 const defaultGroup = computed(() => groups.value.find(group => group.isDefault) ?? null)
 const referenceCount = computed(() => groups.value.reduce((sum, item) => sum + (item.planCount ?? 0) + (item.userCount ?? 0), 0))
 const mediaLibraryTemplateCount = computed(() => groups.value.reduce((sum, item) => sum + (item.mediaLibraryCount ?? 0), 0))
-const activeSyncCompletedCount = computed(() => {
-  if (!activeSyncBatch.value) return 0
-  return activeSyncBatch.value.syncedCount + activeSyncBatch.value.failedCount
-})
-const activeSyncProgress = computed(() => {
-  if (!activeSyncBatch.value || activeSyncBatch.value.totalCount <= 0) return 100
-  return Math.round((activeSyncCompletedCount.value / activeSyncBatch.value.totalCount) * 100)
-})
-const canRetryActiveSyncBatch = computed(() => {
-  const batch = activeSyncBatch.value
-  return !!batch
-    && batch.failedCount > 0
-    && (batch.status === 'failed' || batch.status === 'partial_failed')
-})
-const activeSyncFailedUsers = computed(() => (activeSyncBatch.value?.failedUsers ?? []).slice(0, 5))
-const activeSyncHiddenFailedUserCount = computed(() => {
-  const total = activeSyncBatch.value?.failedCount ?? 0
-  return Math.max(total - activeSyncFailedUsers.value.length, 0)
-})
+/** 同步批次卡片的展示数据：进度、失败用户摘要与可执行动作。 */
+const syncBatchCompletedCount = (batch: EmbyPolicySyncBatchDetail) => batch.syncedCount + batch.failedCount
+const syncBatchProgress = (batch: EmbyPolicySyncBatchDetail) =>
+  batch.totalCount <= 0 ? 100 : Math.round((syncBatchCompletedCount(batch) / batch.totalCount) * 100)
+const canRetrySyncBatch = (batch: EmbyPolicySyncBatchDetail) =>
+  batch.failedCount > 0 && (batch.status === 'failed' || batch.status === 'partial_failed')
+const syncBatchFailedUsers = (batch: EmbyPolicySyncBatchDetail) => (batch.failedUsers ?? []).slice(0, 5)
+const syncBatchHiddenFailedUserCount = (batch: EmbyPolicySyncBatchDetail) =>
+  Math.max(batch.failedCount - syncBatchFailedUsers(batch).length, 0)
+const groupNameOf = (key?: string) => (key ? groups.value.find(group => group.key === key)?.name || key : '')
 
 /** 判断分组是否允许删除；默认分组是系统兜底分组，不能暴露删除入口。 */
 const canDeletePlanGroup = (group: ManagedPlanGroup) => !group.isDefault
-
-/** 判断同步批次是否已进入终态，决定短轮询何时停止。 */
-const isTerminalSyncStatus = (status: EmbyPolicySyncStatus) => {
-  return status === 'synced' || status === 'partial_failed' || status === 'failed' || status === 'out_of_sync'
-}
 
 /** 把模板保存后返回的同步批次压缩成管理员可执行的结果反馈。 */
 const showSyncBatchResult = (batch: EmbyPolicySyncBatchCreated) => {
@@ -177,126 +155,32 @@ const showMediaLibraryUpdateResult = (result: PlanGroupMediaLibraryUpdateResult)
   })
 }
 
-const stopSyncBatchPolling = () => {
-  if (syncPollingTimer.value !== null) {
-    window.clearInterval(syncPollingTimer.value)
-    syncPollingTimer.value = null
-  }
-}
-
 const syncBatchIdFromRoute = () => {
   const value = route.query.syncBatchId
   return typeof value === 'string' ? value.trim() : ''
 }
 
-/** 从用户列表等入口跳转过来时，直接展示指定同步批次详情。 */
-const loadSyncBatchFromRoute = async () => {
-  const batchId = syncBatchIdFromRoute()
-  if (!batchId) return
+/** 同步批次 ID 记在 localStorage，刷新后恢复；本页见证批次结束时刷新分组摘要。 */
+const syncBatches = useTrackedSyncBatches(() => fetchData())
 
-  stopSyncBatchPolling()
-  syncTerminalNotified.value = true
-  syncPollErrorCount.value = 0
-  try {
-    const res = await getEmbyPolicySyncBatch(batchId)
-    activeSyncBatch.value = res.data
-    if (!isTerminalSyncStatus(res.data.status)) {
-      syncTerminalNotified.value = false
-      syncPollingTimer.value = window.setInterval(() => {
-        void pollSyncBatch(batchId)
-      }, 2500)
-    }
-  } catch {
-    // request interceptor 已提示错误，页面保持当前列表可用。
-  }
-}
-
-/** 根据 batch id 轮询同步进度，终态后刷新分组摘要。
- *  瞬时错误（网络抖动、后端短暂 5xx）只累计错误计数，不终止轮询；
- *  连续失败超过 SYNC_POLL_MAX_ERRORS 才停止，避免后端长期不可达时空转。
- */
-const pollSyncBatch = async (batchId: string) => {
-  try {
-    const res = await getEmbyPolicySyncBatch(batchId)
-    activeSyncBatch.value = res.data
-    syncPollErrorCount.value = 0
-    if (!isTerminalSyncStatus(res.data.status)) return
-
-    stopSyncBatchPolling()
-    await fetchData()
-    if (syncTerminalNotified.value) return
-
-    syncTerminalNotified.value = true
-    if (res.data.status === 'synced') {
-      ElMessage.success('用户同步已完成')
-    } else if (res.data.status === 'partial_failed') {
-      ElMessage.warning(`用户同步部分失败：${res.data.failedCount} 个失败`)
-    } else {
-      ElMessage.error('用户同步失败')
-    }
-  } catch {
-    syncPollErrorCount.value += 1
-    if (syncPollErrorCount.value >= SYNC_POLL_MAX_ERRORS) {
-      // 连续多次失败视为批次不可达，停止轮询；request 拦截器已负责每次错误提示。
-      stopSyncBatchPolling()
-    }
-  }
-}
-
-/** 启动保存模板后的短轮询；真实同步由后端 worker 执行。 */
-const startSyncBatchPolling = (batch: EmbyPolicySyncBatchCreated) => {
-  stopSyncBatchPolling()
-  syncTerminalNotified.value = false
-  syncPollErrorCount.value = 0
-  if (batch.affectedUserCount <= 0) {
-    activeSyncBatch.value = null
-    return
-  }
-  void pollSyncBatch(batch.batchId)
-  syncPollingTimer.value = window.setInterval(() => {
-    void pollSyncBatch(batch.batchId)
-  }, 2500)
+/** 保存模板后跟踪新创建的同步批次；没有受影响用户时不创建跟踪。 */
+const trackCreatedSyncBatch = (batch: EmbyPolicySyncBatchCreated) => {
+  if (batch.affectedUserCount <= 0 || !batch.batchId) return
+  void syncBatches.track(batch.batchId, { fresh: true })
 }
 
 const handleMediaLibraryUpdateResult = async (result: PlanGroupMediaLibraryUpdateResult) => {
   showMediaLibraryUpdateResult(result)
   if (result.mode === 'batch' && result.batchId) {
-    startSyncBatchPolling({
+    trackCreatedSyncBatch({
       batchId: result.batchId,
       affectedUserCount: result.affectedUserCount,
       status: result.status,
     })
-  } else {
-    stopSyncBatchPolling()
-    activeSyncBatch.value = null
   }
   await fetchData()
 }
 
-/** 对失败的 Emby Policy 批次创建补偿重试批次，并继续展示新批次进度。 */
-const handleRetryFailedSyncBatch = async () => {
-  if (!activeSyncBatch.value || !canRetryActiveSyncBatch.value) return
-
-  retryingSyncBatch.value = true
-  try {
-    const res = await retryFailedEmbyPolicySyncBatch(activeSyncBatch.value.id)
-    if (res.data.affectedUserCount <= 0) {
-      ElMessage.info('没有可重试的失败项')
-      await fetchData()
-      return
-    }
-
-    ElMessage.success(`已提交 ${res.data.affectedUserCount} 个失败项重试`)
-    startSyncBatchPolling(res.data)
-    await fetchData()
-  } catch (error) {
-    if (isConflictError(error)) {
-      ElMessage.warning('存在未完成同步任务，稍后再重试')
-    }
-  } finally {
-    retryingSyncBatch.value = false
-  }
-}
 
 /** 从后端模板详情中抽取已选媒体库 ID，避免依赖列表接口的扩展字段。 */
 const resolveSelectedLibraryIds = (libraries: MediaLibraryOption[]) => {
@@ -551,7 +435,7 @@ const handleSavePolicyTemplate = async () => {
     const res = await updatePlanGroupEmbyPolicyTemplate(selectedGroup.value.key, policyForm.value)
     policyDialogVisible.value = false
     showSyncBatchResult(res.data)
-    startSyncBatchPolling(res.data)
+    trackCreatedSyncBatch(res.data)
     await fetchData()
   } catch (error) {
     if (isConflictError(error)) {
@@ -565,15 +449,16 @@ const handleSavePolicyTemplate = async () => {
 watch(
   () => route.query.syncBatchId,
   () => {
-    void loadSyncBatchFromRoute()
+    const batchId = syncBatchIdFromRoute()
+    if (batchId) void syncBatches.track(batchId)
   }
 )
 
 onMounted(async () => {
   await fetchData()
-  await loadSyncBatchFromRoute()
+  const batchId = syncBatchIdFromRoute()
+  await Promise.all([syncBatches.restore(), batchId ? syncBatches.track(batchId) : Promise.resolve()])
 })
-onBeforeUnmount(stopSyncBatchPolling)
 const rankDialog = ref(false)
 const rankSaving = ref(false)
 const rankDraft = ref<Record<string, number | undefined>>({})
@@ -661,60 +546,76 @@ async function saveRanks() {
     </div>
 
     <div
-      v-if="activeSyncBatch"
+      v-for="tracked in syncBatches.batches.value.filter(item => item.detail)"
+      :key="tracked.id"
+      data-test="sync-batch-card"
       class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm"
     >
-      <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <div class="flex items-center gap-2">
-            <span class="text-sm font-semibold text-gray-900">Emby Policy 同步</span>
-            <el-tag :type="resolveGroupPolicySyncPresentation(activeSyncBatch.status).tagType" effect="light" round size="small">
-              {{ resolveGroupPolicySyncPresentation(activeSyncBatch.status).label }}
-            </el-tag>
+      <template v-if="tracked.detail">
+        <div class="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-semibold text-gray-900">Emby Policy 同步</span>
+              <span class="text-xs text-gray-500">{{ groupNameOf(tracked.detail.planGroupKey) }}</span>
+              <el-tag :type="resolveGroupPolicySyncPresentation(tracked.detail.status).tagType" effect="light" round size="small">
+                {{ resolveGroupPolicySyncPresentation(tracked.detail.status).label }}
+              </el-tag>
+            </div>
+            <div class="mt-1 text-xs text-gray-500">
+              {{ syncBatchCompletedCount(tracked.detail) }}/{{ tracked.detail.totalCount }}，失败 {{ tracked.detail.failedCount }}
+            </div>
           </div>
-          <div class="mt-1 text-xs text-gray-500">
-            {{ activeSyncCompletedCount }}/{{ activeSyncBatch.totalCount }}，失败 {{ activeSyncBatch.failedCount }}
+          <div class="flex w-full items-start gap-3 md:w-96">
+            <div class="flex min-w-0 flex-1 flex-col gap-3 md:items-end">
+              <div class="w-full">
+                <el-progress :percentage="syncBatchProgress(tracked.detail)" :status="tracked.detail.status === 'failed' ? 'exception' : undefined" />
+              </div>
+              <button
+                v-if="canRetrySyncBatch(tracked.detail)"
+                data-test="sync-batch-retry"
+                @click="syncBatches.retry(tracked.id)"
+                :disabled="tracked.retrying"
+                class="btn-ember inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md disabled:opacity-70"
+              >
+                <el-icon><Refresh /></el-icon>
+                <span>{{ tracked.retrying ? '重试中...' : '重试失败项' }}</span>
+              </button>
+            </div>
+            <button
+              v-if="isTerminalSyncStatus(tracked.detail.status)"
+              type="button"
+              data-test="sync-batch-dismiss"
+              aria-label="关闭同步结果"
+              class="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-700"
+              @click="syncBatches.dismiss(tracked.id)"
+            >
+              <el-icon><Close /></el-icon>
+            </button>
           </div>
         </div>
-        <div class="flex w-full flex-col gap-3 md:w-80 md:items-end">
-          <div class="w-full">
-            <el-progress :percentage="activeSyncProgress" :status="activeSyncBatch.status === 'failed' ? 'exception' : undefined" />
-          </div>
-          <button
-            v-if="canRetryActiveSyncBatch"
-            @click="handleRetryFailedSyncBatch"
-            :disabled="retryingSyncBatch"
-            class="btn-ember inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md disabled:opacity-70"
-          >
-            <el-icon><Refresh /></el-icon>
-            <span>{{ retryingSyncBatch ? '重试中...' : '重试失败项' }}</span>
-          </button>
-        </div>
-      </div>
 
-      <div
-        v-if="activeSyncFailedUsers.length > 0"
-        class="mt-4 rounded-xl border border-red-100 bg-red-50/60 p-3"
-      >
-        <div class="mb-2 text-xs font-semibold text-red-700">失败用户</div>
-        <div class="space-y-1.5">
-          <div
-            v-for="item in activeSyncFailedUsers"
-            :key="item.userId || item.embyId || item.username || item.error"
-            class="grid gap-1 text-xs md:grid-cols-[minmax(8rem,12rem)_1fr] md:gap-3"
-          >
-            <!-- users.username 在 schema 上为 NOT NULL（infrastructure/database/00000000_baseline_20260605.sql），
-                 后端 buildEmbyPolicySyncBatchDetail 通过 JOIN users 读取，正常必有值；保留兜底以备异常。 -->
-            <span class="min-w-0 truncate font-medium text-gray-800">
-              {{ item.username || item.userId || item.embyId || '未知用户' }}
-            </span>
-            <span class="text-red-600 md:text-right">{{ item.error }}</span>
+        <div
+          v-if="syncBatchFailedUsers(tracked.detail).length > 0"
+          class="mt-4 rounded-xl border border-red-100 bg-red-50/60 p-3"
+        >
+          <div class="mb-2 text-xs font-semibold text-red-700">失败用户</div>
+          <div class="space-y-1.5">
+            <div
+              v-for="item in syncBatchFailedUsers(tracked.detail)"
+              :key="item.userId || item.embyId || item.username || item.error"
+              class="grid gap-1 text-xs md:grid-cols-[minmax(8rem,12rem)_1fr] md:gap-3"
+            >
+              <span class="min-w-0 truncate font-medium text-gray-800">
+                {{ item.username || item.userId || item.embyId || '未知用户' }}
+              </span>
+              <span class="text-red-600 md:text-right">{{ item.error }}</span>
+            </div>
+          </div>
+          <div v-if="syncBatchHiddenFailedUserCount(tracked.detail) > 0" class="mt-2 text-xs text-red-500">
+            另有 {{ syncBatchHiddenFailedUserCount(tracked.detail) }} 个失败用户
           </div>
         </div>
-        <div v-if="activeSyncHiddenFailedUserCount > 0" class="mt-2 text-xs text-red-500">
-          另有 {{ activeSyncHiddenFailedUserCount }} 个失败用户
-        </div>
-      </div>
+      </template>
     </div>
 
     <EmberTableCard :data="groups" :loading="loading">
