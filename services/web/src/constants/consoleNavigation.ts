@@ -136,6 +136,7 @@ export const consoleShortcuts: ConsoleShortcut[] = [
   { title: '用户画像', parent: '播放中心', to: '/console/playback?tab=profiles', icon: DataLine, section: 'admin' },
   { title: '播放历史', parent: '播放中心', to: '/console/playback?tab=history', icon: Document, section: 'admin' },
   { title: '转存任务', parent: '115 账号', to: '/console/p115-accounts?tab=transfers', icon: Document, section: 'admin' },
+  { title: '入群设置', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=settings', icon: Setting, section: 'admin' },
   { title: '关键词回复', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=keywords', icon: Document, section: 'admin' },
   { title: '验证记录', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=verifications', icon: Document, section: 'admin' },
   { title: '封禁名单', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=bans', icon: Warning, section: 'admin' },

@@ -34,13 +34,14 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-11，`docs/plan/` 共 8 份现行实施稿：5 份待开发、1 份已实现待系统性 review 与真实环境验收、1 份第一期待部署验收、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
+截至 2026-12-11，`docs/plan/` 共 9 份现行实施稿：5 份待开发、1 份已实现待系统性 review 与真实环境验收、1 份已实现待浏览器手工验收、1 份第一期待部署验收、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md)（已实现，待系统性 review 与真实环境验收；转存任务只读查询与失败分布、账号状态变化分流告警、按账号容量上限清理 Ember 转存文件）
 - [115 共享车位](./architecture/p115-shared-seats.md)（口径已确认，待开发；私家/公共车位、乘客路由到车主个人账号、公共车位逐日结算延长车主权益、车主账号故障换车）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
+- [Telegram 配置按职责重新归位](./console-admin/telegram-settings-regroup.md)（已实现，待浏览器手工验收；设置中心保留 Telegram 接入，入群验证与欢迎语移至群管「入群设置」）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
 - [媒体库显示顺序](./media-subscription/emby-library-view-order.md)（第一期 Web 自助排序代码已完成，待部署验证客户端是否遵守 Emby `OrderedViews`；第二期全局默认顺序、新用户写入、批量应用与 Bot 待开始）

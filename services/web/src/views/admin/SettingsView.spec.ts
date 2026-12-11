@@ -132,7 +132,7 @@ const ElSwitchStub = defineComponent({
 
 function createConfigItem(overrides: Partial<AdminConfigItem> = {}): AdminConfigItem {
   return {
-    key: 'notify_group_link',
+    key: 'TELEGRAM_MINI_APP_URL',
     group: 'business',
     groupLabel: '基础业务',
     label: '通知群组链接',
@@ -230,11 +230,11 @@ describe('SettingsView', () => {
     await findButton(wrapper, '保存本组配置').trigger('click')
     await flushPromises()
 
-    expect(updateConfig).toHaveBeenCalledWith('notify_group_link', {
+    expect(updateConfig).toHaveBeenCalledWith('TELEGRAM_MINI_APP_URL', {
       value: 'https://t.me/updated',
     })
     expect(getConfigs).toHaveBeenCalledTimes(2)
-    expect(ElMessage.success).toHaveBeenCalledWith('Telegram Bot保存成功')
+    expect(ElMessage.success).toHaveBeenCalledWith('Telegram 接入保存成功')
     expect((wrapper.find('input[placeholder="https://t.me/ember"]').element as HTMLInputElement).value).toBe('https://t.me/updated')
   })
 
@@ -341,12 +341,12 @@ describe('SettingsView', () => {
     const guard = vi.mocked(onBeforeRouteLeave).mock.calls[0]?.[0] as unknown as (to: { name: string }) => Promise<boolean>
     const leaveGuard = () => guard({ name: 'console-dashboard' })
 
-    expect(findButton(wrapper, 'Telegram Bot').text()).not.toContain('未保存')
+    expect(findButton(wrapper, 'Telegram 接入').text()).not.toContain('未保存')
     await expect(leaveGuard()).resolves.toBe(true)
     expect(ElMessageBox.confirm).not.toHaveBeenCalled()
 
     await wrapper.get('input[placeholder="https://t.me/ember"]').setValue('https://t.me/draft')
-    expect(findButton(wrapper, 'Telegram Bot').text()).toContain('未保存')
+    expect(findButton(wrapper, 'Telegram 接入').text()).toContain('未保存')
 
     vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
     await expect(leaveGuard()).resolves.toBe(false)
@@ -661,34 +661,34 @@ describe('SettingsView', () => {
       .mockResolvedValueOnce({
         data: [
           createConfigItem({
-            key: 'telegram_welcome_message_template',
-            label: 'Telegram 欢迎语模板',
-            description: 'Telegram 入群欢迎语模板，支持 {names} 和 {notifyGroupLink} 占位符',
+            key: 'console_account_links',
+            label: '控制台入口链接',
+            description: '控制台账号入口链接，每行一条',
             multiline: true,
-            value: '👋 欢迎 <b>{names}</b> 加入！',
+            value: '帮助|https://example.com/help',
           }),
         ],
       })
       .mockResolvedValueOnce({
         data: [
           createConfigItem({
-            key: 'telegram_welcome_message_template',
-            label: 'Telegram 欢迎语模板',
-            description: 'Telegram 入群欢迎语模板，支持 {names} 和 {notifyGroupLink} 占位符',
+            key: 'console_account_links',
+            label: '控制台入口链接',
+            description: '控制台账号入口链接，每行一条',
             multiline: true,
             source: 'database',
-            value: '欢迎 {names}\n通知群：{notifyGroupLink}',
+            value: '帮助|https://example.com/help\n群组|https://example.com/group',
           }),
         ],
       })
     vi.mocked(updateConfig).mockResolvedValue(
       createConfigItem({
-        key: 'telegram_welcome_message_template',
-        label: 'Telegram 欢迎语模板',
-        description: 'Telegram 入群欢迎语模板，支持 {names} 和 {notifyGroupLink} 占位符',
+        key: 'console_account_links',
+        label: '控制台入口链接',
+        description: '控制台账号入口链接，每行一条',
         multiline: true,
         source: 'database',
-        value: '欢迎 {names}\n通知群：{notifyGroupLink}',
+        value: '帮助|https://example.com/help\n群组|https://example.com/group',
       })
     )
 
@@ -697,14 +697,14 @@ describe('SettingsView', () => {
 
     const textarea = wrapper.find('textarea')
     expect(textarea.exists()).toBe(true)
-    await textarea.setValue('欢迎 {names}\n通知群：{notifyGroupLink}')
+    await textarea.setValue('帮助|https://example.com/help\n群组|https://example.com/group')
     await flushPromises()
 
     await findButton(wrapper, '保存本组配置').trigger('click')
     await flushPromises()
 
-    expect(updateConfig).toHaveBeenCalledWith('telegram_welcome_message_template', {
-      value: '欢迎 {names}\n通知群：{notifyGroupLink}',
+    expect(updateConfig).toHaveBeenCalledWith('console_account_links', {
+      value: '帮助|https://example.com/help\n群组|https://example.com/group',
     })
   })
 

@@ -60,6 +60,8 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 | `turnstile_expected_hostname` | 否 | 否 | 登录 Turnstile 服务端校验时要求匹配的 hostname，允许置空 |
 | `stripe_allowed_payment_methods` | 否 | 否 | Stripe 支付方式限制列表 |
 
+后台入口：`telegram_group_verify_*`、`telegram_welcome_message_template` 与 `notify_group_link` 在「Telegram 群管 → 入群设置」维护，其余项在设置中心维护；两处读写同一套配置接口。
+
 ### 2.2 媒体集成
 
 | 配置项 | 敏感 | 需重启 | 说明 |

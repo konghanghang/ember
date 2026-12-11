@@ -291,6 +291,9 @@ services/
 │  │        ├─ PaymentCenterView.vue # 计费中心（付费方案 + 支付记录 + 兑换码 + 兑换记录 + 套餐分组）
 │  │        ├─ PlanGroupsView.vue # 用户分组 / 权益模板管理
 │  │        ├─ SettingsView.vue  # 设置中心
+│  │        ├─ AdminConfigItemField.vue / useAdminConfigEditor.ts # 设置中心与群管入群设置共用的配置项渲染与草稿保存
+│  │        ├─ TelegramModerationView.vue # Telegram 群管（入群设置 + 关键词回复 + 验证记录 + 封禁名单）
+│  │        ├─ TelegramGroupSettingsPanel.vue # 群管入群设置（入群验证、欢迎语配置）
 │  │        ├─ P115AccountsView.vue # 115 源账号 / 播放账号控制面（含转存任务分段）
 │  │        ├─ P115TransferTasksPanel.vue # 115 转存任务只读筛选、失败分布与列表
 │  │        ├─ PlansView.vue     # 方案管理

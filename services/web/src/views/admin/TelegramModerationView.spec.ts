@@ -78,7 +78,8 @@ const globalStubs = {
   'el-switch': true,
   'el-form': { template: '<form><slot /></form>' },
   'el-form-item': { template: '<div><slot /></div>' },
-  'el-pagination': true
+  'el-pagination': true,
+  TelegramGroupSettingsPanel: { template: '<div data-testid="group-settings-panel" />' }
 }
 
 describe('TelegramModerationView', () => {
@@ -115,7 +116,25 @@ describe('TelegramModerationView', () => {
     activeWrapper = null
   })
 
+  it('defaults to group settings tab without loading moderation lists', async () => {
+    const wrapper = mount(TelegramModerationView, {
+      global: {
+        directives: { loading: () => {} },
+        stubs: globalStubs
+      }
+    })
+    activeWrapper = wrapper
+
+    await flushPromises()
+    expect(wrapper.find('[data-testid="group-settings-panel"]').exists()).toBe(true)
+    expect(wrapper.findAll('button[data-tab]').map((b) => b.text())).toEqual(['入群设置', '关键词回复', '验证记录', '封禁名单'])
+    expect(getTelegramKeywordRulesMock).not.toHaveBeenCalled()
+    expect(getTelegramGroupVerificationsMock).not.toHaveBeenCalled()
+    expect(getTelegramGroupBansMock).not.toHaveBeenCalled()
+  })
+
   it('uses EmberSegmentTabs + EmberTableCard and loads keyword rules on mount', async () => {
+    routeState.query = { tab: 'keywords' }
     const wrapper = mount(TelegramModerationView, {
       global: {
         directives: { loading: () => {} },
@@ -153,6 +172,7 @@ describe('TelegramModerationView', () => {
   })
 
   it('renders dialog footer buttons inside EmberFormDialog', async () => {
+    routeState.query = { tab: 'keywords' }
     const wrapper = mount(TelegramModerationView, {
       global: {
         directives: { loading: () => {} },

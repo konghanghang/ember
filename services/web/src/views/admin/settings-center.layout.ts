@@ -117,7 +117,7 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
   },
   {
     key: 'telegram-bot',
-    label: 'Telegram Bot',
+    label: 'Telegram 接入',
     fallbackBackendGroups: ['notification'],
     subSections: [
       {
@@ -126,25 +126,14 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
         keys: ['BOT_NOTIFY_URL', 'TELEGRAM_BOT_USERNAME', 'TELEGRAM_ADMIN_CHAT_ID', 'telegram_approval_admin_ids']
       },
       {
+        id: 'bot-group',
+        title: '群组绑定',
+        keys: ['TELEGRAM_GROUP_CHAT_ID']
+      },
+      {
         id: 'bot-mini-app',
         title: 'Telegram Mini App',
         keys: ['TELEGRAM_MINI_APP_ENABLED', 'TELEGRAM_MINI_APP_URL']
-      },
-      {
-        id: 'bot-group',
-        title: '群组与欢迎语',
-        keys: ['TELEGRAM_GROUP_CHAT_ID', 'notify_group_link', 'telegram_welcome_message_template']
-      },
-      {
-        id: 'bot-group-verify',
-        title: '入群网页验证',
-        keys: [
-          'telegram_group_verify_enabled',
-          'telegram_group_verify_timeout_seconds',
-          'telegram_group_verify_timeout_action',
-          'telegram_group_verify_ban_seconds',
-          'telegram_group_verify_skip_premium'
-        ]
       }
     ]
   },
@@ -244,6 +233,30 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
 ]
 
 /**
+ * 群运营配置由「Telegram 群管 → 入群设置」维护，设置中心不再展示。
+ */
+const TELEGRAM_GROUP_SETTINGS_RULES: SubSectionRule[] = [
+  {
+    id: 'group-verify',
+    title: '入群验证',
+    keys: [
+      'telegram_group_verify_enabled',
+      'telegram_group_verify_timeout_seconds',
+      'telegram_group_verify_timeout_action',
+      'telegram_group_verify_ban_seconds',
+      'telegram_group_verify_skip_premium'
+    ]
+  },
+  {
+    id: 'group-welcome',
+    title: '欢迎语',
+    keys: ['telegram_welcome_message_template', 'notify_group_link']
+  }
+]
+
+const TELEGRAM_GROUP_SETTINGS_KEYS = new Set(TELEGRAM_GROUP_SETTINGS_RULES.flatMap(rule => rule.keys))
+
+/**
  * 从属配置映射：声明依赖上游开关/模式的子项，用于在父开关关闭时弱化并缩进展示。
  */
 const DEPENDENT_ITEM_RULES: Record<string, { parentKey: string; expectedValue: boolean | string }> = {
@@ -273,9 +286,10 @@ export const LOGIN_PROTECTION_AFFECTING_KEYS = new Set([
 
 /**
  * 将后端返回的配置列表映射为 10 个轻量展示分组及组内子区块；
- * 未显式列入子区块的新配置会按后端 group 兜底归入对应视图组，保证不丢项。
+ * 群管维护的配置先行排除，其余未显式列入子区块的新配置按后端 group 兜底归入对应视图组，保证不丢项。
  */
-export function buildViewGroups(items: AdminConfigItem[]): SettingsViewGroup[] {
+export function buildViewGroups(allItems: AdminConfigItem[]): SettingsViewGroup[] {
+  const items = allItems.filter(item => !TELEGRAM_GROUP_SETTINGS_KEYS.has(item.key))
   const itemByKey = new Map(items.map(item => [item.key, item]))
   const assignedKeys = new Set<string>()
   const groups: SettingsViewGroup[] = []
@@ -342,6 +356,20 @@ export function buildViewGroups(items: AdminConfigItem[]): SettingsViewGroup[] {
   }
 
   return groups
+}
+
+/** 按群管入群设置的固定分区挑出对应配置，缺失项跳过，整区缺失时不返回该分区。 */
+export function buildTelegramGroupSettingsSections(items: AdminConfigItem[]): ConfigSubSection[] {
+  const itemByKey = new Map(items.map(item => [item.key, item]))
+  return TELEGRAM_GROUP_SETTINGS_RULES
+    .map(rule => ({
+      id: rule.id,
+      title: rule.title,
+      items: rule.keys
+        .map(key => itemByKey.get(key))
+        .filter((item): item is AdminConfigItem => Boolean(item))
+    }))
+    .filter(section => section.items.length > 0)
 }
 
 export function isDependentConfigItem(key: string): boolean {

@@ -11,7 +11,8 @@ import {
   EditPen,
   Plus,
   RefreshRight,
-  Search
+  Search,
+  Setting
 } from '@element-plus/icons-vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import EmberSegmentTabs from '@/components/ember/layout/EmberSegmentTabs.vue'
@@ -22,6 +23,7 @@ import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import { formatDateTime } from '@/utils/date'
+import TelegramGroupSettingsPanel from './TelegramGroupSettingsPanel.vue'
 import {
   createTelegramKeywordRule,
   deleteTelegramKeywordRule,
@@ -38,12 +40,13 @@ import type {
   UpsertTelegramKeywordRulePayload
 } from '@/types/api'
 
-type ModerationTab = 'keywords' | 'verifications' | 'bans'
+type ModerationTab = 'settings' | 'keywords' | 'verifications' | 'bans'
 
 const route = useRoute()
 const router = useRouter()
 
 const tabs: Array<{ key: ModerationTab; label: string; icon: typeof ChatDotRound }> = [
+  { key: 'settings', label: '入群设置', icon: Setting },
   { key: 'keywords', label: '关键词回复', icon: ChatDotRound },
   { key: 'verifications', label: '验证记录', icon: Checked },
   { key: 'bans', label: '封禁名单', icon: CircleClose }
@@ -53,7 +56,7 @@ const isModerationTab = (value: unknown): value is ModerationTab =>
   typeof value === 'string' && tabs.some((tab) => tab.key === value)
 
 const activeTab = computed<ModerationTab>(() =>
-  isModerationTab(route.query.tab) ? route.query.tab : 'keywords'
+  isModerationTab(route.query.tab) ? route.query.tab : 'settings'
 )
 
 const keywordsLoading = ref(false)
@@ -186,7 +189,9 @@ const handleBanSizeChange = (size: number) => {
   void fetchBans(1)
 }
 
+// 入群设置由面板自行加载配置
 const loadTabData = (tab: ModerationTab) => {
+  if (tab === 'settings') return
   if (tab === 'keywords') return void fetchKeywordRules()
   if (tab === 'verifications') return void fetchVerifications(1)
   return void fetchBans(1)
@@ -209,7 +214,7 @@ watch(
       await router.replace({
         query: {
           ...route.query,
-          tab: 'keywords'
+          tab: 'settings'
         }
       })
       return
@@ -336,7 +341,9 @@ onMounted(() => {
       </template>
     </EmberPageHeaderCard>
 
-    <template v-if="activeTab === 'keywords'">
+    <TelegramGroupSettingsPanel v-if="activeTab === 'settings'" />
+
+    <template v-else-if="activeTab === 'keywords'">
       <EmberPageHeaderCard hide-title title="关键词回复">
         <template #titleSuffix>
           <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-normal text-gray-500">
