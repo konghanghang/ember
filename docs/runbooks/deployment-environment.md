@@ -71,12 +71,19 @@ API 从 `X-Forwarded-For` 右侧起跳过可信代理，取第一个不可信地
 | `TELEGRAM_ADMIN_CHAT_ID` | 管理员通知目标 |
 | `TELEGRAM_GROUP_CHAT_ID` | 群推送目标，未填时回退到管理员 |
 | `TMDB_API_KEY` | TMDB 搜索、追剧日历依赖 |
-| `TURNSTILE_SECRET_KEY` | 登录 Turnstile 服务端校验密钥 |
+| `STRIPE_WEBHOOK_SECRET` | Stripe Webhook 签名密钥，启用 Stripe 支付回调时必填；在 compose `.env` 中填写，见[仅经环境变量注入的密钥](#仅经环境变量注入的密钥) |
+| `TURNSTILE_SECRET_KEY` | 登录与入群网页验证的 Turnstile 服务端校验密钥；在 compose `.env` 中填写，见[仅经环境变量注入的密钥](#仅经环境变量注入的密钥) |
 | `MOVIEPILOT_URL` / `MOVIEPILOT_API_KEY` | 求片审批同步到 MoviePilot 时需要 |
 | `CRON_ENABLED` | 设置中心的 API 内置 Cron 总开关；同名 env 不作为运行期回退 |
 | `RANKING_CRON_ENABLED` | 设置中心的播放排行开关，默认关闭，需同时开启 Cron 总开关 |
 | `RANKING_DAILY_SCHEDULE` / `RANKING_WEEKLY_SCHEDULE` | 设置中心的排行计划，默认每天 20:00 / 周日 20:30，按 `CRON_TIMEZONE` 执行；修改后重启 API |
 | `TV_CALENDAR_SYNC_SCHEDULE` | 追剧日历同步表达式 |
+
+### 仅经环境变量注入的密钥
+
+`STRIPE_WEBHOOK_SECRET` 与 `TURNSTILE_SECRET_KEY` 只从 API 进程环境变量读取，不进入设置中心。官方 `docker-compose.yml` 会把 compose `.env` 中的这两项传入 `ember-api`，未填写时为空；修改后需重建 `ember-api` 容器才生效。
+
+缺少 `STRIPE_WEBHOOK_SECRET` 时支付回调会被拒绝，用户付款后订单不会履约；缺少 `TURNSTILE_SECRET_KEY` 时登录人机校验与入群网页验证无法开启。
 
 更完整的配置边界见 [配置参考](../reference/configuration-reference.md)。
 
@@ -249,7 +256,7 @@ API 启动时会检查是否已有 `role=admin` 的用户：
 说明：
 
 - `turnstile_site_key` 是前端公开值，走设置中心即可。
-- `TURNSTILE_SECRET_KEY` 是服务端校验密钥，必须保留在环境变量，不进入设置中心。
+- `TURNSTILE_SECRET_KEY` 是服务端校验密钥，必须保留在环境变量，不进入设置中心。Compose 部署时在 compose `.env` 中填写，见[仅经环境变量注入的密钥](#仅经环境变量注入的密钥)。
 
 ### Telegram Bot
 
