@@ -19,6 +19,8 @@ const (
 	loginIPUserFailureLimit    = 10
 	loginIPFailureLimit        = 30
 	resetCodeIPFailureLimit    = 10
+	registerIPSuccessWindow    = time.Hour
+	registerIPSuccessLimit     = 3
 	authTooManyAttemptsMessage = "尝试过于频繁，请稍后再试"
 )
 
@@ -30,10 +32,11 @@ type authFailureEntry struct {
 	logged    bool
 }
 
-// authFailureLimiter 在进程内按固定窗口限制失败次数，容量有界；重启清零，多副本不共享。
+// authFailureLimiter 在进程内按固定窗口限制计数，容量有界；重启清零，多副本不共享。
 type authFailureLimiter struct {
 	name    string
 	limit   int
+	window  time.Duration
 	maxKeys int
 	now     func() time.Time
 	mu      sync.Mutex
@@ -42,8 +45,13 @@ type authFailureLimiter struct {
 
 // newAuthFailureLimiter 创建指定失败上限的限流器，name 用于日志区分维度。
 func newAuthFailureLimiter(name string, limit int) *authFailureLimiter {
+	return newAuthWindowLimiter(name, limit, authFailureWindow)
+}
+
+// newAuthWindowLimiter 创建指定上限与窗口的限流器。
+func newAuthWindowLimiter(name string, limit int, window time.Duration) *authFailureLimiter {
 	return &authFailureLimiter{
-		name: name, limit: limit, maxKeys: authFailureMaxKeys,
+		name: name, limit: limit, window: window, maxKeys: authFailureMaxKeys,
 		now: time.Now, entries: make(map[authFailureKey]*authFailureEntry),
 	}
 }
@@ -61,7 +69,7 @@ func (l *authFailureLimiter) reserve(key authFailureKey, clientIP string) (time.
 	if entry == nil || !now.Before(entry.expiresAt) {
 		delete(l.entries, key)
 		l.makeRoom(now)
-		entry = &authFailureEntry{expiresAt: now.Add(authFailureWindow)}
+		entry = &authFailureEntry{expiresAt: now.Add(l.window)}
 		l.entries[key] = entry
 	}
 	if entry.count >= l.limit {

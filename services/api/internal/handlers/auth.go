@@ -28,7 +28,9 @@ type AuthHandler struct {
 	loginIPUserLimiter *authFailureLimiter
 	loginIPLimiter     *authFailureLimiter
 	resetCodeIPLimiter *authFailureLimiter
+	registerIPLimiter  *authFailureLimiter
 	loginFn            func(*authpkg.LoginRequest) (*authpkg.LoginResponse, error)
+	registerFn         func(*authpkg.RegisterUserRequest) (*authpkg.RegisterUserResponse, error)
 	resetPasswordFn    func(*userpkg.ResetPasswordByCodeRequest) error
 }
 
@@ -44,7 +46,9 @@ func NewAuthHandler() *AuthHandler {
 		loginIPUserLimiter: newAuthFailureLimiter("login_ip_user", loginIPUserFailureLimit),
 		loginIPLimiter:     newAuthFailureLimiter("login_ip", loginIPFailureLimit),
 		resetCodeIPLimiter: newAuthFailureLimiter("reset_ip", resetCodeIPFailureLimit),
+		registerIPLimiter:  newAuthWindowLimiter("register_ip", registerIPSuccessLimit, registerIPSuccessWindow),
 		loginFn:            authService.Login,
+		registerFn:         authService.RegisterUser,
 		resetPasswordFn:    userService.ResetPasswordByCode,
 	}
 }
@@ -364,6 +368,7 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 // @Param body body auth.RegisterUserRequest true "注册信息"
 // @Success 200 {object} auth.RegisterUserResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 429 {object} ErrorResponse
 // @Router /api/v1/user/register [post]
 func (h *AuthHandler) RegisterUser(c *gin.Context) {
 	var req authpkg.RegisterUserRequest
@@ -374,8 +379,17 @@ func (h *AuthHandler) RegisterUser(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.authService.RegisterUser(&req)
+	// 只统计注册成功次数：先占用名额防并发越限，注册失败时归还。
+	clientIP := c.ClientIP()
+	ipKey := authFailureIPKey(clientIP)
+	if wait, ok := h.registerIPLimiter.reserve(ipKey, clientIP); !ok {
+		respondTooManyAttempts(c, wait)
+		return
+	}
+
+	resp, err := h.registerFn(&req)
 	if err != nil {
+		h.registerIPLimiter.release(ipKey)
 		if isAuthRegisterBadRequest(err) {
 			c.JSON(http.StatusBadRequest, gin.H{
 				"error": err.Error(),

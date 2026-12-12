@@ -150,3 +150,56 @@ func TestResetCodeFailureLimit(t *testing.T) {
 		t.Fatalf("status=%d, want 429", got)
 	}
 }
+
+// TestRegisterSuccessLimit 保护同一 IP 的注册成功次数上限：失败不计数，窗口到期后恢复。
+func TestRegisterSuccessLimit(t *testing.T) {
+	now := time.Unix(1000, 0)
+	limiter := newAuthWindowLimiter("register_ip", registerIPSuccessLimit, registerIPSuccessWindow)
+	limiter.now = func() time.Time { return now }
+	var outcome error
+	calls := 0
+	handler := &AuthHandler{
+		registerIPLimiter: limiter,
+		registerFn: func(*authpkg.RegisterUserRequest) (*authpkg.RegisterUserResponse, error) {
+			calls++
+			if outcome != nil {
+				return nil, outcome
+			}
+			return &authpkg.RegisterUserResponse{Token: "t"}, nil
+		},
+	}
+	register := func() *httptest.ResponseRecorder {
+		return limitedRequest(handler.RegisterUser, `{"username":"demo","password":"password-1","email":"demo@example.com"}`)
+	}
+
+	outcome = userpkg.ErrUsernameLengthInvalid
+	for i := 0; i < registerIPSuccessLimit*3; i++ {
+		if got := register().Code; got != http.StatusBadRequest {
+			t.Fatalf("failed attempt=%d status=%d, want 400", i+1, got)
+		}
+	}
+	outcome = nil
+	for i := 0; i < registerIPSuccessLimit; i++ {
+		if got := register().Code; got != http.StatusOK {
+			t.Fatalf("success attempt=%d status=%d, want 200", i+1, got)
+		}
+	}
+	callsBeforeLimit := calls
+	limited := register()
+	retryAfter, _ := strconv.Atoi(limited.Header().Get("Retry-After"))
+	if limited.Code != http.StatusTooManyRequests || retryAfter <= 0 || !strings.Contains(limited.Body.String(), authTooManyAttemptsMessage) {
+		t.Fatalf("status=%d retryAfter=%d body=%s", limited.Code, retryAfter, limited.Body.String())
+	}
+	if calls != callsBeforeLimit {
+		t.Fatal("limited request must not reach registration")
+	}
+
+	now = now.Add(authFailureWindow)
+	if got := register().Code; got != http.StatusTooManyRequests {
+		t.Fatalf("status=%d, registration window must outlast the login failure window", got)
+	}
+	now = now.Add(registerIPSuccessWindow)
+	if got := register().Code; got != http.StatusOK {
+		t.Fatalf("status=%d, expired window must allow registration", got)
+	}
+}

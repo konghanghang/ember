@@ -11,7 +11,7 @@
 | POST | `/api/v1/login/telegram` | Telegram Login Widget 一键登录（校验 HMAC-SHA256 签名与 `auth_date` 有效期，仅允许已绑定账号登录，不自动注册） |
 | POST | `/api/v1/login/telegram-webapp` | Telegram Mini App `initData` 静默登录（按 `HMAC-SHA256("WebAppData", bot_token)` 验签；未绑定返回 `401` + `code=telegram_not_bound` 供前端平滑回落登录页） |
 | GET | `/api/v1/login/protection-config` | 登录页公开保护配置（Turnstile 开关 / Site Key / Hostname，以及 `telegramLoginEnabled` / `telegramBotUsername`） |
-| POST | `/api/v1/user/register` | 注册（code/emailCode 可选）|
+| POST | `/api/v1/user/register` | 注册（code/emailCode 可选）；同 IP 每小时成功注册超过 3 次返回 `429` + `Retry-After` |
 | POST | `/api/v1/register/send-code` | 发送邮箱验证码 |
 | POST | `/api/v1/forgot-password/send-code` | 发送密码重置验证码 |
 | POST | `/api/v1/forgot-password/reset` | 通过验证码重置密码（验证码错误过多返回 429 + `Retry-After`） |

@@ -385,7 +385,7 @@ Web 共享组件层、状态管理、路由守卫、关键页面职责与兼容�
 3. **不再反向覆盖 Emby 密码**：本地通过 + Emby 失败的路径不再调用 `UpdateUserPassword`，登录链路不修改 Emby 端密码
 4. **EmbyID 错配显式拒登**：Emby 返回 `embyUser.ID != user.EmbyID` 时记 ERROR 日志（`username / localEmbyID / remoteEmbyID`）+ 返回与"用户名或密码错误"统一文案，不再静默走兜底
 5. 过期用户**可以登录**（前端显示过期提示 + 兑换入口）
-6. `/login` 在 15 分钟窗口内限制同 IP + 用户名失败 10 次、同 IP 失败 30 次，`/forgot-password/reset` 限制同 IP 验证码错误 10 次；超限返回 429 + `Retry-After`。计数在 API 进程内存，重启清零、多副本不共享；登录成功只清 IP + 用户名计数。Internal API、Telegram 登录与注册不受限。Emby 不可用且本地密码不匹配时按凭证错误计数
+6. `/login` 在 15 分钟窗口内限制同 IP + 用户名失败 10 次、同 IP 失败 30 次，`/forgot-password/reset` 限制同 IP 验证码错误 10 次；超限返回 429 + `Retry-After`。`/user/register` 限制同 IP 每小时成功注册 3 次，失败的注册不计数。计数在 API 进程内存，重启清零、多副本不共享；登录成功只清 IP + 用户名计数。Internal API 与 Telegram 登录不受限。Emby 不可用且本地密码不匹配时按凭证错误计数
 
 **注册流程**：
 1. 通过 `ConfigService` 读取 `registration_mode` → `"invite"`: 调用注册场景兑换码校验（会额外校验 `registrationPlanGroup` 仍存在）→ `"open"`: 读取 `default_trial_days`
