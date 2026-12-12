@@ -542,7 +542,6 @@ func (s *EmbyService) getWithAPIKeyAndContext(ctx context.Context, path string, 
 
 	base.Path = strings.TrimRight(base.Path, "/") + path
 	query := base.Query()
-	query.Set("api_key", s.apiKey)
 	for key, value := range params {
 		query.Set(key, value)
 	}
@@ -552,6 +551,7 @@ func (s *EmbyService) getWithAPIKeyAndContext(ctx context.Context, path string, 
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -603,7 +603,6 @@ func (s *EmbyService) GetItemPrimaryImage(itemID string, maxHeight int, quality 
 
 	base.Path = strings.TrimRight(base.Path, "/") + "/emby/Items/" + url.PathEscape(itemID) + "/Images/Primary"
 	query := base.Query()
-	query.Set("api_key", s.apiKey)
 	query.Set("maxHeight", strconv.Itoa(maxHeight))
 	query.Set("quality", strconv.Itoa(quality))
 	base.RawQuery = query.Encode()
@@ -612,6 +611,7 @@ func (s *EmbyService) GetItemPrimaryImage(itemID string, maxHeight int, quality 
 	if err != nil {
 		return nil, "", err
 	}
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {

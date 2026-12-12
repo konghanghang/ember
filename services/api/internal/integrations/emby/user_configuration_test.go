@@ -13,8 +13,8 @@ func TestGetUserConfigurationRawReadsConfigurationFromUserDetail(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/emby/Users/emby_1" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
 		}
-		if r.URL.Query().Get("api_key") != "token_1" {
-			t.Fatalf("expected api_key query, got %q", r.URL.Query().Get("api_key"))
+		if r.Header.Get("X-Emby-Token") != "token_1" {
+			t.Fatalf("expected X-Emby-Token header")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"Id":"emby_1","Configuration":{"OrderedViews":["lib_b","lib_a"],"SubtitleLanguagePreference":"chi"}}`))

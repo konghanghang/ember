@@ -170,11 +170,12 @@ func (s *EmbyService) GetUserByID(embyUserID string) (*EmbyUser, error) {
 		return nil, err
 	}
 
-	url := fmt.Sprintf("%s/emby/Users/%s?api_key=%s", s.baseURL, embyUserID, s.apiKey)
+	url := fmt.Sprintf("%s/emby/Users/%s", s.baseURL, embyUserID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -250,11 +251,12 @@ func (s *EmbyService) TestConnection() error {
 		return err
 	}
 
-	url := fmt.Sprintf("%s/emby/System/Info?api_key=%s", s.baseURL, s.apiKey)
+	url := fmt.Sprintf("%s/emby/System/Info", s.baseURL)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return err
 	}
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -288,7 +290,7 @@ func (s *EmbyService) CreateEmbyUserWithInitialDisabled(username, password strin
 // createEmbyUserConfigured 在已完成配置校验的前提下创建 Emby 用户。
 // 调用顺序保持为创建账号、可选初始禁用、设置密码，保证 0 天试用账号不会先获得密码再被禁用。
 func (s *EmbyService) createEmbyUserConfigured(username, password string, initialDisabled bool) (*EmbyUser, error) {
-	createURL := fmt.Sprintf("%s/emby/Users/New?api_key=%s", s.baseURL, s.apiKey)
+	createURL := fmt.Sprintf("%s/emby/Users/New", s.baseURL)
 
 	reqBody := map[string]interface{}{
 		"Name": username,
@@ -305,6 +307,7 @@ func (s *EmbyService) createEmbyUserConfigured(username, password string, initia
 	}
 
 	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -381,11 +384,12 @@ func (s *EmbyService) GetUsers() ([]EmbyUser, error) {
 		return nil, err
 	}
 
-	url := fmt.Sprintf("%s/emby/Users?api_key=%s", s.baseURL, s.apiKey)
+	url := fmt.Sprintf("%s/emby/Users", s.baseURL)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -457,11 +461,12 @@ func (s *EmbyService) GetMediaStats() (*MediaStats, error) {
 		return nil, err
 	}
 
-	url := fmt.Sprintf("%s/emby/Items/Counts?api_key=%s", s.baseURL, s.apiKey)
+	url := fmt.Sprintf("%s/emby/Items/Counts", s.baseURL)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -519,13 +524,13 @@ func (s *EmbyService) GetLatestItems(embyUserID string, itemType string, limit i
 	q.Set("Limit", strconv.Itoa(limit))
 	q.Set("GroupItems", "true")
 	q.Set("Fields", "Overview,DateCreated,ProductionYear,CommunityRating,OfficialRating")
-	q.Set("api_key", s.apiKey)
 	base.RawQuery = q.Encode()
 
 	req, err := http.NewRequest("GET", base.String(), nil)
 	if err != nil {
 		return nil, err
 	}
+	req.Header.Set("X-Emby-Token", s.apiKey)
 
 	resp, err := s.client.Do(req)
 	if err != nil {
@@ -618,7 +623,7 @@ func (s *EmbyService) getUserPolicyRawConfigured(embyUserID string) (map[string]
 }
 
 func (s *EmbyService) fetchUserPolicyRawFromUserDetail(embyUserID string) (map[string]any, error) {
-	url := fmt.Sprintf("%s/emby/Users/%s?api_key=%s", s.baseURL, embyUserID, s.apiKey)
+	url := fmt.Sprintf("%s/emby/Users/%s", s.baseURL, embyUserID)
 	req, err := http.NewRequest("GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -1044,7 +1049,7 @@ func (s *EmbyService) GetDevices() ([]EmbyDevice, error) {
 		return nil, err
 	}
 
-	endpoint := fmt.Sprintf("%s/emby/Devices?api_key=%s", s.baseURL, s.apiKey)
+	endpoint := fmt.Sprintf("%s/emby/Devices", s.baseURL)
 	req, err := http.NewRequest("GET", endpoint, nil)
 	if err != nil {
 		return nil, err
@@ -1096,7 +1101,7 @@ func (s *EmbyService) LogoutDevice(deviceID string) error {
 	}
 
 	escaped := url.PathEscape(deviceID)
-	endpoint := fmt.Sprintf("%s/emby/Devices/%s?api_key=%s", s.baseURL, escaped, s.apiKey)
+	endpoint := fmt.Sprintf("%s/emby/Devices/%s", s.baseURL, escaped)
 	req, err := http.NewRequest("DELETE", endpoint, nil)
 	if err != nil {
 		return err

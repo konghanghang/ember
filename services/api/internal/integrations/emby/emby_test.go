@@ -29,8 +29,8 @@ func TestCreateEmbyUserConfiguredInitialDisabledBeforePassword(t *testing.T) {
 			if r.Method != http.MethodPost {
 				t.Fatalf("expected create POST, got %s", r.Method)
 			}
-			if r.URL.Query().Get("api_key") != "token_1" {
-				t.Fatalf("expected create api_key query, got %q", r.URL.Query().Get("api_key"))
+			if r.Header.Get("X-Emby-Token") != "token_1" {
+				t.Fatalf("expected create X-Emby-Token header")
 			}
 			var payload map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
@@ -109,8 +109,8 @@ func TestGetUserPolicyRawConfiguredReadsPolicyFromUserDetail(t *testing.T) {
 		if r.Method != http.MethodGet || r.URL.Path != "/emby/Users/emby_1" {
 			t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
 		}
-		if r.URL.Query().Get("api_key") != "token_1" {
-			t.Fatalf("expected api_key query, got %q", r.URL.Query().Get("api_key"))
+		if r.Header.Get("X-Emby-Token") != "token_1" {
+			t.Fatalf("expected X-Emby-Token header")
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"Id":"emby_1","Name":"alice","Policy":{"EnableAllFolders":true,"EnabledFolders":["lib_a"]}}`))
