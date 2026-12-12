@@ -234,7 +234,7 @@
 | GET | `/api/v1/internal/media/stats` | 读取内部媒体统计（Bot 复用；`data` 字段使用 `movieCount/seriesCount/episodeCount`） |
 | GET | `/api/v1/internal/tmdb/search?query=&type=` | Bot 使用的 TMDB 搜索代理（InternalAuth，服务端缓存；响应 `{data,total}`） |
 | GET | `/api/v1/internal/tmdb/tv/:id/seasons` | Bot 使用的 TMDB 剧集季列表代理（InternalAuth，服务端缓存） |
-| POST | `/api/v1/internal/telegram/bind` | Bot 校验并绑定账号 |
+| POST | `/api/v1/internal/telegram/bind` | Bot 校验并绑定账号；同一 `telegramId` 15 分钟内失败 5 次后返回 `429` + `Retry-After` |
 | POST | `/api/v1/internal/telegram/info` | Bot 查询账号信息 |
 | POST | `/api/v1/internal/telegram/redeem` | Bot 兑换续期码 |
 | POST | `/api/v1/internal/telegram/reset-password` | Bot 重置账号密码 |

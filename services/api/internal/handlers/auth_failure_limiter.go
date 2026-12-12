@@ -21,6 +21,7 @@ const (
 	resetCodeIPFailureLimit    = 10
 	registerIPSuccessWindow    = time.Hour
 	registerIPSuccessLimit     = 3
+	telegramBindFailureLimit   = 5
 	authTooManyAttemptsMessage = "尝试过于频繁，请稍后再试"
 )
 
@@ -139,6 +140,11 @@ func authFailureIPKey(clientIP string) authFailureKey {
 // authFailureIPUserKey 返回 IP + 用户名维度的定长键，用户名大小写口径与登录查询一致。
 func authFailureIPUserKey(clientIP, username string) authFailureKey {
 	return sha256.Sum256([]byte(clientIP + "\x00" + strings.ToLower(username)))
+}
+
+// authFailureTelegramKey 返回 Telegram 账号维度的定长键。
+func authFailureTelegramKey(telegramID int64) authFailureKey {
+	return sha256.Sum256([]byte("telegram\x00" + strconv.FormatInt(telegramID, 10)))
 }
 
 // respondTooManyAttempts 返回统一的 429 响应，不透露账号是否存在。

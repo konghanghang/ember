@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -473,4 +474,57 @@ func TestTelegramHandlerPopPendingRejectRequiresAdminUserID(t *testing.T) {
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("expected status 400, got %d", recorder.Code)
 	}
+}
+
+// TestTelegramHandlerVerifyBindLimitsFailuresPerTelegramAccount 保护绑定码不能被同一 Telegram 账号无限试错。
+func TestTelegramHandlerVerifyBindLimitsFailuresPerTelegramAccount(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var outcome error = telegrampkg.ErrTelegramBindCodeInvalid
+	calls := 0
+	handler := &TelegramHandler{
+		bindFailureLimiter: newAuthFailureLimiter("telegram_bind", telegramBindFailureLimit),
+		telegramService: &stubTelegramService{
+			verifyBindFn: func(telegramID int64, code string) (*telegrampkg.BindResult, error) {
+				calls++
+				if outcome != nil {
+					return nil, outcome
+				}
+				return &telegrampkg.BindResult{UserID: "u-1", Username: "alice"}, nil
+			},
+		},
+	}
+	bind := func(telegramID string) *httptest.ResponseRecorder {
+		ctx, recorder := newTestTelegramContext(http.MethodPost, "/api/v1/internal/telegram/bind", []byte(`{"telegramId":`+telegramID+`,"code":"123456"}`))
+		handler.VerifyBind(ctx)
+		return recorder
+	}
+	repeat := func(telegramID string, times, want int) {
+		t.Helper()
+		for i := 0; i < times; i++ {
+			if got := bind(telegramID).Code; got != want {
+				t.Fatalf("telegramId=%s attempt=%d status=%d, want %d", telegramID, i+1, got, want)
+			}
+		}
+	}
+
+	outcome = errors.New("boom")
+	repeat("1001", telegramBindFailureLimit*2, http.StatusInternalServerError)
+	outcome = telegrampkg.ErrTelegramBindCodeInvalid
+	repeat("1001", telegramBindFailureLimit-1, http.StatusBadRequest)
+	outcome = nil
+	repeat("1001", 1, http.StatusOK)
+
+	outcome = telegrampkg.ErrTelegramBindCodeInvalid
+	repeat("1001", telegramBindFailureLimit, http.StatusBadRequest)
+	callsBeforeLimit := calls
+	limited := bind("1001")
+	if limited.Code != http.StatusTooManyRequests || limited.Header().Get("Retry-After") == "" || !strings.Contains(limited.Body.String(), authTooManyAttemptsMessage) {
+		t.Fatalf("status=%d body=%s", limited.Code, limited.Body.String())
+	}
+	if calls != callsBeforeLimit {
+		t.Fatal("limited request must not reach bind code verification")
+	}
+	outcome = nil
+	repeat("1001", 1, http.StatusTooManyRequests)
+	repeat("1002", 1, http.StatusOK)
 }

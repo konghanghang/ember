@@ -34,6 +34,8 @@ type TelegramHandler struct {
 	getMiniAppEnabled func() bool
 	getBotToken       func() string
 	now               func() time.Time
+
+	bindFailureLimiter *authFailureLimiter
 }
 
 const telegramBindGenericError = "绑定失败，请重新生成验证码后再试"
@@ -54,7 +56,8 @@ func NewTelegramHandler() *TelegramHandler {
 		getBotToken: func() string {
 			return cfg.GetString("TELEGRAM_BOT_TOKEN")
 		},
-		now: time.Now,
+		now:                time.Now,
+		bindFailureLimiter: newAuthFailureLimiter("telegram_bind", telegramBindFailureLimit),
 	}
 }
 
@@ -193,6 +196,14 @@ func (h *TelegramHandler) VerifyBind(c *gin.Context) {
 		return
 	}
 
+	// 绑定码只有 6 位数字：按 Telegram 账号限制试错次数，系统故障不计数，绑定成功清零。
+	failureKey := authFailureTelegramKey(req.TelegramID)
+	subject := "telegramId=" + strconv.FormatInt(req.TelegramID, 10)
+	if wait, ok := h.bindFailureLimiter.reserve(failureKey, subject); !ok {
+		respondTooManyAttempts(c, wait)
+		return
+	}
+
 	result, err := h.telegramService.VerifyBind(req.TelegramID, req.Code)
 	if err != nil {
 		switch {
@@ -201,11 +212,13 @@ func (h *TelegramHandler) VerifyBind(c *gin.Context) {
 			errors.Is(err, telegrampkg.ErrUserAlreadyBoundTelegram):
 			c.JSON(http.StatusBadRequest, gin.H{"error": telegramBindGenericError})
 		default:
+			h.bindFailureLimiter.release(failureKey)
 			httpx.InternalError(c, err)
 		}
 		return
 	}
 
+	h.bindFailureLimiter.clear(failureKey)
 	c.JSON(http.StatusOK, result)
 }
 
