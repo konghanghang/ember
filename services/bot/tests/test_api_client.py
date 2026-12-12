@@ -73,6 +73,20 @@ class ApiClientRetryTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 503)
         self.assertEqual(client.request.await_count, 1)
 
+    async def test_renew_polling_lock_separates_lost_from_unavailable(self) -> None:
+        request = httpx.Request("POST", "http://api/internal")
+        cases = [
+            (httpx.Response(200, request=request), api_client.POLLING_LOCK_RENEWED),
+            (httpx.Response(409, request=request), api_client.POLLING_LOCK_LOST),
+            (httpx.Response(503, request=request), api_client.POLLING_LOCK_UNAVAILABLE),
+            (None, api_client.POLLING_LOCK_UNAVAILABLE),
+        ]
+        for response, expected in cases:
+            with self.subTest(expected=expected), \
+                 patch.object(api_client, "_request", AsyncMock(return_value=(response, 1.0))), \
+                 patch.object(api_client, "_log_request_issue"):
+                self.assertEqual(await api_client.renew_polling_lock("owner-1", 90), expected)
+
     async def test_pop_pending_reject_posts_admin_user_id(self) -> None:
         request = httpx.Request("POST", "https://example.com")
         response = httpx.Response(

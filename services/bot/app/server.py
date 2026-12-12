@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import os
+import signal
 import sys
 import socket
 import time
@@ -186,6 +187,7 @@ logger = logging.getLogger(__name__)
 
 POLLING_LOCK_LEASE_SECONDS = 90
 POLLING_LOCK_RENEW_INTERVAL_SECONDS = 30
+_monotonic = time.monotonic
 WEBHOOK_REGISTER_MAX_ATTEMPTS = 6
 
 _webhook_registration_state = {
@@ -296,23 +298,43 @@ def build_polling_owner_id() -> str:
     return f"{socket.gethostname()}:{os.getpid()}:{uuid4().hex[:12]}"
 
 
+def request_process_exit() -> None:
+    """请求进程优雅退出，由容器重启策略拉起新进程重新申请 polling 锁。"""
+    os.kill(os.getpid(), signal.SIGTERM)
+
+
+async def _abandon_polling(owner_id: str, stop_event: asyncio.Event) -> None:
+    logger.critical("Bot polling 锁已丢失，停止 polling 并退出进程 ownerId=%s", owner_id)
+    if tg_app.updater is not None and tg_app.updater.running:
+        await tg_app.updater.stop()
+    stop_event.set()
+    request_process_exit()
+
+
 async def renew_polling_lock_loop(owner_id: str, stop_event: asyncio.Event) -> None:
+    """按间隔续租；API 暂不可达时在租约剩余时间内重试，明确丢锁或租约耗尽才放弃。"""
+    lease_deadline = _monotonic() + POLLING_LOCK_LEASE_SECONDS
+    wait_seconds = POLLING_LOCK_RENEW_INTERVAL_SECONDS
     while not stop_event.is_set():
         try:
-            await asyncio.wait_for(stop_event.wait(), timeout=POLLING_LOCK_RENEW_INTERVAL_SECONDS)
+            await asyncio.wait_for(stop_event.wait(), timeout=wait_seconds)
             return
         except asyncio.TimeoutError:
             pass
 
-        renewed = await api_client.renew_polling_lock(owner_id, POLLING_LOCK_LEASE_SECONDS)
-        if renewed:
+        result = await api_client.renew_polling_lock(owner_id, POLLING_LOCK_LEASE_SECONDS)
+        if result == api_client.POLLING_LOCK_RENEWED:
+            lease_deadline = _monotonic() + POLLING_LOCK_LEASE_SECONDS
+            wait_seconds = POLLING_LOCK_RENEW_INTERVAL_SECONDS
             continue
 
-        logger.critical("Bot polling 锁续租失败，当前实例将停止 polling ownerId=%s", owner_id)
-        if tg_app.updater is not None:
-            await tg_app.updater.stop()
-        stop_event.set()
-        return
+        remaining = lease_deadline - _monotonic()
+        if result == api_client.POLLING_LOCK_LOST or remaining <= 0:
+            await _abandon_polling(owner_id, stop_event)
+            return
+        # 下一次尝试不晚于租约到期
+        wait_seconds = min(POLLING_LOCK_RENEW_INTERVAL_SECONDS, remaining)
+        logger.warning("Bot polling 锁续租暂时失败，租约内继续重试 ownerId=%s remainingSeconds=%d", owner_id, int(remaining))
 
 
 async def start_polling_updates(stop_event: asyncio.Event) -> tuple[str, asyncio.Task[None]]:
@@ -481,7 +503,7 @@ async def lifespan(app: FastAPI):
             webhook_task.cancel()
             with suppress(asyncio.CancelledError):
                 await webhook_task
-        if polling_started and tg_app.updater is not None:
+        if polling_started and tg_app.updater is not None and tg_app.updater.running:
             await tg_app.updater.stop()
         if polling_lock_owner_id is not None:
             await api_client.release_polling_lock(polling_lock_owner_id)

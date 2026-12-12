@@ -401,6 +401,93 @@ class P115AccountAlertEndpointTestCase(unittest.IsolatedAsyncioTestCase):
         notify.assert_awaited_once_with(server.tg_app.bot, payload)
 
 
+class PollingLockRenewTestCase(unittest.IsolatedAsyncioTestCase):
+    """polling 锁续租：瞬时失败在租约内重试，只有真丢锁才停止并请求进程退出。"""
+
+    def setUp(self) -> None:
+        self.updater = types.SimpleNamespace(running=True, stop=AsyncMock())
+        self.clock = 0.0
+        patches = [
+            patch.object(server.tg_app, "updater", self.updater),
+            patch.object(server, "POLLING_LOCK_RENEW_INTERVAL_SECONDS", 0.001),
+            patch.object(server, "_monotonic", lambda: self.clock),
+            patch.object(server, "request_process_exit"),
+        ]
+        mocks = [item.start() for item in patches]
+        self.exit_mock = mocks[-1]
+        for item in patches:
+            self.addCleanup(item.stop)
+
+    async def _run(self, outcomes: list[str], stop_event: asyncio.Event) -> AsyncMock:
+        """按顺序返回续租结果，每次续租推进 30 秒；结果用完后正常收尾。"""
+        remaining = list(outcomes)
+
+        async def renew(owner_id: str, lease_seconds: int) -> str:
+            self.clock += 30
+            outcome = remaining.pop(0)
+            if not remaining:
+                stop_event.set()
+            return outcome
+
+        renew_mock = AsyncMock(side_effect=renew)
+        with patch.object(server.api_client, "renew_polling_lock", renew_mock):
+            await asyncio.wait_for(server.renew_polling_lock_loop("owner-1", stop_event), timeout=5)
+        return renew_mock
+
+    async def test_transient_failure_keeps_polling_and_retries(self) -> None:
+        stop_event = asyncio.Event()
+        renew_mock = await self._run(["unavailable", "renewed", "renewed"], stop_event)
+
+        self.assertEqual(renew_mock.await_count, 3)
+        self.updater.stop.assert_not_awaited()
+        self.exit_mock.assert_not_called()
+
+    async def test_explicit_lost_stops_polling_and_requests_exit(self) -> None:
+        stop_event = asyncio.Event()
+        renew_mock = await self._run(["lost", "renewed"], stop_event)
+
+        self.assertEqual(renew_mock.await_count, 1)
+        self.updater.stop.assert_awaited_once()
+        self.exit_mock.assert_called_once()
+        self.assertTrue(stop_event.is_set())
+
+    async def test_failures_until_lease_expiry_stop_polling_and_request_exit(self) -> None:
+        stop_event = asyncio.Event()
+        renew_mock = await self._run(["unavailable"] * 5, stop_event)
+
+        self.assertEqual(renew_mock.await_count, 3)
+        self.updater.stop.assert_awaited_once()
+        self.exit_mock.assert_called_once()
+
+    async def test_success_resets_lease_window(self) -> None:
+        stop_event = asyncio.Event()
+        renew_mock = await self._run(["unavailable", "unavailable", "renewed", "unavailable", "unavailable", "renewed"], stop_event)
+
+        self.assertEqual(renew_mock.await_count, 6)
+        self.exit_mock.assert_not_called()
+
+    async def test_lifespan_shutdown_skips_stopped_updater_and_still_releases_lock(self) -> None:
+        self.updater.running = False
+        release_mock = AsyncMock()
+
+        async def fake_start(stop_event: asyncio.Event):
+            return "owner-1", asyncio.create_task(asyncio.sleep(0))
+
+        with (
+            patch.object(server, "TELEGRAM_UPDATE_MODE", server.TELEGRAM_UPDATE_MODE_POLLING),
+            patch.object(server, "start_polling_updates", fake_start),
+            patch.object(server, "sync_bot_commands", AsyncMock()),
+            patch.object(server.api_client, "init", AsyncMock()),
+            patch.object(server.api_client, "close", AsyncMock()),
+            patch.object(server.api_client, "release_polling_lock", release_mock),
+        ):
+            async with server.lifespan(None):
+                pass
+
+        self.updater.stop.assert_not_awaited()
+        release_mock.assert_awaited_once_with("owner-1")
+
+
 class ServerWebhookRetryTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_safe_request_log_uses_route_template_without_query(self) -> None:
         request = types.SimpleNamespace(

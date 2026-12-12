@@ -551,6 +551,11 @@ async def get_settings(keys: list[str]) -> dict[str, str]:
     return {key: value for key, value in zip(keys, values) if value is not None}
 
 
+POLLING_LOCK_RENEWED = "renewed"
+POLLING_LOCK_LOST = "lost"
+POLLING_LOCK_UNAVAILABLE = "unavailable"
+
+
 async def acquire_polling_lock(owner_id: str, lease_seconds: int) -> bool:
     endpoint = "acquire_polling_lock"
     url = f"{API_URL}/api/v1/internal/telegram/polling-lock/acquire"
@@ -580,7 +585,8 @@ async def acquire_polling_lock(owner_id: str, lease_seconds: int) -> bool:
     return False
 
 
-async def renew_polling_lock(owner_id: str, lease_seconds: int) -> bool:
+async def renew_polling_lock(owner_id: str, lease_seconds: int) -> str:
+    """续租 polling 锁；只有 API 明确答复 409 才算丢锁，其余失败由调用方在租约内重试。"""
     endpoint = "renew_polling_lock"
     url = f"{API_URL}/api/v1/internal/telegram/polling-lock/renew"
     response, elapsed_ms = await _request(
@@ -593,11 +599,11 @@ async def renew_polling_lock(owner_id: str, lease_seconds: int) -> bool:
         log_fields={"ownerId": owner_id},
     )
     if response is None:
-        return False
+        return POLLING_LOCK_UNAVAILABLE
     if response.status_code == 200:
-        return True
+        return POLLING_LOCK_RENEWED
     if response.status_code == 409:
-        return False
+        return POLLING_LOCK_LOST
     _log_request_issue(
         endpoint,
         "POST",
@@ -606,7 +612,7 @@ async def renew_polling_lock(owner_id: str, lease_seconds: int) -> bool:
         status_code=response.status_code,
         ownerId=owner_id,
     )
-    return False
+    return POLLING_LOCK_UNAVAILABLE
 
 
 async def release_polling_lock(owner_id: str) -> None:
