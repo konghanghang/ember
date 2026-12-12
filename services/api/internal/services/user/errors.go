@@ -32,6 +32,7 @@ var (
 	ErrUserPasswordLocalSaveFail   = errors.New("本地密码保存失败")
 	ErrUserTokenRevocation         = errors.New("用户登录撤销失败")
 	ErrUserP115AccountRevocation   = errors.New("用户 115 账号撤销失败")
+	ErrUserPendingPaymentsClose    = errors.New("用户待支付订单收口失败")
 )
 
 func isUserUniqueViolation(err error, column string) bool {

@@ -82,6 +82,7 @@ type UserService struct {
 	recordPolicyFailure       func(userID, reason string, cause error) error
 	revokeUserTokens          func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
 	revokePersonalP115Account func(context.Context, string) error
+	closePendingPayments      func(context.Context, string) error
 	applyDefaultViewOrder     func(user *models.User)
 }
 
@@ -236,6 +237,9 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 			}
 			return revoker.RevokePersonalAccount(ctx, userID)
 		}
+	}
+	if service.closePendingPayments == nil {
+		service.closePendingPayments = closeUserPendingPayments
 	}
 	if service.applyDefaultViewOrder == nil {
 		service.applyDefaultViewOrder = scheduleDefaultViewOrder

@@ -595,6 +595,9 @@ func (s *UserService) DeleteUserWithContext(ctx context.Context, userID, operato
 		return ErrUserP115AccountRevocation
 	}
 	log.Printf("[User] 删除前已撤销个人 115 账号 userID=%s", user.ID)
+	if s.closePendingPayments == nil || s.closePendingPayments(ctx, user.ID) != nil {
+		return ErrUserPendingPaymentsClose
+	}
 
 	if user.EmbyID != "" {
 		if err := s.embyClient().DeleteUser(user.EmbyID); err != nil {
@@ -606,6 +609,23 @@ func (s *UserService) DeleteUserWithContext(ctx context.Context, userID, operato
 		return err
 	}
 
+	return nil
+}
+
+// closeUserPendingPayments 把用户的待支付订单置为过期，并尽力让对应 Stripe 会话失效；
+// 用户删除后到达的付款无法履约，必须先关闭仍可支付的入口。
+func closeUserPendingPayments(ctx context.Context, userID string) error {
+	tx := db.DB.WithContext(ctx)
+	sessionIDs, err := paymentpkg.PendingStripeSessionIDsForUser(tx, userID)
+	if err != nil {
+		return err
+	}
+	expired, err := paymentpkg.ExpirePendingPaymentsForUser(tx, userID)
+	if err != nil {
+		return err
+	}
+	log.Printf("[User] 删除前已收口待支付订单 userID=%s expired=%d stripeSessions=%d", userID, expired, len(sessionIDs))
+	paymentpkg.ExpireStripeCheckoutSessions(sessionIDs)
 	return nil
 }
 

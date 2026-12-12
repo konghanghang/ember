@@ -150,6 +150,7 @@ func TestDeleteUserDeletesEmbyBeforeLocalRecord(t *testing.T) {
 		},
 		revokeUserTokens:          noopUserTokenRevoker,
 		revokePersonalP115Account: noopPersonalP115Revoker,
+		closePendingPayments:      noopPendingPaymentCloser,
 	}
 
 	err := service.DeleteUser("user_1")
@@ -258,6 +259,7 @@ func TestDeleteUserSkipsLocalDeleteWhenEmbyDeleteFails(t *testing.T) {
 		},
 		revokeUserTokens:          noopUserTokenRevoker,
 		revokePersonalP115Account: noopPersonalP115Revoker,
+		closePendingPayments:      noopPendingPaymentCloser,
 	}
 
 	err := service.DeleteUser("user_1")
@@ -286,6 +288,7 @@ func TestDeleteUserWithoutEmbyIDDeletesLocalOnly(t *testing.T) {
 		},
 		revokeUserTokens:          noopUserTokenRevoker,
 		revokePersonalP115Account: noopPersonalP115Revoker,
+		closePendingPayments:      noopPendingPaymentCloser,
 	}
 
 	err := service.DeleteUser("user_1")
@@ -478,6 +481,13 @@ func TestDeleteUserRevokesBeforeRemoteAndLocalDeletion(t *testing.T) {
 			}
 			return nil
 		},
+		closePendingPayments: func(_ context.Context, userID string) error {
+			order = append(order, "close_payments")
+			if userID != "user_1" {
+				t.Fatalf("close payments user=%s", userID)
+			}
+			return nil
+		},
 		newEmbyClient: func() embyClient {
 			return &orderedDeleteUserClient{stubUserEmbyClient: client, order: &order}
 		},
@@ -489,7 +499,7 @@ func TestDeleteUserRevokesBeforeRemoteAndLocalDeletion(t *testing.T) {
 	if err := service.DeleteUserWithContext(context.Background(), "user_1", "admin_1"); err != nil {
 		t.Fatalf("DeleteUserWithContext() error = %v", err)
 	}
-	if strings.Join(order, ",") != "revoke,p115_tombstone,remote_delete,local_delete" {
+	if strings.Join(order, ",") != "revoke,p115_tombstone,close_payments,remote_delete,local_delete" {
 		t.Fatalf("operation order = %#v", order)
 	}
 }
@@ -519,6 +529,37 @@ func TestDeleteUserStopsWhenPersonalP115TombstoneFails(t *testing.T) {
 	if !errors.Is(err, ErrUserP115AccountRevocation) {
 		t.Fatalf("DeleteUserWithContext() error = %v, want ErrUserP115AccountRevocation", err)
 	}
+}
+
+// TestDeleteUserStopsWhenPendingPaymentsCannotBeClosed：待支付订单收口失败时不得继续删除外部与本地账号。
+func TestDeleteUserStopsWhenPendingPaymentsCannotBeClosed(t *testing.T) {
+	service := &UserService{
+		findUserByID: func(userID string) (*models.User, error) {
+			return &models.User{ID: userID, EmbyID: "emby_1"}, nil
+		},
+		revokeUserTokens:          noopUserTokenRevoker,
+		revokePersonalP115Account: noopPersonalP115Revoker,
+		closePendingPayments: func(context.Context, string) error {
+			return errors.New("db down")
+		},
+		newEmbyClient: func() embyClient {
+			t.Fatal("Emby delete must not run after pending payment close failure")
+			return nil
+		},
+		deleteUserRecord: func(*models.User) error {
+			t.Fatal("local delete must not run after pending payment close failure")
+			return nil
+		},
+	}
+
+	err := service.DeleteUserWithContext(context.Background(), "user_1", "admin_1")
+	if !errors.Is(err, ErrUserPendingPaymentsClose) {
+		t.Fatalf("DeleteUserWithContext() error = %v, want ErrUserPendingPaymentsClose", err)
+	}
+}
+
+func noopPendingPaymentCloser(context.Context, string) error {
+	return nil
 }
 
 type orderedDeleteUserClient struct {
