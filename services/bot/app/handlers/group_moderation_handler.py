@@ -170,7 +170,8 @@ def match_keyword_rule(text: str, rule: dict[str, Any]) -> bool:
 
 async def _is_group_or_bot_admin(bot: Any, chat_id: int, user_id: int) -> bool:
     """判断用户是否为目标群管理员/群主或 Ember Bot 管理员。"""
-    if await is_bot_admin(user_id):
+    allowed, _ = await is_bot_admin(bot, chat_id=chat_id, user_id=user_id)
+    if allowed:
         return True
     try:
         member = await bot.get_chat_member(chat_id=chat_id, user_id=user_id)

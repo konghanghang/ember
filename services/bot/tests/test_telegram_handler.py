@@ -651,6 +651,51 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(allowed)
         self.assertIsNone(reason)
 
+    async def _force_group_menu_sync(self, chat_id: int, set_error: Exception | None = None):
+        bot = types.SimpleNamespace(
+            delete_my_commands=AsyncMock(),
+            set_my_commands=AsyncMock(side_effect=set_error),
+        )
+
+        class _AdminScope:
+            def __init__(self, chat_id: int) -> None:
+                self.chat_id = chat_id
+
+        with (
+            patch.object(menu_sync, "BotCommandScopeChatAdministrators", _AdminScope),
+            patch.object(menu_sync, "_synced_chat_versions", {}) as synced,
+            patch.object(
+                menu_sync.runtime_settings_service,
+                "get_chat_ids",
+                AsyncMock(return_value=(9999, -100123456)),
+            ),
+        ):
+            ok, _ = await menu_sync.force_group_menu_sync(bot, chat_id, "supergroup")
+        return ok, bot, synced, _AdminScope
+
+    async def test_group_menu_sync_keeps_admin_commands_for_target_group(self) -> None:
+        ok, bot, _, admin_scope = await self._force_group_menu_sync(-100123456)
+
+        self.assertTrue(ok)
+        bot.set_my_commands.assert_awaited_once()
+        commands = bot.set_my_commands.await_args.args[0]
+        self.assertEqual([name for name, _ in commands], ["ban", "unban"])
+        scope = bot.set_my_commands.await_args.kwargs["scope"]
+        self.assertIsInstance(scope, admin_scope)
+        self.assertEqual(scope.chat_id, -100123456)
+
+    async def test_group_menu_sync_leaves_other_groups_without_commands(self) -> None:
+        ok, bot, _, _ = await self._force_group_menu_sync(-100999)
+
+        self.assertTrue(ok)
+        bot.set_my_commands.assert_not_awaited()
+
+    async def test_group_menu_sync_not_cached_when_admin_commands_fail(self) -> None:
+        ok, _, synced, _ = await self._force_group_menu_sync(-100123456, RuntimeError("boom"))
+
+        self.assertFalse(ok)
+        self.assertNotIn(-100123456, synced)
+
     async def test_bot_admin_does_not_treat_approval_admin_as_bot_admin(self) -> None:
         bot = _StubBot()
 

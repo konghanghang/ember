@@ -11,10 +11,16 @@ from telegram import (
 )
 
 from app.bot_admin import is_bot_admin
+from app.runtime_settings import runtime_settings_service
 
 logger = logging.getLogger(__name__)
 
 BOT_MENU_VERSION = "2026-03-16-group-menu-v1"
+
+GROUP_ADMIN_COMMANDS = (
+    ("ban", "封禁违规群成员"),
+    ("unban", "解除群成员封禁"),
+)
 
 _VALID_CHAT_TYPES = {"group", "supergroup"}
 _synced_chat_versions: dict[int, str] = {}
@@ -36,6 +42,14 @@ async def schedule_group_menu_sync(bot, update: Update) -> None:
         _in_flight_chats.add(chat_id)
 
     asyncio.create_task(_sync_group_menu(bot, chat_id, chat.type, force=False))
+
+
+async def sync_group_admin_commands(bot, chat_id: int) -> None:
+    """为目标群的管理员作用域写入群管命令菜单。"""
+    await bot.set_my_commands(
+        GROUP_ADMIN_COMMANDS,
+        scope=BotCommandScopeChatAdministrators(chat_id=chat_id),
+    )
 
 
 async def force_group_menu_sync(bot, chat_id: int, chat_type: str) -> tuple[bool, str]:
@@ -123,6 +137,15 @@ async def _sync_group_menu(bot, chat_id: int, chat_type: str, force: bool) -> tu
 
         if errors:
             return False, "群菜单清理失败，请稍后重试"
+
+        # 目标群清理后需写回管理员命令菜单，其余群保持为空
+        try:
+            _, group_chat_id = await runtime_settings_service.get_chat_ids()
+            if group_chat_id is not None and chat_id == group_chat_id:
+                await sync_group_admin_commands(bot, chat_id)
+        except Exception as err:
+            logger.warning("同步群管理员命令菜单失败: chat_id=%s err=%s", chat_id, err)
+            return False, "群管理员命令菜单同步失败，请稍后重试"
 
         async with _lock:
             _synced_chat_versions[chat_id] = BOT_MENU_VERSION

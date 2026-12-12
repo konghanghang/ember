@@ -280,7 +280,6 @@ def test_handle_ban_and_unban_protect_admins_and_execute_api(monkeypatch):
             "get",
             AsyncMock(return_value=_make_settings()),
         )
-        monkeypatch.setattr(mod, "is_bot_admin", AsyncMock(return_value=True))
         record_ban_mock = AsyncMock(return_value={"data": {"id": "ban_1"}})
         unban_record_mock = AsyncMock(return_value={"data": {"id": "ban_1"}})
         monkeypatch.setattr(mod.api_client, "record_group_ban", record_ban_mock)
@@ -333,5 +332,55 @@ def test_handle_ban_and_unban_protect_admins_and_execute_api(monkeypatch):
             only_if_banned=True,
         )
         unban_record_mock.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_ban_permission_uses_group_admin_status_for_non_config_admin(monkeypatch):
+    async def run():
+        monkeypatch.setattr(
+            mod.runtime_settings_service,
+            "get",
+            AsyncMock(return_value=_make_settings()),
+        )
+        monkeypatch.setattr(mod.api_client, "record_group_ban", AsyncMock(return_value={"data": {"id": "ban_1"}}))
+
+        statuses = {500: "administrator", 600: "member", 300: "member"}
+
+        async def get_chat_member(chat_id, user_id):
+            return SimpleNamespace(status=statuses[user_id])
+
+        bot = SimpleNamespace(
+            id=999,
+            get_chat_member=AsyncMock(side_effect=get_chat_member),
+            ban_chat_member=AsyncMock(),
+            delete_message=AsyncMock(),
+        )
+
+        def make_update(operator_id, reply_text):
+            return SimpleNamespace(
+                message=SimpleNamespace(
+                    chat_id=-100123456,
+                    message_id=200,
+                    chat=SimpleNamespace(type="supergroup"),
+                    from_user=SimpleNamespace(id=operator_id, full_name="Operator"),
+                    reply_to_message=SimpleNamespace(
+                        message_id=199,
+                        from_user=SimpleNamespace(id=300, username="spammer", full_name="Spammer"),
+                    ),
+                    reply_text=reply_text,
+                )
+            )
+
+        # 普通群成员被拒绝且不触发封禁
+        member_reply = AsyncMock()
+        await mod.handle_ban_command(make_update(600, member_reply), SimpleNamespace(bot=bot, args=[]))
+        assert "仅群管理员" in member_reply.await_args.args[0]
+        bot.ban_chat_member.assert_not_awaited()
+
+        # 非配置管理员的群管理员可以封禁
+        admin_reply = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=201))
+        await mod.handle_ban_command(make_update(500, admin_reply), SimpleNamespace(bot=bot, args=[]))
+        bot.ban_chat_member.assert_awaited_once()
 
     asyncio.run(run())

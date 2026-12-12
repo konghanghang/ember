@@ -16,7 +16,6 @@ from fastapi.responses import JSONResponse
 from telegram import (
     BotCommand,
     BotCommandScopeChat,
-    BotCommandScopeChatAdministrators,
     BotCommandScopeAllGroupChats,
     BotCommandScopeAllPrivateChats,
     BotCommandScopeDefault,
@@ -116,7 +115,7 @@ from app.handlers.telegram_handler import (
     send_user_disabled_notification,
     sync_subscription_admin_messages,
 )
-from app.menu_sync import schedule_group_menu_sync
+from app.menu_sync import schedule_group_menu_sync, sync_group_admin_commands
 from app.runtime_settings import runtime_settings_service
 
 LOG_DIR = Path("logs")
@@ -403,13 +402,7 @@ async def sync_bot_commands() -> None:
 
     if group_chat_id is not None:
         try:
-            await tg_app.bot.set_my_commands(
-                [
-                    BotCommand("ban", "封禁违规群成员"),
-                    BotCommand("unban", "解除群成员封禁"),
-                ],
-                scope=BotCommandScopeChatAdministrators(chat_id=group_chat_id),
-            )
+            await sync_group_admin_commands(tg_app.bot, group_chat_id)
         except Exception as err:
             logger.warning("同步群管理员命令菜单失败 group_chat_id=%s: %s", group_chat_id, err)
 
