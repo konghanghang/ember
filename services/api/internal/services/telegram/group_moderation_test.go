@@ -18,7 +18,7 @@ import (
 
 type stubModerationConfig struct {
 	values         map[string]string
-	miniAppEnabled bool
+	miniAppReady   bool
 	timeoutSeconds int
 	timeoutAction  string
 	banSeconds     int
@@ -28,8 +28,8 @@ func (c *stubModerationConfig) GetString(key string) string {
 	return c.values[key]
 }
 
-func (c *stubModerationConfig) IsTelegramMiniAppEnabled() bool {
-	return c.miniAppEnabled
+func (c *stubModerationConfig) IsTelegramMiniAppReady() bool {
+	return c.miniAppReady
 }
 
 func (c *stubModerationConfig) GetTelegramGroupVerifyTimeoutSeconds() int {
@@ -187,7 +187,7 @@ func TestSubmitPublicVerificationPassesAndNotifiesBot(t *testing.T) {
 			"turnstile_site_key":          "site_key",
 			"turnstile_expected_hostname": "ember.example.com",
 		},
-		miniAppEnabled: false,
+		miniAppReady: false,
 	}
 
 	svc := NewGroupModerationServiceWithDeps(gormDB, cfg, turnstile, botNotifier, func() time.Time { return now })
@@ -288,6 +288,80 @@ func TestProcessExpiredGroupVerificationsKickPath(t *testing.T) {
 	}
 	if len(botNotifier.expireCalls) != 1 || botNotifier.expireCalls[0].Action != "kick" || botNotifier.expireCalls[0].TelegramUserID != 77 {
 		t.Fatalf("unexpected expire calls: %+v", botNotifier.expireCalls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sql expectations: %v", err)
+	}
+}
+
+func expectExpiredVerificationScan(mock sqlmock.Sqlmock, now, expiresAt time.Time) {
+	rows := sqlmock.NewRows([]string{
+		"id", "chat_id", "telegram_user_id", "telegram_username", "telegram_display_name",
+		"token_hash", "prompt_message_id", "status", "resolved_by_telegram_id", "expires_at", "resolved_at", "created_at", "updated_at",
+	}).AddRow(
+		"ver_retry", int64(-100999), int64(77), "botuser", "BotUser",
+		"hash1", int64(900), models.TelegramGroupVerifyStatusPending, nil, expiresAt, nil, expiresAt.Add(-2*time.Minute), now,
+	)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "telegram_group_verifications" WHERE status = $1 AND expires_at <= $2`)).
+		WithArgs(models.TelegramGroupVerifyStatusPending, now, 50).
+		WillReturnRows(rows)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "telegram_group_verifications" SET`)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+}
+
+func TestProcessExpiredGroupVerificationsRequeuesWhenBotCallbackFails(t *testing.T) {
+	gormDB, mock, cleanup := openModerationMockDB(t)
+	defer cleanup()
+
+	now := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC)
+	expectExpiredVerificationScan(mock, now, now.Add(-10*time.Second))
+
+	// 回调失败后记录回到 pending 等待下一轮扫描，且不写入封禁名单
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "telegram_group_verifications" SET "resolved_at"=$1,"status"=$2,"updated_at"=$3 WHERE id = $4 AND status = $5`)).
+		WithArgs(nil, models.TelegramGroupVerifyStatusPending, now, "ver_retry", models.TelegramGroupVerifyStatusExpiredBanned).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	botNotifier := &stubModerationNotifier{expireErr: errors.New("bot unavailable")}
+	cfg := &stubModerationConfig{timeoutAction: "ban", banSeconds: 3600}
+	svc := NewGroupModerationServiceWithDeps(gormDB, cfg, nil, botNotifier, func() time.Time { return now })
+
+	processed, err := svc.ProcessExpiredGroupVerifications(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if processed != 0 {
+		t.Fatalf("expected 0 processed, got %d", processed)
+	}
+	if len(botNotifier.expireCalls) != 1 || botNotifier.expireCalls[0].Action != "ban" {
+		t.Fatalf("unexpected expire calls: %+v", botNotifier.expireCalls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sql expectations: %v", err)
+	}
+}
+
+func TestProcessExpiredGroupVerificationsStopsRetryAfterWindow(t *testing.T) {
+	gormDB, mock, cleanup := openModerationMockDB(t)
+	defer cleanup()
+
+	now := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC)
+	expectExpiredVerificationScan(mock, now, now.Add(-groupVerifyExpireRetryWindow))
+
+	botNotifier := &stubModerationNotifier{expireErr: errors.New("bot unavailable")}
+	cfg := &stubModerationConfig{timeoutAction: "ban", banSeconds: 3600}
+	svc := NewGroupModerationServiceWithDeps(gormDB, cfg, nil, botNotifier, func() time.Time { return now })
+
+	processed, err := svc.ProcessExpiredGroupVerifications(context.Background())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if processed != 0 {
+		t.Fatalf("expected 0 processed, got %d", processed)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet sql expectations: %v", err)

@@ -258,6 +258,15 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
         return
 
     chat_id = chat_member.chat.id
+    logger.info(
+        "群成员状态变更 chatId=%s userId=%s oldStatus=%s oldIsMember=%s newStatus=%s newIsMember=%s",
+        chat_id,
+        target.id,
+        old_status,
+        getattr(chat_member.old_chat_member, "is_member", None),
+        new_status,
+        getattr(chat_member.new_chat_member, "is_member", None),
+    )
 
     # 1) 捕获 Telegram 原生封禁 / 解封同步到封禁名单表。
     if old_status != ChatMember.BANNED and new_status == ChatMember.BANNED:

@@ -26,6 +26,8 @@ const (
 	turnstileGroupVerifyAction = "telegram_group_verify"
 	maxKeywordRegexLength      = 256
 	maxKeywordButtons          = 6
+	// 超时处置回调 Bot 失败后的重试窗口，自验证到期时刻起算
+	groupVerifyExpireRetryWindow = 10 * time.Minute
 )
 
 var (
@@ -45,7 +47,7 @@ var (
 // GroupModerationConfigReader 定义群管服务所需的运行期配置读取边界。
 type GroupModerationConfigReader interface {
 	GetString(key string) string
-	IsTelegramMiniAppEnabled() bool
+	IsTelegramMiniAppReady() bool
 	GetTelegramGroupVerifyTimeoutSeconds() int
 	GetTelegramGroupVerifyTimeoutAction() string
 	GetTelegramGroupVerifyBanSeconds() int
@@ -287,7 +289,7 @@ func (s *GroupModerationService) GetPublicVerification(token string) (*PublicGro
 	requireInitData := false
 	if s.config != nil {
 		siteKey = strings.TrimSpace(s.config.GetString("turnstile_site_key"))
-		requireInitData = s.config.IsTelegramMiniAppEnabled()
+		requireInitData = s.config.IsTelegramMiniAppReady()
 	}
 
 	return &PublicGroupVerificationInfo{
@@ -330,9 +332,9 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 		return ErrGroupVerificationExpired
 	}
 
-	// 开启 Mini App 时或前端传入了 initData 时，校验 Telegram 签名并确认是待验证本人。
+	// Mini App 可用时或前端传入了 initData 时，校验 Telegram 签名并确认是待验证本人。
 	initData := strings.TrimSpace(req.InitData)
-	requireInitData := s.config != nil && s.config.IsTelegramMiniAppEnabled()
+	requireInitData := s.config != nil && s.config.IsTelegramMiniAppReady()
 	if requireInitData || initData != "" {
 		if initData == "" {
 			return ErrGroupVerificationInitData
@@ -519,6 +521,23 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Cont
 			continue
 		}
 
+		if s.notifier != nil {
+			if err := s.notifier.NotifyGroupVerifyExpire(notifier.GroupVerifyExpireRequest{
+				VerificationID:  item.ID,
+				ChatID:          item.ChatID,
+				TelegramUserID:  item.TelegramUserID,
+				PromptMessageID: item.PromptMessageID,
+				Action:          action,
+				BanSeconds:      banSeconds,
+			}); err != nil {
+				willRetry := s.requeueExpiredVerification(item, targetStatus, now)
+				log.Printf("[GroupVerify] 回调 Bot 超时清理失败 verificationId=%s chatId=%d userId=%d action=%s willRetry=%t err=%v",
+					item.ID, item.ChatID, item.TelegramUserID, action, willRetry, err)
+				continue
+			}
+		}
+
+		// Bot 处置成功后才写封禁名单，避免名单与 Telegram 实际状态不一致
 		if action == "ban" {
 			var expiresAt *time.Time
 			if banSeconds > 0 {
@@ -536,23 +555,29 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Cont
 				ExpiresAt:           expiresAt,
 			})
 		}
-
-		if s.notifier != nil {
-			if err := s.notifier.NotifyGroupVerifyExpire(notifier.GroupVerifyExpireRequest{
-				VerificationID:  item.ID,
-				ChatID:          item.ChatID,
-				TelegramUserID:  item.TelegramUserID,
-				PromptMessageID: item.PromptMessageID,
-				Action:          action,
-				BanSeconds:      banSeconds,
-			}); err != nil {
-				log.Printf("[GroupVerify] 回调 Bot 超时清理失败 verificationId=%s chatId=%d userId=%d action=%s err=%v",
-					item.ID, item.ChatID, item.TelegramUserID, action, err)
-			}
-		}
 		processed++
 	}
 	return processed, nil
+}
+
+// requeueExpiredVerification 在 Bot 处置失败时把记录退回 pending，交给下一轮扫描重试。
+// 超过重试窗口后保留超时终态不再重试，避免 Bot 长期不可用时无限重扫；返回是否已退回。
+func (s *GroupModerationService) requeueExpiredVerification(item models.TelegramGroupVerification, expiredStatus string, now time.Time) bool {
+	if now.Sub(item.ExpiresAt) >= groupVerifyExpireRetryWindow {
+		return false
+	}
+	updateRes := s.getDB().Model(&models.TelegramGroupVerification{}).
+		Where("id = ? AND status = ?", item.ID, expiredStatus).
+		Updates(map[string]any{
+			"status":      models.TelegramGroupVerifyStatusPending,
+			"resolved_at": nil,
+			"updated_at":  now,
+		})
+	if updateRes.Error != nil {
+		log.Printf("[GroupVerify] 退回待重试状态失败 verificationId=%s err=%v", item.ID, updateRes.Error)
+		return false
+	}
+	return updateRes.RowsAffected > 0
 }
 
 // ListGroupVerificationsRequest 是管理后台分页查询验证记录的筛选参数。
