@@ -70,6 +70,9 @@ func (s *PaymentService) SetEntitlementRanks(ctx context.Context, req SetEntitle
 				return err
 			}
 			if changed {
+				if err := policypkg.EnqueueUserPolicySyncTx(tx, &users[i], "entitlement_rank_changed"); err != nil {
+					return err
+				}
 				changedUsers = append(changedUsers, users[i].ID)
 			}
 		}
@@ -79,7 +82,7 @@ func (s *PaymentService) SetEntitlementRanks(ctx context.Context, req SetEntitle
 		return err
 	}
 	for _, id := range changedUsers {
-		if err := policypkg.NewService(s.embyService).ApplyEffectiveUserPolicyOrRecordFailure(id, "entitlement_rank_changed"); err != nil {
+		if err := policypkg.NewService(s.embyService).ProcessPendingUserPolicySync(context.Background(), id); err != nil {
 			log.Printf("[Entitlement] 等级变更同步失败 userId=%s err=%v", id, err)
 		}
 	}
@@ -123,6 +126,9 @@ func (s *PaymentService) ResolvePayment(ctx context.Context, id, actor string, r
 			if err := entitlementpkg.GrantLocked(tx, &user, req.Benefits, "payment-resolution:"+id, actor, time.Now(), location); err != nil {
 				return err
 			}
+			if err := policypkg.EnqueueUserPolicySyncTx(tx, &user, "payment_manual_compensation"); err != nil {
+				return err
+			}
 			changed = true
 		}
 		return tx.Model(&models.Payment{}).Where("id = ?", id).Updates(map[string]interface{}{"status": models.PaymentResolved, "resolution": req.Resolution, "resolution_note": strings.TrimSpace(req.Note), "resolved_by": actor, "resolved_at": time.Now()}).Error
@@ -131,7 +137,7 @@ func (s *PaymentService) ResolvePayment(ctx context.Context, id, actor string, r
 		return err
 	}
 	if changed {
-		return policypkg.NewService(s.embyService).ApplyEffectiveUserPolicyOrRecordFailure(user.ID, "payment_manual_compensation")
+		return policypkg.NewService(s.embyService).ProcessPendingUserPolicySync(ctx, user.ID)
 	}
 	return nil
 }

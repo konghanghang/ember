@@ -448,7 +448,7 @@ Web 共享组件层、状态管理、路由守卫、关键页面职责与兼容�
 3. 对用户行执行 `FOR UPDATE`，通过与注册共用的 `CodeBenefit` 解析兑换码，再由权益服务授予 `registrationPlanGroup` 指定组：限时按既有规则累加，永久保存 `validityType=permanent/expiresAt=null`；重算当前生效组，不覆盖其他组权益或解除人工限制（**Emby 调权移到 commit 后执行**）
 4. 先插入含 `validityType/days` 快照的 Redemption 记录，后续修改兑换码不回写历史（依赖 `redemptions(userId, code)` 唯一约束兜底并发重复兑换）
 5. 原子递增 usedCount（`WHERE usedCount < maxUses AND (expiresAt IS NULL OR expiresAt > now)`）→ 提交
-6. commit 后异步调用 `ApplyEffectiveUserPolicyOrRecordFailure(userID, "redemption_renewal")`：成功后刷新 Emby 禁用缓存；失败写入 `emby_policy_sync_tasks` 的单用户 `failed` 处理记录，由管理员在用户管理中手动重试
+6. 事务内写入 `emby_policy_sync_tasks(status=pending, reason=redemption_renewal)`，commit 后异步调用 `ProcessPendingUserPolicySync` 立即消费：成功后刷新 Emby 禁用缓存；进程中断时由 Policy worker 接手；同步失败任务落为 `failed`，由管理员在用户管理中手动重试
 
 ### 5.5 ConfigService (`config/config.go`)
 
@@ -671,7 +671,7 @@ Stripe 一次性支付流程管理。
   - 首次 `INSERT ON CONFLICT DO NOTHING` 成功 → 进入业务分发
   - 命中冲突时回查 status：`processed / skipped` → 真正幂等 200 不再分发；`received / failed` → 视为上次未完成（崩溃中断 / 业务返回 5xx），允许 Stripe 自动重试驱动履约，同时把 `receivedAt` 刷新为本次重投时间
   - 分发完成后 UPDATE 写终态；`checkout.session.expired` → `MarkPaymentExpired(sessionID)` 把本地 pending 收口为 expired
-- `fulfillPayment(sessionID, paymentIntentID, eventCreated, metadata)` — 先非锁定定位订单归属，再按 `user → payment` 顺序加行锁并复验订单，保持与后台改分组的锁顺序一致；套餐按已提交快照读取，不在持有 payment 锁时再等待 plan 锁。`completed`、`paid_review`、`resolved` 都阻止重复发放，本地 failed/expired 与通用 updatedAt 不会吞掉真实付款成功。事务内按订单权益快照发放各组授权、写幂等审计并更新生效组；commit 后异步同步 Policy，外部失败不回滚付款权益
+- `fulfillPayment(sessionID, paymentIntentID, eventCreated, metadata)` — 先非锁定定位订单归属，再按 `user → payment` 顺序加行锁并复验订单，保持与后台改分组的锁顺序一致；套餐按已提交快照读取，不在持有 payment 锁时再等待 plan 锁。`completed`、`paid_review`、`resolved` 都阻止重复发放，本地 failed/expired 与通用 updatedAt 不会吞掉真实付款成功。事务内按订单权益快照发放各组授权、写幂等审计并更新生效组，并写入 `emby_policy_sync_tasks(status=pending, reason=payment_fulfillment)`；commit 后异步调用 `ProcessPendingUserPolicySync` 立即消费，进程中断时由 Policy worker 接手，外部失败不回滚付款权益
 - 付款时已无增益、历史订单缺权益快照或目标组等级不可用时，保存 `paidAt` 并进入 `paid_review`，不冒充正常履约。管理员可记录线下已退款或原子发放补偿，完成后为 `resolved`；不自动退款，重复回调/人工提交不重复发放
 - `markPaymentFailed(sessionID, eventCreated)` — 同样接受 `eventCreated`，做乱序保护
 - `MarkPaymentExpired(sessionID)` — `UPDATE payments SET status='expired' WHERE stripeSessionId=? AND status='pending'`，`RowsAffected=0` 视为已收口（noop）

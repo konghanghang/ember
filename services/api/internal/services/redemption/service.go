@@ -1,6 +1,7 @@
 package redemption
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	configpkg "github.com/konghang/ember/backend/internal/config"
@@ -133,6 +134,13 @@ func (s *RedemptionService) redeemCodeWithDB(userID string, req *RedeemCodeReque
 	if result.RowsAffected == 0 {
 		return nil, ErrRedemptionCodeInvalid
 	}
+	// 同步意图随兑换事务落库，进程中断后由 Policy worker 接手。
+	if needsPolicySync {
+		if err := policypkg.EnqueueUserPolicySyncTx(tx, user, "redemption_renewal"); err != nil {
+			log.Printf("[Redemption] 写入 Policy 同步任务失败 userId=%s codeId=%s err=%v", user.ID, code.ID, err)
+			return nil, ErrRedeemFailed
+		}
+	}
 
 	if err := tx.Commit().Error; err != nil {
 		return nil, ErrRedeemFailed
@@ -142,7 +150,7 @@ func (s *RedemptionService) redeemCodeWithDB(userID string, req *RedeemCodeReque
 		redemptionID := redemption.ID
 		userIDCopy := user.ID
 		async.SafeGo("redemption.applyEffectivePolicy", func() {
-			if err := policypkg.NewService(s.embyClient()).ApplyEffectiveUserPolicyOrRecordFailure(userIDCopy, "redemption_renewal"); err != nil {
+			if err := policypkg.NewService(s.embyClient()).ProcessPendingUserPolicySync(context.Background(), userIDCopy); err != nil {
 				log.Printf("[Redemption] 兑换续期后同步 Emby Policy 失败: redemptionID=%s userID=%s err=%v",
 					redemptionID, userIDCopy, err)
 			}

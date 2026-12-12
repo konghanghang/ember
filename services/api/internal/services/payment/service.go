@@ -1,6 +1,7 @@
 package payment
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -1371,6 +1372,14 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 		log.Printf("[Payment] 支付履约保存订单失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
 		return ErrPaymentFailed
 	}
+	// 同步意图随履约事务落库，进程中断后由 Policy worker 接手。
+	if needsPolicySync {
+		if err := policypkg.EnqueueUserPolicySyncTx(tx, &user, "payment_fulfillment"); err != nil {
+			tx.Rollback()
+			log.Printf("[Payment] 支付履约写入 Policy 同步任务失败: paymentID=%s userID=%s err=%v", payment.ID, user.ID, err)
+			return ErrPaymentFailed
+		}
+	}
 
 	if err := tx.Commit().Error; err != nil {
 		log.Printf("[Payment] 支付履约提交事务失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
@@ -1383,7 +1392,7 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 		paymentID := payment.ID
 		userIDCopy := user.ID
 		async.SafeGo("payment.applyEffectivePolicy", func() {
-			if err := policypkg.NewService(s.embyService).ApplyEffectiveUserPolicyOrRecordFailure(userIDCopy, "payment_fulfillment"); err != nil {
+			if err := policypkg.NewService(s.embyService).ProcessPendingUserPolicySync(context.Background(), userIDCopy); err != nil {
 				log.Printf("[Payment] 支付履约后同步 Emby Policy 失败: paymentID=%s userID=%s err=%v",
 					paymentID, userIDCopy, err)
 			}
