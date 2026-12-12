@@ -60,6 +60,7 @@ API 从 `X-Forwarded-For` 右侧起跳过可信代理，取第一个不可信地
 | 变量 | 作用 |
 |------|------|
 | `TELEGRAM_BOT_TOKEN` | Telegram Bot Token（启用 Bot 必填）|
+| `TELEGRAM_UPDATE_MODE` | Telegram 更新接入模式，`polling` 或 `webhook`；官方 Compose 未设置时为 `polling`，无需公网回调地址，仅支持单实例 |
 | `TELEGRAM_WEBHOOK_SECRET` | Bot Webhook 验签密钥（webhook 模式必填）|
 | `WEBHOOK_URL` | Telegram 对外回调地址（webhook 模式必填）|
 

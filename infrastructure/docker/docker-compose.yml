@@ -197,7 +197,7 @@ services:
       # Bot 相关 secret 由 Bot 进程内自验，compose 解析期不强制
       # （强制会让仅启动 postgres + ember-api 的部署也被拒绝）
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN}
-      - TELEGRAM_UPDATE_MODE=${TELEGRAM_UPDATE_MODE:-webhook}
+      - TELEGRAM_UPDATE_MODE=${TELEGRAM_UPDATE_MODE:-polling}
       - TELEGRAM_ADMIN_CHAT_ID=${TELEGRAM_ADMIN_CHAT_ID}
       - TELEGRAM_GROUP_CHAT_ID=${TELEGRAM_GROUP_CHAT_ID}
       - TELEGRAM_WEBHOOK_SECRET=${TELEGRAM_WEBHOOK_SECRET}
