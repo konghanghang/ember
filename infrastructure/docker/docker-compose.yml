@@ -207,7 +207,8 @@ services:
       - BOT_PORT=8000
       - LOG_LEVEL=${LOG_LEVEL:-info}
     ports:
-      - "8000:8000"
+      # 仅本机回环可达；API 与内置 nginx 经容器网络访问 Bot
+      - "127.0.0.1:8000:8000"
     depends_on:
       ember-api:
         condition: service_healthy

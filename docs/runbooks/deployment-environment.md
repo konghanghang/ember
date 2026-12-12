@@ -64,6 +64,8 @@ API 从 `X-Forwarded-For` 右侧起跳过可信代理，取第一个不可信地
 | `TELEGRAM_WEBHOOK_SECRET` | Bot Webhook 验签密钥（webhook 模式必填）|
 | `WEBHOOK_URL` | Telegram 对外回调地址（webhook 模式必填）|
 
+Bot 的 `8000` 端口只映射到宿主机回环地址，API 与内置 nginx 经容器网络访问它。其他机器需要直连 Bot 时，用 Compose override 自行开放端口并限制来源。
+
 ## 常用可选变量
 
 | 变量 | 默认值 / 说明 |
