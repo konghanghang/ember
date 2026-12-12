@@ -4,7 +4,7 @@ import type {
   LoginCredentials,
   LoginResponse,
   LoginProtectionConfig,
-  RedemptionCode,
+  RedemptionCodeValidation,
   RegistrationModeResponse,
   RegisterRequest,
   RegisterResponse,
@@ -108,7 +108,7 @@ export function resetPasswordByCode(data: {
   })
 }
 
-export function validateRegistrationCode(code: string): Promise<RedemptionCode> {
+export function validateRegistrationCode(code: string): Promise<RedemptionCodeValidation> {
   return request({
     url: `/register/code/${encodeURIComponent(code)}/validate`,
     method: 'get'

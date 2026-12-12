@@ -16,7 +16,7 @@
 | POST | `/api/v1/forgot-password/send-code` | 发送密码重置验证码 |
 | POST | `/api/v1/forgot-password/reset` | 通过验证码重置密码（验证码错误过多返回 429 + `Retry-After`） |
 | GET | `/api/v1/register/mode` | 获取注册模式（响应字段：`mode`、`defaultTrialDays`、`emailVerification`、`allowedEmailDomains: string[]`；空数组表示不限制注册邮箱域名）|
-| GET | `/api/v1/register/code/:code/validate` | 验证注册场景兑换码（会校验绑定的 `registrationPlanGroup` 仍存在） |
+| GET | `/api/v1/register/code/:code/validate` | 验证注册场景兑换码（会校验绑定的 `registrationPlanGroup` 仍存在）；响应只含 `validityType`、`defaultDays`、`registrationPlanGroupName` |
 | POST | `/api/v1/webhooks/stripe` | Stripe Webhook 回调 |
 | POST | `/api/v1/webhooks/emby?token=` | Emby 入库 Webhook（追剧日历） |
 
@@ -24,7 +24,7 @@
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
-| GET | `/api/v1/subscriptions` | 我的订阅 |
+| GET | `/api/v1/subscriptions` | 我的订阅；普通用户的 `mpError` 固定为“下发异常，请联系管理员”，原文只返回给管理员 |
 | POST | `/api/v1/subscriptions/check-existing` | 创建前检测库内是否已存在资源 |
 | POST | `/api/v1/subscriptions` | 创建订阅（支持可选 `season`，`0` 表示整剧；命中套餐分组当日额度时会直接自动通过） |
 | POST | `/api/v1/subscriptions/:id/resubmit` | 基于自己的 `REJECTED` 订阅重新发起，必须提交本次 `note`；命中套餐分组当日额度时会直接自动通过 |
@@ -39,7 +39,7 @@
 | POST | `/api/v1/email/send-code` | 发送邮箱变更验证码到新邮箱（请求体 `{newEmail}`，必填合法邮箱；与 `PUT /api/v1/email` 共用 `change_email` 限流） |
 | PUT | `/api/v1/email` | 修改邮箱（请求体 `{newEmail, code}`，`code` 必填 6 位） |
 | POST | `/api/v1/redeem` | 通用兑换续期 |
-| GET | `/api/v1/redeem/:code/validate` | 续期兑换码可用性预验证；实际兑换只续 `registrationPlanGroup` 指定组，拒绝迁移失效码 |
+| GET | `/api/v1/redeem/:code/validate` | 续期兑换码可用性预验证；实际兑换只续 `registrationPlanGroup` 指定组，拒绝迁移失效码；响应只含 `validityType`、`defaultDays`、`registrationPlanGroupName` |
 | GET | `/api/v1/redemptions` | 当前登录账号的兑换历史 |
 | POST | `/api/v1/telegram/bindcode` | 生成 Telegram 绑定验证码（配置了合法 `TELEGRAM_BOT_USERNAME` 时额外返回 `botUsername` 与 `deepLink`） |
 | POST | `/api/v1/telegram/bind-webapp` | Telegram Mini App 登录后复用 `initData` 直接绑定当前用户 Telegram 账号（已绑定同账号幂等成功，冲突返回 `409`；`initData` 无效或过期返回 `400` + `code=telegram_auth_invalid`，不使用 `401`） |
@@ -58,7 +58,7 @@
 | GET | `/api/v1/plans` | 当前登录用户可购方案列表（认证兼容别名，按用户有效套餐分组过滤） |
 | GET | `/api/v1/payments/plans` | 当前登录用户可购方案列表（按用户有效套餐分组过滤） |
 | POST | `/api/v1/payments/checkout` | Stripe 结账 |
-| GET | `/api/v1/payments` | 我的支付记录 |
+| GET | `/api/v1/payments` | 我的支付记录；不返回人工处理原因 / 备注 / 处理人、Stripe 会话与支付标识、支付链接 |
 | GET | `/api/v1/tv-calendar/global` | 全局追剧周历 |
 | GET | `/api/v1/tv-calendar/following` | 我的关注周历 |
 | GET | `/api/v1/tv-calendar` | 追剧日历 |
@@ -77,7 +77,7 @@
 | POST | `/api/v1/user/email/send-code` | 发送邮箱变更验证码到新邮箱（请求体 `{newEmail}`，必填合法邮箱） |
 | PUT | `/api/v1/user/email` | 修改邮箱（请求体 `{newEmail, code}`，`code` 必填 6 位） |
 | POST | `/api/v1/user/redeem` | 兑换续期 |
-| GET | `/api/v1/user/redeem/:code/validate` | 续期兑换码可用性预验证；实际兑换只续 `registrationPlanGroup` 指定组，拒绝迁移失效码 |
+| GET | `/api/v1/user/redeem/:code/validate` | 续期兑换码可用性预验证；实际兑换只续 `registrationPlanGroup` 指定组，拒绝迁移失效码；响应只含 `validityType`、`defaultDays`、`registrationPlanGroupName` |
 | GET | `/api/v1/user/redemptions` | 我的兑换历史 |
 | GET | `/api/v1/user/p115-account` | 当前用户个人 115 playback 安全摘要；不返回 Cookie、内部目录 ID、Provider User-Agent 或 owner |
 | POST | `/api/v1/user/p115-account` | 仅提交 `{cookie}` 创建 `pending + disabled` 个人账号；客户端类型由后端派生 |

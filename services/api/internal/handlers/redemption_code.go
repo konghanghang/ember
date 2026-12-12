@@ -148,7 +148,7 @@ func (h *RedemptionCodeHandler) ValidateRegistrationCode(c *gin.Context) {
 		}
 		return
 	}
-	c.JSON(http.StatusOK, resp)
+	c.JSON(http.StatusOK, redemptionpkg.NewCodeValidationView(resp))
 }
 
 func isRedemptionCodeRequestError(err error) bool {

@@ -1554,6 +1554,16 @@ func (s *PaymentService) markExpiredSession(sessionID string) (int64, error) {
 	return result.RowsAffected, result.Error
 }
 
+// hideReviewFields 清除只供管理端使用的人工处理信息与 Stripe 标识。
+func hideReviewFields(payment *models.Payment) {
+	payment.ManualReviewReason = ""
+	payment.ResolutionNote = ""
+	payment.ResolvedBy = ""
+	payment.StripeSessionID = ""
+	payment.StripePaymentIntentID = ""
+	payment.CheckoutURL = ""
+}
+
 func (s *PaymentService) GetUserPayments(userID string, req *GetPaymentsRequest) (*GetPaymentsResponse, error) {
 	return s.getPayments(userID, req, false)
 }
@@ -1645,6 +1655,8 @@ func (s *PaymentService) getPayments(userID string, req *GetPaymentsRequest, isA
 		}
 		if isAdmin {
 			result[i].Username = usernameMap[row.UserID]
+		} else {
+			hideReviewFields(&result[i].Payment)
 		}
 	}
 

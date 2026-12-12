@@ -338,6 +338,13 @@ export interface CreateAdminUserRequest {
   expiresAt?: string
 }
 
+// 兑换码校验接口返回的可兑换内容摘要
+export interface RedemptionCodeValidation {
+  validityType: 'duration' | 'permanent'
+  defaultDays: number
+  registrationPlanGroupName: string | null
+}
+
 export interface RedemptionCode {
   validityType: 'duration' | 'permanent'
   legacyInvalidated?: boolean

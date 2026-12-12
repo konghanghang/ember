@@ -107,3 +107,22 @@ type GetRedemptionCodesResponse struct {
 	PageSize   int                     `json:"pageSize"`
 	TotalPages int                     `json:"totalPages"`
 }
+
+// CodeValidationView 是兑换码校验接口对外返回的可兑换内容摘要，不含备注、次数与内部标识。
+type CodeValidationView struct {
+	ValidityType              string  `json:"validityType"`
+	DefaultDays               int     `json:"defaultDays"`
+	RegistrationPlanGroupName *string `json:"registrationPlanGroupName"`
+}
+
+// NewCodeValidationView 从已校验的兑换码提取对外摘要。
+func NewCodeValidationView(code *models.RedemptionCode) *CodeValidationView {
+	if code == nil {
+		return nil
+	}
+	return &CodeValidationView{
+		ValidityType:              code.ValidityType,
+		DefaultDays:               code.DefaultDays,
+		RegistrationPlanGroupName: code.RegistrationPlanGroupName,
+	}
+}

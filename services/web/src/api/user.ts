@@ -2,7 +2,7 @@ import { request } from './request'
 import type {
   RedeemCodeRequest,
   RedeemCodeResponse,
-  RedemptionCode,
+  RedemptionCodeValidation,
   RedemptionListResponse,
   TmdbSearchResponse,
   TmdbTVSeasonOptionsResponse
@@ -16,7 +16,7 @@ export function redeemCode(data: RedeemCodeRequest): Promise<RedeemCodeResponse>
 	})
 }
 
-export function validateRedeemCode(code: string): Promise<RedemptionCode> {
+export function validateRedeemCode(code: string): Promise<RedemptionCodeValidation> {
 	return request({
 		url: `/redeem/${code}/validate`,
 		method: 'get'

@@ -695,7 +695,22 @@ func (s *SubscriptionService) GetUserSubscriptions(userID string) ([]models.Subs
 	if err != nil {
 		return nil, fmt.Errorf("查询订阅列表失败: %w", err)
 	}
+	for i := range subscriptions {
+		maskDispatchError(&subscriptions[i])
+	}
 	return subscriptions, nil
+}
+
+// userFacingDispatchError 是普通用户可见的下发异常提示；原始 mpError 只返回给管理员。
+const userFacingDispatchError = "下发异常，请联系管理员"
+
+// maskDispatchError 把下发错误原文替换为固定提示，保留“存在异常”这一事实。
+func maskDispatchError(subscription *models.Subscription) {
+	if subscription.MpError == nil {
+		return
+	}
+	masked := userFacingDispatchError
+	subscription.MpError = &masked
 }
 
 // GetUserSubscriptionsPaginated 用户订阅分页查询
@@ -718,6 +733,7 @@ func (s *SubscriptionService) GetUserSubscriptionsPaginated(userID string, statu
 
 	result := make([]SubscriptionWithUser, len(subscriptions))
 	for i, sub := range subscriptions {
+		maskDispatchError(&sub)
 		result[i] = SubscriptionWithUser{Subscription: sub}
 	}
 
