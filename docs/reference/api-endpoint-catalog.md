@@ -224,6 +224,8 @@
 
 ## 5. 内部服务路由（InternalAuth 中间件，Bot 调用）
 
+内置 `ember-web` nginx 对 `/api/v1/internal/` 返回 404，这组路由只在容器内网由 Bot 直连 `ember-api` 访问。
+
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | PUT | `/api/v1/internal/subscriptions/:id/approve` | 审批通过 |
