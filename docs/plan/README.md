@@ -34,10 +34,11 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-12，`docs/plan/` 共 10 份现行实施稿：6 份待开发、1 份已实现待系统性 review 与真实环境验收、1 份已实现待浏览器手工验收、1 份第二期已实现待部署验收、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
+截至 2026-12-12，`docs/plan/` 共 11 份现行实施稿：7 份待开发、1 份已实现待系统性 review 与真实环境验收、1 份已实现待浏览器手工验收、1 份第二期已实现待部署验收、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md)（已实现，待系统性 review 与真实环境验收；转存任务只读查询与失败分布、账号状态变化分流告警、按账号容量上限清理 Ember 转存文件）
+- [管理员多播放账号与套餐分组绑定](./architecture/p115-admin-playback-accounts.md)（口径已确认，待开发；管理员可启用多个播放账号，`system` 分组绑定单个账号，升级自动回填；排在前置真实验收与共享车位第一期之前）
 - [115 共享车位](./architecture/p115-shared-seats.md)（口径已确认，待开发；分两期：第一期私家车位，乘客路由到车主个人账号、两侧保留期；第二期公共车位，排队分配、逐日结算延长车主权益、车主账号故障换车）
 - [日志链路 traceId](./architecture/request-trace-id.md)（草稿待确认；API 与 Bot 全量日志带 traceId，分 9 批迁移，Gateway 不变）
 - [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
