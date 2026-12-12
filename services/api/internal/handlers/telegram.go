@@ -154,7 +154,8 @@ func (h *TelegramHandler) BindByWebApp(c *gin.Context) {
 	}
 	tgUser, err := authpkg.VerifyTelegramWebAppInitData(req.InitData, botToken, nowFn())
 	if err != nil {
-		c.JSON(http.StatusUnauthorized, gin.H{
+		// 调用方已登录，401 会被前端当作会话失效；initData 无效按请求错误返回。
+		c.JSON(http.StatusBadRequest, gin.H{
 			"error": authpkg.ErrTelegramAuthInvalid.Error(),
 			"code":  "telegram_auth_invalid",
 		})

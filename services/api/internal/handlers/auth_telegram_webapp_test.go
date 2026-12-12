@@ -185,4 +185,28 @@ func TestTelegramHandlerBindByWebApp(t *testing.T) {
 			t.Fatalf("expected 409, got %d body=%s", w.Code, w.Body.String())
 		}
 	})
+
+	// 已登录接口的 401 会被前端当作会话失效；initData 无效属于请求内容错误。
+	t.Run("expired initData returns 400 instead of 401", func(t *testing.T) {
+		called := false
+		h := &TelegramHandler{
+			telegramService: &stubTelegramService{
+				bindByWebAppFn: func(userID string, telegramID int64) (*telegrampkg.BindResult, error) {
+					called = true
+					return nil, nil
+				},
+			},
+			getMiniAppEnabled: func() bool { return true },
+			getBotToken:       func() string { return botToken },
+			now:               func() time.Time { return now },
+		}
+		expired := buildTestWebAppInitData(botToken, now.Add(-6*time.Minute).Unix(), `{"id":30001,"username":"carol"}`)
+		payload, _ := json.Marshal(map[string]string{"initData": expired})
+		w := post(h, string(payload))
+		var body map[string]string
+		_ = json.Unmarshal(w.Body.Bytes(), &body)
+		if w.Code != http.StatusBadRequest || body["code"] != "telegram_auth_invalid" || called {
+			t.Fatalf("expected 400 telegram_auth_invalid without binding, got %d body=%s called=%t", w.Code, w.Body.String(), called)
+		}
+	})
 }
