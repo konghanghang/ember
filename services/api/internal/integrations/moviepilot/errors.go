@@ -11,3 +11,7 @@ import "errors"
 // 调用方通过 errors.Is(err, ErrMoviePilotBusinessRejected) 判定，将业务拒绝映射为
 // 客户端可处理的状态码（如 409 Conflict），而不是 500 基础设施故障。
 var ErrMoviePilotBusinessRejected = errors.New("MoviePilot 拒绝下载请求")
+
+// ErrMoviePilotSubscribeRejected 表示 MoviePilot 以 HTTP 200 + success=false 拒绝新增订阅。
+// 错误文本只含 MoviePilot 返回的 message，并截断到可写入 subscriptions.mp_error 的长度。
+var ErrMoviePilotSubscribeRejected = errors.New("MoviePilot 拒绝订阅请求")

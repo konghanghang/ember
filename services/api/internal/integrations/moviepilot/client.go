@@ -55,6 +55,9 @@ func (c *MoviePilotClient) ensureConfigured() error {
 	return nil
 }
 
+// 拒绝原因写入 subscriptions.mp_error（varchar(500)），按字符截断留出余量。
+const subscribeRejectionMessageLimit = 200
+
 func (c *MoviePilotClient) newRequest(method, path string, query url.Values, body io.Reader) (*http.Request, error) {
 	endpoint := c.baseURL + path
 	if len(query) > 0 {
@@ -481,11 +484,29 @@ func (c *MoviePilotClient) CreateSubscription(data SubscribeRequest) error {
 	}
 	req.Header.Set("Content-Type", "application/json")
 
-	if _, err := c.doRequest(req); err != nil {
+	body, err := c.doRequest(req)
+	if err != nil {
 		return err
 	}
+	return subscribeRejection(body)
+}
 
-	return nil
+// subscribeRejection 识别 HTTP 200 下的业务拒绝；响应缺少 success 字段时按成功处理。
+func subscribeRejection(body []byte) error {
+	parsed := parseJSONMap(body)
+	present, isSuccess := lookupResponseSuccess(parsed)
+	if !present || isSuccess {
+		return nil
+	}
+	message := []rune(extractMapString(parsed, "message", "msg", "detail"))
+	if len(message) > subscribeRejectionMessageLimit {
+		message = message[:subscribeRejectionMessageLimit]
+	}
+	log.Printf("[MoviePilot] 新增订阅被上游业务拒绝 path=/api/v1/subscribe/ statusCode=200 success=false message=%q", string(message))
+	if len(message) == 0 {
+		return ErrMoviePilotSubscribeRejected
+	}
+	return fmt.Errorf("%w: %s", ErrMoviePilotSubscribeRejected, string(message))
 }
 
 func parseSearchResults(body []byte) ([]map[string]interface{}, error) {

@@ -97,6 +97,55 @@ func TestToMoviePilotMediaTypeRejectsUnknownType(t *testing.T) {
 	}
 }
 
+// MoviePilot 以 HTTP 200 + success=false 表达业务拒绝，订阅下发不能只看状态码。
+func TestCreateSubscriptionHonoursResponseSuccessFlag(t *testing.T) {
+	t.Setenv("MOVIEPILOT_URL", "http://moviepilot.test")
+	t.Setenv("MOVIEPILOT_API_KEY", "test-key")
+	longMessage := strings.Repeat("长", 600)
+
+	cases := []struct {
+		name        string
+		body        string
+		wantErr     bool
+		wantMessage string
+	}{
+		{name: "explicit rejection", body: `{"success":false,"message":"订阅已存在","data":null}`, wantErr: true, wantMessage: "订阅已存在"},
+		{name: "rejection without message", body: `{"success":false}`, wantErr: true},
+		{name: "rejection with oversized message", body: `{"success":false,"message":"` + longMessage + `"}`, wantErr: true},
+		{name: "explicit success", body: `{"success":true,"message":"","data":{"id":1}}`},
+		{name: "no success field", body: `{"ok":true}`},
+		{name: "non json body", body: `OK`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewMoviePilotClient()
+			client.client = &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
+			})}
+
+			err := client.CreateSubscription(SubscribeRequest{Type: "movie", Name: "Inception", TmdbID: "27205"})
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("expected success, got %v", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrMoviePilotSubscribeRejected) {
+				t.Fatalf("expected subscribe rejection, got %v", err)
+			}
+			if errors.Is(err, ErrMoviePilotBusinessRejected) {
+				t.Fatalf("subscribe rejection must not be reported as download rejection")
+			}
+			if !strings.Contains(err.Error(), tc.wantMessage) {
+				t.Fatalf("expected upstream message %q in %q", tc.wantMessage, err.Error())
+			}
+			if length := len([]rune(err.Error())); length > 300 {
+				t.Fatalf("error text must stay within mp_error column, got %d runes", length)
+			}
+		})
+	}
+}
+
 func TestCreateSubscriptionUsesXAPIKeyHeader(t *testing.T) {
 	t.Setenv("MOVIEPILOT_URL", "http://moviepilot.test")
 	t.Setenv("MOVIEPILOT_API_KEY", "test-key")
