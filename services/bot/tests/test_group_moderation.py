@@ -235,9 +235,61 @@ def test_group_join_still_verifies_when_skip_disabled_or_not_premium(monkeypatch
     for skip_premium, user in cases:
         restrict, create, welcome = _run_new_member_join(monkeypatch, skip_premium=skip_premium, user=user)
 
-        restrict.assert_awaited_once()
+        assert restrict.await_args_list[0].kwargs["permissions"] is mod._muted_permissions
         create.assert_awaited_once()
         welcome.assert_not_awaited()
+
+
+def _run_new_member_join_with_failure(monkeypatch, *, created, send_message):
+    async def run():
+        monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
+        monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
+        monkeypatch.setattr(mod.api_client, "create_group_verification", AsyncMock(return_value=created))
+        resolve = AsyncMock(return_value={"data": {"id": "ver_1", "updated": True}})
+        monkeypatch.setattr(mod.api_client, "resolve_group_verification", resolve)
+        attach = AsyncMock()
+        monkeypatch.setattr(mod.api_client, "attach_group_verification_message", attach)
+
+        user = SimpleNamespace(id=78, is_bot=False, is_premium=False, full_name="B", username="")
+        bot = SimpleNamespace(restrict_chat_member=AsyncMock(), send_message=send_message)
+        update = SimpleNamespace(
+            chat_member=SimpleNamespace(
+                chat=SimpleNamespace(id=-100123456),
+                from_user=user,
+                old_chat_member=SimpleNamespace(status=mod.ChatMember.LEFT),
+                new_chat_member=SimpleNamespace(status=mod.ChatMember.MEMBER, user=user),
+            )
+        )
+        await mod.handle_group_chat_member(update, SimpleNamespace(bot=bot))
+        return bot.restrict_chat_member, resolve, attach
+
+    return asyncio.run(run())
+
+
+def test_group_join_restores_permissions_when_verification_create_fails(monkeypatch):
+    send_message = AsyncMock()
+
+    restrict, resolve, _ = _run_new_member_join_with_failure(monkeypatch, created=None, send_message=send_message)
+
+    permissions = [call.kwargs["permissions"] for call in restrict.await_args_list]
+    assert permissions == [mod._muted_permissions, mod._restored_permissions]
+    assert restrict.await_args_list[1].kwargs["user_id"] == 78
+    send_message.assert_not_awaited()
+    resolve.assert_not_awaited()
+
+
+def test_group_join_restores_permissions_and_closes_record_when_prompt_fails(monkeypatch):
+    send_message = AsyncMock(side_effect=RuntimeError("telegram unavailable"))
+    created = {"data": {"id": "ver_1", "token": "tok", "timeoutSeconds": 120}}
+
+    restrict, resolve, attach = _run_new_member_join_with_failure(
+        monkeypatch, created=created, send_message=send_message
+    )
+
+    permissions = [call.kwargs["permissions"] for call in restrict.await_args_list]
+    assert permissions == [mod._muted_permissions, mod._restored_permissions]
+    resolve.assert_awaited_once_with(status="manual_passed", verification_id="ver_1")
+    attach.assert_not_awaited()
 
 
 def test_handle_start_group_verify_rejects_other_user_and_sends_webapp_for_owner(monkeypatch):

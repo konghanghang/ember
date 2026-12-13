@@ -231,6 +231,19 @@ async def _send_welcome_after_verify(bot: Any, chat_id: int, display_name: str) 
         logger.warning("验证通过后发送欢迎语失败 chatId=%s err=%s", chat_id, err)
 
 
+async def _restore_member_permissions(bot: Any, chat_id: int, user_id: int) -> None:
+    """验证流程无法继续时恢复成员发言权限，避免成员停留在无人处理的禁言状态。"""
+    try:
+        await bot.restrict_chat_member(
+            chat_id=chat_id,
+            user_id=user_id,
+            permissions=_restored_permissions,
+        )
+        logger.warning("入群验证未能发起，已恢复成员发言权限 chatId=%s userId=%s", chat_id, user_id)
+    except Exception as err:
+        logger.warning("恢复成员发言权限失败 chatId=%s userId=%s err=%s", chat_id, user_id, err)
+
+
 async def _resolve_bot_username(bot: Any) -> str:
     settings = await runtime_settings_service.get()
     if settings.bot_username:
@@ -347,6 +360,7 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
     data = (created or {}).get("data") if isinstance(created, dict) else None
     if not isinstance(data, dict) or not data.get("token"):
         logger.warning("创建入群验证记录失败 chatId=%s userId=%s", chat_id, target.id)
+        await _restore_member_permissions(context.bot, chat_id, target.id)
         return
 
     for old_msg_id in data.get("supersededMessageIds") or []:
@@ -377,9 +391,19 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
             parse_mode="HTML",
             reply_markup=InlineKeyboardMarkup(buttons),
         )
-        await api_client.attach_group_verification_message(verification_id, sent.message_id)
     except Exception as err:
         logger.warning("发送入群验证提示失败 chatId=%s userId=%s err=%s", chat_id, target.id, err)
+        # 成员看不到验证入口，放行并结束验证单，避免到期被当作未验证处置
+        await _restore_member_permissions(context.bot, chat_id, target.id)
+        resolved = await api_client.resolve_group_verification(status="manual_passed", verification_id=verification_id)
+        if not isinstance(resolved, dict) or not isinstance(resolved.get("data"), dict):
+            logger.warning("结束入群验证记录失败 chatId=%s userId=%s verificationId=%s", chat_id, target.id, verification_id)
+        return
+
+    try:
+        await api_client.attach_group_verification_message(verification_id, sent.message_id)
+    except Exception as err:
+        logger.warning("回填入群验证提示消息失败 chatId=%s userId=%s err=%s", chat_id, target.id, err)
 
 
 async def handle_start_group_verify(update: Update, context: ContextTypes.DEFAULT_TYPE, token: str) -> None:
