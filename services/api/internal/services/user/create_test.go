@@ -2,6 +2,7 @@ package user
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,6 +111,40 @@ func TestCreateUserByAdmin(t *testing.T) {
 		}
 		if resp.EffectivePlanGroup != "VIP_A" || resp.EffectivePlanGroupName != "VIP A" || resp.PlanGroupName == nil || *resp.PlanGroupName != "VIP A" {
 			t.Fatalf("unexpected response payload: %+v", resp)
+		}
+	})
+
+	t.Run("emby create failure with leftover account triggers cleanup", func(t *testing.T) {
+		client := &stubUserEmbyClient{
+			createUserErr: &embyint.OrphanedUserError{EmbyUserID: "emby_orphan", Err: errors.New("设置 Emby 用户密码失败")},
+		}
+		persisted := false
+		service := &UserService{
+			findUserByUsername: notFoundUserByName,
+			findUserByEmail:    notFoundUserByEmail,
+			getPlanGroupByKey:  getPlanGroup,
+			newEmbyClient:      func() embyClient { return client },
+			createUser: func(user *models.User) error {
+				persisted = true
+				return nil
+			},
+		}
+
+		_, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+			Username:    "ember",
+			Email:       "ember@example.com",
+			Password:    "secret123",
+			PlanGroup:   "VIP_A",
+			NeverExpire: true,
+		})
+		if err == nil || !strings.Contains(err.Error(), "创建 Emby 用户失败") {
+			t.Fatalf("expected emby create error, got %v", err)
+		}
+		if persisted {
+			t.Fatalf("expected local user not to be persisted")
+		}
+		if client.lastDeleteUserID != "emby_orphan" {
+			t.Fatalf("expected leftover emby user cleanup, got %q", client.lastDeleteUserID)
 		}
 	})
 

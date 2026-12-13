@@ -245,6 +245,22 @@ func TestRegisterUserSkipsDomainCheckWhenHookNil(t *testing.T) {
 	}
 }
 
+func TestCreateEmbyUserForRegistrationCleansUpLeftoverAccount(t *testing.T) {
+	client := &stubAuthEmbyClient{
+		createUserErr:   &embyint.OrphanedUserError{EmbyUserID: "emby_orphan", Err: errors.New("设置 Emby 用户密码失败")},
+		allowDeleteUser: true,
+	}
+	service := &AuthService{}
+
+	user, err := service.createEmbyUserForRegistration(client, &RegisterUserRequest{Username: "ember123", Password: "secret123"}, &registerPreparation{defaultDays: 30})
+	if err == nil || user != nil {
+		t.Fatalf("expected create failure, got user=%+v err=%v", user, err)
+	}
+	if len(client.deletedUserIDs) != 1 || client.deletedUserIDs[0] != "emby_orphan" {
+		t.Fatalf("expected leftover emby user cleanup, got %+v", client.deletedUserIDs)
+	}
+}
+
 func TestNotifyNewRegistration(t *testing.T) {
 	t.Run("skips when notifier is not configured", func(t *testing.T) {
 		notifier := &stubAuthRegistrationNotifier{

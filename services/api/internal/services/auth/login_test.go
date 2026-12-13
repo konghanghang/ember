@@ -27,6 +27,8 @@ type stubAuthEmbyClient struct {
 	lastGetUserByID     string
 	lastUpdateUserID    string
 	lastUpdatePwd       string
+	allowDeleteUser     bool
+	deletedUserIDs      []string
 }
 
 func (s *stubAuthEmbyClient) AuthenticateUser(username, password string) (*embyint.EmbyUser, error) {
@@ -56,7 +58,11 @@ func (s *stubAuthEmbyClient) CreateEmbyUserWithInitialDisabled(username, passwor
 }
 
 func (s *stubAuthEmbyClient) DeleteUser(embyUserID string) error {
-	return errors.New("unexpected DeleteUser call")
+	if !s.allowDeleteUser {
+		return errors.New("unexpected DeleteUser call")
+	}
+	s.deletedUserIDs = append(s.deletedUserIDs, embyUserID)
+	return nil
 }
 
 func (s *stubAuthEmbyClient) GetUsers() ([]embyint.EmbyUser, error) {

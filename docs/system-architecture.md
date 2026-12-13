@@ -484,7 +484,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 | 方法 | Emby 端点 | 用途 |
 |------|-----------|------|
 | `AuthenticateUser` | `POST /emby/Users/AuthenticateByName` | 用户认证 |
-| `CreateEmbyUser` / `CreateEmbyUserWithInitialDisabled` | `POST /emby/Users/New` | 创建账号；0 天试用注册会在设置密码前追加初始禁用 Policy |
+| `CreateEmbyUser` / `CreateEmbyUserWithInitialDisabled` | `POST /emby/Users/New` | 创建账号；0 天试用注册会在设置密码前追加初始禁用 Policy；后续步骤失败且回滚删除也失败时返回带账号 ID 的错误，由调用方交给删除补偿队列 |
 | `UpdateUserPassword` | `POST /emby/Users/{id}/Password` | 修改密码 |
 | `SetUserPolicy` | `POST /emby/Users/{id}/Policy` | 封禁/解封（IsDisabled） |
 | `GetMediaStats` | `GET /emby/Items/Counts` | 媒体库统计 |

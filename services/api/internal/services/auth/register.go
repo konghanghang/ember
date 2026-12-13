@@ -99,7 +99,13 @@ func (s *AuthService) createEmbyUserForRegistration(
 	prepared *registerPreparation,
 ) (*embyint.EmbyUser, error) {
 	initialDisabled := prepared != nil && prepared.validityType != "permanent" && prepared.defaultDays <= 0
-	return embyService.CreateEmbyUserWithInitialDisabled(req.Username, req.Password, initialDisabled)
+	embyUser, err := embyService.CreateEmbyUserWithInitialDisabled(req.Username, req.Password, initialDisabled)
+	if err != nil {
+		// 建号中途失败且 Emby 端删除未成功时，残留账号交给回滚与补偿队列清理。
+		s.rollbackEmbyRegistration(embyService, embyint.OrphanedUserID(err))
+		return nil, err
+	}
+	return embyUser, nil
 }
 
 func (s *AuthService) validateRegisterRequest(req *RegisterUserRequest) error {

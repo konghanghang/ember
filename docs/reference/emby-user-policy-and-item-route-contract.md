@@ -18,6 +18,8 @@
 | `GET /Users/{Id}` | path 用户 ID | `200`，`UserDto` |
 | `POST /Users/{Id}/Policy` | JSON `UserPolicy` | `200`，空响应 |
 | `POST /Users/{Id}/Password` | JSON `UpdateUserPassword` | `200`，空响应 |
+| `POST /Users/New` | JSON `CreateUserByName` | `200`，`UserDto` |
+| `DELETE /Users/{Id}` | path 用户 ID | `200`，空响应 |
 
 关键约束：
 
@@ -27,6 +29,8 @@
 - `UpdateUserPassword` 定义 `Id`、`NewPw`（string）与 `ResetPassword`（boolean）。本地管理员是否调用该接口属于 Ember 认证策略，不能从这些字段推导。
 - Policy 接口是 POST 完整策略 DTO，没有在本次核对的 operation 中声明 revision/CAS 条件写。Ember 的 `PatchUserPolicyFields` 是客户端读后合并再写，不是远端原子 PATCH；串行化与旧结果纠正必须由本地编排保证。
 - 当前客户端还存在 `GET /Users/{Id}/Policy` 兼容读取分支；本次固定 OpenAPI 仅在该 path 声明 POST，因此该 GET 分支不能写成已有 SDK 合同保证。优先使用有合同依据的 `GET /Users/{Id}` 读取 `UserDto.Policy`；兼容分支的目标环境行为保持未证实。
+- 2026-12-13 为建号回滚读取同一固定 OpenAPI：`POST /Users/New` 与 `DELETE /Users/{Id}` 均标注需管理员认证；`CreateUserByName` 只有 `Name`、`CopyFromUserId`、`UserCopyOptions`，不含密码，密码须在建号后通过 `POST /Users/{Id}/Password` 单独设置。Ember 建号流程为创建账号、可选写入初始禁用 Policy、设置密码；后两步失败时删除该账号，删除也失败时客户端返回带账号 ID 的 `OrphanedUserError`，由注册与后台建号调用方交给 Emby 删除补偿队列。客户端把 `DELETE` 的 `404` 视为已删除。本轮只读取固定 SDK 文档，没有调用真实 Emby。
+- `UserDto` 提供 `HasPassword` 与 `HasConfiguredPassword`；尚未设置密码的账号能否通过 `POST /Users/AuthenticateByName` 登录，OpenAPI 没有描述，**未证实**，不得据此设计建号顺序或风险结论。
 - 上述接口列出 `400/401/403/404/500` 错误响应；超时、连接断开和丢失响应不能证明远端没有写入，须按未确认结果处理。
 - 这些写入请求不携带业务时区参数。本地到期判断复用 `CRON_TIMEZONE`，不可把服务端未声明的时间或条件写语义当作已验证能力。
 

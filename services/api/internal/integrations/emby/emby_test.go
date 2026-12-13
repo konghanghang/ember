@@ -104,6 +104,48 @@ func TestCreateEmbyUserConfiguredInitialDisabledBeforePassword(t *testing.T) {
 	}
 }
 
+func TestCreateEmbyUserConfiguredReportsOrphanWhenRollbackDeleteFails(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		deleteStatus int
+		wantOrphanID string
+	}{
+		{name: "delete fails", deleteStatus: http.StatusInternalServerError, wantOrphanID: "emby_1"},
+		{name: "delete succeeds", deleteStatus: http.StatusOK, wantOrphanID: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == "/emby/Users/New":
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(`{"Id":"emby_1","Name":"alice"}`))
+				case r.Method == http.MethodPost && r.URL.Path == "/emby/Users/emby_1/Password":
+					w.WriteHeader(http.StatusInternalServerError)
+				case r.Method == http.MethodDelete && r.URL.Path == "/emby/Users/emby_1":
+					w.WriteHeader(tc.deleteStatus)
+				default:
+					t.Fatalf("unexpected request %s %s", r.Method, r.URL.String())
+				}
+			}))
+			defer server.Close()
+
+			t.Setenv("EMBY_URL", server.URL)
+			t.Setenv("EMBY_API_KEY", "token_1")
+			service := &EmbyService{baseURL: server.URL, apiKey: "token_1", client: server.Client()}
+			user, err := service.createEmbyUserConfigured("alice", "secret123", false)
+			if err == nil || user != nil {
+				t.Fatalf("expected create failure, got user=%+v err=%v", user, err)
+			}
+			if !strings.Contains(err.Error(), "设置 Emby 用户密码失败") {
+				t.Fatalf("expected original failure to be kept, got %v", err)
+			}
+			if got := OrphanedUserID(err); got != tc.wantOrphanID {
+				t.Fatalf("OrphanedUserID = %q, want %q", got, tc.wantOrphanID)
+			}
+		})
+	}
+}
+
 func TestGetUserPolicyRawConfiguredReadsPolicyFromUserDetail(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != "/emby/Users/emby_1" {

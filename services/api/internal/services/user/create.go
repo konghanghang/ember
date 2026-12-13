@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
+	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
@@ -65,6 +66,8 @@ func (s *UserService) CreateUserByAdmin(req *AdminCreateUserRequest) (*UserView,
 	embyService := s.newEmbyClient()
 	embyUser, err := embyService.CreateEmbyUser(username, req.Password)
 	if err != nil {
+		// 建号中途失败且 Emby 端删除未成功时，残留账号交给回滚与补偿队列清理。
+		s.cleanupAdminCreatedEmbyUser(embyService, embyint.OrphanedUserID(err), username)
 		return nil, errors.New("创建 Emby 用户失败：" + err.Error())
 	}
 

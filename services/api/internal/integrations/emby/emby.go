@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -59,6 +60,25 @@ var (
 var ErrEmbyUserNotFound = errors.New("Emby 用户不存在")
 
 var errEmbyUserPolicyMissing = errors.New("Emby 用户策略缺失")
+
+// OrphanedUserError 表示建号的后续步骤失败且回滚删除也失败，Emby 端残留账号需由调用方补偿清理。
+type OrphanedUserError struct {
+	EmbyUserID string
+	Err        error
+}
+
+func (e *OrphanedUserError) Error() string { return e.Err.Error() }
+
+func (e *OrphanedUserError) Unwrap() error { return e.Err }
+
+// OrphanedUserID 返回错误携带的残留 Emby 账号 ID；没有残留账号时返回空串。
+func OrphanedUserID(err error) string {
+	var orphan *OrphanedUserError
+	if errors.As(err, &orphan) {
+		return orphan.EmbyUserID
+	}
+	return ""
+}
 
 // GetSharedService 返回进程内共享的 EmbyService 单例。
 // 配置在首次调用时从数据库读取一次；后续调用直接返回已初始化实例。
@@ -331,18 +351,25 @@ func (s *EmbyService) createEmbyUserConfigured(username, password string, initia
 
 	if initialDisabled {
 		if err := s.ApplyEmberDefaultUserPolicy(user.ID, true); err != nil {
-			_ = s.DeleteUser(user.ID)
-			return nil, fmt.Errorf("初始化禁用 Emby 用户失败: %w", err)
+			return nil, s.rollbackCreatedUser(user.ID, fmt.Errorf("初始化禁用 Emby 用户失败: %w", err))
 		}
 	}
 
 	// /Users/New 不支持在请求体中设置密码，必须通过独立的 Password 端点设置
 	if err := s.UpdateUserPassword(user.ID, password); err != nil {
-		_ = s.DeleteUser(user.ID)
-		return nil, fmt.Errorf("设置 Emby 用户密码失败: %w", err)
+		return nil, s.rollbackCreatedUser(user.ID, fmt.Errorf("设置 Emby 用户密码失败: %w", err))
 	}
 
 	return &user, nil
+}
+
+// rollbackCreatedUser 删除建号流程中途失败的 Emby 账号并返回原始失败；删除也失败时返回带账号 ID 的 OrphanedUserError。
+func (s *EmbyService) rollbackCreatedUser(embyUserID string, cause error) error {
+	if err := s.DeleteUser(embyUserID); err != nil {
+		log.Printf("[Emby] 建号回滚删除失败，账号残留 embyUserId=%s err=%v", embyUserID, err)
+		return &OrphanedUserError{EmbyUserID: embyUserID, Err: cause}
+	}
+	return cause
 }
 
 // DeleteUser 删除 Emby 用户
