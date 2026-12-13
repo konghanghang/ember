@@ -58,6 +58,7 @@ from app.handlers.admin_ops_handler import (
     handle_admin_user,
     handle_admin_user_callback,
     send_device_risk_notification,
+    send_emby_compensation_alert_notification,
     send_media_gap_summary_notification,
     send_p115_account_alert_notification,
     validate_p115_account_alert,
@@ -740,6 +741,17 @@ async def notify_p115_account_alert(request: Request):
         logger.warning("拒绝 115 账号告警请求 errorCode=%s", error_code)
         return JSONResponse(status_code=400, content={"ok": False, "sent": False, "error": error_code})
     return await send_p115_account_alert_notification(tg_app.bot, data)
+
+
+@app.post("/notify/emby-compensation-alert")
+async def notify_emby_compensation_alert(request: Request):
+    """接收 Emby 补偿任务重试超限告警并转发给管理员；发送失败只记日志。"""
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    data = await request.json()
+    return await send_emby_compensation_alert_notification(tg_app.bot, data)
 
 
 @app.post("/internal/group-verify/pass")

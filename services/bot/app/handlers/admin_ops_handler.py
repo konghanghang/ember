@@ -13,6 +13,7 @@ from app.formatters.message_formatter import (
     format_admin_status,
     format_admin_user_detail,
     format_device_risk_alert,
+    format_emby_compensation_alert,
     format_media_gap_summary,
     format_p115_account_alert,
 )
@@ -532,6 +533,35 @@ async def send_p115_account_alert_notification(bot, data: dict) -> dict:
         *log_ctx,
         chat_id,
     )
+    return {"ok": True, "sent": True}
+
+
+async def send_emby_compensation_alert_notification(bot, data: dict) -> dict:
+    """向配置的管理员推送 Emby 补偿任务重试超限告警；发送失败只记日志并返回 ok=false。"""
+    log_ctx = (data.get("action"), data.get("embyUserId"), data.get("retries"))
+    chat_id, _ = await runtime_settings_service.get_chat_ids()
+    if chat_id is None:
+        logger.warning("管理员 Chat ID 未配置，跳过 Emby 补偿告警 action=%s embyUserId=%s retries=%s", *log_ctx)
+        return {"ok": True, "sent": False, "reason": "admin_not_configured"}
+
+    try:
+        await bot.send_message(
+            chat_id=chat_id,
+            text=format_emby_compensation_alert(data),
+            parse_mode="HTML",
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+    except Exception as err:
+        # 只记录异常类型与目标，避免把外部响应原文写进日志
+        logger.warning(
+            "发送 Emby 补偿告警失败 action=%s embyUserId=%s retries=%s chatId=%s errorType=%s",
+            *log_ctx,
+            chat_id,
+            type(err).__name__,
+        )
+        return {"ok": False, "sent": False, "error": "telegram_send_failed", "errorCode": "telegram_send_failed"}
+
+    logger.info("Emby 补偿告警已发送 action=%s embyUserId=%s retries=%s chatId=%s", *log_ctx, chat_id)
     return {"ok": True, "sent": True}
 
 

@@ -191,12 +191,7 @@ func (s *UserService) cleanupAdminCreatedEmbyUser(client embyClient, embyUserID,
 		log.Printf("[User] 补偿队列未配置，Emby 账号残留: username=%s embyId=%s", username, embyUserID)
 		return
 	}
-	if err := compensation.Enqueue(context.Background(), models.FailedEmbyAsyncOp{
-		Origin:      models.FailedEmbyOriginRegisterCleanup,
-		OriginRefID: embyUserID,
-		EmbyUserID:  embyUserID,
-		Action:      models.FailedEmbyActionDelete,
-	}); err != nil {
+	if err := compensation.EnqueueRegisterCleanup(context.Background(), embyUserID, username); err != nil {
 		log.Printf("[User] 补偿队列入队失败 username=%s embyId=%s err=%v", username, embyUserID, err)
 	}
 }

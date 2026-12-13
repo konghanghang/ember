@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -146,6 +147,86 @@ func TestEmbyCompensationMarkFailureAppliesBackoffAndTruncatesError(t *testing.T
 	}
 	if got, ok := capturedUpdates["updated_at"].(time.Time); !ok || !got.Equal(now) {
 		t.Fatalf("updated_at mismatch: want %s got %#v", now, capturedUpdates["updated_at"])
+	}
+}
+
+// TestEmbyCompensationNotifiesAdminOnceWhenRetriesExceedLimit 保护超限告警只在越过上限的那一次发出，且不携带原始错误。
+func TestEmbyCompensationNotifiesAdminOnceWhenRetriesExceedLimit(t *testing.T) {
+	loc := time.FixedZone("UTC+8", 8*3600)
+	now := time.Date(2026, 6, 18, 13, 0, 0, 0, time.UTC)
+	queuedAt := time.Date(2026, 6, 16, 5, 30, 0, 0, time.UTC)
+
+	for _, tc := range []struct {
+		name       string
+		retries    int
+		wantNotify bool
+	}{
+		{name: "below limit", retries: maxRetries - 1, wantNotify: false},
+		{name: "crossing limit", retries: maxRetries, wantNotify: true},
+		{name: "already over limit", retries: maxRetries + 1, wantNotify: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var alerts []notifierint.EmbyCompensationAlertNotification
+			compensation := NewEmbyCompensation(nil)
+			compensation.now = func() time.Time { return now }
+			compensation.location = func() *time.Location { return loc }
+			compensation.updateOpFailure = func(context.Context, string, map[string]interface{}) error { return nil }
+			compensation.notifyExhausted = func(data notifierint.EmbyCompensationAlertNotification) {
+				alerts = append(alerts, data)
+			}
+
+			compensation.markFailure(context.Background(), models.FailedEmbyAsyncOp{
+				ID:          "op_1",
+				Origin:      models.FailedEmbyOriginRegisterCleanup,
+				OriginRefID: "emby_user_1",
+				EmbyUserID:  "emby_user_1",
+				Action:      models.FailedEmbyActionDelete,
+				Payload:     registerCleanupPayload("alice"),
+				Retries:     tc.retries,
+				CreatedAt:   queuedAt,
+			}, errors.New("emby response body: secret detail"))
+
+			if !tc.wantNotify {
+				if len(alerts) != 0 {
+					t.Fatalf("expected no alert, got %+v", alerts)
+				}
+				return
+			}
+			want := notifierint.EmbyCompensationAlertNotification{
+				Action:     "delete",
+				EmbyUserID: "emby_user_1",
+				Username:   "alice",
+				Retries:    maxRetries + 1,
+				QueuedAt:   "2026-06-16 13:30:00",
+			}
+			if len(alerts) != 1 || alerts[0] != want {
+				t.Fatalf("alerts = %+v, want %+v", alerts, want)
+			}
+		})
+	}
+}
+
+// TestEmbyCompensationEnqueueRegisterCleanupRecordsUsername 保护注册清理任务带上用户名，供超限告警展示。
+func TestEmbyCompensationEnqueueRegisterCleanupRecordsUsername(t *testing.T) {
+	var created models.FailedEmbyAsyncOp
+	compensation := NewEmbyCompensation(nil)
+	compensation.createOp = func(_ context.Context, op models.FailedEmbyAsyncOp) error {
+		created = op
+		return nil
+	}
+
+	if err := compensation.EnqueueRegisterCleanup(context.Background(), "emby_user_1", " alice "); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if created.Origin != models.FailedEmbyOriginRegisterCleanup || created.Action != models.FailedEmbyActionDelete ||
+		created.OriginRefID != "emby_user_1" || created.EmbyUserID != "emby_user_1" {
+		t.Fatalf("unexpected op: %+v", created)
+	}
+	if got := payloadUsername(created.Payload); got != "alice" {
+		t.Fatalf("payload username = %q, want alice", got)
+	}
+	if got := payloadUsername(nil); got != "" {
+		t.Fatalf("nil payload username = %q, want empty", got)
 	}
 }
 

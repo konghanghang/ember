@@ -517,6 +517,20 @@ func (n *BotNotifier) NotifyP115AccountAlert(data P115AccountAlertNotification) 
 	n.post("/notify/p115-account-alert", data)
 }
 
+// EmbyCompensationAlertNotification 是 Emby 补偿任务重试超限时推送给管理员的载荷；不携带原始错误信息。
+type EmbyCompensationAlertNotification struct {
+	Action     string `json:"action"`
+	EmbyUserID string `json:"embyUserId"`
+	Username   string `json:"username,omitempty"`
+	Retries    int    `json:"retries"`
+	QueuedAt   string `json:"queuedAt"`
+}
+
+// NotifyEmbyCompensationExhausted 向管理员推送 Emby 补偿任务重试超限告警（fire-and-forget）。
+func (n *BotNotifier) NotifyEmbyCompensationExhausted(data EmbyCompensationAlertNotification) {
+	n.post("/notify/emby-compensation-alert", data)
+}
+
 // GroupVerifyPassRequest 是网页验证通过后通知 Bot 解禁并清理验证消息的载荷。
 type GroupVerifyPassRequest struct {
 	VerificationID  string `json:"verificationId"`

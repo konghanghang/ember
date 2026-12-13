@@ -323,5 +323,61 @@ class P115AccountAlertTestCase(unittest.IsolatedAsyncioTestCase):
         bot.send_message.assert_not_called()
 
 
+def _emby_compensation_alert(**overrides) -> dict:
+    payload = {
+        "action": "delete",
+        "embyUserId": "emby_user_1",
+        "username": "alice",
+        "retries": 7,
+        "queuedAt": "2026-06-16 13:30:00",
+    }
+    payload.update(overrides)
+    return payload
+
+
+class EmbyCompensationAlertTestCase(unittest.IsolatedAsyncioTestCase):
+    async def _send(self, payload: dict, bot=None, chat_ids=(90001, -1002)):
+        bot = bot or SimpleNamespace(send_message=AsyncMock())
+        with patch.object(admin_ops_handler.runtime_settings_service, "get_chat_ids", AsyncMock(return_value=chat_ids)):
+            res = await admin_ops_handler.send_emby_compensation_alert_notification(bot, payload)
+        return bot, res
+
+    async def test_sends_delete_alert_to_admin_chat(self) -> None:
+        bot, res = await self._send(_emby_compensation_alert())
+
+        self.assertEqual(res, {"ok": True, "sent": True})
+        kwargs = bot.send_message.await_args.kwargs
+        self.assertEqual(kwargs["chat_id"], 90001)
+        self.assertEqual(kwargs["parse_mode"], "HTML")
+        for keyword in ["Emby 补偿任务多次重试仍失败", "删除 Emby 账号", "emby_user_1", "alice", "7", "2026-06-16 13:30:00", "手动删除"]:
+            self.assertIn(keyword, kwargs["text"])
+
+    async def test_missing_username_and_unknown_action_fall_back(self) -> None:
+        bot, _ = await self._send(_emby_compensation_alert(username="", action="unban"))
+        text = bot.send_message.await_args.kwargs["text"]
+        self.assertIn("用户名：未知", text)
+        self.assertIn("恢复 Emby 访问", text)
+        self.assertNotIn("手动删除", text)
+
+        bot, _ = await self._send(_emby_compensation_alert(action="<b>x</b>", username="<i>a</i>"))
+        text = bot.send_message.await_args.kwargs["text"]
+        self.assertNotIn("<b>x</b>", text)
+        self.assertNotIn("<i>a</i>", text)
+
+    async def test_admin_not_configured_skips_send(self) -> None:
+        bot, res = await self._send(_emby_compensation_alert(), chat_ids=(None, None))
+        self.assertEqual(res, {"ok": True, "sent": False, "reason": "admin_not_configured"})
+        bot.send_message.assert_not_called()
+
+    async def test_telegram_send_error_is_logged_not_raised(self) -> None:
+        bot = SimpleNamespace(send_message=AsyncMock(side_effect=RuntimeError("private-telegram-detail")))
+        with self.assertLogs(admin_ops_handler.logger, level="WARNING") as logs:
+            _, res = await self._send(_emby_compensation_alert(), bot=bot)
+        self.assertEqual(res, {"ok": False, "sent": False, "error": "telegram_send_failed", "errorCode": "telegram_send_failed"})
+        rendered = " ".join(logs.output)
+        self.assertIn("RuntimeError", rendered)
+        self.assertNotIn("private-telegram-detail", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()

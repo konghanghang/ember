@@ -9,14 +9,17 @@ package account
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"strings"
 	"time"
 
+	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/models"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	"gorm.io/gorm"
@@ -28,6 +31,7 @@ const (
 	maxRetries         = 6
 	maxLastErrorLength = 500
 	resultWriteTimeout = 10 * time.Second
+	alertTimeLayout    = "2006-01-02 15:04:05"
 )
 
 // 指数退避序列：30s / 2m / 10m / 1h / 6h / 24h，超出退化为最后一档。
@@ -48,6 +52,8 @@ type EmbyCompensation struct {
 	updateOpFailure func(context.Context, string, map[string]interface{}) error
 	executeOp       func(context.Context, models.FailedEmbyAsyncOp) error
 	deleteOp        func(context.Context, string) error
+	notifyExhausted func(notifierint.EmbyCompensationAlertNotification)
+	location        func() *time.Location
 }
 
 // NewEmbyCompensation 装配补偿器；embyService 不能为空，便于测试时替换为 mock。
@@ -61,6 +67,10 @@ func NewEmbyCompensation(embyService *embyint.EmbyService) *EmbyCompensation {
 		createOp:        createFailedEmbyAsyncOp,
 		updateOpFailure: updateFailedEmbyAsyncOpFailure,
 		deleteOp:        deleteFailedEmbyAsyncOp,
+		notifyExhausted: func(data notifierint.EmbyCompensationAlertNotification) {
+			notifierint.GetSharedBotNotifier().NotifyEmbyCompensationExhausted(data)
+		},
+		location: configpkg.LoadConfiguredTimezone,
 	}
 	c.executeOp = c.execute
 	return c
@@ -141,6 +151,47 @@ func (c *EmbyCompensation) Enqueue(ctx context.Context, op models.FailedEmbyAsyn
 }
 
 // createFailedEmbyAsyncOp 将补偿操作写入数据库，作为 Enqueue 的默认持久化实现。
+// EnqueueRegisterCleanup 把建号失败后残留的 Emby 账号加入删除补偿队列，并记录用户名供超限告警展示。
+func (c *EmbyCompensation) EnqueueRegisterCleanup(ctx context.Context, embyUserID, username string) error {
+	return c.Enqueue(ctx, models.FailedEmbyAsyncOp{
+		Origin:      models.FailedEmbyOriginRegisterCleanup,
+		OriginRefID: embyUserID,
+		EmbyUserID:  embyUserID,
+		Action:      models.FailedEmbyActionDelete,
+		Payload:     registerCleanupPayload(username),
+	})
+}
+
+type registerCleanupPayloadBody struct {
+	Username string `json:"username"`
+}
+
+// registerCleanupPayload 生成注册清理任务的 payload；用户名为空时不写入。
+func registerCleanupPayload(username string) *string {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return nil
+	}
+	raw, err := json.Marshal(registerCleanupPayloadBody{Username: username})
+	if err != nil {
+		return nil
+	}
+	payload := string(raw)
+	return &payload
+}
+
+// payloadUsername 读取任务 payload 中的用户名；缺失或格式不符时返回空串。
+func payloadUsername(payload *string) string {
+	if payload == nil {
+		return ""
+	}
+	var body registerCleanupPayloadBody
+	if err := json.Unmarshal([]byte(*payload), &body); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(body.Username)
+}
+
 func createFailedEmbyAsyncOp(ctx context.Context, op models.FailedEmbyAsyncOp) error {
 	return db.DB.WithContext(ctx).Create(&op).Error
 }
@@ -176,7 +227,7 @@ type ProcessResult struct {
 // 处理策略：
 //   - 按 nextAttemptAt <= now() 顺序拉取最多 defaultBatchLimit 条
 //   - 成功删除该行
-//   - 失败 retries++ + 指数退避；retries > maxRetries 时仍保留行，但写 ERROR 日志告警
+//   - 失败 retries++ + 指数退避；retries > maxRetries 时仍保留行并写 ERROR 日志，越过上限的那一次通知管理员
 func (c *EmbyCompensation) Process(ctx context.Context) (ProcessResult, error) {
 	now := c.now()
 	var ops []models.FailedEmbyAsyncOp
@@ -250,7 +301,7 @@ func (c *EmbyCompensation) applyEffectivePolicyByEmbyID(embyUserID, reason strin
 	return policypkg.NewService(c.embyService).ApplyEffectiveUserPolicy(user.ID, reason)
 }
 
-// markFailure 把失败记录写回，更新退避时间与错误信息；超过 maxRetries 写 ERROR 日志告警。
+// markFailure 把失败记录写回，更新退避时间与错误信息；超过 maxRetries 写 ERROR 日志，越过上限的那一次通知管理员。
 func (c *EmbyCompensation) markFailure(ctx context.Context, op models.FailedEmbyAsyncOp, execErr error) {
 	retries := op.Retries + 1
 	delay := backoffSchedule[len(backoffSchedule)-1]
@@ -274,6 +325,16 @@ func (c *EmbyCompensation) markFailure(ctx context.Context, op models.FailedEmby
 	if retries > maxRetries {
 		log.Printf("[Compensation] 重试超限 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d lastError=%s",
 			op.Origin, op.Action, op.OriginRefID, op.EmbyUserID, retries, errMsg)
+		// 只在越过上限的这一次通知管理员；此后仍每日重试，但不再重复打扰。
+		if retries == maxRetries+1 && c.notifyExhausted != nil {
+			c.notifyExhausted(notifierint.EmbyCompensationAlertNotification{
+				Action:     string(op.Action),
+				EmbyUserID: op.EmbyUserID,
+				Username:   payloadUsername(op.Payload),
+				Retries:    retries,
+				QueuedAt:   op.CreatedAt.In(c.location()).Format(alertTimeLayout),
+			})
+		}
 		return
 	}
 	log.Printf("[Compensation] 失败退避 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d nextAttemptAt=%s err=%s",

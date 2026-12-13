@@ -360,6 +360,32 @@ class RankingNotificationEndpointTestCase(unittest.IsolatedAsyncioTestCase):
         notify.assert_not_awaited()
 
 
+class EmbyCompensationAlertEndpointTestCase(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _request(payload, secret: str | None = None):
+        return types.SimpleNamespace(
+            headers={"X-Internal-Secret": secret if secret is not None else os.environ["INTERNAL_API_SECRET"]},
+            json=AsyncMock(return_value=payload),
+        )
+
+    async def test_rejects_invalid_internal_secret_before_parsing(self) -> None:
+        request = self._request({"action": "delete"}, secret="wrong-secret")
+        with patch.object(server, "send_emby_compensation_alert_notification", AsyncMock()) as notify:
+            response = await server.notify_emby_compensation_alert(request)
+        self.assertEqual(response.status_code, 401)
+        request.json.assert_not_awaited()
+        notify.assert_not_awaited()
+
+    async def test_valid_payload_dispatches_and_returns_handler_result(self) -> None:
+        payload = {"action": "delete", "embyUserId": "emby_user_1", "retries": 7}
+        with patch.object(
+            server, "send_emby_compensation_alert_notification", AsyncMock(return_value={"ok": True, "sent": True})
+        ) as notify:
+            response = await server.notify_emby_compensation_alert(self._request(payload))
+        self.assertEqual(response, {"ok": True, "sent": True})
+        notify.assert_awaited_once_with(server.tg_app.bot, payload)
+
+
 class P115AccountAlertEndpointTestCase(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _request(payload, secret: str | None = None):

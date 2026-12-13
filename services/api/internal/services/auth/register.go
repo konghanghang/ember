@@ -56,7 +56,7 @@ func (s *AuthService) RegisterUser(req *RegisterUserRequest) (*RegisterUserRespo
 
 	user, policySyncStatus, err := s.persistRegisteredUser(req, prepared, embyUser)
 	if err != nil {
-		s.rollbackEmbyRegistration(embyService, embyUser.ID)
+		s.rollbackEmbyRegistration(embyService, embyUser.ID, req.Username)
 		return nil, err
 	}
 
@@ -102,7 +102,7 @@ func (s *AuthService) createEmbyUserForRegistration(
 	embyUser, err := embyService.CreateEmbyUserWithInitialDisabled(req.Username, req.Password, initialDisabled)
 	if err != nil {
 		// 建号中途失败且 Emby 端删除未成功时，残留账号交给回滚与补偿队列清理。
-		s.rollbackEmbyRegistration(embyService, embyint.OrphanedUserID(err))
+		s.rollbackEmbyRegistration(embyService, embyint.OrphanedUserID(err), req.Username)
 		return nil, err
 	}
 	return embyUser, nil
@@ -216,7 +216,7 @@ func (s *AuthService) ensureRegisterUserUnique(req *RegisterUserRequest) error {
 // 入补偿队列，由 cron @every 10m 重试，避免 Emby 端孤儿账号永久阻塞同名注册。
 //
 // embyClient 接口要求带 DeleteUser 方法（Emby 端 404 已视作幂等成功，无需特殊处理）。
-func (s *AuthService) rollbackEmbyRegistration(embyService authEmbyClient, embyUserID string) {
+func (s *AuthService) rollbackEmbyRegistration(embyService authEmbyClient, embyUserID, username string) {
 	embyUserID = strings.TrimSpace(embyUserID)
 	if embyUserID == "" {
 		return
@@ -232,12 +232,7 @@ func (s *AuthService) rollbackEmbyRegistration(embyService authEmbyClient, embyU
 		log.Printf("[Auth] 补偿队列未配置，Emby 账号残留 embyUserId=%s", embyUserID)
 		return
 	}
-	if err := compensation.Enqueue(context.Background(), models.FailedEmbyAsyncOp{
-		Origin:      models.FailedEmbyOriginRegisterCleanup,
-		OriginRefID: embyUserID,
-		EmbyUserID:  embyUserID,
-		Action:      models.FailedEmbyActionDelete,
-	}); err != nil {
+	if err := compensation.EnqueueRegisterCleanup(context.Background(), embyUserID, username); err != nil {
 		log.Printf("[Auth] 补偿队列入队失败 embyUserId=%s err=%v", embyUserID, err)
 	}
 }

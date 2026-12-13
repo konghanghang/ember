@@ -1298,3 +1298,37 @@ def format_p115_account_alert(data: dict) -> str:
         _p115_alert_hint(event, recipient),
     ]
     return clamp_telegram_html("\n".join(lines))
+
+
+_EMBY_COMPENSATION_ACTION_LABELS = {
+    "delete": "删除 Emby 账号",
+    "unban": "恢复 Emby 访问",
+}
+_EMBY_COMPENSATION_ACTION_HINTS = {
+    "delete": "请到 Emby 后台手动删除该账号。",
+    "unban": "请到 Emby 后台核对该账号的访问状态。",
+}
+
+
+def format_emby_compensation_alert(data: dict) -> str:
+    """格式化 Emby 补偿任务重试超限告警；只展示任务标识，不包含外部错误原文。"""
+    action_raw = str(data.get("action") or "")
+    action = escape(_EMBY_COMPENSATION_ACTION_LABELS.get(action_raw, action_raw or "未知"))
+    emby_user_id = escape(str(data.get("embyUserId") or "未知"))
+    username = escape(str(data.get("username") or "").strip() or "未知")
+    retries = int(data.get("retries", 0) or 0)
+    queued_at = escape(str(data.get("queuedAt") or "-"))
+
+    lines = [
+        "⚠️ <b>Emby 补偿任务多次重试仍失败</b>",
+        "",
+        f"动作：{action}",
+        f"Emby 账号 ID：<code>{emby_user_id}</code>",
+        f"用户名：{username}",
+        f"已重试：{retries} 次",
+        f"入队时间：<code>{queued_at}</code>",
+    ]
+    hint = _EMBY_COMPENSATION_ACTION_HINTS.get(action_raw)
+    if hint:
+        lines.extend(["", hint])
+    return clamp_telegram_html("\n".join(lines))

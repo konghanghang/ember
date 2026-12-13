@@ -622,6 +622,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 | `NotifyPaymentSuccess` | `POST /notify/payment` | Stripe 支付履约成功 |
 | `NotifyRanking` | `POST /notify/ranking` | 排行榜整期提交后异步发送；核对本次发送 / 跳过反馈并记录日志 |
 | `NotifyGroupVerifyPass` / `NotifyGroupVerifyExpire` | `POST /internal/group-verify/pass` / `expire` | 入群人机验证通过解除禁言或超时踢出/封禁 |
+| `NotifyEmbyCompensationExhausted` | `POST /notify/emby-compensation-alert` | Emby 补偿任务（当前仅注册 / 后台建号残留账号清理）越过重试上限的那一次通知管理员；此后仍每日重试但不再通知 |
 | `NotifyGroupUnban` / `NotifyKeywordRulesRefresh` | `POST /internal/group-bans/unban` / `keyword-rules/refresh` | 后台解封群成员或触发 Bot 刷新关键词回复缓存 |
 
 **认证方式**：`X-Internal-Secret` 头（值 = `INTERNAL_API_SECRET`）
