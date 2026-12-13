@@ -2,11 +2,12 @@ package notifier
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -231,10 +232,12 @@ func notifierEventName(path string) string {
 	return strings.ReplaceAll(event, "/", ".")
 }
 
-func (n *BotNotifier) post(path string, data interface{}) {
+// post 发送通知并忽略响应体；ctx 只用于携带 traceId，请求不随 ctx 取消。
+func (n *BotNotifier) post(ctx context.Context, path string, data interface{}) {
 	if !n.IsConfigured() {
 		return
 	}
+	ctx, traceID := logpkg.EnsureTraceID(ctx)
 
 	n.mu.RLock()
 	botURL := n.botURL
@@ -242,7 +245,7 @@ func (n *BotNotifier) post(path string, data interface{}) {
 
 	body, err := json.Marshal(data)
 	if err != nil {
-		log.Printf("[BotNotifier] 序列化请求失败 endpoint=%s event=%s err=%v", path, notifierEventName(path), err)
+		logpkg.InfoCtx(ctx, "[BotNotifier] 序列化请求失败 endpoint=%s event=%s err=%v", path, notifierEventName(path), err)
 		return
 	}
 
@@ -252,7 +255,7 @@ func (n *BotNotifier) post(path string, data interface{}) {
 
 	req, err := http.NewRequest("POST", botURL+path, bytes.NewBuffer(body))
 	if err != nil {
-		log.Printf(
+		logpkg.InfoCtx(ctx,
 			"[BotNotifier] 创建请求失败 endpoint=%s event=%s payloadSize=%d requestId=%s err=%v",
 			path, notifierEventName(path), payloadSize, requestID, err,
 		)
@@ -261,11 +264,11 @@ func (n *BotNotifier) post(path string, data interface{}) {
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", n.secret)
-	req.Header.Set("X-Request-Id", requestID)
+	req.Header.Set("X-Request-Id", traceID)
 
 	resp, err := n.client.Do(req)
 	if err != nil {
-		log.Printf(
+		logpkg.InfoCtx(ctx,
 			"[BotNotifier] 请求发送失败 endpoint=%s event=%s payloadSize=%d requestId=%s latency=%s err=%v",
 			path, notifierEventName(path), payloadSize, requestID, time.Since(start), err,
 		)
@@ -274,17 +277,19 @@ func (n *BotNotifier) post(path string, data interface{}) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		log.Printf(
+		logpkg.InfoCtx(ctx,
 			"[BotNotifier] 请求失败 endpoint=%s event=%s payloadSize=%d requestId=%s status=%d latency=%s",
 			path, notifierEventName(path), payloadSize, requestID, resp.StatusCode, time.Since(start),
 		)
 	}
 }
 
-func (n *BotNotifier) postAndDecode(path string, data interface{}, out interface{}) error {
+// postAndDecode 发送通知并解析响应；ctx 只用于携带 traceId，请求不随 ctx 取消。
+func (n *BotNotifier) postAndDecode(ctx context.Context, path string, data interface{}, out interface{}) error {
 	if !n.IsConfigured() {
 		return nil
 	}
+	_, traceID := logpkg.EnsureTraceID(ctx)
 
 	n.mu.RLock()
 	botURL := n.botURL
@@ -307,7 +312,7 @@ func (n *BotNotifier) postAndDecode(path string, data interface{}, out interface
 
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", n.secret)
-	req.Header.Set("X-Request-Id", requestID)
+	req.Header.Set("X-Request-Id", traceID)
 
 	resp, err := n.client.Do(req)
 	if err != nil {
@@ -332,37 +337,37 @@ func (n *BotNotifier) postAndDecode(path string, data interface{}, out interface
 }
 
 // NotifyNewSubscription 通知 Bot 有新的订阅请求（fire-and-forget）
-func (n *BotNotifier) NotifyNewSubscription(data SubscriptionNotification) {
-	n.post("/notify/subscription", data)
+func (n *BotNotifier) NotifyNewSubscription(ctx context.Context, data SubscriptionNotification) {
+	n.post(ctx, "/notify/subscription", data)
 }
 
 // NotifyNewSubscriptionWithDeliveries 通知 Bot 发送订阅审批消息并返回每条管理员消息的投递引用。
-func (n *BotNotifier) NotifyNewSubscriptionWithDeliveries(data SubscriptionNotification) ([]SubscriptionAdminDelivery, error) {
+func (n *BotNotifier) NotifyNewSubscriptionWithDeliveries(ctx context.Context, data SubscriptionNotification) ([]SubscriptionAdminDelivery, error) {
 	var resp subscriptionNotifyResponse
-	if err := n.postAndDecode("/notify/subscription", data, &resp); err != nil {
+	if err := n.postAndDecode(ctx, "/notify/subscription", data, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Deliveries, nil
 }
 
 // NotifySubscriptionAutoApproved 通知管理员：订阅已按分组额度自动通过，无需审批操作。
-func (n *BotNotifier) NotifySubscriptionAutoApproved(data SubscriptionAutoApprovedNotification) {
-	n.post("/notify/subscription-auto-approved", data)
+func (n *BotNotifier) NotifySubscriptionAutoApproved(ctx context.Context, data SubscriptionAutoApprovedNotification) {
+	n.post(ctx, "/notify/subscription-auto-approved", data)
 }
 
 // NotifyNewRegistration 通知 Bot 有新用户注册（fire-and-forget）
-func (n *BotNotifier) NotifyNewRegistration(data RegistrationNotification) {
-	n.post("/notify/registration", data)
+func (n *BotNotifier) NotifyNewRegistration(ctx context.Context, data RegistrationNotification) {
+	n.post(ctx, "/notify/registration", data)
 }
 
 // NotifyUserDisabled 通知管理员：用户因观看保号失效或权益到期被自动禁用（fire-and-forget）
-func (n *BotNotifier) NotifyUserDisabled(data UserDisabledNotification) {
-	n.post("/notify/user-disabled", data)
+func (n *BotNotifier) NotifyUserDisabled(ctx context.Context, data UserDisabledNotification) {
+	n.post(ctx, "/notify/user-disabled", data)
 }
 
 // NotifyPaymentSuccess 通知 Bot 有新的支付成功记录（fire-and-forget）
-func (n *BotNotifier) NotifyPaymentSuccess(data PaymentSuccessNotification) {
-	n.post("/notify/payment", data)
+func (n *BotNotifier) NotifyPaymentSuccess(ctx context.Context, data PaymentSuccessNotification) {
+	n.post(ctx, "/notify/payment", data)
 }
 
 // RankingNotification 排行榜推送数据
@@ -387,24 +392,24 @@ type RankingItemNotify struct {
 }
 
 // NotifySubscriptionApproved 通知用户订阅已审核通过。
-func (n *BotNotifier) NotifySubscriptionApproved(data SubscriptionResultNotification) {
-	n.post("/notify/subscription-result", data)
+func (n *BotNotifier) NotifySubscriptionApproved(ctx context.Context, data SubscriptionResultNotification) {
+	n.post(ctx, "/notify/subscription-result", data)
 }
 
 // NotifySubscriptionRejected 通知用户订阅已拒绝。
-func (n *BotNotifier) NotifySubscriptionRejected(data SubscriptionResultNotification) {
-	n.post("/notify/subscription-result", data)
+func (n *BotNotifier) NotifySubscriptionRejected(ctx context.Context, data SubscriptionResultNotification) {
+	n.post(ctx, "/notify/subscription-result", data)
 }
 
 // NotifySubscriptionIngested 通知用户订阅已入库。
-func (n *BotNotifier) NotifySubscriptionIngested(data SubscriptionResultNotification) {
-	n.post("/notify/subscription-result", data)
+func (n *BotNotifier) NotifySubscriptionIngested(ctx context.Context, data SubscriptionResultNotification) {
+	n.post(ctx, "/notify/subscription-result", data)
 }
 
 // SyncSubscriptionAdminMessages 请求 Bot 批量同步订阅管理员审批消息状态。
-func (n *BotNotifier) SyncSubscriptionAdminMessages(data SubscriptionAdminSyncRequest) ([]SubscriptionAdminSyncResult, error) {
+func (n *BotNotifier) SyncSubscriptionAdminMessages(ctx context.Context, data SubscriptionAdminSyncRequest) ([]SubscriptionAdminSyncResult, error) {
 	var resp subscriptionAdminSyncResponse
-	if err := n.postAndDecode("/notify/subscription-admin-sync", data, &resp); err != nil {
+	if err := n.postAndDecode(ctx, "/notify/subscription-admin-sync", data, &resp); err != nil {
 		return nil, err
 	}
 	return resp.Results, nil
@@ -444,24 +449,24 @@ type ReminderDeliveryResult struct {
 }
 
 // NotifyExpiryReminder 向指定用户发送限时权益到期预警私聊通知。
-func (n *BotNotifier) NotifyExpiryReminder(data ExpiryReminderNotification) (*ReminderDeliveryResult, error) {
+func (n *BotNotifier) NotifyExpiryReminder(ctx context.Context, data ExpiryReminderNotification) (*ReminderDeliveryResult, error) {
 	if !n.IsConfigured() {
 		return &ReminderDeliveryResult{OK: false, Sent: false, ErrorCode: "bot_not_configured"}, nil
 	}
 	var resp ReminderDeliveryResult
-	if err := n.postAndDecode("/notify/expiry-reminder", data, &resp); err != nil {
+	if err := n.postAndDecode(ctx, "/notify/expiry-reminder", data, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
 }
 
 // NotifyRetentionReminder 向指定用户发送观看保号临检预警私聊通知。
-func (n *BotNotifier) NotifyRetentionReminder(data RetentionReminderNotification) (*ReminderDeliveryResult, error) {
+func (n *BotNotifier) NotifyRetentionReminder(ctx context.Context, data RetentionReminderNotification) (*ReminderDeliveryResult, error) {
 	if !n.IsConfigured() {
 		return &ReminderDeliveryResult{OK: false, Sent: false, ErrorCode: "bot_not_configured"}, nil
 	}
 	var resp ReminderDeliveryResult
-	if err := n.postAndDecode("/notify/retention-reminder", data, &resp); err != nil {
+	if err := n.postAndDecode(ctx, "/notify/retention-reminder", data, &resp); err != nil {
 		return nil, err
 	}
 	return &resp, nil
@@ -478,8 +483,8 @@ type MediaGapSummaryNotification struct {
 }
 
 // NotifyMediaGapSummary 向管理员推送缺集扫描新增摘要（fire-and-forget）。
-func (n *BotNotifier) NotifyMediaGapSummary(data MediaGapSummaryNotification) {
-	n.post("/notify/media-gap-summary", data)
+func (n *BotNotifier) NotifyMediaGapSummary(ctx context.Context, data MediaGapSummaryNotification) {
+	n.post(ctx, "/notify/media-gap-summary", data)
 }
 
 // DeviceRiskNotification 是设备风控异常告警推送给管理员的载荷。
@@ -496,8 +501,8 @@ type DeviceRiskNotification struct {
 }
 
 // NotifyDeviceRisk 向管理员推送设备风险告警及一键注销入口（fire-and-forget）。
-func (n *BotNotifier) NotifyDeviceRisk(data DeviceRiskNotification) {
-	n.post("/notify/device-risk", data)
+func (n *BotNotifier) NotifyDeviceRisk(ctx context.Context, data DeviceRiskNotification) {
+	n.post(ctx, "/notify/device-risk", data)
 }
 
 // P115AccountAlertNotification 是 115 账号状态告警载荷；recipient=owner 时只私聊 OwnerTelegramID。
@@ -513,8 +518,8 @@ type P115AccountAlertNotification struct {
 }
 
 // NotifyP115AccountAlert 推送 115 账号状态告警（fire-and-forget）。
-func (n *BotNotifier) NotifyP115AccountAlert(data P115AccountAlertNotification) {
-	n.post("/notify/p115-account-alert", data)
+func (n *BotNotifier) NotifyP115AccountAlert(ctx context.Context, data P115AccountAlertNotification) {
+	n.post(ctx, "/notify/p115-account-alert", data)
 }
 
 // EmbyCompensationAlertNotification 是 Emby 补偿任务重试超限时推送给管理员的载荷；不携带原始错误信息。
@@ -527,8 +532,8 @@ type EmbyCompensationAlertNotification struct {
 }
 
 // NotifyEmbyCompensationExhausted 向管理员推送 Emby 补偿任务重试超限告警（fire-and-forget）。
-func (n *BotNotifier) NotifyEmbyCompensationExhausted(data EmbyCompensationAlertNotification) {
-	n.post("/notify/emby-compensation-alert", data)
+func (n *BotNotifier) NotifyEmbyCompensationExhausted(ctx context.Context, data EmbyCompensationAlertNotification) {
+	n.post(ctx, "/notify/emby-compensation-alert", data)
 }
 
 // GroupVerifyPassRequest 是网页验证通过后通知 Bot 解禁并清理验证消息的载荷。
@@ -563,12 +568,12 @@ type botActionResult struct {
 }
 
 // NotifyGroupVerifyPass 通知 Bot 解除新成员禁言、清理验证提示并顺延发送欢迎语。
-func (n *BotNotifier) NotifyGroupVerifyPass(data GroupVerifyPassRequest) error {
+func (n *BotNotifier) NotifyGroupVerifyPass(ctx context.Context, data GroupVerifyPassRequest) error {
 	if !n.IsConfigured() {
 		return fmt.Errorf("bot_not_configured")
 	}
 	var resp botActionResult
-	if err := n.postAndDecode("/internal/group-verify/pass", data, &resp); err != nil {
+	if err := n.postAndDecode(ctx, "/internal/group-verify/pass", data, &resp); err != nil {
 		return err
 	}
 	if !resp.OK {
@@ -578,12 +583,12 @@ func (n *BotNotifier) NotifyGroupVerifyPass(data GroupVerifyPassRequest) error {
 }
 
 // NotifyGroupVerifyExpire 通知 Bot 对超时未验证成员执行移出或封禁并清理验证提示。
-func (n *BotNotifier) NotifyGroupVerifyExpire(data GroupVerifyExpireRequest) error {
+func (n *BotNotifier) NotifyGroupVerifyExpire(ctx context.Context, data GroupVerifyExpireRequest) error {
 	if !n.IsConfigured() {
 		return fmt.Errorf("bot_not_configured")
 	}
 	var resp botActionResult
-	if err := n.postAndDecode("/internal/group-verify/expire", data, &resp); err != nil {
+	if err := n.postAndDecode(ctx, "/internal/group-verify/expire", data, &resp); err != nil {
 		return err
 	}
 	if !resp.OK {
@@ -593,12 +598,12 @@ func (n *BotNotifier) NotifyGroupVerifyExpire(data GroupVerifyExpireRequest) err
 }
 
 // NotifyGroupBanUnban 通知 Bot 对指定群成员执行 unban_chat_member。
-func (n *BotNotifier) NotifyGroupBanUnban(data GroupBanUnbanRequest) error {
+func (n *BotNotifier) NotifyGroupBanUnban(ctx context.Context, data GroupBanUnbanRequest) error {
 	if !n.IsConfigured() {
 		return fmt.Errorf("bot_not_configured")
 	}
 	var resp botActionResult
-	if err := n.postAndDecode("/internal/group-bans/unban", data, &resp); err != nil {
+	if err := n.postAndDecode(ctx, "/internal/group-bans/unban", data, &resp); err != nil {
 		return err
 	}
 	if !resp.OK {
@@ -608,6 +613,6 @@ func (n *BotNotifier) NotifyGroupBanUnban(data GroupBanUnbanRequest) error {
 }
 
 // NotifyKeywordRulesRefresh 异步通知 Bot 刷新本地关键词规则缓存（fire-and-forget）。
-func (n *BotNotifier) NotifyKeywordRulesRefresh() {
-	n.post("/internal/keyword-rules/refresh", map[string]any{})
+func (n *BotNotifier) NotifyKeywordRulesRefresh(ctx context.Context) {
+	n.post(ctx, "/internal/keyword-rules/refresh", map[string]any{})
 }

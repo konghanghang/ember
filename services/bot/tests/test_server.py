@@ -301,7 +301,7 @@ if "httpx" not in sys.modules:
     httpx_stub.HTTPStatusError = HTTPStatusError
     sys.modules["httpx"] = httpx_stub
 
-from app import server
+from app import server, trace
 
 server.TELEGRAM_UPDATE_MODE = server.TELEGRAM_UPDATE_MODE_WEBHOOK
 server.TELEGRAM_WEBHOOK_SECRET = "test-webhook-secret"
@@ -537,10 +537,152 @@ class PollingLockRenewTestCase(unittest.IsolatedAsyncioTestCase):
         release_mock.assert_awaited_once_with("owner-1")
 
 
+class TraceIdEntryTestCase(unittest.IsolatedAsyncioTestCase):
+    def _request(self, path: str, headers: dict[str, str]):
+        return types.SimpleNamespace(
+            method="POST",
+            headers=headers,
+            url=types.SimpleNamespace(path=path),
+            scope={"route": types.SimpleNamespace(path=path)},
+        )
+
+    async def _dispatch(self, headers: dict[str, str], status_code: int = 500, path: str = "/notify/ranking"):
+        """执行中间件，返回路由内与访问日志输出时各自看到的 traceId。"""
+        seen: dict[str, str | None] = {}
+
+        async def call_next(request):
+            seen["route"] = trace.get_trace_id()
+            return types.SimpleNamespace(status_code=status_code)
+
+        def record_access_log(*args, **kwargs) -> None:
+            seen["access_log"] = trace.get_trace_id()
+
+        with patch.object(server.logger, "log", side_effect=record_access_log) as log_mock:
+            await server.log_http_request(self._request(path, headers), call_next)
+        return seen, log_mock
+
+    async def test_http_request_adopts_request_id_only_with_internal_secret(self) -> None:
+        seen, log_mock = await self._dispatch(
+            {"X-Internal-Secret": server.INTERNAL_API_SECRET, "X-Request-Id": "bot-notify-42"}
+        )
+
+        self.assertEqual(seen, {"route": "bot-notify-42", "access_log": "bot-notify-42"})
+        self.assertEqual(log_mock.call_args.args[0], logging.INFO)
+
+    async def test_http_request_ignores_request_id_without_valid_internal_secret(self) -> None:
+        for headers in (
+            {"X-Request-Id": "external-id"},
+            {"X-Internal-Secret": "wrong-secret", "X-Request-Id": "external-id"},
+            {"X-Internal-Secret": "", "X-Request-Id": "external-id"},
+        ):
+            with self.subTest(headers=headers):
+                seen, _ = await self._dispatch(headers)
+
+                self.assertRegex(seen["route"], r"^[0-9a-f]{16}$")
+                self.assertEqual(seen["access_log"], seen["route"])
+
+    async def test_http_request_ignores_request_id_when_internal_secret_not_configured(self) -> None:
+        with patch.object(server, "INTERNAL_API_SECRET", ""):
+            seen, _ = await self._dispatch({"X-Internal-Secret": "", "X-Request-Id": "external-id"})
+
+        self.assertRegex(seen["route"], r"^[0-9a-f]{16}$")
+
+    async def test_http_request_generates_trace_id_when_header_invalid_or_missing(self) -> None:
+        secret = {"X-Internal-Secret": server.INTERNAL_API_SECRET}
+        for headers in (
+            dict(secret),
+            {**secret, "X-Request-Id": "bad value\nforged"},
+            {**secret, "X-Request-Id": "x" * 65},
+        ):
+            with self.subTest(headers=headers):
+                trace.set_trace_id("previous-request")
+                seen, _ = await self._dispatch(headers)
+
+                self.assertRegex(seen["route"], r"^[0-9a-f]{16}$")
+                self.assertEqual(seen["access_log"], seen["route"])
+
+    async def test_http_request_tolerates_non_ascii_internal_secret(self) -> None:
+        for headers in (
+            {"X-Internal-Secret": "\u00e4\u00bd\u00a0", "X-Request-Id": "external-id"},
+            {"X-Internal-Secret": "\u00e4\u00bd\u00a0"},
+        ):
+            with self.subTest(headers=headers):
+                seen, _ = await self._dispatch(headers)
+
+                self.assertRegex(seen["route"], r"^[0-9a-f]{16}$")
+                self.assertEqual(seen["access_log"], seen["route"])
+
+    async def test_verify_internal_secret_rejects_non_ascii_header(self) -> None:
+        request = types.SimpleNamespace(headers={"X-Internal-Secret": "\u00e4\u00bd\u00a0"})
+
+        response = server._verify_internal_secret(request)
+
+        self.assertEqual(response.status_code, 401)
+
+    async def test_http_request_keeps_health_skip_and_success_log_level(self) -> None:
+        health_seen, health_log = await self._dispatch({}, status_code=500, path="/health")
+        health_log.assert_not_called()
+        self.assertRegex(health_seen["route"], r"^[0-9a-f]{16}$")
+
+        original_debug = server.BOT_DEBUG_LOGGING
+        server.BOT_DEBUG_LOGGING = False
+        try:
+            _, success_log = await self._dispatch({}, status_code=200)
+        finally:
+            server.BOT_DEBUG_LOGGING = original_debug
+        success_log.assert_not_called()
+
+    async def test_update_lifecycle_sets_trace_id_and_still_schedules_menu_sync(self) -> None:
+        update = object()
+        context = types.SimpleNamespace(bot=object())
+        seen: list[str | None] = []
+
+        async def fake_schedule(bot, received_update) -> None:
+            seen.append(trace.get_trace_id())
+
+        self.assertIsNone(trace.get_trace_id())
+        with patch.object(server, "schedule_group_menu_sync", AsyncMock(side_effect=fake_schedule)) as schedule:
+            await server.handle_update_lifecycle(update, context)
+
+        schedule.assert_awaited_once_with(context.bot, update)
+        self.assertRegex(seen[0], r"^[0-9a-f]{16}$")
+        self.assertEqual(trace.get_trace_id(), seen[0])
+
+    async def test_update_lifecycle_reuses_trace_id_of_webhook_request(self) -> None:
+        trace.set_trace_id("webhook-request-id")
+
+        with (
+            patch.object(server, "TELEGRAM_UPDATE_MODE", server.TELEGRAM_UPDATE_MODE_WEBHOOK),
+            patch.object(server, "schedule_group_menu_sync", AsyncMock()),
+        ):
+            await server.handle_update_lifecycle(object(), types.SimpleNamespace(bot=object()))
+
+        self.assertEqual(trace.get_trace_id(), "webhook-request-id")
+
+    async def test_update_lifecycle_starts_new_trace_id_for_each_polling_update(self) -> None:
+        trace.set_trace_id("previous-update-id")
+        seen: list[str | None] = []
+
+        async def fake_schedule(bot, received_update) -> None:
+            seen.append(trace.get_trace_id())
+
+        with (
+            patch.object(server, "TELEGRAM_UPDATE_MODE", server.TELEGRAM_UPDATE_MODE_POLLING),
+            patch.object(server, "schedule_group_menu_sync", AsyncMock(side_effect=fake_schedule)),
+        ):
+            await server.handle_update_lifecycle(object(), types.SimpleNamespace(bot=object()))
+            await server.handle_update_lifecycle(object(), types.SimpleNamespace(bot=object()))
+
+        self.assertRegex(seen[0], r"^[0-9a-f]{16}$")
+        self.assertRegex(seen[1], r"^[0-9a-f]{16}$")
+        self.assertEqual(len({"previous-update-id", *seen}), 3)
+
+
 class ServerWebhookRetryTestCase(unittest.IsolatedAsyncioTestCase):
     async def test_safe_request_log_uses_route_template_without_query(self) -> None:
         request = types.SimpleNamespace(
             method="GET",
+            headers={},
             url=types.SimpleNamespace(path="/notify/item-1"),
             scope={"route": types.SimpleNamespace(path="/notify/:id")},
         )

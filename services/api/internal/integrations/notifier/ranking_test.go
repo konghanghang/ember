@@ -82,7 +82,7 @@ func TestNotifyRankingReportsActualOutcome(t *testing.T) {
 			if tt.configured {
 				client.botURL = "https://private-bot.example"
 			}
-			client.NotifyRanking(RankingNotification{BatchID: "batch_fixture", Period: period, TotalDuration: 120})
+			client.NotifyRanking(context.Background(), RankingNotification{BatchID: "batch_fixture", Period: period, TotalDuration: 120})
 			wantCalls := 0
 			if tt.configured {
 				wantCalls = 1

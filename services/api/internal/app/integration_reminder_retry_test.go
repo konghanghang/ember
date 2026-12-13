@@ -23,7 +23,7 @@ type reminderRetryNotifier struct {
 	errs  []error
 }
 
-func (n *reminderRetryNotifier) NotifyExpiryReminder(notifierint.ExpiryReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
+func (n *reminderRetryNotifier) NotifyExpiryReminder(context.Context, notifierint.ExpiryReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
 	n.calls++
 	if n.calls <= len(n.errs) && n.errs[n.calls-1] != nil {
 		return nil, n.errs[n.calls-1]
@@ -31,7 +31,7 @@ func (n *reminderRetryNotifier) NotifyExpiryReminder(notifierint.ExpiryReminderN
 	return &notifierint.ReminderDeliveryResult{OK: true, Sent: true}, nil
 }
 
-func (n *reminderRetryNotifier) NotifyRetentionReminder(notifierint.RetentionReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
+func (n *reminderRetryNotifier) NotifyRetentionReminder(context.Context, notifierint.RetentionReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
 	return &notifierint.ReminderDeliveryResult{OK: true, Sent: true}, nil
 }
 

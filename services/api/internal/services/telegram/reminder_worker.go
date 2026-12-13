@@ -31,8 +31,8 @@ type reminderConfigReader interface {
 }
 
 type reminderNotifier interface {
-	NotifyExpiryReminder(data notifierint.ExpiryReminderNotification) (*notifierint.ReminderDeliveryResult, error)
-	NotifyRetentionReminder(data notifierint.RetentionReminderNotification) (*notifierint.ReminderDeliveryResult, error)
+	NotifyExpiryReminder(ctx context.Context, data notifierint.ExpiryReminderNotification) (*notifierint.ReminderDeliveryResult, error)
+	NotifyRetentionReminder(ctx context.Context, data notifierint.RetentionReminderNotification) (*notifierint.ReminderDeliveryResult, error)
 }
 
 // ExpiryReminderCandidate 是到期预警扫描得到的候选用户权益。
@@ -198,7 +198,7 @@ func (w *ProactiveReminderWorker) runExpiryReminders(
 			groupName = c.PlanGroupKey
 		}
 
-		delivery, sendErr := w.Notifier.NotifyExpiryReminder(notifierint.ExpiryReminderNotification{
+		delivery, sendErr := w.Notifier.NotifyExpiryReminder(ctx, notifierint.ExpiryReminderNotification{
 			TelegramID:       c.TelegramID,
 			Username:         c.Username,
 			PlanGroupName:    groupName,
@@ -338,7 +338,7 @@ func (w *ProactiveReminderWorker) runRetentionReminders(
 			groupName = c.PlanGroupKey
 		}
 
-		delivery, sendErr := w.Notifier.NotifyRetentionReminder(notifierint.RetentionReminderNotification{
+		delivery, sendErr := w.Notifier.NotifyRetentionReminder(ctx, notifierint.RetentionReminderNotification{
 			TelegramID:           c.TelegramID,
 			Username:             c.Username,
 			PlanGroupName:        groupName,

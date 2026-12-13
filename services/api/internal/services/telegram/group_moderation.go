@@ -60,10 +60,10 @@ type GroupModerationTurnstileVerifier interface {
 
 // GroupModerationNotifier 定义群管服务回调 Bot 的边界。
 type GroupModerationNotifier interface {
-	NotifyGroupVerifyPass(data notifier.GroupVerifyPassRequest) error
-	NotifyGroupVerifyExpire(data notifier.GroupVerifyExpireRequest) error
-	NotifyGroupBanUnban(data notifier.GroupBanUnbanRequest) error
-	NotifyKeywordRulesRefresh()
+	NotifyGroupVerifyPass(ctx context.Context, data notifier.GroupVerifyPassRequest) error
+	NotifyGroupVerifyExpire(ctx context.Context, data notifier.GroupVerifyExpireRequest) error
+	NotifyGroupBanUnban(ctx context.Context, data notifier.GroupBanUnbanRequest) error
+	NotifyKeywordRulesRefresh(ctx context.Context)
 }
 
 // GroupModerationService 负责入群网页验证、关键词回复规则与群封禁名单的核心业务。
@@ -387,7 +387,7 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 	}
 
 	if s.notifier != nil {
-		if err := s.notifier.NotifyGroupVerifyPass(notifier.GroupVerifyPassRequest{
+		if err := s.notifier.NotifyGroupVerifyPass(ctx, notifier.GroupVerifyPassRequest{
 			VerificationID:  record.ID,
 			ChatID:          record.ChatID,
 			TelegramUserID:  record.TelegramUserID,
@@ -523,7 +523,7 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Cont
 		}
 
 		if s.notifier != nil {
-			if err := s.notifier.NotifyGroupVerifyExpire(notifier.GroupVerifyExpireRequest{
+			if err := s.notifier.NotifyGroupVerifyExpire(context.TODO(), notifier.GroupVerifyExpireRequest{
 				VerificationID:  item.ID,
 				ChatID:          item.ChatID,
 				TelegramUserID:  item.TelegramUserID,
@@ -783,7 +783,7 @@ func (s *GroupModerationService) CreateKeywordRule(req UpsertKeywordRuleRequest)
 		return nil, err
 	}
 	if s.notifier != nil {
-		s.notifier.NotifyKeywordRulesRefresh()
+		s.notifier.NotifyKeywordRulesRefresh(context.TODO())
 	}
 	dto := toKeywordRuleDTO(rule)
 	return &dto, nil
@@ -816,7 +816,7 @@ func (s *GroupModerationService) UpdateKeywordRule(id string, req UpsertKeywordR
 		return nil, err
 	}
 	if s.notifier != nil {
-		s.notifier.NotifyKeywordRulesRefresh()
+		s.notifier.NotifyKeywordRulesRefresh(context.TODO())
 	}
 	dto := toKeywordRuleDTO(existing)
 	return &dto, nil
@@ -832,7 +832,7 @@ func (s *GroupModerationService) DeleteKeywordRule(id string) error {
 		return ErrKeywordRuleNotFound
 	}
 	if s.notifier != nil {
-		s.notifier.NotifyKeywordRulesRefresh()
+		s.notifier.NotifyKeywordRulesRefresh(context.TODO())
 	}
 	return nil
 }
@@ -1035,7 +1035,7 @@ func (s *GroupModerationService) AdminUnbanGroupMember(id string, operatorName s
 	}
 
 	if s.notifier != nil {
-		if err := s.notifier.NotifyGroupBanUnban(notifier.GroupBanUnbanRequest{
+		if err := s.notifier.NotifyGroupBanUnban(context.TODO(), notifier.GroupBanUnbanRequest{
 			BanID:          record.ID,
 			ChatID:         record.ChatID,
 			TelegramUserID: record.TelegramUserID,

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -49,7 +50,7 @@ func (s *stubAuthRegistrationNotifier) IsConfigured() bool {
 	return s.configured
 }
 
-func (s *stubAuthRegistrationNotifier) NotifyNewRegistration(data notifierint.RegistrationNotification) {
+func (s *stubAuthRegistrationNotifier) NotifyNewRegistration(_ context.Context, data notifierint.RegistrationNotification) {
 	if s.calledCh != nil {
 		s.calledCh <- data
 	}

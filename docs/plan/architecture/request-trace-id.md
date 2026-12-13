@@ -24,6 +24,7 @@
 - 不接入 Nginx、Web 前端日志或外部日志平台（OpenTelemetry、Jaeger 等）。
 - 不改变日志级别语义、现有日志字段与文案（只追加 `traceId`）；唯一例外是两处读取外部 `X-Request-Id` 的日志，见方案设计第 2 节。
 - 不给以下日志加 `traceId`：GORM SQL 日志（独立 logger）、cron 库自身日志、进程启动 / 关闭阶段日志与 `log.Fatalf`。
+- 不新增前端读取或展示 `X-Request-Id` 的入口。
 - 不改变任何调用的取消语义，见方案设计第 2 节。
 - 不涉及数据库变更。
 
@@ -73,9 +74,9 @@
 - 过渡写法：调用方所在批次尚未迁移、拿不到 `ctx` 时，传 `context.TODO()`；批次 9 清零。
 - `async.SafeGo` 增加带上下文的版本，新 goroutine 使用 `context.WithoutCancel(ctx)` 继承 traceId，不继承请求取消；panic 日志带 traceId。裸 `go` 按同一规则继承，随所在批次处理。
 - panic：改用 `gin.CustomRecovery`，在回调里补一行带 traceId 的日志并返回 500；gin 原有的 panic 输出与响应保持不变。
-- 定时任务与 worker 在每次运行入口生成 traceId 并向下传递。
+- 定时任务与 worker 在每次运行入口生成 traceId 并向下传递；`internal/app/cron.go` 中不接收 `ctx` 的闭包（验证码清理、排行榜生成）随对应域批次迁移后再接入。
 - 访问日志三类（失败 / 慢请求 / debug）都输出 traceId。
-- 外部 `X-Request-Id` 读取收口：`InternalError` 删除对 gin 上下文键 `requestId` 与请求头的读取，日志改为只带 traceId；`HandleEmbyWebhook` 的两条拒绝日志删除 `requestId=` 字段，改为带 traceId。
+- 外部 `X-Request-Id` 读取收口：`InternalError` 删除对 gin 上下文键 `requestId` 与请求头的读取，日志改为只带 traceId；`HandleEmbyWebhook` 的日志把原 `requestId=` 字段统一改为 `traceId=`（值为上下文 traceId，不再读取外部请求头）。
 - `BotNotifier`：`post` / `postAndDecode` 与 `Notify*` 方法补 `ctx` 首参，请求头 `X-Request-Id` 改发 traceId；上下文没有 traceId 时生成一个。日志中原有的 `requestId=bot-notify-N` 字段保留，用于区分同一 traceId 下的多次通知。
 
 ### 3. Bot
@@ -84,7 +85,10 @@
 - `Filter` 挂在 stream 与 file 两个 handler 上，不挂在 root logger 上，保证子 logger 与第三方库的记录也带字段。
 - Telegram：在已有的 `handle_update_lifecycle`（group -1）开头为每个 update 设置 traceId，不再新增同组 handler。
 - FastAPI：在已有的 `log_http_request` 中间件里读取 `X-Request-Id`（同样校验格式），缺失时生成；访问日志带 traceId。
-- webhook 模式下，FastAPI 中间件与 update 入口会各设置一次 traceId。update 入口复用已有值还是独立生成，取决于 contextvars 在 Starlette 中间件与 `process_update` 之间、以及并发 update 任务之间的可见性（未证实）；批次 1 先用测试确认，再定稿并回写本节。
+- webhook 模式下，FastAPI 中间件与 update 入口各设置一次 traceId：update 入口在 webhook 模式复用已有值，访问日志与 update 处理日志相同；polling 模式每个 update 生成新值。
+  - 实证（批次 1，Starlette 中间件直调 ASGI 应用，未启动 uvicorn）：中间件在 `call_next` 前设置的值，在路由与 `process_update` 内的 handler 中都可见；路由或 handler 里改写后的值回不到中间件；并发 update 之间不串值。
+  - 未证实：实证环境是 python-telegram-bot 21.6 / Starlette 0.38.6，与 `requirements.txt` 钉定的 22.8 / 0.165.1 不一致；真实 uvicorn 下跨请求隔离也未实测。
+- 外部 `X-Request-Id` 的信任边界在 Bot 侧同样成立：只有带正确 `X-Internal-Secret` 的请求才采用外部值，`/telegram/webhook` 等公网入口一律生成。
 - `api_client` 的统一请求入口把当前 traceId 放进 `X-Request-Id`。
 
 ### 4. 分批交付

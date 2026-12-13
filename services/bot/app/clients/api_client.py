@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import httpx
 
+from app import trace
 from app.config import API_URL, INTERNAL_API_SECRET
 
 logger = logging.getLogger(__name__)
@@ -77,6 +78,20 @@ def _log_request_issue(
     )
 
 
+def _with_trace_header(headers: dict[str, str] | None) -> dict[str, str] | None:
+    """把当前 traceId 作为 X-Request-Id 合并进请求头，不修改也不覆盖调用方传入的头。
+
+    当前上下文没有 traceId（启动期、后台循环）时不发送，由 API 自行生成。
+    """
+    trace_id = trace.get_trace_id()
+    if trace_id is None:
+        return headers
+    merged = dict(headers or {})
+    if not any(name.lower() == trace.TRACE_HEADER.lower() for name in merged):
+        merged[trace.TRACE_HEADER] = trace_id
+    return merged
+
+
 async def _request(
     endpoint: str,
     method: str,
@@ -90,6 +105,7 @@ async def _request(
 ) -> tuple[httpx.Response | None, int]:
     start = time.monotonic()
     context = log_fields or {}
+    headers = _with_trace_header(headers)
 
     # 幂等 GET 操作支持最多 2 次重试（指数退避 0.5s / 1.5s）；写操作不重试
     is_get = method.upper() == "GET"

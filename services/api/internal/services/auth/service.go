@@ -27,7 +27,7 @@ type authEmailVerifier interface {
 
 type authRegistrationNotifier interface {
 	IsConfigured() bool
-	NotifyNewRegistration(data notifierint.RegistrationNotification)
+	NotifyNewRegistration(ctx context.Context, data notifierint.RegistrationNotification)
 }
 
 type authEmbyClient interface {

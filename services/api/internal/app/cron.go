@@ -11,6 +11,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	devicepkg "github.com/konghang/ember/backend/internal/services/device"
@@ -31,6 +32,11 @@ const (
 	embyCompensationTimeout = 9 * time.Minute
 	tvCalendarSyncTimeout   = 30 * time.Minute
 )
+
+// newCronRunContext 为一次定时任务运行创建带独立 traceId 的根上下文。
+func newCronRunContext() context.Context {
+	return logpkg.WithNewTraceID(context.Background())
+}
 
 func initCronJobs() func() {
 	configService := configpkg.NewConfigService()
@@ -154,7 +160,7 @@ func initCronJobs() func() {
 
 	if _, err := c.AddFunc(expiredSchedule, func() {
 		log.Println("[Cron] 开始检查过期用户...")
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(newCronRunContext(), 10*time.Minute)
 		defer cancel()
 
 		result, err := systemService.CheckExpiredUsersWithContext(ctx)
@@ -188,7 +194,7 @@ func initCronJobs() func() {
 		RateLimitDelay:    50 * time.Millisecond,
 	}
 	if _, err := c.AddFunc(reminderSchedule, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(newCronRunContext(), 10*time.Minute)
 		defer cancel()
 		if _, err := reminderWorker.Run(ctx, time.Now()); err != nil {
 			log.Printf("[Cron] Telegram 主动预警扫描失败：%v", err)
@@ -200,7 +206,7 @@ func initCronJobs() func() {
 	}
 
 	if _, err := c.AddFunc("@every 10m", func() {
-		ctx, cancel := context.WithTimeout(context.Background(), embyCompensationTimeout)
+		ctx, cancel := context.WithTimeout(newCronRunContext(), embyCompensationTimeout)
 		defer cancel()
 		result, err := embyCompensation.Process(ctx)
 		if err != nil {
@@ -217,7 +223,7 @@ func initCronJobs() func() {
 	}
 
 	runPolicySyncWorker := func(source string) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(newCronRunContext(), 5*time.Minute)
 		defer cancel()
 
 		result, err := policyService.ProcessPendingEmbyPolicySyncTasks(ctx, 20)
@@ -246,7 +252,7 @@ func initCronJobs() func() {
 	}
 
 	if _, err := c.AddFunc("@weekly", func() {
-		removed, err := mediaGapScanRecorder.CleanupOldScans(context.Background())
+		removed, err := mediaGapScanRecorder.CleanupOldScans(newCronRunContext())
 		if err != nil {
 			log.Printf("[Cron] 清理 media_gap_scans 历史记录失败：%v", err)
 			return
@@ -292,7 +298,7 @@ func initCronJobs() func() {
 		if tvCalendarStartupSyncEnabled {
 			time.AfterFunc(15*time.Second, func() {
 				async.SafeGo("cron.startupTVCalendarSync", func() {
-					ctx, cancel := context.WithTimeout(context.Background(), tvCalendarSyncTimeout)
+					ctx, cancel := context.WithTimeout(newCronRunContext(), tvCalendarSyncTimeout)
 					defer cancel()
 					count, err := tvCalendarService.SyncCalendar(ctx, tvcalendarpkg.DefaultTVCalendarWeekOffsets(), nil, false)
 					if err != nil {
@@ -308,7 +314,7 @@ func initCronJobs() func() {
 
 		if _, err := c.AddFunc(tvCalendarSyncSchedule, func() {
 			log.Println("[Cron] 开始同步追剧日历...")
-			ctx, cancel := context.WithTimeout(context.Background(), tvCalendarSyncTimeout)
+			ctx, cancel := context.WithTimeout(newCronRunContext(), tvCalendarSyncTimeout)
 			defer cancel()
 			count, err := tvCalendarService.SyncCalendar(ctx, tvcalendarpkg.DefaultTVCalendarWeekOffsets(), nil, false)
 			if err != nil {
@@ -333,7 +339,7 @@ func initCronJobs() func() {
 
 	// device-actions-cleanup（每日凌晨 5 点，保留 90 天）
 	if _, err := c.AddFunc("0 5 * * *", func() {
-		removed, err := devicepkg.CleanupOldDeviceActions(context.Background(), 90)
+		removed, err := devicepkg.CleanupOldDeviceActions(newCronRunContext(), 90)
 		if err != nil {
 			log.Printf("[Cron] device-actions-cleanup 失败：%v", err)
 		} else if removed > 0 {
@@ -347,7 +353,7 @@ func initCronJobs() func() {
 
 	// playback-rankings-cleanup（每周日凌晨 5 点，保留 90 天）
 	if _, err := c.AddFunc("0 5 * * 0", func() {
-		removed, err := playbackpkg.CleanupOldRankings(context.Background(), 90)
+		removed, err := playbackpkg.CleanupOldRankings(newCronRunContext(), 90)
 		if err != nil {
 			log.Printf("[Cron] playback-rankings-cleanup 失败：%v", err)
 		} else if removed > 0 {
@@ -361,7 +367,7 @@ func initCronJobs() func() {
 
 	// payments-expire-pending（每 5 分钟推进 pending → expired）
 	if _, err := c.AddFunc("@every 5m", func() {
-		expired, err := paymentpkg.ExpirePendingPayments(context.Background())
+		expired, err := paymentpkg.ExpirePendingPayments(newCronRunContext())
 		if err != nil {
 			log.Printf("[Cron] payments-expire-pending 失败：%v", err)
 		} else if expired > 0 {
@@ -387,7 +393,7 @@ func initCronJobs() func() {
 
 	// tmdb-cache-gc（每日凌晨 4 点，删除超期 7 天的过期缓存）
 	if _, err := c.AddFunc("0 4 * * *", func() {
-		removed, err := tvcalendarpkg.RunTMDBCacheGC(context.Background())
+		removed, err := tvcalendarpkg.RunTMDBCacheGC(newCronRunContext())
 		if err != nil {
 			log.Printf("[Cron] tmdb-cache-gc 失败：%v", err)
 		} else if removed > 0 {
@@ -399,7 +405,7 @@ func initCronJobs() func() {
 
 	// bot-pending-reject-cleanup（每 30 分钟清理过期的拒绝待确认记录）
 	if _, err := c.AddFunc("@every 30m", func() {
-		removed, err := telegrampkg.CleanupExpiredPendingRejects(context.Background())
+		removed, err := telegrampkg.CleanupExpiredPendingRejects(newCronRunContext())
 		if err != nil {
 			log.Printf("[Cron] bot-pending-reject-cleanup 失败：%v", err)
 		} else if removed > 0 {
@@ -412,7 +418,7 @@ func initCronJobs() func() {
 	// telegram-group-verify-expire（每 30 秒扫描并清理超时的入群网页验证记录）
 	groupModerationService := telegrampkg.NewGroupModerationService()
 	if _, err := c.AddFunc("@every 30s", func() {
-		processed, err := groupModerationService.ProcessExpiredGroupVerifications(context.Background())
+		processed, err := groupModerationService.ProcessExpiredGroupVerifications(newCronRunContext())
 		if err != nil {
 			log.Printf("[Cron] telegram-group-verify-expire 失败：%v", err)
 		} else if processed > 0 {
@@ -448,7 +454,7 @@ func initCronJobs() func() {
 // Registration does not start the scheduler; failed registration must still disable the published schedule in the caller.
 func registerWatchRetentionCron(c *cron.Cron, worker *entitlementpkg.WatchRetentionWorker, now time.Time) bool {
 	id, err := c.AddFunc(worker.Schedule, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		ctx, cancel := context.WithTimeout(newCronRunContext(), 10*time.Minute)
 		defer cancel()
 		if err := worker.Run(ctx, time.Now()); err != nil {
 			log.Printf("[WatchRetention] 任务未全部完成 errorType=%T", err)

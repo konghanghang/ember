@@ -10,7 +10,15 @@ import (
 
 	"github.com/gin-gonic/gin"
 	logpkg "github.com/konghang/ember/backend/internal/logging"
+	"github.com/konghang/ember/backend/internal/middleware"
 )
+
+// useBaseMiddleware 注册全局中间件。traceId 必须最先生成，访问日志与 panic 记录才能带上它。
+func useBaseMiddleware(r *gin.Engine) {
+	r.Use(middleware.TraceID())
+	r.Use(logpkg.GinAccessLogger())
+	r.Use(middleware.Recovery())
+}
 
 // Start 装配并运行 API，收到终止信号后依次收尾 HTTP 请求、定时任务与外部连接。
 func Start() error {
@@ -19,8 +27,7 @@ func Start() error {
 		log.Printf("[API] 启动失败：%v", err)
 		return err
 	}
-	r.Use(logpkg.GinAccessLogger())
-	r.Use(gin.Recovery())
+	useBaseMiddleware(r)
 
 	handlers, err := newAppHandlers()
 	if err != nil {

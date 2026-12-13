@@ -1,11 +1,16 @@
 package notifier
 
 import (
+	"bytes"
+	"context"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
+
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -31,34 +36,105 @@ func TestNotifierEventName(t *testing.T) {
 	}
 }
 
-func TestBotNotifierPostSetsRequestIDAndSecretHeader(t *testing.T) {
-	var captured *http.Request
-	notifier := &BotNotifier{
-		botURL: "https://bot.example.com",
-		secret: "test-secret",
-		client: &http.Client{
-			Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-				captured = req
-				return &http.Response{
-					StatusCode: http.StatusOK,
-					Body:       io.NopCloser(strings.NewReader("ok")),
-					Header:     make(http.Header),
-				}, nil
-			}),
-		},
+// newCapturingNotifier 返回一个把请求交给 handle 的 BotNotifier，不发出真实请求。
+func newCapturingNotifier(handle func(*http.Request) (*http.Response, error)) *BotNotifier {
+	return &BotNotifier{
+		botURL:          "https://bot.example.com",
+		secret:          "test-secret",
+		client:          &http.Client{Transport: roundTripFunc(handle)},
 		lastRefreshedAt: time.Now().UTC(),
 	}
+}
 
-	notifier.post("/notify/payment", map[string]any{"paymentId": "pay_123"})
+func okResponse(body string) *http.Response {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+}
 
-	if captured == nil {
-		t.Fatal("expected request to be sent")
+func TestBotNotifierSendsContextTraceIDAndSecretHeader(t *testing.T) {
+	var captured []*http.Request
+	notifier := newCapturingNotifier(func(req *http.Request) (*http.Response, error) {
+		captured = append(captured, req)
+		return okResponse(`{"ok":true,"sent":true}`), nil
+	})
+	ctx := logpkg.WithTraceID(context.Background(), "abc123")
+
+	notifier.post(ctx, "/notify/payment", map[string]any{"paymentId": "pay_123"})
+	if err := notifier.postAndDecode(ctx, "/notify/subscription", map[string]any{}, nil); err != nil {
+		t.Fatalf("postAndDecode error: %v", err)
 	}
-	if got := captured.Header.Get("X-Internal-Secret"); got != "test-secret" {
-		t.Fatalf("X-Internal-Secret = %q, want %q", got, "test-secret")
+	notifier.NotifyRanking(ctx, RankingNotification{BatchID: "batch_fixture", Period: "daily"})
+
+	if len(captured) != 3 {
+		t.Fatalf("captured %d requests, want 3", len(captured))
 	}
-	if got := captured.Header.Get("X-Request-Id"); !strings.HasPrefix(got, "bot-notify-") {
-		t.Fatalf("X-Request-Id = %q, want prefix %q", got, "bot-notify-")
+	for _, req := range captured {
+		if got := req.Header.Get("X-Internal-Secret"); got != "test-secret" {
+			t.Fatalf("%s X-Internal-Secret = %q, want %q", req.URL.Path, got, "test-secret")
+		}
+		if got := req.Header.Get("X-Request-Id"); got != "abc123" {
+			t.Fatalf("%s X-Request-Id = %q, want context traceId abc123", req.URL.Path, got)
+		}
+	}
+}
+
+func TestBotNotifierGeneratesTraceIDWhenContextHasNone(t *testing.T) {
+	var headers []string
+	notifier := newCapturingNotifier(func(req *http.Request) (*http.Response, error) {
+		headers = append(headers, req.Header.Get("X-Request-Id"))
+		return okResponse(`{"ok":true,"sent":true}`), nil
+	})
+
+	notifier.post(context.Background(), "/notify/payment", map[string]any{})
+	_ = notifier.postAndDecode(context.Background(), "/notify/subscription", map[string]any{}, nil)
+	notifier.NotifyRanking(context.Background(), RankingNotification{BatchID: "batch_fixture", Period: "daily"})
+
+	if len(headers) != 3 {
+		t.Fatalf("captured %d requests, want 3", len(headers))
+	}
+	for _, header := range headers {
+		if len(header) != 16 || !logpkg.ValidTraceID(header) {
+			t.Fatalf("X-Request-Id = %q, want generated 16 hex traceId", header)
+		}
+	}
+}
+
+func TestBotNotifierIgnoresContextCancellation(t *testing.T) {
+	sent := false
+	notifier := newCapturingNotifier(func(req *http.Request) (*http.Response, error) {
+		if err := req.Context().Err(); err != nil {
+			return nil, err
+		}
+		sent = true
+		return okResponse("ok"), nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	notifier.post(ctx, "/notify/payment", map[string]any{})
+	if !sent {
+		t.Fatal("通知不应随调用方上下文取消而中断")
+	}
+}
+
+func TestBotNotifierFailureLogKeepsRequestIDAndAppendsTraceID(t *testing.T) {
+	var output bytes.Buffer
+	previousOutput, previousFlags := log.Writer(), log.Flags()
+	log.SetOutput(&output)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	})
+	notifier := newCapturingNotifier(func(*http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusBadGateway, Body: io.NopCloser(strings.NewReader("")), Header: make(http.Header)}, nil
+	})
+
+	notifier.post(logpkg.WithTraceID(context.Background(), "abc123"), "/notify/payment", map[string]any{})
+
+	line := strings.TrimSpace(output.String())
+	if !strings.Contains(line, "[BotNotifier] 请求失败 endpoint=/notify/payment") ||
+		!strings.Contains(line, "requestId=bot-notify-1 ") || !strings.HasSuffix(line, " traceId=abc123") {
+		t.Fatalf("failure log=%q", line)
 	}
 }
 
@@ -86,7 +162,7 @@ func TestNotifyNewSubscriptionWithDeliveriesDecodesResponse(t *testing.T) {
 		lastRefreshedAt: time.Now().UTC(),
 	}
 
-	deliveries, err := notifier.NotifyNewSubscriptionWithDeliveries(SubscriptionNotification{ID: "sub_123"})
+	deliveries, err := notifier.NotifyNewSubscriptionWithDeliveries(context.Background(), SubscriptionNotification{ID: "sub_123"})
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -116,7 +192,7 @@ func TestNotifySubscriptionAutoApprovedUsesDedicatedEndpoint(t *testing.T) {
 		lastRefreshedAt: time.Now().UTC(),
 	}
 
-	notifier.NotifySubscriptionAutoApproved(SubscriptionAutoApprovedNotification{
+	notifier.NotifySubscriptionAutoApproved(context.Background(), SubscriptionAutoApprovedNotification{
 		ID:           "sub_auto_1",
 		UserName:     "ember",
 		Type:         "MOVIE",

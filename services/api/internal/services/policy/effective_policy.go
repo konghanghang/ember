@@ -47,7 +47,7 @@ func NewServiceWithDB(database *gorm.DB, embyClient embyPolicyClient) *Service {
 	service.syncLocker = postgresPolicySyncLocker{}
 	service.notifyUserDisabled = func(data notifierint.UserDisabledNotification) {
 		async.SafeGo("policy.notifyUserDisabled", func() {
-			notifierint.GetSharedBotNotifier().NotifyUserDisabled(data)
+			notifierint.GetSharedBotNotifier().NotifyUserDisabled(context.TODO(), data)
 		})
 	}
 	service.loadTZ = configpkg.LoadConfiguredTimezone

@@ -35,7 +35,7 @@ var errDedupeUnavailable = errors.New("p115 alert dedupe unavailable")
 
 // Dispatcher 实现 p115account.AccountAlertSink，异步决定接收人并调用 Bot。
 type Dispatcher struct {
-	send            func(notifier.P115AccountAlertNotification)
+	send            func(context.Context, notifier.P115AccountAlertNotification)
 	ownerTelegramID func(ctx context.Context, userID string) (int64, bool, error)
 	claim           func(ctx context.Context, key string, ttl time.Duration) (bool, error)
 	location        func() *time.Location
@@ -107,7 +107,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, event p115account.AccountAler
 
 	log.Printf("[P115Alert] 发送账号告警 accountId=%s event=%s recipient=%s reasonCode=%s",
 		event.AccountID, notification.Event, notification.Recipient, event.ReasonCode)
-	d.send(notification)
+	d.send(ctx, notification)
 }
 
 func accountKind(ownerUserID string) string {

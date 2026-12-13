@@ -178,7 +178,7 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 
 func registerInternalRoutes(api *gin.RouterGroup, h *appHandlers) {
 	internal := api.Group("/internal")
-	internal.Use(middleware.InternalAuth())
+	internal.Use(middleware.InternalAuth(), middleware.InternalTraceID())
 
 	internal.PUT("/subscriptions/:id/approve", h.subscription.ApproveSubscription)
 	internal.PUT("/subscriptions/:id/reject", h.subscription.RejectSubscription)

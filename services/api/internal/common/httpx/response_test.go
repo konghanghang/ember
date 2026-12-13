@@ -11,15 +11,16 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 )
 
-func TestInternalErrorReturnsGenericResponseAndLogsContextRequestID(t *testing.T) {
+func TestInternalErrorReturnsGenericResponseAndLogsTraceID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logs := captureInternalErrorLogs(t)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
-	ctx.Set("requestId", " req_ctx_1 ")
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
+	ctx.Request = request.WithContext(logpkg.WithTraceID(request.Context(), "abc123"))
 
 	InternalError(ctx, errors.New("upstream token=secret response body"))
 
@@ -36,23 +37,24 @@ func TestInternalErrorReturnsGenericResponseAndLogsContextRequestID(t *testing.T
 	if strings.Contains(recorder.Body.String(), "secret") {
 		t.Fatalf("response leaked internal error: %s", recorder.Body.String())
 	}
-	if !strings.Contains(logs.String(), "requestId=req_ctx_1") {
-		t.Fatalf("expected context requestId in logs, got %q", logs.String())
+	if got := logs.String(); got != "[Internal] err=upstream token=secret response body traceId=abc123\n" {
+		t.Fatalf("expected error log with traceId, got %q", got)
 	}
 }
 
-func TestInternalErrorFallsBackToHeaderRequestID(t *testing.T) {
+func TestInternalErrorIgnoresExternalRequestID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logs := captureInternalErrorLogs(t)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v1/test", nil)
-	ctx.Request.Header.Set("X-Request-Id", " req_header_1 ")
+	ctx.Request.Header.Set("X-Request-Id", "req_header_1")
+	ctx.Set("requestId", "req_ctx_1")
 
 	InternalError(ctx, errors.New("boom"))
 
-	if !strings.Contains(logs.String(), "requestId=req_header_1") {
-		t.Fatalf("expected header requestId in logs, got %q", logs.String())
+	if got := logs.String(); got != "[Internal] err=boom\n" {
+		t.Fatalf("external request id must not reach logs, got %q", got)
 	}
 }
 

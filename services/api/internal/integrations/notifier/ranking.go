@@ -2,25 +2,28 @@ package notifier
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"time"
+
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 )
 
 // NotifyRanking 单次发送并核对 Bot 的显式反馈；结果仅记日志，不持久化或重试。
 // 请求失败、超时和旧 Bot 响应都不能证明 Telegram 未发送，不据此再次投递。
-func (n *BotNotifier) NotifyRanking(data RankingNotification) {
+func (n *BotNotifier) NotifyRanking(ctx context.Context, data RankingNotification) {
+	ctx, traceID := logpkg.EnsureTraceID(ctx)
 	requestID := fmt.Sprintf("bot-notify-%d", n.requestSeq.Add(1))
 	started := time.Now()
 	outcome, reason := "unconfirmed", "invalid_payload"
 	status, payloadSize := 0, 0
 	defer func() {
 		// 不输出 URL、异常原文或响应体，避免通知配置与 Telegram Token 泄露。
-		log.Printf("[BotNotifier] endpoint=/notify/ranking event=notify.ranking batchId=%q period=%q requestId=%s outcome=%s reason=%s status=%d payloadSize=%d latency=%s",
+		logpkg.InfoCtx(ctx, "[BotNotifier] endpoint=/notify/ranking event=notify.ranking batchId=%q period=%q requestId=%s outcome=%s reason=%s status=%d payloadSize=%d latency=%s",
 			data.BatchID, data.Period, requestID, outcome, reason, status, payloadSize, time.Since(started))
 	}()
 	if !n.IsConfigured() {
@@ -42,7 +45,7 @@ func (n *BotNotifier) NotifyRanking(data RankingNotification) {
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Internal-Secret", n.secret)
-	req.Header.Set("X-Request-Id", requestID)
+	req.Header.Set("X-Request-Id", traceID)
 	reason = "request_error"
 	resp, err := n.client.Do(req)
 	if err != nil {

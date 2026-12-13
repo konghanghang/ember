@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -647,7 +648,7 @@ type captureRankingNotifier struct {
 	payloads []notifierint.RankingNotification
 }
 
-func (n *captureRankingNotifier) NotifyRanking(data notifierint.RankingNotification) {
+func (n *captureRankingNotifier) NotifyRanking(_ context.Context, data notifierint.RankingNotification) {
 	n.payloads = append(n.payloads, data)
 }
 
