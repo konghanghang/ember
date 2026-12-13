@@ -94,7 +94,7 @@ func TestListAdminEmbyUsersMergesLocalBindingState(t *testing.T) {
 	}
 	service := newAuthServiceForBinding(t, embyClient, fake)
 
-	resp, err := service.ListAdminEmbyUsers("admin_1", ListAdminEmbyUsersRequest{Query: "remote"})
+	resp, err := service.ListAdminEmbyUsers(context.Background(), "admin_1", ListAdminEmbyUsersRequest{Query: "remote"})
 	if err != nil {
 		t.Fatalf("expected list success, got %v", err)
 	}
@@ -119,7 +119,7 @@ func TestListAdminEmbyUsersUnavailable(t *testing.T) {
 	}
 	service := newAuthServiceForBinding(t, embyClient, fake)
 
-	_, err := service.ListAdminEmbyUsers("admin_1", ListAdminEmbyUsersRequest{Query: "admin"})
+	_, err := service.ListAdminEmbyUsers(context.Background(), "admin_1", ListAdminEmbyUsersRequest{Query: "admin"})
 	if !errors.Is(err, ErrEmbyServiceUnavailable) {
 		t.Fatalf("expected emby unavailable error, got %v", err)
 	}
@@ -128,7 +128,7 @@ func TestListAdminEmbyUsersUnavailable(t *testing.T) {
 func TestListAdminEmbyUsersRequiresSearchQuery(t *testing.T) {
 	service := &AuthService{}
 
-	_, err := service.ListAdminEmbyUsers("admin_1", ListAdminEmbyUsersRequest{Query: "a"})
+	_, err := service.ListAdminEmbyUsers(context.Background(), "admin_1", ListAdminEmbyUsersRequest{Query: "a"})
 	if !errors.Is(err, ErrEmbyUserSearchQueryRequired) {
 		t.Fatalf("expected search query required error, got %v", err)
 	}

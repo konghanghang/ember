@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	configpkg "github.com/konghang/ember/backend/internal/config"
-	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
-	"log"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/konghang/ember/backend/internal/async"
+	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -43,17 +43,17 @@ func (s *RedemptionService) embyClient() *embyint.EmbyService {
 }
 
 // RedeemCode 兑换用户提交的兑换码，并在进入存储层前统一收口兑换码空白字符。
-func (s *RedemptionService) RedeemCode(userID string, req *RedeemCodeRequest) (*RedeemCodeResponse, error) {
+func (s *RedemptionService) RedeemCode(ctx context.Context, userID string, req *RedeemCodeRequest) (*RedeemCodeResponse, error) {
 	normalizedReq := *req
 	normalizedReq.Code = strings.TrimSpace(normalizedReq.Code)
 	if s.redeemCodeStore != nil {
 		return s.redeemCodeStore(userID, &normalizedReq)
 	}
-	return s.redeemCodeWithDB(userID, &normalizedReq)
+	return s.redeemCodeWithDB(ctx, userID, &normalizedReq)
 }
 
 // redeemCodeWithDB 在事务内按兑换码类型授予分组权益，并保存不可变的兑换有效期快照。
-func (s *RedemptionService) redeemCodeWithDB(userID string, req *RedeemCodeRequest) (*RedeemCodeResponse, error) {
+func (s *RedemptionService) redeemCodeWithDB(ctx context.Context, userID string, req *RedeemCodeRequest) (*RedeemCodeResponse, error) {
 	location := configpkg.LoadConfiguredTimezone()
 	tx := db.DB.Begin()
 	if tx.Error != nil {
@@ -93,11 +93,11 @@ func (s *RedemptionService) redeemCodeWithDB(userID string, req *RedeemCodeReque
 		return nil, err
 	}
 	now := time.Now().UTC()
-	if err := entitlementpkg.GrantLocked(tx, user, []entitlementpkg.Benefit{benefit}, "redemption:"+user.ID+":"+code.ID, "system:redemption", now, location); err != nil {
+	if err := entitlementpkg.GrantLocked(ctx, tx, user, []entitlementpkg.Benefit{benefit}, "redemption:"+user.ID+":"+code.ID, "system:redemption", now, location); err != nil {
 		if errors.Is(err, entitlementpkg.ErrAlreadyOwned) || errors.Is(err, entitlementpkg.ErrGroupsNotReady) {
 			return nil, err
 		}
-		log.Printf("[Redemption] 权益发放失败 userId=%s codeId=%s errorType=%T", user.ID, code.ID, err)
+		logging.InfoCtx(ctx, "[Redemption] 权益发放失败 userId=%s codeId=%s errorType=%T", user.ID, code.ID, err)
 		return nil, ErrRedeemFailed
 	}
 	needsPolicySync := strings.TrimSpace(user.EmbyID) != ""
@@ -136,8 +136,8 @@ func (s *RedemptionService) redeemCodeWithDB(userID string, req *RedeemCodeReque
 	}
 	// 同步意图随兑换事务落库，进程中断后由 Policy worker 接手。
 	if needsPolicySync {
-		if err := policypkg.EnqueueUserPolicySyncTx(tx, user, "redemption_renewal"); err != nil {
-			log.Printf("[Redemption] 写入 Policy 同步任务失败 userId=%s codeId=%s err=%v", user.ID, code.ID, err)
+		if err := policypkg.EnqueueUserPolicySyncTx(ctx, tx, user, "redemption_renewal"); err != nil {
+			logging.InfoCtx(ctx, "[Redemption] 写入 Policy 同步任务失败 userId=%s codeId=%s err=%v", user.ID, code.ID, err)
 			return nil, ErrRedeemFailed
 		}
 	}
@@ -149,9 +149,9 @@ func (s *RedemptionService) redeemCodeWithDB(userID string, req *RedeemCodeReque
 	if needsPolicySync {
 		redemptionID := redemption.ID
 		userIDCopy := user.ID
-		async.SafeGo("redemption.applyEffectivePolicy", func() {
-			if err := policypkg.NewService(s.embyClient()).ProcessPendingUserPolicySync(context.Background(), userIDCopy); err != nil {
-				log.Printf("[Redemption] 兑换续期后同步 Emby Policy 失败: redemptionID=%s userID=%s err=%v",
+		async.SafeGoCtx(ctx, "redemption.applyEffectivePolicy", func(ctx context.Context) {
+			if err := policypkg.NewService(s.embyClient()).ProcessPendingUserPolicySync(ctx, userIDCopy); err != nil {
+				logging.InfoCtx(ctx, "[Redemption] 兑换续期后同步 Emby Policy 失败: redemptionID=%s userID=%s err=%v",
 					redemptionID, userIDCopy, err)
 			}
 		})
@@ -161,7 +161,7 @@ func (s *RedemptionService) redeemCodeWithDB(userID string, req *RedeemCodeReque
 	if benefit.ValidityType == entitlementpkg.Permanent {
 		message = "兑换成功，已获得对应分组的永久权益"
 	}
-	log.Printf("[Redemption] 权益兑换完成 userId=%s codeId=%s planGroup=%s validityType=%s", user.ID, code.ID, benefit.PlanGroup, benefit.ValidityType)
+	logging.InfoCtx(ctx, "[Redemption] 权益兑换完成 userId=%s codeId=%s planGroup=%s validityType=%s", user.ID, code.ID, benefit.PlanGroup, benefit.ValidityType)
 	return &RedeemCodeResponse{
 		ValidityType: benefit.ValidityType,
 		Message:      message,

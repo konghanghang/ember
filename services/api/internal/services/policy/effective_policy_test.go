@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -21,7 +22,7 @@ func TestBuildManagedPolicyFieldsPreservesOnlyManagedBoundary(t *testing.T) {
 		EnableRemoteAccess:             false,
 	}
 
-	managed, fields := buildManagedPolicyFields(map[string]any{
+	managed, fields := buildManagedPolicyFields(context.Background(), map[string]any{
 		"SimultaneousStreamLimit": 3,
 		"ExcludedSubFolders":      []string{"keep"},
 	}, true, template, []string{"lib_a", "lib_b"})
@@ -55,7 +56,7 @@ func TestBuildManagedPolicyFieldsPreservesOnlyManagedBoundary(t *testing.T) {
 func TestBuildManagedPolicyFieldsUsesMaxActiveSessionsCompatibility(t *testing.T) {
 	template := models.PlanGroupEmbyPolicyTemplate{SimultaneousStreamLimit: 2}
 
-	managed, fields := buildManagedPolicyFields(map[string]any{
+	managed, fields := buildManagedPolicyFields(context.Background(), map[string]any{
 		"MaxActiveSessions":         1,
 		"IsHiddenRemotely":          false,
 		"IsHiddenFromUnusedDevices": false,
@@ -146,7 +147,7 @@ func TestApplyEffectiveUserPolicyNotifiesOnlyOnAutoDisableTransition(t *testing.
 			service.now = func() time.Time { return fixedNow }
 
 			var got []notifierint.UserDisabledNotification
-			service.notifyUserDisabled = func(data notifierint.UserDisabledNotification) {
+			service.notifyUserDisabled = func(_ context.Context, data notifierint.UserDisabledNotification) {
 				got = append(got, data)
 			}
 
@@ -188,7 +189,7 @@ func TestApplyEffectiveUserPolicyNotifiesOnlyOnAutoDisableTransition(t *testing.
 			}
 
 			done := make(chan error, 1)
-			go func() { done <- service.ApplyEffectiveUserPolicy("user_1", tc.reason) }()
+			go func() { done <- service.ApplyEffectiveUserPolicy(context.Background(), "user_1", tc.reason) }()
 			locker.releaseNext()
 			if err := <-done; err != nil {
 				t.Fatalf("ApplyEffectiveUserPolicy() error = %v", err)

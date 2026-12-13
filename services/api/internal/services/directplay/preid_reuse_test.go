@@ -394,4 +394,4 @@ func (locker *preIDLocker) Acquire(ctx context.Context, account, sha1 string, si
 }
 
 // Release relinquishes only this target's content lock.
-func (lock preIDLock) Release() error { lock.release(); return nil }
+func (lock preIDLock) Release(context.Context) error { lock.release(); return nil }

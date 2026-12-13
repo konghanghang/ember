@@ -58,7 +58,7 @@ func (h *DeviceHandler) AddToBlacklist(c *gin.Context) {
 	}
 
 	operatorID, _ := c.Get("userID")
-	if err := h.service.AddClientToBlacklist(req.ClientName, req.Reason, operatorID.(string)); err != nil {
+	if err := h.service.AddClientToBlacklist(c.Request.Context(), req.ClientName, req.Reason, operatorID.(string)); err != nil {
 		if errors.Is(err, devicepkg.ErrDeviceClientNameRequired) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
@@ -73,7 +73,7 @@ func (h *DeviceHandler) AddToBlacklist(c *gin.Context) {
 func (h *DeviceHandler) RemoveFromBlacklist(c *gin.Context) {
 	clientName := c.Param("clientName")
 	operatorID, _ := c.Get("userID")
-	if err := h.service.RemoveClientFromBlacklist(clientName, operatorID.(string)); err != nil {
+	if err := h.service.RemoveClientFromBlacklist(c.Request.Context(), clientName, operatorID.(string)); err != nil {
 		switch {
 		case errors.Is(err, devicepkg.ErrDeviceClientNameRequired):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

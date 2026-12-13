@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"testing"
@@ -47,7 +48,7 @@ func threeViews() []embyint.EmbyLibrary {
 func TestGetUserViewOrderReturnsEmbyViewOrder(t *testing.T) {
 	svc := newViewOrderTestService(&fakeViewOrderClient{views: threeViews()}, "emby_1")
 
-	got, err := svc.GetUserViewOrder("u_1")
+	got, err := svc.GetUserViewOrder(context.Background(), "u_1")
 	if err != nil {
 		t.Fatalf("GetUserViewOrder error: %v", err)
 	}
@@ -70,7 +71,7 @@ func TestSaveUserViewOrderReplacesOnlyOrderedViewsAndKeepsHiddenEntries(t *testi
 	}
 	svc := newViewOrderTestService(client, "emby_1")
 
-	if _, err := svc.SaveUserViewOrder("u_1", []string{" lib_c ", "lib_a", "lib_b"}); err != nil {
+	if _, err := svc.SaveUserViewOrder(context.Background(), "u_1", []string{" lib_c ", "lib_a", "lib_b"}); err != nil {
 		t.Fatalf("SaveUserViewOrder error: %v", err)
 	}
 	if client.writeCalls != 1 {
@@ -94,7 +95,7 @@ func TestSaveUserViewOrderDropsLegacyItemIDEntriesOfSubmittedLibraries(t *testin
 	}
 	svc := newViewOrderTestService(client, "emby_1")
 
-	if _, err := svc.SaveUserViewOrder("u_1", []string{"lib_c", "lib_a", "lib_b"}); err != nil {
+	if _, err := svc.SaveUserViewOrder(context.Background(), "u_1", []string{"lib_c", "lib_a", "lib_b"}); err != nil {
 		t.Fatalf("SaveUserViewOrder error: %v", err)
 	}
 	want := []string{"lib_c", "lib_a", "lib_b", "boxset_x"}
@@ -109,10 +110,10 @@ func TestViewOrderRejectsViewsWithoutGuid(t *testing.T) {
 	client := &fakeViewOrderClient{views: views, config: map[string]any{}}
 	svc := newViewOrderTestService(client, "emby_1")
 
-	if _, err := svc.GetUserViewOrder("u_1"); !errors.Is(err, ErrViewOrderUnavailable) {
+	if _, err := svc.GetUserViewOrder(context.Background(), "u_1"); !errors.Is(err, ErrViewOrderUnavailable) {
 		t.Fatalf("expected ErrViewOrderUnavailable on read, got %v", err)
 	}
-	if _, err := svc.SaveUserViewOrder("u_1", []string{"lib_a", "lib_b", "lib_c"}); !errors.Is(err, ErrViewOrderUnavailable) {
+	if _, err := svc.SaveUserViewOrder(context.Background(), "u_1", []string{"lib_a", "lib_b", "lib_c"}); !errors.Is(err, ErrViewOrderUnavailable) {
 		t.Fatalf("expected ErrViewOrderUnavailable on save, got %v", err)
 	}
 	if client.writeCalls != 0 {
@@ -132,7 +133,7 @@ func TestSaveUserViewOrderRejectsMismatchedLibrarySet(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			client := &fakeViewOrderClient{views: threeViews(), config: map[string]any{}}
 			svc := newViewOrderTestService(client, "emby_1")
-			if _, err := svc.SaveUserViewOrder("u_1", ids); !errors.Is(err, ErrViewOrderMismatch) {
+			if _, err := svc.SaveUserViewOrder(context.Background(), "u_1", ids); !errors.Is(err, ErrViewOrderMismatch) {
 				t.Fatalf("expected ErrViewOrderMismatch, got %v", err)
 			}
 			if client.writeCalls != 0 {
@@ -146,10 +147,10 @@ func TestViewOrderRequiresBoundEmbyAccount(t *testing.T) {
 	client := &fakeViewOrderClient{views: threeViews(), config: map[string]any{}}
 	svc := newViewOrderTestService(client, "")
 
-	if _, err := svc.GetUserViewOrder("u_1"); !errors.Is(err, ErrUserEmbyNotBound) {
+	if _, err := svc.GetUserViewOrder(context.Background(), "u_1"); !errors.Is(err, ErrUserEmbyNotBound) {
 		t.Fatalf("expected ErrUserEmbyNotBound on read, got %v", err)
 	}
-	if _, err := svc.SaveUserViewOrder("u_1", []string{"lib_a", "lib_b", "lib_c"}); !errors.Is(err, ErrUserEmbyNotBound) {
+	if _, err := svc.SaveUserViewOrder(context.Background(), "u_1", []string{"lib_a", "lib_b", "lib_c"}); !errors.Is(err, ErrUserEmbyNotBound) {
 		t.Fatalf("expected ErrUserEmbyNotBound on save, got %v", err)
 	}
 }
@@ -164,7 +165,7 @@ func TestViewOrderMapsEmbyFailuresToUnavailable(t *testing.T) {
 	for name, client := range cases {
 		t.Run(name, func(t *testing.T) {
 			svc := newViewOrderTestService(client, "emby_1")
-			_, err := svc.SaveUserViewOrder("u_1", []string{"lib_a", "lib_b", "lib_c"})
+			_, err := svc.SaveUserViewOrder(context.Background(), "u_1", []string{"lib_a", "lib_b", "lib_c"})
 			if !errors.Is(err, ErrViewOrderUnavailable) {
 				t.Fatalf("expected ErrViewOrderUnavailable, got %v", err)
 			}

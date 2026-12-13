@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -49,7 +50,7 @@ func (s *stubRedemptionCodeService) UpdateRedemptionCode(id string, req *redempt
 	return nil, nil
 }
 
-func (s *stubRedemptionCodeService) ValidateRegistrationCode(code string) (*models.RedemptionCode, error) {
+func (s *stubRedemptionCodeService) ValidateRegistrationCode(ctx context.Context, code string) (*models.RedemptionCode, error) {
 	return nil, nil
 }
 

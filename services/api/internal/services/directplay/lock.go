@@ -137,7 +137,7 @@ func (lock *postgresTaskLock) Waited() bool {
 
 // Release unlocks on the same physical connection using an independent
 // timeout so a canceled request context cannot leak a session-level lock.
-func (lock *postgresTaskLock) Release() error {
+func (lock *postgresTaskLock) Release(ctx context.Context) error {
 	if lock == nil || lock.conn == nil {
 		return nil
 	}
@@ -146,7 +146,7 @@ func (lock *postgresTaskLock) Release() error {
 	if lock.release != nil {
 		defer lock.release()
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), directPlayUnlockTimeout)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), directPlayUnlockTimeout)
 	defer cancel()
 	var unlocked bool
 	err := conn.QueryRowContext(ctx, "SELECT pg_advisory_unlock($1, $2)", lock.namespace, lock.key).Scan(&unlocked)

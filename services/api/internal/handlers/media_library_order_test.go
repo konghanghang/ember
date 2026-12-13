@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -52,7 +53,7 @@ func (f *fakeDefaultViewOrderManager) GetDefaultViewOrder() (*policypkg.DefaultV
 	return f.order, nil
 }
 
-func (f *fakeDefaultViewOrderManager) SaveDefaultViewOrder(ids []string, updatedBy string) (*policypkg.DefaultViewOrder, error) {
+func (f *fakeDefaultViewOrderManager) SaveDefaultViewOrder(ctx context.Context, ids []string, updatedBy string) (*policypkg.DefaultViewOrder, error) {
 	f.savedIDs = ids
 	f.savedBy = updatedBy
 	if f.saveErr != nil {
@@ -65,7 +66,7 @@ func (f *fakeDefaultViewOrderManager) PreviewApply() (*policypkg.DefaultViewOrde
 	return &policypkg.DefaultViewOrderApplyPreview{AffectedUserCount: f.affected}, nil
 }
 
-func (f *fakeDefaultViewOrderManager) StartApply() (*policypkg.DefaultViewOrderApplyStatus, error) {
+func (f *fakeDefaultViewOrderManager) StartApply(ctx context.Context) (*policypkg.DefaultViewOrderApplyStatus, error) {
 	f.startCalls++
 	if f.startErr != nil {
 		return nil, f.startErr
@@ -77,7 +78,7 @@ func (f *fakeDefaultViewOrderManager) ApplyStatus() *policypkg.DefaultViewOrderA
 	return f.status
 }
 
-func (f *fakeDefaultViewOrderManager) RetryFailed() (*policypkg.DefaultViewOrderApplyStatus, error) {
+func (f *fakeDefaultViewOrderManager) RetryFailed(ctx context.Context) (*policypkg.DefaultViewOrderApplyStatus, error) {
 	if f.retryErr != nil {
 		return nil, f.retryErr
 	}
@@ -91,7 +92,7 @@ type fakeTelegramViewOrderService struct {
 	lastIDs      []string
 }
 
-func (f *fakeTelegramViewOrderService) GetTelegramUserViewOrder(telegramID int64) (*policypkg.UserViewOrder, error) {
+func (f *fakeTelegramViewOrderService) GetTelegramUserViewOrder(ctx context.Context, telegramID int64) (*policypkg.UserViewOrder, error) {
 	f.lastTelegram = telegramID
 	if f.getErr != nil {
 		return nil, f.getErr
@@ -99,7 +100,7 @@ func (f *fakeTelegramViewOrderService) GetTelegramUserViewOrder(telegramID int64
 	return &policypkg.UserViewOrder{Libraries: []policypkg.UserViewOrderItem{{ID: "lib_a", Name: "电影", Type: "movies"}}}, nil
 }
 
-func (f *fakeTelegramViewOrderService) SaveTelegramUserViewOrder(telegramID int64, ids []string) (*policypkg.UserViewOrder, error) {
+func (f *fakeTelegramViewOrderService) SaveTelegramUserViewOrder(ctx context.Context, telegramID int64, ids []string) (*policypkg.UserViewOrder, error) {
 	f.lastTelegram = telegramID
 	f.lastIDs = ids
 	if f.saveErr != nil {

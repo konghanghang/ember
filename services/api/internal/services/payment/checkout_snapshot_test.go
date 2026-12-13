@@ -1,6 +1,7 @@
 package payment
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -59,14 +60,14 @@ func TestCheckoutRetryUsesPaymentSnapshotThroughFulfillment(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"cs_retry","url":"https://checkout.example.com/retry"}`))}, nil
 		})},
 	}
-	if _, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: plan.ID}); err == nil {
+	if _, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: plan.ID}); err == nil {
 		t.Fatal("expected first creation failure")
 	}
 	if payment.CheckoutURL != "" {
 		t.Fatal("failed creation backfilled checkout")
 	}
 	plan.Price, plan.Currency, plan.Days = 9900, "hkd", 90
-	if _, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: plan.ID}); err != nil {
+	if _, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: plan.ID}); err != nil {
 		t.Fatal(err)
 	}
 	for i, form := range requests {
@@ -82,7 +83,7 @@ func TestCheckoutRetryUsesPaymentSnapshotThroughFulfillment(t *testing.T) {
 	if plan.Price != 9900 || plan.Currency != "hkd" || plan.Days != 90 {
 		t.Fatal("checkout mutated current plan")
 	}
-	if _, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: plan.ID}); err != nil {
+	if _, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: plan.ID}); err != nil {
 		t.Fatal(err)
 	}
 	if len(requests) != 2 {
@@ -103,14 +104,14 @@ func TestCheckoutRetryUsesPaymentSnapshotThroughFulfillment(t *testing.T) {
 	mock.ExpectCommit()
 	event := &stripeWebhookEvent{Type: "checkout.session.completed"}
 	event.Data.Object = stripeCheckoutSessionObject{ID: payment.StripeSessionID, PaymentIntent: "pi_retry", PaymentStatus: "paid", Metadata: map[string]string{"days": "90"}}
-	if err := service.dispatchWebhook(event, time.Now().UTC()); err != nil {
+	if err := service.dispatchWebhook(context.Background(), event, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	payment.Status = models.PaymentCompleted
 	mock.ExpectBegin()
 	expectPaymentFulfillmentRef(mock, *payment)
 	mock.ExpectRollback()
-	if err := service.dispatchWebhook(event, time.Now().UTC()); err != nil {
+	if err := service.dispatchWebhook(context.Background(), event, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

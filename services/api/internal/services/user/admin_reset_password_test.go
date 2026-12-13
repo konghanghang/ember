@@ -1,6 +1,8 @@
 package user
 
 import (
+	"context"
+
 	"errors"
 	"strings"
 	"testing"
@@ -34,7 +36,7 @@ func TestResetPasswordAdminLocalOnly(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("admin_1", "newpass123")
+		err := service.ResetPassword(context.Background(), "admin_1", "newpass123")
 		if err != nil {
 			t.Fatalf("expected admin reset success, got %v", err)
 		}
@@ -77,7 +79,7 @@ func TestResetPasswordAdminLocalOnly(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("admin_2", "newpass123")
+		err := service.ResetPassword(context.Background(), "admin_2", "newpass123")
 		if err != nil {
 			t.Fatalf("expected bound admin reset success, got %v", err)
 		}
@@ -111,7 +113,7 @@ func TestResetPasswordAdminLocalOnly(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("admin_3", "newpass123")
+		err := service.ResetPassword(context.Background(), "admin_3", "newpass123")
 		if err == nil || err.Error() != "重置密码失败：本地密码保存失败" {
 			t.Fatalf("expected local save failure, got %v", err)
 		}
@@ -133,7 +135,7 @@ func TestResetPasswordMemberSync(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_1", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_1", "newpass123")
 		if err == nil || err.Error() != "重置密码失败：用户缺少 Emby ID" {
 			t.Fatalf("expected missing emby id error, got %v", err)
 		}
@@ -160,7 +162,7 @@ func TestResetPasswordMemberSync(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_2", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_2", "newpass123")
 		if err != nil {
 			t.Fatalf("expected member reset success, got %v", err)
 		}
@@ -190,7 +192,7 @@ func TestResetPasswordMemberSync(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_3", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_3", "newpass123")
 		if err == nil || !strings.Contains(err.Error(), "remote unavailable") {
 			t.Fatalf("expected remote failure, got %v", err)
 		}
@@ -215,7 +217,7 @@ func TestResetPasswordMemberSync(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_4", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_4", "newpass123")
 		if err == nil || err.Error() != "重置密码失败：本地密码保存失败" {
 			t.Fatalf("expected local save failure, got %v", err)
 		}
@@ -241,7 +243,7 @@ func TestResetPasswordMemberSync(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_5", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_5", "newpass123")
 		if err != nil {
 			t.Fatalf("expected member reset success, got %v", err)
 		}

@@ -2,10 +2,10 @@ package embytoken
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"gorm.io/gorm"
 )
 
@@ -55,7 +55,7 @@ func (revoker *ControlPlaneRevoker) RevokeDeviceTokens(
 	if err != nil {
 		return 0, err
 	}
-	log.Printf("[EmbyTokenRevoker] scope=device userId=%s deviceId=%s reason=%s count=%d",
+	logging.InfoCtx(ctx, "[EmbyTokenRevoker] scope=device userId=%s deviceId=%s reason=%s count=%d",
 		input.UserID, input.DeviceID, input.Reason, count)
 	return count, nil
 }
@@ -76,7 +76,7 @@ func (revoker *ControlPlaneRevoker) RevokeUserTokens(
 	if err != nil {
 		return 0, err
 	}
-	log.Printf("[EmbyTokenRevoker] scope=user userId=%s reason=%s count=%d", input.UserID, input.Reason, count)
+	logging.InfoCtx(ctx, "[EmbyTokenRevoker] scope=user userId=%s reason=%s count=%d", input.UserID, input.Reason, count)
 	return count, nil
 }
 

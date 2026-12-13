@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/p115account"
 )
@@ -139,14 +140,22 @@ func TestAccountStatusChangedReturnsImmediately(t *testing.T) {
 	block := make(chan struct{})
 	done := make(chan struct{})
 	d := &Dispatcher{
-		send:            func(context.Context, notifier.P115AccountAlertNotification) { <-block; close(done) },
+		send: func(ctx context.Context, _ notifier.P115AccountAlertNotification) {
+			<-block
+			if logging.TraceID(ctx) != "alert-test" || ctx.Err() != nil {
+				t.Errorf("async traceId=%q err=%v", logging.TraceID(ctx), ctx.Err())
+			}
+			close(done)
+		},
 		ownerTelegramID: func(context.Context, string) (int64, bool, error) { return 0, false, nil },
 		claim:           func(context.Context, string, time.Duration) (bool, error) { return true, nil },
 		location:        func() *time.Location { return time.UTC },
 	}
 	returned := make(chan struct{})
+	ctx, cancel := context.WithCancel(logging.WithTraceID(context.Background(), "alert-test"))
+	defer cancel()
 	go func() {
-		d.AccountStatusChanged(event(models.P115AccountStatusError, "", "provider_protocol_error"))
+		d.AccountStatusChanged(ctx, event(models.P115AccountStatusError, "", "provider_protocol_error"))
 		close(returned)
 	}()
 	select {
@@ -154,6 +163,7 @@ func TestAccountStatusChangedReturnsImmediately(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("AccountStatusChanged blocked on send")
 	}
+	cancel()
 	close(block)
 	select {
 	case <-done:

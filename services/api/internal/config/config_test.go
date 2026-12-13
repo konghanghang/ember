@@ -424,17 +424,17 @@ func TestApplyGoRuntimeConfigSwitchesOnlyLogLevel(t *testing.T) {
 	if NewConfigService().applyRuntimeConfig == nil {
 		t.Fatal("NewConfigService must wire the Go runtime config applier")
 	}
-	t.Cleanup(func() { _ = logpkg.ApplyLevel("info") })
-	if err := logpkg.ApplyLevel("info"); err != nil {
+	t.Cleanup(func() { _ = logpkg.ApplyLevel(t.Context(), "info") })
+	if err := logpkg.ApplyLevel(t.Context(), "info"); err != nil {
 		t.Fatalf("ApplyLevel(info) error=%v", err)
 	}
 	debug := "debug"
-	applyGoRuntimeConfig(ConfigItem{Key: LogLevelKey, Value: &debug})
+	applyGoRuntimeConfig(t.Context(), ConfigItem{Key: LogLevelKey, Value: &debug})
 	if !logpkg.DebugEnabled() {
 		t.Fatal("LOG_LEVEL runtime update did not enable debug")
 	}
 	info := "info"
-	applyGoRuntimeConfig(ConfigItem{Key: "unrelated", Value: &info})
+	applyGoRuntimeConfig(t.Context(), ConfigItem{Key: "unrelated", Value: &info})
 	if !logpkg.DebugEnabled() {
 		t.Fatal("unrelated config changed runtime log level")
 	}

@@ -168,7 +168,7 @@ func (o *operationObservation) do(client httpDoer, request *http.Request) (*http
 }
 
 // finish logs only fixed labels and numbers, preserving the deepest failed stage.
-func (o *operationObservation) finish(err error) error {
+func (o *operationObservation) finish(ctx context.Context, err error) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	reason := "none"
@@ -231,7 +231,7 @@ func (o *operationObservation) finish(err error) error {
 		}
 	}
 	// Use one completed-operation line rather than per-hook log spam.
-	logging.Debugf("[P115] code=provider_operation_completed stage=%s reason=%s networkPhase=%s statusCode=%d dnsMs=%d connectMs=%d tlsMs=%d firstByteMs=%d connectionReused=%t durationMs=%d success=%t",
+	logging.DebugCtx(ctx, "[P115] code=provider_operation_completed stage=%s reason=%s networkPhase=%s statusCode=%d dnsMs=%d connectMs=%d tlsMs=%d firstByteMs=%d connectionReused=%t durationMs=%d success=%t",
 		o.stage, reason, o.phase, o.status, o.dns.Milliseconds(), o.connect.Milliseconds(), o.tls.Milliseconds(), o.firstByte.Milliseconds(), o.reused, time.Since(o.started).Milliseconds(), err == nil)
 	return err
 }

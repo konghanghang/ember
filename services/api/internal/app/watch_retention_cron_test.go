@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"log"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -42,9 +43,19 @@ func TestWatchRetentionCronRegistrationLogs(t *testing.T) {
 				}
 			}
 			// The callback must surface worker failure; the unconfigured worker makes no DB or network calls.
-			scheduler.Entries()[0].Job.Run()
-			if !strings.Contains(output.String(), "任务未全部完成") {
-				t.Errorf("worker failure was swallowed: %s", output.String())
+			var previousID string
+			runPattern := regexp.MustCompile("任务未全部完成.*traceId=([a-f0-9]{16})")
+			for range 2 {
+				output.Reset()
+				scheduler.Entries()[0].Job.Run()
+				runID := runPattern.FindStringSubmatch(output.String())
+				if len(runID) != 2 || runID[1] == previousID {
+					t.Fatalf("expected independent traceId on cron failure: %s", output.String())
+				}
+				previousID = runID[1]
+				if strings.Count(output.String(), "traceId="+previousID) < 3 {
+					t.Errorf("worker and scheduler logs disagree: %s", output.String())
+				}
 			}
 		})
 	}

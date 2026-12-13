@@ -5,14 +5,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
 type recordingAlertSink struct {
-	events []AccountAlertEvent
+	events  []AccountAlertEvent
+	traceID string
 }
 
-func (r *recordingAlertSink) AccountStatusChanged(event AccountAlertEvent) {
+func (r *recordingAlertSink) AccountStatusChanged(ctx context.Context, event AccountAlertEvent) {
+	r.traceID = logging.TraceID(ctx)
 	r.events = append(r.events, event)
 }
 
@@ -50,7 +53,7 @@ func TestReportRuntimeHealthEmitsAlertOnlyWhenEnteringProblemStatus(t *testing.T
 			service.now = func() time.Time { return now }
 			service.SetAlertSink(sink)
 
-			if err := service.ReportRuntimeHealth(context.Background(), alertTestAccount(tc.previous, "user-9"), tc.outcome); err != nil {
+			if err := service.ReportRuntimeHealth(logging.WithTraceID(t.Context(), "alert-trigger"), alertTestAccount(tc.previous, "user-9"), tc.outcome); err != nil {
 				t.Fatalf("ReportRuntimeHealth error: %v", err)
 			}
 			if !tc.wantAlert {
@@ -61,6 +64,9 @@ func TestReportRuntimeHealthEmitsAlertOnlyWhenEnteringProblemStatus(t *testing.T
 			}
 			if len(sink.events) != 1 {
 				t.Fatalf("want exactly one alert, got %+v", sink.events)
+			}
+			if sink.traceID != "alert-trigger" {
+				t.Fatalf("alert traceId=%q", sink.traceID)
 			}
 			event := sink.events[0]
 			want := AccountAlertEvent{

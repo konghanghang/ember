@@ -1,14 +1,15 @@
 package redemption
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	configpkg "github.com/konghang/ember/backend/internal/config"
 	"regexp"
 	"testing"
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	configpkg "github.com/konghang/ember/backend/internal/config"
 	dbpkg "github.com/konghang/ember/backend/internal/db"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -30,7 +31,7 @@ func TestRedeemCodeUsesInjectedStoreWithTrimmedCode(t *testing.T) {
 		},
 	}
 
-	resp, err := service.RedeemCode("user_1", &RedeemCodeRequest{Code: "  invite-code  "})
+	resp, err := service.RedeemCode(context.Background(), "user_1", &RedeemCodeRequest{Code: "  invite-code  "})
 
 	if err != nil {
 		t.Fatalf("expected redeem success, got %v", err)
@@ -50,7 +51,7 @@ func TestRedeemCodePropagatesInjectedStoreError(t *testing.T) {
 		},
 	}
 
-	resp, err := service.RedeemCode("user_1", &RedeemCodeRequest{Code: "bad-code"})
+	resp, err := service.RedeemCode(context.Background(), "user_1", &RedeemCodeRequest{Code: "bad-code"})
 
 	if !errors.Is(err, ErrRedemptionCodeInvalid) {
 		t.Fatalf("expected ErrRedemptionCodeInvalid, got resp=%+v err=%v", resp, err)
@@ -117,7 +118,7 @@ func TestRedeemCodeWithDBLocksUserAndCommitsRenewal(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	resp, err := (&RedemptionService{}).RedeemCode("user_1", &RedeemCodeRequest{Code: " renew-code "})
+	resp, err := (&RedemptionService{}).RedeemCode(context.Background(), "user_1", &RedeemCodeRequest{Code: " renew-code "})
 	if err != nil {
 		t.Fatalf("RedeemCode(): %v", err)
 	}
@@ -142,7 +143,7 @@ func TestRedeemCodeWithDBRollsBackWhenUserUpdateFails(t *testing.T) {
 		WillReturnError(errors.New("update failed"))
 	mock.ExpectRollback()
 
-	resp, err := (&RedemptionService{}).RedeemCode("user_1", &RedeemCodeRequest{Code: "renew-code"})
+	resp, err := (&RedemptionService{}).RedeemCode(context.Background(), "user_1", &RedeemCodeRequest{Code: "renew-code"})
 	if !errors.Is(err, ErrRedeemFailed) {
 		t.Fatalf("expected ErrRedeemFailed, got resp=%+v err=%v", resp, err)
 	}
@@ -235,7 +236,7 @@ func TestPermanentRedemptionPersistsGrantAndHistory(t *testing.T) {
 	mock.ExpectExec(`INSERT INTO "redemptions"`).WithArgs("permanent", sqlmock.AnyArg(), "user_1", "permanent-fixture", 0, sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`UPDATE "redemption_codes" SET`).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
-	result, err := (&RedemptionService{}).RedeemCode("user_1", &RedeemCodeRequest{Code: "permanent-fixture"})
+	result, err := (&RedemptionService{}).RedeemCode(context.Background(), "user_1", &RedeemCodeRequest{Code: "permanent-fixture"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +258,7 @@ func TestPermanentCodeDuplicateDoesNotGrantOrConsume(t *testing.T) {
 	mock.ExpectQuery(`SELECT .*redemption_codes`).WillReturnRows(sqlmock.NewRows([]string{"id", "code", "max_uses", "used_count", "validity_type", "default_days", "registration_plan_group"}).AddRow("code_1", "permanent-fixture", 2, 1, "permanent", 0, "VIP_A"))
 	mock.ExpectQuery(`SELECT .*redemptions`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow("used"))
 	mock.ExpectRollback()
-	_, err := (&RedemptionService{}).RedeemCode("user_1", &RedeemCodeRequest{Code: "permanent-fixture"})
+	_, err := (&RedemptionService{}).RedeemCode(context.Background(), "user_1", &RedeemCodeRequest{Code: "permanent-fixture"})
 	if !errors.Is(err, ErrRedemptionDuplicate) {
 		t.Fatalf("got %v", err)
 	}

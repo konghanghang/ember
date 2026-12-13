@@ -3,18 +3,18 @@ package user
 import (
 	"context"
 	"errors"
-	configpkg "github.com/konghang/ember/backend/internal/config"
-	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
-	"github.com/oklog/ulid/v2"
-	"log"
 	"net/mail"
 	"strings"
 	"time"
 
+	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
+	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
+	"github.com/oklog/ulid/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -368,7 +368,7 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 			if actor == "" {
 				actor = "admin:api-key"
 			}
-			if err := entitlementpkg.TransferLocked(tx, &user, *originalGroup, targetGroup, "admin:"+ulid.Make().String(), actor); err != nil {
+			if err := entitlementpkg.TransferLocked(ctx, tx, &user, *originalGroup, targetGroup, "admin:"+ulid.Make().String(), actor); err != nil {
 				tx.Rollback()
 				return nil, err
 			}
@@ -392,7 +392,7 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 		if actor == "" {
 			actor = "admin:api-key"
 		}
-		if err := entitlementpkg.AdjustLocked(tx, &user, target, false, "admin:"+ulid.Make().String(), actor, time.Now()); err != nil {
+		if err := entitlementpkg.AdjustLocked(ctx, tx, &user, target, false, "admin:"+ulid.Make().String(), actor, time.Now()); err != nil {
 			tx.Rollback()
 			return nil, err
 		}
@@ -408,7 +408,7 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 			actor = "admin:api-key"
 		}
 		key := "admin-edit-extension:" + user.ID + ":" + req.OperationID
-		if err := entitlementpkg.GrantLocked(tx, &user, []entitlementpkg.Benefit{{PlanGroup: *user.PlanGroup, ValidityType: entitlementpkg.Duration, DurationDays: *req.ExtendDays}}, key, actor, time.Now(), extensionLocation); err != nil {
+		if err := entitlementpkg.GrantLocked(ctx, tx, &user, []entitlementpkg.Benefit{{PlanGroup: *user.PlanGroup, ValidityType: entitlementpkg.Duration, DurationDays: *req.ExtendDays}}, key, actor, time.Now(), extensionLocation); err != nil {
 			tx.Rollback()
 			return nil, err
 		}
@@ -442,7 +442,7 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 			tx.Rollback()
 			return nil, ErrUserTokenRevocation
 		}
-		log.Printf("[User] 管理员状态赋值前已撤销登录 userID=%s targetActive=%t reason=%s count=%d",
+		logging.InfoCtx(ctx, "[User] 管理员状态赋值前已撤销登录 userID=%s targetActive=%t reason=%s count=%d",
 			user.ID, *req.IsActive, reason, count)
 	}
 
@@ -460,10 +460,10 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 		return nil, ErrUserUpdateFailed
 	}
 	if isAdmin && req.PlanGroup != nil {
-		log.Printf("[User] 管理员分组已保存 userId=%s planGroup=%s operatorId=%s", user.ID, *user.PlanGroup, operatorID)
+		logging.InfoCtx(ctx, "[User] 管理员分组已保存 userId=%s planGroup=%s operatorId=%s", user.ID, *user.PlanGroup, operatorID)
 	}
 	if needSyncEmbyPolicy {
-		if err := s.syncEmbyPolicy(&user, "admin_user_update"); err != nil {
+		if err := s.syncEmbyPolicy(ctx, &user, "admin_user_update"); err != nil {
 			return nil, err
 		}
 	}
@@ -472,16 +472,16 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 }
 
 // ExtendExpiry 为管理员手动续期用户，生产路径在事务内锁定用户行后按最新到期日累加。
-func (s *UserService) ExtendExpiry(userID string, days int) (*UserView, error) {
+func (s *UserService) ExtendExpiry(ctx context.Context, userID string, days int) (*UserView, error) {
 	store := s.extendExpiryStore
 	if store == nil {
 		store = s.extendExpiryWithDB
 	}
-	user, err := store(userID, days)
+	user, err := store(ctx, userID, days)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.syncEmbyPolicy(user, "user_expiry_extended"); err != nil {
+	if err := s.syncEmbyPolicy(ctx, user, "user_expiry_extended"); err != nil {
 		return nil, err
 	}
 
@@ -489,7 +489,7 @@ func (s *UserService) ExtendExpiry(userID string, days int) (*UserView, error) {
 }
 
 // extendExpiryWithDB 在事务中锁定用户行、基于最新到期日累加有效期并持久化结果。
-func (s *UserService) extendExpiryWithDB(userID string, days int) (*models.User, error) {
+func (s *UserService) extendExpiryWithDB(ctx context.Context, userID string, days int) (*models.User, error) {
 	location := configpkg.LoadConfiguredTimezone()
 	tx := db.DB.Begin()
 	if tx.Error != nil {
@@ -507,7 +507,7 @@ func (s *UserService) extendExpiryWithDB(userID string, days int) (*models.User,
 		tx.Rollback()
 		return nil, ErrRequestInvalid
 	}
-	if err := entitlementpkg.GrantLocked(tx, user, []entitlementpkg.Benefit{{PlanGroup: *user.PlanGroup, ValidityType: entitlementpkg.Duration, DurationDays: days}}, "admin:"+ulid.Make().String(), "admin:legacy-extension", now, location); err != nil {
+	if err := entitlementpkg.GrantLocked(ctx, tx, user, []entitlementpkg.Benefit{{PlanGroup: *user.PlanGroup, ValidityType: entitlementpkg.Duration, DurationDays: days}}, "admin:"+ulid.Make().String(), "admin:legacy-extension", now, location); err != nil {
 		tx.Rollback()
 		return nil, err
 	}
@@ -515,7 +515,7 @@ func (s *UserService) extendExpiryWithDB(userID string, days int) (*models.User,
 	if err := tx.Commit().Error; err != nil {
 		return nil, err
 	}
-	log.Printf("[User] 管理员续期已提交: userID=%s days=%d newExpiresAt=%s", user.ID, days, user.ExpiresAt.Format(time.RFC3339))
+	logging.InfoCtx(ctx, "[User] 管理员续期已提交: userID=%s days=%d newExpiresAt=%s", user.ID, days, user.ExpiresAt.Format(time.RFC3339))
 	return user, nil
 }
 
@@ -557,7 +557,7 @@ func (s *UserService) ToggleUserStatusWithContext(ctx context.Context, userID, o
 	if err != nil {
 		return nil, ErrUserTokenRevocation
 	}
-	log.Printf("[User] 用户状态变更前已撤销登录 userID=%s targetActive=%t reason=%s count=%d",
+	logging.InfoCtx(ctx, "[User] 用户状态变更前已撤销登录 userID=%s targetActive=%t reason=%s count=%d",
 		user.ID, user.IsActive, reason, count)
 	if err := s.updateUserActive(user.ID, user.IsActive); err != nil {
 		return nil, err
@@ -590,11 +590,11 @@ func (s *UserService) DeleteUserWithContext(ctx context.Context, userID, operato
 	if err != nil {
 		return ErrUserTokenRevocation
 	}
-	log.Printf("[User] 删除前已撤销用户登录 userID=%s count=%d", user.ID, count)
+	logging.InfoCtx(ctx, "[User] 删除前已撤销用户登录 userID=%s count=%d", user.ID, count)
 	if s.revokePersonalP115Account == nil || s.revokePersonalP115Account(ctx, user.ID) != nil {
 		return ErrUserP115AccountRevocation
 	}
-	log.Printf("[User] 删除前已撤销个人 115 账号 userID=%s", user.ID)
+	logging.InfoCtx(ctx, "[User] 删除前已撤销个人 115 账号 userID=%s", user.ID)
 	if s.closePendingPayments == nil || s.closePendingPayments(ctx, user.ID) != nil {
 		return ErrUserPendingPaymentsClose
 	}
@@ -624,8 +624,8 @@ func closeUserPendingPayments(ctx context.Context, userID string) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("[User] 删除前已收口待支付订单 userID=%s expired=%d stripeSessions=%d", userID, expired, len(sessionIDs))
-	paymentpkg.ExpireStripeCheckoutSessions(sessionIDs)
+	logging.InfoCtx(ctx, "[User] 删除前已收口待支付订单 userID=%s expired=%d stripeSessions=%d", userID, expired, len(sessionIDs))
+	paymentpkg.ExpireStripeCheckoutSessions(ctx, sessionIDs)
 	return nil
 }
 

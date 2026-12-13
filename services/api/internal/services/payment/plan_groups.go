@@ -1,14 +1,15 @@
 package payment
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -412,7 +413,7 @@ func planGroupManagedUsersQuery(database *gorm.DB, key string) *gorm.DB {
 		Where(`COALESCE(users."plan_group", default_pg.key) = ?`, key)
 }
 
-func (s *PaymentService) CreatePlanGroup(req *CreatePlanGroupRequest) (*PlanGroupView, error) {
+func (s *PaymentService) CreatePlanGroup(ctx context.Context, req *CreatePlanGroupRequest) (*PlanGroupView, error) {
 	key, err := NormalizePlanGroupKey(req.Key, false)
 	if err != nil {
 		return nil, err
@@ -506,13 +507,13 @@ func (s *PaymentService) CreatePlanGroup(req *CreatePlanGroupRequest) (*PlanGrou
 		return nil, errors.New("创建套餐分组失败")
 	}
 	if current := view.boundP115AccountID(); current != "" {
-		log.Printf("[PlanGroup] 115 播放账号绑定变更 planGroup=%s p115PlaybackMode=%s previousAccountId= accountId=%s",
+		logging.InfoCtx(ctx, "[PlanGroup] 115 播放账号绑定变更 planGroup=%s p115PlaybackMode=%s previousAccountId= accountId=%s",
 			group.Key, group.P115PlaybackMode, current)
 	}
 	return &view, nil
 }
 
-func (s *PaymentService) UpdatePlanGroup(key string, req *UpdatePlanGroupRequest) (*PlanGroupView, error) {
+func (s *PaymentService) UpdatePlanGroup(ctx context.Context, key string, req *UpdatePlanGroupRequest) (*PlanGroupView, error) {
 	normalizedKey, err := NormalizePlanGroupKey(key, false)
 	if err != nil {
 		return nil, err
@@ -619,7 +620,7 @@ func (s *PaymentService) UpdatePlanGroup(key string, req *UpdatePlanGroupRequest
 		return nil, errors.New("更新套餐分组失败")
 	}
 	if current := view.boundP115AccountID(); current != previousP115AccountID {
-		log.Printf("[PlanGroup] 115 播放账号绑定变更 planGroup=%s p115PlaybackMode=%s previousAccountId=%s accountId=%s",
+		logging.InfoCtx(ctx, "[PlanGroup] 115 播放账号绑定变更 planGroup=%s p115PlaybackMode=%s previousAccountId=%s accountId=%s",
 			group.Key, group.P115PlaybackMode, previousP115AccountID, current)
 	}
 	return &view, nil

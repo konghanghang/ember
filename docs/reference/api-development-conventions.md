@@ -400,16 +400,16 @@ compat 不允许用于：
 
 ### 8.3 火忘式异步通知
 
-- 不阻塞主流程的异步通知统一使用 `internal/async.SafeGo(name, fn)`；调用方已有 `ctx` 时使用 `SafeGoCtx(ctx, name, fn)`，新 goroutine 继承 traceId，不继承取消与超时
+- 不阻塞主流程的异步通知统一使用 `async.SafeGoCtx(ctx, name, fn)`，新 goroutine 继承 traceId，不继承取消与超时
 - 允许 fire-and-forget，但必须由统一封装接管 panic recover 和结构化日志
 - 不允许在 handler / service 里直接裸起 goroutine
 
 ### 8.4 带上下文的日志
 
-- 能拿到 `ctx` 的代码使用 `logging.InfoCtx(ctx, ...)` / `logging.DebugCtx(ctx, ...)`，日志首行末尾自动追加 `traceId`
+- 业务日志使用 `logging.InfoCtx(ctx, ...)` / `logging.DebugCtx(ctx, ...)`，日志首行末尾自动追加 `traceId`
 - handler 把 `c.Request.Context()` 向下传递；新增的 `ctx` 参数只用于携带 traceId 时，下层原本不随请求取消的调用使用 `context.WithoutCancel(ctx)`
-- 迁移期间拿不到 `ctx` 的调用方传 `context.TODO()`，不新增 `context.Background()`
-- 已迁移的目录不得再出现 `log.Printf` / `log.Println` 与无上下文的 `logging.Infof` / `Debugf`，由 `internal/logging/usage_check_test.go` 检查；迁移完一个目录后从该测试的待迁移名单中删除
+- 定时任务通过 `addCronFunc` 注册，每次运行独立生成 traceId。多方合并请求沿用首个发起者的上下文，跨请求去抖按非空批次生成新标识
+- `internal/logging/usage_check_test.go` 检查直接调用的 `log.Print*`、`logging.Infof` / `Debugf` 和 `context.TODO()`。日志包、Playback Gateway 与指定初始化、迁移、关闭函数除外，注册到调度器的任务闭包仍须检查
 
 ### 8.5 标识与密钥生成
 

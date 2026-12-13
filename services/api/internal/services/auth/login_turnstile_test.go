@@ -43,7 +43,7 @@ func TestVerifyTurnstileForLogin(t *testing.T) {
 			turnstileVerifier: verifier,
 		}
 
-		err := service.verifyTurnstileForLogin(&LoginRequest{})
+		err := service.verifyTurnstileForLogin(context.Background(), &LoginRequest{})
 		if err != nil {
 			t.Fatalf("expected no error when disabled, got %v", err)
 		}
@@ -61,7 +61,7 @@ func TestVerifyTurnstileForLogin(t *testing.T) {
 			turnstileVerifier: verifier,
 		}
 
-		err := service.verifyTurnstileForLogin(&LoginRequest{TurnstileToken: "token"})
+		err := service.verifyTurnstileForLogin(context.Background(), &LoginRequest{TurnstileToken: "token"})
 		if !errors.Is(err, ErrTurnstileValidationFailed) {
 			t.Fatalf("expected ErrTurnstileValidationFailed, got %v", err)
 		}
@@ -85,7 +85,7 @@ func TestVerifyTurnstileForLogin(t *testing.T) {
 			turnstileVerifier: verifier,
 		}
 
-		err := service.verifyTurnstileForLogin(&LoginRequest{
+		err := service.verifyTurnstileForLogin(context.Background(), &LoginRequest{
 			TurnstileToken: "token",
 			ClientIP:       "10.0.0.1",
 		})
@@ -112,10 +112,9 @@ func TestVerifyTurnstileForLogin(t *testing.T) {
 		traceKey := testContextKey("trace-id")
 		ctx := context.WithValue(context.Background(), traceKey, "trace-123")
 
-		err := service.verifyTurnstileForLogin(&LoginRequest{
+		err := service.verifyTurnstileForLogin(ctx, &LoginRequest{
 			TurnstileToken: "turnstile_token",
 			ClientIP:       "127.0.0.1",
-			RequestContext: ctx,
 		})
 		if err != nil {
 			t.Fatalf("expected verify success, got %v", err)

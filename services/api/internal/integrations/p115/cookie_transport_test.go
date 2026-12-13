@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // TestCookieHTTPClientsShareBoundedTransport keeps every Cookie client on one
@@ -109,7 +111,10 @@ func (c *countingIdleCloser) calls() int {
 func TestDynamicCookieProxyClosesIdleConnectionsAndLogsRedactedOnChange(t *testing.T) {
 	closer := &countingIdleCloser{}
 	var logs []string
-	proxyState := &dynamicCookieProxy{logf: func(format string, args ...interface{}) {
+	proxyState := &dynamicCookieProxy{logf: func(ctx context.Context, format string, args ...interface{}) {
+		if got := logging.TraceID(ctx); got != "proxy-test" {
+			t.Errorf("proxy traceId=%q, want proxy-test", got)
+		}
 		logs = append(logs, fmt.Sprintf(format, args...))
 	}}
 	current := "http://user:top-secret@proxy.example.com:7890"
@@ -117,7 +122,7 @@ func TestDynamicCookieProxyClosesIdleConnectionsAndLogsRedactedOnChange(t *testi
 	if closer.calls() != 1 {
 		t.Fatalf("setProvider closeIdle calls = %d, want 1", closer.calls())
 	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://webapi.115.com/files", nil)
+	req, err := http.NewRequestWithContext(logging.WithTraceID(t.Context(), "proxy-test"), http.MethodGet, "https://webapi.115.com/files", nil)
 	if err != nil {
 		t.Fatalf("http.NewRequestWithContext() error = %v", err)
 	}
@@ -171,7 +176,7 @@ func TestDynamicCookieProxyIgnoresEnvironmentProxy(t *testing.T) {
 		t.Fatalf("unbound Proxy() = %v, %v; want direct", got, err)
 	}
 
-	proxyState := &dynamicCookieProxy{logf: func(string, ...interface{}) {}}
+	proxyState := &dynamicCookieProxy{logf: func(context.Context, string, ...interface{}) {}}
 	bound := newCookieTransportWithProxy(proxyState)
 	proxyState.setProvider(func(context.Context) (string, error) { return "", nil }, bound)
 	if got, err := bound.Proxy(req); err != nil || got != nil {
@@ -190,7 +195,7 @@ func TestCookieAdapterPreservesProxyConfigSentinel(t *testing.T) {
 		{"invalid url", func(context.Context) (string, error) { return "not a proxy url", nil }},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			proxyState := &dynamicCookieProxy{logf: func(string, ...interface{}) {}}
+			proxyState := &dynamicCookieProxy{logf: func(context.Context, string, ...interface{}) {}}
 			transport := newCookieTransportWithProxy(proxyState)
 			proxyState.setProvider(test.provider, transport)
 			client := &http.Client{Transport: transport, Timeout: cookieHTTPClientTimeout}

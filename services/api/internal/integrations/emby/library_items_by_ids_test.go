@@ -1,6 +1,8 @@
 package emby
 
 import (
+	"context"
+
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -60,7 +62,7 @@ func TestGetItemsByIDsBatchesAndDeduplicates(t *testing.T) {
 		client:  server.Client(),
 	}
 
-	items, err := s.GetItemsByIDs(itemIDs)
+	items, err := s.GetItemsByIDs(context.Background(), itemIDs)
 	if err != nil {
 		t.Fatalf("expected no error, got: %v", err)
 	}
@@ -141,7 +143,7 @@ func TestGetItemsByIDsReturnsPartialResultsWhenSomeBatchesFail(t *testing.T) {
 		itemIDs = append(itemIDs, "item_"+strconv.Itoa(i))
 	}
 
-	items, err := s.GetItemsByIDs(itemIDs)
+	items, err := s.GetItemsByIDs(context.Background(), itemIDs)
 	if err == nil {
 		t.Fatal("expected partial failure error, got nil")
 	}
@@ -183,7 +185,7 @@ func TestGetItemsByIDsFailsWhenAllBatchesFail(t *testing.T) {
 		client:  server.Client(),
 	}
 
-	items, err := s.GetItemsByIDs([]string{"item_1", "item_2"})
+	items, err := s.GetItemsByIDs(context.Background(), []string{"item_1", "item_2"})
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}

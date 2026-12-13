@@ -2,6 +2,7 @@ package payment
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"net/http/httptest"
 	"testing"
@@ -15,7 +16,7 @@ func TestHandleWebhookRejectsOversizedBody(t *testing.T) {
 		stripeWebhookMaxBodyBytes + 1: ErrStripeWebhookTooLarge,
 	} {
 		req := httptest.NewRequest("POST", "/webhooks/stripe", bytes.NewReader(make([]byte, size)))
-		if err := (&PaymentService{}).HandleWebhook(req); !errors.Is(err, want) {
+		if err := (&PaymentService{}).HandleWebhook(context.Background(), req); !errors.Is(err, want) {
 			t.Fatalf("size=%d err=%v, want %v", size, err, want)
 		}
 	}

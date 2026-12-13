@@ -43,13 +43,13 @@ func TestIntegrationBillingRenewalsAccumulateWithRowLocks(t *testing.T) {
 	go func() {
 		defer wait.Done()
 		<-start
-		_, err := redemptionpkg.NewRedemptionService().RedeemCode(target.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code})
+		_, err := redemptionpkg.NewRedemptionService().RedeemCode(t.Context(), target.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code})
 		errs <- err
 	}()
 	go func() {
 		defer wait.Done()
 		<-start
-		_, err := userpkg.NewUserService().ExtendExpiry(target.ID, 5)
+		_, err := userpkg.NewUserService().ExtendExpiry(t.Context(), target.ID, 5)
 		errs <- err
 	}()
 	close(start)

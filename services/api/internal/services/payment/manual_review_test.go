@@ -28,7 +28,7 @@ func TestPaidOrderCoveredByPermanentAccessRequiresReview(t *testing.T) {
 	mock.ExpectExec(`UPDATE "payments" SET "manual_review_reason"=\$1,"paid_at"=\$2,"status"=\$3,"stripe_payment_intent_id"=\$4,"updated_at"=\$5 WHERE id = \$6`).WithArgs("already_owned", sqlmock.AnyArg(), models.PaymentManualReview, "pi_covered", sqlmock.AnyArg(), payment.ID).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	service := &PaymentService{loadTimezone: func() *time.Location { return time.UTC }}
-	if err := service.fulfillPayment(payment.StripeSessionID, "pi_covered", time.Now(), nil); err != nil {
+	if err := service.fulfillPayment(context.Background(), payment.StripeSessionID, "pi_covered", time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

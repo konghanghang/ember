@@ -181,7 +181,7 @@ func TestExtendExpiryWithDBLocksUserAndCommitsRenewal(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	user, err := (&UserService{}).extendExpiryWithDB("user_1", 14)
+	user, err := (&UserService{}).extendExpiryWithDB(context.Background(), "user_1", 14)
 	if err != nil {
 		t.Fatalf("extendExpiryWithDB(): %v", err)
 	}
@@ -208,7 +208,7 @@ func TestExtendExpiryWithDBRollsBackWhenUpdateFails(t *testing.T) {
 		WillReturnError(errors.New("update failed"))
 	mock.ExpectRollback()
 
-	user, err := (&UserService{}).extendExpiryWithDB("user_1", 14)
+	user, err := (&UserService{}).extendExpiryWithDB(context.Background(), "user_1", 14)
 	if err == nil {
 		t.Fatalf("expected update error, got user=%+v", user)
 	}
@@ -586,10 +586,10 @@ func TestSyncEmbyPolicyRecordsFailureWithoutFailingCommittedMutation(t *testing.
 	var recordedReason string
 	var recordedCause error
 	service := NewUserServiceWithDeps(UserServiceDeps{
-		ApplyPolicy: func(userID, reason string) error {
+		ApplyPolicy: func(_ context.Context, userID, reason string) error {
 			return cause
 		},
-		RecordPolicyFailure: func(userID, reason string, err error) error {
+		RecordPolicyFailure: func(_ context.Context, userID, reason string, err error) error {
 			recordedUserID = userID
 			recordedReason = reason
 			recordedCause = err
@@ -597,7 +597,7 @@ func TestSyncEmbyPolicyRecordsFailureWithoutFailingCommittedMutation(t *testing.
 		},
 	})
 
-	err := service.syncEmbyPolicy(&models.User{ID: "user_1", EmbyID: "emby_1"}, "admin_plan_group_update")
+	err := service.syncEmbyPolicy(context.Background(), &models.User{ID: "user_1", EmbyID: "emby_1"}, "admin_plan_group_update")
 
 	if err != nil {
 		t.Fatalf("expected recorded policy failure to be downgraded, got %v", err)
@@ -611,15 +611,15 @@ func TestSyncEmbyPolicyReturnsErrorWhenFailureRecordFails(t *testing.T) {
 	cause := errors.New("policy write failed")
 	recordErr := errors.New("database unavailable")
 	service := NewUserServiceWithDeps(UserServiceDeps{
-		ApplyPolicy: func(userID, reason string) error {
+		ApplyPolicy: func(_ context.Context, userID, reason string) error {
 			return cause
 		},
-		RecordPolicyFailure: func(userID, reason string, err error) error {
+		RecordPolicyFailure: func(_ context.Context, userID, reason string, err error) error {
 			return recordErr
 		},
 	})
 
-	err := service.syncEmbyPolicy(&models.User{ID: "user_1", EmbyID: "emby_1"}, "admin_plan_group_update")
+	err := service.syncEmbyPolicy(context.Background(), &models.User{ID: "user_1", EmbyID: "emby_1"}, "admin_plan_group_update")
 
 	if err == nil {
 		t.Fatalf("expected sync error when failure record fails")

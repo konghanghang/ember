@@ -4,10 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -52,11 +52,7 @@ func appendLimitedFailedUser(items []map[string]interface{}, value map[string]in
 	return append(items, value)
 }
 
-// CheckExpiredUsers 检查并禁用过期用户
-func (s *SystemService) CheckExpiredUsers() (*CheckExpiredUsersResult, error) {
-	return s.CheckExpiredUsersWithContext(context.Background())
-}
-
+// CheckExpiredUsersWithContext 检查并禁用过期用户。
 func (s *SystemService) CheckExpiredUsersWithContext(ctx context.Context) (*CheckExpiredUsersResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -92,12 +88,12 @@ func (s *SystemService) CheckExpiredUsersWithContext(ctx context.Context) (*Chec
 		return nil, fmt.Errorf("查询过期用户失败: %w", err)
 	}
 
-	log.Printf("[Cron] 发现 %d 个待封禁过期用户", totalExpired)
+	logging.InfoCtx(ctx, "[Cron] 发现 %d 个待封禁过期用户", totalExpired)
 
 	for _, user := range expiredUsers {
 		if err := ctx.Err(); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-				log.Printf("[Cron] 过期用户检查被中断：processed=%d disabled=%d err=%v", processedCount, disabledCount, err)
+				logging.InfoCtx(ctx, "[Cron] 过期用户检查被中断：processed=%d disabled=%d err=%v", processedCount, disabledCount, err)
 				return &CheckExpiredUsersResult{
 					FallbackCount:    fallbackCount,
 					DisabledCount:    disabledCount,
@@ -117,7 +113,7 @@ func (s *SystemService) CheckExpiredUsersWithContext(ctx context.Context) (*Chec
 		current, changed, err := s.reconcileUser(ctx, user.ID, cutoff)
 		if err != nil {
 			errMessages = appendLimitedString(errMessages, fmt.Sprintf("重算用户 %s 权益失败", user.Username), &failureTruncated, maxCheckExpiredUsersErrors)
-			log.Printf("[Cron] 权益重算失败 userId=%s err=%v", user.ID, err)
+			logging.InfoCtx(ctx, "[Cron] 权益重算失败 userId=%s err=%v", user.ID, err)
 			continue
 		}
 		// A migrated overdue user may already have a denied local projection while
@@ -126,24 +122,24 @@ func (s *SystemService) CheckExpiredUsersWithContext(ctx context.Context) (*Chec
 			continue
 		}
 		if current.ResourceAccessGranted {
-			if err := s.applyExpiredPolicy(current.ID); err != nil {
+			if err := s.applyExpiredPolicy(ctx, current.ID); err != nil {
 				errMessages = appendLimitedString(errMessages, fmt.Sprintf("用户 %s 回退权限同步失败", user.Username), &failureTruncated, maxCheckExpiredUsersErrors)
-				log.Printf("[Cron] 回退同步失败 userId=%s err=%v", user.ID, err)
+				logging.InfoCtx(ctx, "[Cron] 回退同步失败 userId=%s err=%v", user.ID, err)
 				continue
 			}
 			fallbackCount++
-			log.Printf("[Cron] 用户权益已回退 userId=%s", user.ID)
+			logging.InfoCtx(ctx, "[Cron] 用户权益已回退 userId=%s", user.ID)
 			continue
 		}
 
-		if err := s.applyExpiredPolicy(user.ID); err != nil {
+		if err := s.applyExpiredPolicy(ctx, user.ID); err != nil {
 			errorMsg := fmt.Sprintf("禁用用户 %s 失败: %v", user.Username, err)
 			errMessages = appendLimitedString(errMessages, errorMsg, &failureTruncated, maxCheckExpiredUsersErrors)
 			failedUsers = appendLimitedFailedUser(failedUsers, map[string]interface{}{
 				"username": user.Username,
 				"error":    err.Error(),
 			}, &failureTruncated, maxCheckExpiredUsersFailedUsers)
-			log.Printf("[Cron] %s", errorMsg)
+			logging.InfoCtx(ctx, "[Cron] %s", errorMsg)
 			continue
 		}
 
@@ -158,10 +154,10 @@ func (s *SystemService) CheckExpiredUsersWithContext(ctx context.Context) (*Chec
 			Email:     user.Email,
 			ExpiresAt: expiresAtStr,
 		})
-		log.Printf("[Cron] 已禁用用户: %s (%s)", user.Username, user.ID)
+		logging.InfoCtx(ctx, "[Cron] 已禁用用户: %s (%s)", user.Username, user.ID)
 	}
 
-	log.Printf("[Cron] 定时任务完成，新封禁 %d 个，处理 %d 个过期用户", disabledCount, processedCount)
+	logging.InfoCtx(ctx, "[Cron] 定时任务完成，新封禁 %d 个，处理 %d 个过期用户", disabledCount, processedCount)
 
 	return &CheckExpiredUsersResult{
 		FallbackCount:    fallbackCount,

@@ -34,11 +34,11 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-13，`docs/plan/` 共 9 份现行实施稿，6 份待开发或待确认，1 份实施中，2 份已部署待补验收。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
+截至 2026-12-13，`docs/plan/` 共 9 份现行实施稿，6 份待开发或待确认，1 份已实现待部署，2 份已部署待补验收。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 共享车位](./architecture/p115-shared-seats.md)（口径已确认，待开发；分两期：第一期私家车位，乘客路由到车主个人账号、两侧保留期；第二期公共车位，排队分配、逐日结算延长车主权益、车主账号故障换车）
-- [日志链路 traceId](./architecture/request-trace-id.md)（实施中，批次 1 已随 `v2.7.0` 发布，批次 2–9 待实施）
+- [日志链路 traceId](./architecture/request-trace-id.md)（批次 1 已发布，批次 2–9 已实现，待部署与跨服务验收）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [Telegram 配置按职责重新归位](./console-admin/telegram-settings-regroup.md)（已部署，入群验证配置保存及读取有接口记录，待浏览器确认页面归属与刷新结果）
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）

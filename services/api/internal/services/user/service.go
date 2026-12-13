@@ -4,18 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	emailpkg "github.com/konghang/ember/backend/internal/services/email"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
+	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
@@ -23,16 +23,16 @@ import (
 )
 
 type emailVerifier interface {
-	VerifyCode(email, code, codeType string) error
-	CheckCode(email, code, codeType string) error
-	ConsumeCodeTx(tx *gorm.DB, email, code, codeType string) error
+	VerifyCode(ctx context.Context, email, code, codeType string) error
+	CheckCode(ctx context.Context, email, code, codeType string) error
+	ConsumeCodeTx(ctx context.Context, tx *gorm.DB, email, code, codeType string) error
 	IsRegistrationEmailAllowed(email string) error
 }
 
 type embyClient interface {
 	AuthenticateUser(username, password string) (*embyint.EmbyUser, error)
 	UpdateUserPassword(embyUserID, newPassword string) error
-	CreateEmbyUser(username, password string) (*embyint.EmbyUser, error)
+	CreateEmbyUser(ctx context.Context, username, password string) (*embyint.EmbyUser, error)
 	GetUserPolicyRaw(embyUserID string) (map[string]any, error)
 	PatchUserPolicyFields(targetUserID string, sourcePolicy map[string]any, fields []string) error
 	DeleteUser(embyUserID string) error
@@ -44,21 +44,21 @@ type UserServiceDeps struct {
 	FindUserByID              func(userID string) (*models.User, error)
 	FindUserByUsername        func(username string) (*models.User, error)
 	FindUserByEmail           func(email string) (*models.User, error)
-	CreateUser                func(user *models.User) error
+	CreateUser                func(ctx context.Context, user *models.User) error
 	GetPlanGroupByKey         func(key string) (*models.PlanGroup, error)
 	SaveUser                  func(user *models.User) error
 	DeleteUserRecord          func(user *models.User) error
 	UpdateUserActive          func(userID string, isActive bool) error
-	ExtendExpiryStore         func(userID string, days int) (*models.User, error)
+	ExtendExpiryStore         func(ctx context.Context, userID string, days int) (*models.User, error)
 	GetUserViewByID           func(userID string) (*UserView, error)
-	UpdateEmailWithCode       func(userID, newEmail, code string) error
+	UpdateEmailWithCode       func(ctx context.Context, userID, newEmail, code string) error
 	Compensation              *accountpkg.EmbyCompensation
 	NewCompensation           func() *accountpkg.EmbyCompensation
-	ApplyPolicy               func(userID, reason string) error
-	RecordPolicyFailure       func(userID, reason string, cause error) error
+	ApplyPolicy               func(ctx context.Context, userID, reason string) error
+	RecordPolicyFailure       func(ctx context.Context, userID, reason string, cause error) error
 	RevokeUserTokens          func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
 	RevokePersonalP115Account func(context.Context, string) error
-	ApplyDefaultViewOrder     func(user *models.User)
+	ApplyDefaultViewOrder     func(ctx context.Context, user *models.User)
 }
 
 // UserService 用户服务
@@ -68,22 +68,22 @@ type UserService struct {
 	findUserByID              func(userID string) (*models.User, error)
 	findUserByUsername        func(username string) (*models.User, error)
 	findUserByEmail           func(email string) (*models.User, error)
-	createUser                func(user *models.User) error
+	createUser                func(ctx context.Context, user *models.User) error
 	getPlanGroupByKey         func(key string) (*models.PlanGroup, error)
 	saveUser                  func(user *models.User) error
 	deleteUserRecord          func(user *models.User) error
 	updateUserActive          func(userID string, isActive bool) error
-	extendExpiryStore         func(userID string, days int) (*models.User, error)
+	extendExpiryStore         func(ctx context.Context, userID string, days int) (*models.User, error)
 	getUserViewByID           func(userID string) (*UserView, error)
-	updateEmailWithCode       func(userID, newEmail, code string) error
+	updateEmailWithCode       func(ctx context.Context, userID, newEmail, code string) error
 	compensation              *accountpkg.EmbyCompensation
 	newCompensation           func() *accountpkg.EmbyCompensation
-	applyPolicy               func(userID, reason string) error
-	recordPolicyFailure       func(userID, reason string, cause error) error
+	applyPolicy               func(ctx context.Context, userID, reason string) error
+	recordPolicyFailure       func(ctx context.Context, userID, reason string, cause error) error
 	revokeUserTokens          func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
 	revokePersonalP115Account func(context.Context, string) error
 	closePendingPayments      func(context.Context, string) error
-	applyDefaultViewOrder     func(user *models.User)
+	applyDefaultViewOrder     func(ctx context.Context, user *models.User)
 }
 
 func NewUserService() *UserService {
@@ -152,7 +152,7 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 		}
 	}
 	if service.createUser == nil {
-		service.createUser = func(user *models.User) error {
+		service.createUser = func(ctx context.Context, user *models.User) error {
 			return db.DB.Transaction(func(tx *gorm.DB) error {
 				if err := tx.Create(user).Error; err != nil {
 					return err
@@ -164,7 +164,7 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 				if user.ExpiresAt == nil {
 					target.ValidityType = entitlementpkg.Permanent
 				}
-				return entitlementpkg.AdjustLocked(tx, user, target, false, "admin-create:"+user.ID, "admin:create", time.Now())
+				return entitlementpkg.AdjustLocked(ctx, tx, user, target, false, "admin-create:"+user.ID, "admin:create", time.Now())
 			})
 		}
 	}
@@ -211,13 +211,13 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 		}
 	}
 	if service.applyPolicy == nil {
-		service.applyPolicy = func(userID, reason string) error {
-			return policypkg.NewService(service.newEmbyClient()).ApplyEffectiveUserPolicy(userID, reason)
+		service.applyPolicy = func(ctx context.Context, userID, reason string) error {
+			return policypkg.NewService(service.newEmbyClient()).ApplyEffectiveUserPolicy(ctx, userID, reason)
 		}
 	}
 	if service.recordPolicyFailure == nil {
-		service.recordPolicyFailure = func(userID, reason string, cause error) error {
-			return policypkg.NewService(service.newEmbyClient()).RecordUserPolicySyncFailure(userID, reason, cause)
+		service.recordPolicyFailure = func(ctx context.Context, userID, reason string, cause error) error {
+			return policypkg.NewService(service.newEmbyClient()).RecordUserPolicySyncFailure(ctx, userID, reason, cause)
 		}
 	}
 	if service.revokeUserTokens == nil {
@@ -248,10 +248,10 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 }
 
 // scheduleDefaultViewOrder 异步为新用户写入全局默认媒体库顺序，失败只记日志。
-func scheduleDefaultViewOrder(user *models.User) {
+func scheduleDefaultViewOrder(ctx context.Context, user *models.User) {
 	target := policypkg.ViewOrderTargetUser{ID: user.ID, Username: user.Username, EmbyID: user.EmbyID, PlanGroup: user.PlanGroup}
-	async.SafeGo("user.applyDefaultViewOrder", func() {
-		policypkg.GetSharedDefaultViewOrderService().ApplyToNewUser(target)
+	async.SafeGoCtx(ctx, "user.applyDefaultViewOrder", func(ctx context.Context) {
+		policypkg.GetSharedDefaultViewOrderService().ApplyToNewUser(ctx, target)
 	})
 }
 
@@ -284,21 +284,21 @@ func normalizePlanGroupUpdate(raw string) (string, error) {
 // syncEmbyPolicy 为已持久化用户应用统一计算后的 Emby Policy。
 // 同步失败但失败任务记录成功时，已提交的本地变更仍应对前端返回成功；
 // 只有失败任务也记录失败，才需要把错误继续上抛给调用方。
-func (s *UserService) syncEmbyPolicy(user *models.User, reason string) error {
+func (s *UserService) syncEmbyPolicy(ctx context.Context, user *models.User, reason string) error {
 	if user.EmbyID == "" {
 		return nil
 	}
 	if user.ID == "" || s.applyPolicy == nil {
 		return nil
 	}
-	if err := s.applyPolicy(user.ID, reason); err != nil {
+	if err := s.applyPolicy(ctx, user.ID, reason); err != nil {
 		if s.recordPolicyFailure == nil {
 			return fmt.Errorf("同步 Emby 用户策略失败：%w；未配置同步失败任务记录器", err)
 		}
-		if recordErr := s.recordPolicyFailure(user.ID, reason, err); recordErr != nil {
+		if recordErr := s.recordPolicyFailure(ctx, user.ID, reason, err); recordErr != nil {
 			return fmt.Errorf("同步 Emby 用户策略失败：%w；记录同步失败任务失败：%v", err, recordErr)
 		}
-		log.Printf("[User] Emby Policy 同步失败，已记录单用户失败任务: userID=%s reason=%s", user.ID, reason)
+		logging.InfoCtx(ctx, "[User] Emby Policy 同步失败，已记录单用户失败任务: userID=%s reason=%s", user.ID, reason)
 		return nil
 	}
 	refreshed, err := s.findUserByID(user.ID)

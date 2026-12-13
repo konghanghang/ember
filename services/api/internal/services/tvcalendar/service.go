@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -18,6 +17,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -52,7 +52,7 @@ var tvCalendarSyncCoordinator = struct {
 	calls: make(map[string]*tvCalendarSyncCall),
 }
 
-func tvCalendarWeekSyncLockKey(weekStart time.Time, tmdbID *string, force bool) string {
+func tvCalendarWeekSyncLockKey(ctx context.Context, weekStart time.Time, tmdbID *string, force bool) string {
 	scope := "all"
 	if tmdbID != nil && strings.TrimSpace(*tmdbID) != "" {
 		scope = "tmdb:" + strings.TrimSpace(*tmdbID)
@@ -63,7 +63,7 @@ func tvCalendarWeekSyncLockKey(weekStart time.Time, tmdbID *string, force bool) 
 	}
 	return fmt.Sprintf(
 		"tv-calendar:sync:%s:%s:%s",
-		normalizeTVCalendarWeekStart(weekStart).Format("2006-01-02"),
+		normalizeTVCalendarWeekStart(ctx, weekStart).Format("2006-01-02"),
 		scope,
 		mode,
 	)
@@ -288,7 +288,7 @@ func normalizeDateUTC(t time.Time) time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
 }
 
-func loadTVCalendarLocation() *time.Location {
+func loadTVCalendarLocation(ctx context.Context) *time.Location {
 	configService := configpkg.NewConfigService()
 	tzName := strings.TrimSpace(configService.GetString("CRON_TIMEZONE"))
 	if tzName == "" {
@@ -300,13 +300,13 @@ func loadTVCalendarLocation() *time.Location {
 		return loc
 	}
 
-	log.Printf("[TV Calendar] 时区 %q 无效，回退到 %s: %v", tzName, tvCalendarDefaultTimezone, err)
+	logging.InfoCtx(ctx, "[TV Calendar] 时区 %q 无效，回退到 %s: %v", tzName, tvCalendarDefaultTimezone, err)
 	defaultLocation, defaultErr := time.LoadLocation(tvCalendarDefaultTimezone)
 	if defaultErr == nil {
 		return defaultLocation
 	}
 
-	log.Printf("[TV Calendar] 默认时区 %q 加载失败，回退 UTC: %v", tvCalendarDefaultTimezone, defaultErr)
+	logging.InfoCtx(ctx, "[TV Calendar] 默认时区 %q 加载失败，回退 UTC: %v", tvCalendarDefaultTimezone, defaultErr)
 	return time.UTC
 }
 
@@ -334,8 +334,8 @@ func normalizeTVCalendarWeekStartInLocation(t time.Time, loc *time.Location) tim
 	return time.Date(startYear, startMonth, startDay, 0, 0, 0, 0, time.UTC)
 }
 
-func normalizeTVCalendarWeekStart(t time.Time) time.Time {
-	return normalizeTVCalendarWeekStartInLocation(t, loadTVCalendarLocation())
+func normalizeTVCalendarWeekStart(ctx context.Context, t time.Time) time.Time {
+	return normalizeTVCalendarWeekStartInLocation(t, loadTVCalendarLocation(ctx))
 }
 
 func tvCalendarWeekEnd(weekStart time.Time) time.Time {
@@ -414,8 +414,8 @@ func ParseTVCalendarWeekOffset(value string) (int, error) {
 	return offset, nil
 }
 
-func ParseTVCalendarWeekDate(weekDateValue, weekOffsetValue string) (time.Time, error) {
-	loc := loadTVCalendarLocation()
+func ParseTVCalendarWeekDate(ctx context.Context, weekDateValue, weekOffsetValue string) (time.Time, error) {
+	loc := loadTVCalendarLocation(ctx)
 	if raw := strings.TrimSpace(weekDateValue); raw != "" {
 		date, err := ParseTVCalendarDate(raw)
 		if err != nil {
@@ -443,8 +443,8 @@ func ParseTVCalendarDate(value string) (time.Time, error) {
 	return normalizeDateUTC(t), nil
 }
 
-func DefaultTVCalendarDateRange() (time.Time, time.Time) {
-	now := currentCalendarDateInLocation(time.Now().UTC(), loadTVCalendarLocation())
+func DefaultTVCalendarDateRange(ctx context.Context) (time.Time, time.Time) {
+	now := currentCalendarDateInLocation(time.Now().UTC(), loadTVCalendarLocation(ctx))
 	return now.AddDate(0, 0, -7), now.AddDate(0, 0, 30)
 }
 
@@ -452,8 +452,8 @@ func tvCalendarWeekStartFromOffset(offset int, now time.Time, loc *time.Location
 	return normalizeTVCalendarWeekStartInLocation(now, loc).AddDate(0, 0, offset*7)
 }
 
-func tvCalendarWeekRange(weekStart time.Time) (time.Time, time.Time) {
-	start := normalizeTVCalendarWeekStart(weekStart)
+func tvCalendarWeekRange(ctx context.Context, weekStart time.Time) (time.Time, time.Time) {
+	start := normalizeTVCalendarWeekStart(ctx, weekStart)
 	end := start.AddDate(0, 0, 6)
 	return start, end
 }
@@ -731,7 +731,7 @@ func (s *TVCalendarService) correctCurrentWeekReadyItems(
 
 	sourceMap, err := s.loadSourceMap(candidateTmdbIDs)
 	if err != nil {
-		log.Printf("[TV Calendar] 当前周 ready 校正跳过：加载追剧源失败: %v", err)
+		logging.InfoCtx(ctx, "[TV Calendar] 当前周 ready 校正跳过：加载追剧源失败: %v", err)
 		return items
 	}
 
@@ -762,7 +762,7 @@ func (s *TVCalendarService) correctCurrentWeekReadyItems(
 		defaultDebouncer.Push(correction)
 	}
 
-	log.Printf("[TV Calendar] 当前周 ready 校正完成: visibleRange=%s~%s corrected=%d", start.Format("2006-01-02"), end.Format("2006-01-02"), len(corrections))
+	logging.InfoCtx(ctx, "[TV Calendar] 当前周 ready 校正完成: visibleRange=%s~%s corrected=%d", start.Format("2006-01-02"), end.Format("2006-01-02"), len(corrections))
 	return correctedItems
 }
 
@@ -796,7 +796,7 @@ func (s *TVCalendarService) loadReadyEpisodesBySeries(ctx context.Context, candi
 
 			readyEpisodes, _, _, fetchErr := s.fetchReadyEpisodesForSeries(ctx, seriesID)
 			if fetchErr != nil {
-				log.Printf("[TV Calendar] 当前周 ready 校正跳过：seriesId=%s err=%v", seriesID, fetchErr)
+				logging.InfoCtx(ctx, "[TV Calendar] 当前周 ready 校正跳过：seriesId=%s err=%v", seriesID, fetchErr)
 				return
 			}
 
@@ -852,7 +852,7 @@ func (s *TVCalendarService) loadSourceMap(tmdbIDs []string) (map[string]models.T
 	return result, nil
 }
 
-func (s *TVCalendarService) loadSourcesForSync(tmdbID *string, force bool) ([]models.TVCalendarSource, error) {
+func (s *TVCalendarService) loadSourcesForSync(ctx context.Context, tmdbID *string, force bool) ([]models.TVCalendarSource, error) {
 	if tmdbID != nil && strings.TrimSpace(*tmdbID) != "" {
 		trimmed := strings.TrimSpace(*tmdbID)
 		var source models.TVCalendarSource
@@ -896,7 +896,7 @@ func (s *TVCalendarService) loadSourcesForSync(tmdbID *string, force bool) ([]mo
 				prioritized = append(prioritized, source)
 			}
 		}
-		log.Printf("[TV Calendar] loadSourcesForSync 24h 增量路径：活跃剧=%d 总剧数=%d", len(prioritized), len(sources))
+		logging.InfoCtx(ctx, "[TV Calendar] loadSourcesForSync 24h 增量路径：活跃剧=%d 总剧数=%d", len(prioritized), len(sources))
 		return prioritized, nil
 	}
 
@@ -1213,15 +1213,15 @@ func (s *TVCalendarService) fetchTMDBJSON(ctx context.Context, cacheKey, request
 
 func (s *TVCalendarService) SyncWeek(ctx context.Context, weekStart time.Time, tmdbID *string, force bool) (int, error) {
 	s.refreshConfig()
-	loc := loadTVCalendarLocation()
+	loc := loadTVCalendarLocation(ctx)
 	normalizedWeekStart := normalizeTVCalendarWeekStartInLocation(weekStart, loc)
 	normalizedWeekEnd := tvCalendarWeekEnd(normalizedWeekStart)
-	return runTVCalendarSyncOnce(tvCalendarWeekSyncLockKey(normalizedWeekStart, tmdbID, force), func() (int, error) {
+	return runTVCalendarSyncOnce(tvCalendarWeekSyncLockKey(ctx, normalizedWeekStart, tmdbID, force), func() (int, error) {
 		if strings.TrimSpace(s.tmdbAPIKey) == "" {
 			return 0, ErrTVCalendarNotConfigured
 		}
 
-		sources, err := s.loadSourcesForSync(tmdbID, force)
+		sources, err := s.loadSourcesForSync(ctx, tmdbID, force)
 		if err != nil {
 			return 0, err
 		}
@@ -1240,7 +1240,7 @@ func (s *TVCalendarService) SyncWeek(ctx context.Context, weekStart time.Time, t
 
 			detail, err := s.fetchTVDetail(ctx, tmdbIDValue, force)
 			if err != nil {
-				log.Printf("[TV Calendar] 跳过剧集同步：show=%q tmdbId=%s err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, err)
+				logging.InfoCtx(ctx, "[TV Calendar] 跳过剧集同步：show=%q tmdbId=%s err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, err)
 				continue
 			}
 
@@ -1261,7 +1261,7 @@ func (s *TVCalendarService) SyncWeek(ctx context.Context, weekStart time.Time, t
 
 			readyEpisodes, lastEpisodeIngestedAt, readyValidated, err := s.fetchReadyEpisodesForSeries(ctx, source.SeriesID)
 			if err != nil {
-				log.Printf("[TV Calendar] 跳过剧集同步：show=%q tmdbId=%s seriesId=%s err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, strings.TrimSpace(source.SeriesID), err)
+				logging.InfoCtx(ctx, "[TV Calendar] 跳过剧集同步：show=%q tmdbId=%s seriesId=%s err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, strings.TrimSpace(source.SeriesID), err)
 				continue
 			}
 			if lastEpisodeIngestedAt != nil {
@@ -1276,7 +1276,7 @@ func (s *TVCalendarService) SyncWeek(ctx context.Context, weekStart time.Time, t
 			for _, seasonNumber := range seasonNumbers {
 				season, err := s.fetchSeasonDetail(ctx, tmdbIDValue, seasonNumber, force)
 				if err != nil {
-					log.Printf("[TV Calendar] 跳过剧集季同步：show=%q tmdbId=%s season=%d err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, seasonNumber, err)
+					logging.InfoCtx(ctx, "[TV Calendar] 跳过剧集季同步：show=%q tmdbId=%s season=%d err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, seasonNumber, err)
 					seasonSyncOK = false
 					continue
 				}
@@ -1327,7 +1327,7 @@ func (s *TVCalendarService) SyncWeek(ctx context.Context, weekStart time.Time, t
 				if result := db.DB.WithContext(ctx).Model(&models.TVCalendarSource{}).
 					Where(`"tmdb_id" = ?`, tmdbIDValue).
 					Update("last_full_sync_at", now); result.Error != nil {
-					log.Printf("[TV Calendar] 写入 lastFullSyncAt 失败：show=%q tmdbId=%s err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, result.Error)
+					logging.InfoCtx(ctx, "[TV Calendar] 写入 lastFullSyncAt 失败：show=%q tmdbId=%s err=%v", strings.TrimSpace(source.ShowName), tmdbIDValue, result.Error)
 				}
 			}
 		}
@@ -1340,7 +1340,7 @@ func (s *TVCalendarService) SyncWeeklyCalendar(ctx context.Context, weekOffset i
 	if !isValidTVCalendarWeekOffset(weekOffset) {
 		return 0, ErrTVCalendarInvalidWeekOffset
 	}
-	return s.SyncWeek(ctx, tvCalendarWeekStartFromOffset(weekOffset, time.Now().UTC(), loadTVCalendarLocation()), tmdbID, force)
+	return s.SyncWeek(ctx, tvCalendarWeekStartFromOffset(weekOffset, time.Now().UTC(), loadTVCalendarLocation(ctx)), tmdbID, force)
 }
 
 func (s *TVCalendarService) SyncCalendar(ctx context.Context, weekOffsets []int, tmdbID *string, force bool) (int, error) {
@@ -1359,7 +1359,7 @@ func (s *TVCalendarService) SyncCalendar(ctx context.Context, weekOffsets []int,
 	}
 
 	total := 0
-	loc := loadTVCalendarLocation()
+	loc := loadTVCalendarLocation(ctx)
 	for _, weekStart := range weekStartsFromOffsets(offsets, time.Now().UTC(), loc) {
 		count, err := s.SyncWeek(ctx, weekStart, tmdbID, force)
 		total += count
@@ -1485,8 +1485,8 @@ func (s *TVCalendarService) GetGlobalWeeklyCalendar(ctx context.Context, weekSta
 	if !isValidTVCalendarStatus(status) {
 		return nil, ErrTVCalendarInvalidStatus
 	}
-	loc := loadTVCalendarLocation()
-	start, end := tvCalendarWeekRange(weekStart)
+	loc := loadTVCalendarLocation(ctx)
+	start, end := tvCalendarWeekRange(ctx, weekStart)
 	items, err := s.queryCalendarItems(ctx, nil, start, end, status, loc)
 	if err != nil {
 		return nil, err
@@ -1514,8 +1514,8 @@ func (s *TVCalendarService) GetFollowingWeeklyCalendar(ctx context.Context, user
 	if !isValidTVCalendarStatus(status) {
 		return nil, ErrTVCalendarInvalidStatus
 	}
-	loc := loadTVCalendarLocation()
-	start, end := tvCalendarWeekRange(weekStart)
+	loc := loadTVCalendarLocation(ctx)
+	start, end := tvCalendarWeekRange(ctx, weekStart)
 	subscriptions, err := s.GetSubscriptions(userID)
 	if err != nil {
 		return nil, err
@@ -1557,7 +1557,7 @@ func (s *TVCalendarService) FetchCalendar(ctx context.Context, userID string, st
 	if !isValidTVCalendarStatus(status) {
 		return nil, ErrTVCalendarInvalidStatus
 	}
-	loc := loadTVCalendarLocation()
+	loc := loadTVCalendarLocation(ctx)
 
 	subscriptions, err := s.GetSubscriptions(userID)
 	if err != nil {
@@ -1731,7 +1731,7 @@ func (s *TVCalendarService) resolveUniqueSourceTMDBIDBySeriesID(ctx context.Cont
 func (s *TVCalendarService) MarkEpisodeReadyByWebhook(ctx context.Context, tmdbID, seriesID string, season, episode int, embyItemID string) (int64, error) {
 	s.refreshConfig()
 	if season <= 0 || episode <= 0 {
-		log.Printf("[TV Calendar] Webhook 跳过状态更新：季集号无效 tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s", strings.TrimSpace(tmdbID), strings.TrimSpace(seriesID), season, episode, strings.TrimSpace(embyItemID))
+		logging.InfoCtx(ctx, "[TV Calendar] Webhook 跳过状态更新：季集号无效 tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s", strings.TrimSpace(tmdbID), strings.TrimSpace(seriesID), season, episode, strings.TrimSpace(embyItemID))
 		return 0, nil
 	}
 
@@ -1752,38 +1752,38 @@ func (s *TVCalendarService) MarkEpisodeReadyByWebhook(ctx context.Context, tmdbI
 	if trimmedTmdbID == "" && trimmedSeriesID != "" {
 		resolvedTmdbID, err := s.resolveUniqueSourceTMDBIDBySeriesID(ctx, trimmedSeriesID)
 		if err != nil {
-			log.Printf("[TV Calendar] Webhook 按 seriesId 解析追剧源失败 seriesId=%s season=%d episode=%d err=%v", trimmedSeriesID, season, episode, err)
+			logging.InfoCtx(ctx, "[TV Calendar] Webhook 按 seriesId 解析追剧源失败 seriesId=%s season=%d episode=%d err=%v", trimmedSeriesID, season, episode, err)
 			return 0, err
 		}
 		if resolvedTmdbID == "" {
-			log.Printf("[TV Calendar] Webhook 跳过 seriesId 回退：无法唯一解析主剧 tmdbId seriesId=%s season=%d episode=%d", trimmedSeriesID, season, episode)
+			logging.InfoCtx(ctx, "[TV Calendar] Webhook 跳过 seriesId 回退：无法唯一解析主剧 tmdbId seriesId=%s season=%d episode=%d", trimmedSeriesID, season, episode)
 			return 0, nil
 		}
 		trimmedTmdbID = resolvedTmdbID
 	}
 
 	var result *gorm.DB
-	log.Printf("[TV Calendar] Webhook 开始更新剧集状态 tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s", trimmedTmdbID, trimmedSeriesID, season, episode, strings.TrimSpace(embyItemID))
+	logging.InfoCtx(ctx, "[TV Calendar] Webhook 开始更新剧集状态 tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s", trimmedTmdbID, trimmedSeriesID, season, episode, strings.TrimSpace(embyItemID))
 	if trimmedTmdbID != "" {
 		result = db.DB.WithContext(ctx).Model(&models.TVCalendarItem{}).
 			Where("\"tmdb_id\" = ? AND season = ? AND episode = ?", trimmedTmdbID, season, episode).
 			Updates(updates)
 		if result.Error != nil {
-			log.Printf("[TV Calendar] Webhook 按 tmdbId 更新失败 tmdbId=%s seriesId=%s season=%d episode=%d err=%v", trimmedTmdbID, trimmedSeriesID, season, episode, result.Error)
+			logging.InfoCtx(ctx, "[TV Calendar] Webhook 按 tmdbId 更新失败 tmdbId=%s seriesId=%s season=%d episode=%d err=%v", trimmedTmdbID, trimmedSeriesID, season, episode, result.Error)
 			return 0, fmt.Errorf("更新剧集状态失败: %w", result.Error)
 		}
 		if result.RowsAffected > 0 {
 			if err := s.touchSourceLastEpisodeIngestedAt(ctx, trimmedTmdbID, trimmedSeriesID, now); err != nil {
-				log.Printf("[TV Calendar] Webhook 更新剧集状态后刷新追剧源失败 tmdbId=%s seriesId=%s season=%d episode=%d err=%v", trimmedTmdbID, trimmedSeriesID, season, episode, err)
+				logging.InfoCtx(ctx, "[TV Calendar] Webhook 更新剧集状态后刷新追剧源失败 tmdbId=%s seriesId=%s season=%d episode=%d err=%v", trimmedTmdbID, trimmedSeriesID, season, episode, err)
 				return result.RowsAffected, err
 			}
-			log.Printf("[TV Calendar] Webhook 标记剧集入库成功 matchBy=tmdbId tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s updated=%d", trimmedTmdbID, trimmedSeriesID, season, episode, strings.TrimSpace(embyItemID), result.RowsAffected)
+			logging.InfoCtx(ctx, "[TV Calendar] Webhook 标记剧集入库成功 matchBy=tmdbId tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s updated=%d", trimmedTmdbID, trimmedSeriesID, season, episode, strings.TrimSpace(embyItemID), result.RowsAffected)
 			return result.RowsAffected, nil
 		}
-		log.Printf("[TV Calendar] Webhook 按 tmdbId 未命中任何条目 tmdbId=%s seriesId=%s season=%d episode=%d", trimmedTmdbID, trimmedSeriesID, season, episode)
+		logging.InfoCtx(ctx, "[TV Calendar] Webhook 按 tmdbId 未命中任何条目 tmdbId=%s seriesId=%s season=%d episode=%d", trimmedTmdbID, trimmedSeriesID, season, episode)
 	}
 
-	log.Printf("[TV Calendar] Webhook 未命中任何追剧日历条目 tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s", trimmedTmdbID, trimmedSeriesID, season, episode, strings.TrimSpace(embyItemID))
+	logging.InfoCtx(ctx, "[TV Calendar] Webhook 未命中任何追剧日历条目 tmdbId=%s seriesId=%s season=%d episode=%d embyItemId=%s", trimmedTmdbID, trimmedSeriesID, season, episode, strings.TrimSpace(embyItemID))
 	if result == nil {
 		return 0, nil
 	}

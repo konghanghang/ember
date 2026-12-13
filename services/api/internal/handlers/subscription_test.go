@@ -26,21 +26,21 @@ type stubSubscriptionService struct {
 	completeRejectFn   func(ctx context.Context, pendingRequestID string, chatID int64, adminUserID, reason string) (*subscriptionpkg.PendingRejectCompleteResult, error)
 }
 
-func (s *stubSubscriptionService) CreateSubscriptionWithResult(userID string, req subscriptionpkg.CreateSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error) {
+func (s *stubSubscriptionService) CreateSubscriptionWithResult(ctx context.Context, userID string, req subscriptionpkg.CreateSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error) {
 	if s.createFn == nil {
 		return nil, nil
 	}
 	return s.createFn(userID, req)
 }
 
-func (s *stubSubscriptionService) ResubmitSubscriptionWithResult(userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error) {
+func (s *stubSubscriptionService) ResubmitSubscriptionWithResult(ctx context.Context, userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error) {
 	if s.resubmitFn == nil {
 		return nil, nil
 	}
 	return s.resubmitFn(userID, subscriptionID, req)
 }
 
-func (s *stubSubscriptionService) CheckExisting(req subscriptionpkg.CheckExistingRequest) (*subscriptionpkg.CheckExistingResponse, error) {
+func (s *stubSubscriptionService) CheckExisting(ctx context.Context, req subscriptionpkg.CheckExistingRequest) (*subscriptionpkg.CheckExistingResponse, error) {
 	return nil, nil
 }
 
@@ -55,7 +55,7 @@ func (s *stubSubscriptionService) GetUserSubscriptionsPaginated(userID string, s
 	return s.getUserPaginatedFn(userID, status, page, pageSize)
 }
 
-func (s *stubSubscriptionService) DeleteSubscription(subscriptionID, userID string) error {
+func (s *stubSubscriptionService) DeleteSubscription(ctx context.Context, subscriptionID, userID string) error {
 	if s.deleteFn == nil {
 		return nil
 	}
@@ -69,11 +69,11 @@ func (s *stubSubscriptionService) GetAllSubscriptions(status *models.Subscriptio
 	return s.getAllFn(status, page, pageSize)
 }
 
-func (s *stubSubscriptionService) ApproveSubscription(subscriptionID string) error {
+func (s *stubSubscriptionService) ApproveSubscription(ctx context.Context, subscriptionID string) error {
 	return nil
 }
 
-func (s *stubSubscriptionService) RejectSubscription(subscriptionID, reason string) error {
+func (s *stubSubscriptionService) RejectSubscription(ctx context.Context, subscriptionID, reason string) error {
 	return nil
 }
 
@@ -84,22 +84,22 @@ func (s *stubSubscriptionService) CompletePendingReject(ctx context.Context, pen
 	return s.completeRejectFn(ctx, pendingRequestID, chatID, adminUserID, reason)
 }
 
-func (s *stubSubscriptionService) MarkSubscriptionIngestedAsAdmin(subscriptionID string) error {
+func (s *stubSubscriptionService) MarkSubscriptionIngestedAsAdmin(ctx context.Context, subscriptionID string) error {
 	return nil
 }
 
-func (s *stubSubscriptionService) RedispatchSubscription(subscriptionID string) error {
+func (s *stubSubscriptionService) RedispatchSubscription(ctx context.Context, subscriptionID string) error {
 	return nil
 }
 
-func (s *stubSubscriptionService) ManualSearchSubscription(subscriptionID string, req subscriptionpkg.ManualSearchRequest) (*subscriptionpkg.ManualSearchResult, error) {
+func (s *stubSubscriptionService) ManualSearchSubscription(ctx context.Context, subscriptionID string, req subscriptionpkg.ManualSearchRequest) (*subscriptionpkg.ManualSearchResult, error) {
 	if s.manualSearchFn == nil {
 		return nil, nil
 	}
 	return s.manualSearchFn(subscriptionID, req)
 }
 
-func (s *stubSubscriptionService) ManualDispatchSubscription(subscriptionID string, req subscriptionpkg.ManualDispatchRequest) (*subscriptionpkg.ManualDispatchResult, error) {
+func (s *stubSubscriptionService) ManualDispatchSubscription(ctx context.Context, subscriptionID string, req subscriptionpkg.ManualDispatchRequest) (*subscriptionpkg.ManualDispatchResult, error) {
 	if s.manualDispatchFn == nil {
 		return nil, nil
 	}

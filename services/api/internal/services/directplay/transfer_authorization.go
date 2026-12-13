@@ -1,6 +1,8 @@
 package directplay
 
 import (
+	"context"
+
 	"github.com/konghang/ember/backend/internal/services/p115account"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
 )
@@ -39,9 +41,9 @@ func (service *Service) compatibilityQuotaScopes(quota *transferQuotaContext, pl
 
 // releaseTransferReservations refunds the total and every reserved sublimit;
 // individual Redis failures retain their original pending expiry.
-func (service *Service) releaseTransferReservations(quota *transferQuotaContext, attemptID string) {
-	service.releaseTransferReservation(quota.UserID, quota.UserID, attemptID)
+func (service *Service) releaseTransferReservations(ctx context.Context, quota *transferQuotaContext, attemptID string) {
+	service.releaseTransferReservation(ctx, quota.UserID, quota.UserID, attemptID)
 	for _, scope := range quota.AdditionalScopes {
-		service.releaseTransferReservation(quota.UserID, scope.ID, attemptID)
+		service.releaseTransferReservation(ctx, quota.UserID, scope.ID, attemptID)
 	}
 }

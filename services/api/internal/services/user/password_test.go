@@ -1,6 +1,8 @@
 package user
 
 import (
+	"context"
+
 	"errors"
 	"testing"
 
@@ -41,7 +43,7 @@ func (s *stubUserEmbyClient) UpdateUserPassword(embyUserID, newPassword string) 
 	return s.updatePasswordErr
 }
 
-func (s *stubUserEmbyClient) CreateEmbyUser(username, password string) (*embyint.EmbyUser, error) {
+func (s *stubUserEmbyClient) CreateEmbyUser(ctx context.Context, username, password string) (*embyint.EmbyUser, error) {
 	s.lastCreateName = username
 	s.lastCreatePwd = password
 	return s.createUserResp, s.createUserErr
@@ -75,7 +77,7 @@ func TestResetPassword(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_1", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_1", "newpass123")
 		if err == nil || err.Error() != "用户不存在" {
 			t.Fatalf("expected user not found error, got %v", err)
 		}
@@ -88,7 +90,7 @@ func TestResetPassword(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_1", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_1", "newpass123")
 		if err == nil || err.Error() != "db unavailable" {
 			t.Fatalf("expected original lookup error, got %v", err)
 		}
@@ -103,7 +105,7 @@ func TestResetPassword(t *testing.T) {
 			newEmbyClient: func() embyClient { return client },
 		}
 
-		err := service.ResetPassword("user_1", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_1", "newpass123")
 		if err == nil || err.Error() != "重置密码失败：boom" {
 			t.Fatalf("expected emby update failure, got %v", err)
 		}
@@ -123,7 +125,7 @@ func TestResetPassword(t *testing.T) {
 			},
 		}
 
-		err := service.ResetPassword("user_1", "newpass123")
+		err := service.ResetPassword(context.Background(), "user_1", "newpass123")
 		if err != nil {
 			t.Fatalf("expected success, got %v", err)
 		}

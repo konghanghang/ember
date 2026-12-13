@@ -1,6 +1,8 @@
 package playback
 
 import (
+	"context"
+
 	"fmt"
 	"os"
 	"path/filepath"
@@ -112,7 +114,7 @@ func TestIntegrationRankingBatchConcurrentWrites(t *testing.T) {
 			fixture := rankingStoreFixture(20)
 			fixture.BatchID = generateRankingBatchID()
 			<-start
-			created, err := persistRankingBatch(fixture)
+			created, err := persistRankingBatch(context.Background(), fixture)
 			results <- created
 			errors <- err
 		}()
@@ -155,7 +157,7 @@ func TestIntegrationRankingBatchRollbackAndRetry(t *testing.T) {
 	database, _ := rankingIntegrationStore(t, true)
 	fixture := rankingStoreFixture(20)
 	fixture.Movies[1].Rank = 1
-	if created, err := persistRankingBatch(fixture); err == nil || created {
+	if created, err := persistRankingBatch(context.Background(), fixture); err == nil || created {
 		t.Fatal("duplicate rank should fail atomically")
 	}
 	var count int64
@@ -163,7 +165,7 @@ func TestIntegrationRankingBatchRollbackAndRetry(t *testing.T) {
 		t.Fatalf("failed write left a batch: count=%d err=%v", count, err)
 	}
 	fixture.Movies[1].Rank = 2
-	if created, err := persistRankingBatch(fixture); err != nil || !created {
+	if created, err := persistRankingBatch(context.Background(), fixture); err != nil || !created {
 		t.Fatalf("retry created=%v err=%v", created, err)
 	}
 	if err := database.Model(&models.PlaybackRanking{}).Count(&count).Error; err != nil || count != 20 {
@@ -184,15 +186,15 @@ func TestIntegrationRankingBatchEmptyLatestAndFuture(t *testing.T) {
 	previous := rankingStoreFixture(1)
 	previous.BatchID = "previous_batch"
 	previous.Start, previous.End, previous.ComputedAt = start.AddDate(0, 0, -1), start, now.AddDate(0, 0, -1)
-	if _, err := persistRankingBatch(previous); err != nil {
+	if _, err := persistRankingBatch(context.Background(), previous); err != nil {
 		t.Fatal(err)
 	}
 	fixture := rankingStoreFixture(0)
 	fixture.Start, fixture.End, fixture.ComputedAt = start, start.AddDate(0, 0, 1), now
-	if created, err := persistRankingBatch(fixture); err != nil || !created {
+	if created, err := persistRankingBatch(context.Background(), fixture); err != nil || !created {
 		t.Fatalf("empty batch created=%v err=%v", created, err)
 	}
-	if created, err := persistRankingBatch(fixture); err != nil || created {
+	if created, err := persistRankingBatch(context.Background(), fixture); err != nil || created {
 		t.Fatalf("duplicate empty batch created=%v err=%v", created, err)
 	}
 	future := *fixture
@@ -200,10 +202,10 @@ func TestIntegrationRankingBatchEmptyLatestAndFuture(t *testing.T) {
 	future.Start = start.AddDate(0, 0, -1)
 	future.End = start.AddDate(0, 0, 2)
 	future.ComputedAt = now.Add(24 * time.Hour)
-	if _, err := persistRankingBatch(&future); err != nil {
+	if _, err := persistRankingBatch(context.Background(), &future); err != nil {
 		t.Fatal(err)
 	}
-	result, err := (&PlaybackRankingService{}).GetLatestRanking(models.RankingDaily)
+	result, err := (&PlaybackRankingService{}).GetLatestRanking(context.Background(), models.RankingDaily)
 	if err != nil || result == nil || result.BatchID != fixture.BatchID || len(result.Movies) != 0 || result.Movies == nil || result.Episodes == nil {
 		t.Fatalf("unexpected latest empty batch: result=%+v err=%v", result, err)
 	}
@@ -249,7 +251,7 @@ func TestIntegrationRankingBatchMigrationPreservesHistory(t *testing.T) {
 	}
 	fixture.Start, fixture.End = fixture.Start.AddDate(0, 0, 1), fixture.End.AddDate(0, 0, 1)
 	fixture.Movies[0].ID = "new_row"
-	if _, err := persistRankingBatch(fixture); err != nil {
+	if _, err := persistRankingBatch(context.Background(), fixture); err != nil {
 		t.Fatal(err)
 	}
 	executeRankingMigration(t, database, directory, migration)

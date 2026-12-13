@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"html"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // EmbyService Emby API 服务
@@ -293,24 +293,24 @@ func (s *EmbyService) TestConnection() error {
 }
 
 // CreateEmbyUser 创建 Emby 用户
-func (s *EmbyService) CreateEmbyUser(username, password string) (*EmbyUser, error) {
-	return s.CreateEmbyUserWithInitialDisabled(username, password, false)
+func (s *EmbyService) CreateEmbyUser(ctx context.Context, username, password string) (*EmbyUser, error) {
+	return s.CreateEmbyUserWithInitialDisabled(ctx, username, password, false)
 }
 
 // CreateEmbyUserWithInitialDisabled 创建 Emby 用户，并可在设置密码前先写入禁用策略。
 // initialDisabled 用于注册 0 天试用场景：账号创建后立即禁止 Emby 访问，再继续设置密码。
 // 若初始策略或密码写入失败，会删除刚创建的 Emby 用户，避免残留可用账号。
-func (s *EmbyService) CreateEmbyUserWithInitialDisabled(username, password string, initialDisabled bool) (*EmbyUser, error) {
+func (s *EmbyService) CreateEmbyUserWithInitialDisabled(ctx context.Context, username, password string, initialDisabled bool) (*EmbyUser, error) {
 	if err := s.ensureConfigured(); err != nil {
 		return nil, err
 	}
 
-	return s.createEmbyUserConfigured(username, password, initialDisabled)
+	return s.createEmbyUserConfigured(ctx, username, password, initialDisabled)
 }
 
 // createEmbyUserConfigured 在已完成配置校验的前提下创建 Emby 用户。
 // 调用顺序保持为创建账号、可选初始禁用、设置密码，保证 0 天试用账号不会先获得密码再被禁用。
-func (s *EmbyService) createEmbyUserConfigured(username, password string, initialDisabled bool) (*EmbyUser, error) {
+func (s *EmbyService) createEmbyUserConfigured(ctx context.Context, username, password string, initialDisabled bool) (*EmbyUser, error) {
 	createURL := fmt.Sprintf("%s/emby/Users/New", s.baseURL)
 
 	reqBody := map[string]interface{}{
@@ -352,22 +352,22 @@ func (s *EmbyService) createEmbyUserConfigured(username, password string, initia
 
 	if initialDisabled {
 		if err := s.ApplyEmberDefaultUserPolicy(user.ID, true); err != nil {
-			return nil, s.rollbackCreatedUser(user.ID, fmt.Errorf("初始化禁用 Emby 用户失败: %w", err))
+			return nil, s.rollbackCreatedUser(ctx, user.ID, fmt.Errorf("初始化禁用 Emby 用户失败: %w", err))
 		}
 	}
 
 	// /Users/New 不支持在请求体中设置密码，必须通过独立的 Password 端点设置
 	if err := s.UpdateUserPassword(user.ID, password); err != nil {
-		return nil, s.rollbackCreatedUser(user.ID, fmt.Errorf("设置 Emby 用户密码失败: %w", err))
+		return nil, s.rollbackCreatedUser(ctx, user.ID, fmt.Errorf("设置 Emby 用户密码失败: %w", err))
 	}
 
 	return &user, nil
 }
 
 // rollbackCreatedUser 删除建号流程中途失败的 Emby 账号并返回原始失败；删除也失败时返回带账号 ID 的 OrphanedUserError。
-func (s *EmbyService) rollbackCreatedUser(embyUserID string, cause error) error {
+func (s *EmbyService) rollbackCreatedUser(ctx context.Context, embyUserID string, cause error) error {
 	if err := s.DeleteUser(embyUserID); err != nil {
-		log.Printf("[Emby] 建号回滚删除失败，账号残留 embyUserId=%s err=%v", embyUserID, err)
+		logging.InfoCtx(ctx, "[Emby] 建号回滚删除失败，账号残留 embyUserId=%s err=%v", embyUserID, err)
 		return &OrphanedUserError{EmbyUserID: embyUserID, Err: cause}
 	}
 	return cause

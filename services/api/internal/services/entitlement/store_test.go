@@ -1,6 +1,7 @@
 package entitlement
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestGrantReplayDoesNotWrite(t *testing.T) {
 	db, mock := mockDatabase(t)
 	mock.ExpectQuery(`SELECT .*entitlement_events`).WithArgs("payment:1", 1).
 		WillReturnRows(sqlmock.NewRows([]string{"source_key", "user_id"}).AddRow("payment:1", "u1"))
-	if err := GrantLocked(db, &models.User{ID: "u1"}, nil, "payment:1", "payment", time.Now(), time.UTC); err != nil {
+	if err := GrantLocked(context.Background(), db, &models.User{ID: "u1"}, nil, "payment:1", "payment", time.Now(), time.UTC); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

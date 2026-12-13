@@ -1,11 +1,11 @@
 package middleware
 
 import (
-	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/services/accessauth"
 )
 
@@ -48,7 +48,7 @@ func AdminCredentialAuth() gin.HandlerFunc {
 func authenticateAdminAPIKey(c *gin.Context, apiKey string) {
 	ok, err := validateAdminAPIKey(apiKey)
 	if err != nil {
-		log.Printf(
+		logging.InfoCtx(c.Request.Context(),
 			"[AdminAPIKeyAuth] 配置读取或校验失败: authType=api_key method=%s path=%s clientIP=%s err=%v",
 			c.Request.Method,
 			c.FullPath(),

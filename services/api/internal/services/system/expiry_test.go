@@ -46,7 +46,7 @@ func TestCheckExpiredUsersWithContextReturnsEmptyResultWhenNoExpiredUsers(t *tes
 		}
 		return nil, nil
 	}
-	service.applyExpiredPolicy = func(userID string) error {
+	service.applyExpiredPolicy = func(_ context.Context, userID string) error {
 		t.Fatalf("applyExpiredPolicy should not be called, got userID=%s", userID)
 		return nil
 	}
@@ -76,7 +76,7 @@ func TestCheckExpiredUsersWithContextRecordsSuccessAndFailure(t *testing.T) {
 			{ID: "user_2", Username: "bob", Email: "bob@example.com"},
 		}, nil
 	}
-	service.applyExpiredPolicy = func(userID string) error {
+	service.applyExpiredPolicy = func(_ context.Context, userID string) error {
 		if userID == "user_2" {
 			return errors.New("policy failed")
 		}
@@ -130,7 +130,7 @@ func TestCheckExpiredUsersWithContextStopsAfterCancellation(t *testing.T) {
 		}, nil
 	}
 	applied := []string{}
-	service.applyExpiredPolicy = func(userID string) error {
+	service.applyExpiredPolicy = func(_ context.Context, userID string) error {
 		applied = append(applied, userID)
 		cancel()
 		return nil
@@ -172,7 +172,7 @@ func TestCheckExpiredUsersWithContextTruncatesFailureDetails(t *testing.T) {
 		}
 		return users, nil
 	}
-	service.applyExpiredPolicy = func(userID string) error {
+	service.applyExpiredPolicy = func(_ context.Context, userID string) error {
 		return errors.New("policy failed")
 	}
 
@@ -218,7 +218,7 @@ func TestScheduledReconciliationUsesLatestState(t *testing.T) {
 				return &models.User{ID: "u1", ResourceAccessGranted: tc.granted}, tc.changed, nil
 			}
 			calls := 0
-			service.applyExpiredPolicy = func(string) error {
+			service.applyExpiredPolicy = func(context.Context, string) error {
 				if !reconciled {
 					t.Fatal("sync ran before reconciliation")
 				}
@@ -241,7 +241,7 @@ func TestReconciliationFailureDoesNotWritePolicy(t *testing.T) {
 	service.reconcileUser = func(context.Context, string, time.Time) (*models.User, bool, error) {
 		return nil, false, errors.New("database unavailable")
 	}
-	service.applyExpiredPolicy = func(string) error { t.Fatal("must not synchronize unconfirmed state"); return nil }
+	service.applyExpiredPolicy = func(context.Context, string) error { t.Fatal("must not synchronize unconfirmed state"); return nil }
 	result, err := service.CheckExpiredUsersWithContext(context.Background())
 	if err != nil || len(result.Errors) != 1 || result.DisabledCount != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)

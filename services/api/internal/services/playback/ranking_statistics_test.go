@@ -1,6 +1,8 @@
 package playback
 
 import (
+	"context"
+
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -74,7 +76,7 @@ func TestMovieRankingTotalsIncludeCandidateTail(t *testing.T) {
 			service := &PlaybackRankingService{embyService: embyint.NewEmbyService()}
 			filter := rankingLibraryFilter{allowAll: allowAll, adminUserID: "admin", allowedLibraryIDs: map[string]struct{}{"selected": {}}}
 			start := time.Date(2026, 9, 29, 0, 0, 0, 0, loadCronTimezone())
-			items, total, err := service.fetchMovieRankingWithFilter(playbackActivityColumns{itemID: "ItemId", itemName: "ItemName"}, start, start.AddDate(0, 0, 1), 10, filter)
+			items, total, err := service.fetchMovieRankingWithFilter(context.Background(), playbackActivityColumns{itemID: "ItemId", itemName: "ItemName"}, start, start.AddDate(0, 0, 1), 10, filter)
 			want := int64(2140)
 			if allowAll {
 				want += 3010 * 180
@@ -113,7 +115,7 @@ func TestRankingAggregateQueryUsesIdentityContract(t *testing.T) {
 	t.Setenv("EMBY_API_KEY", "fixture-key")
 	service := &PlaybackRankingService{embyService: embyint.NewEmbyService()}
 	start := time.Date(2026, 9, 29, 0, 0, 0, 0, loadCronTimezone())
-	rows, err := service.queryPlaybackAggregates("Movie", "ItemId", "ItemName", "movie_item", start, start.AddDate(0, 0, 1), 0)
+	rows, err := service.queryPlaybackAggregates(context.Background(), "Movie", "ItemId", "ItemName", "movie_item", start, start.AddDate(0, 0, 1), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -159,7 +161,7 @@ func TestEpisodeTotalsSkipMissingMetadata(t *testing.T) {
 				libraries = map[string]struct{}{"selected": {}}
 			}
 			rows := []playbackAggregateRow{{itemKey: "episode_good", duration: 100, playCount: 1}, {itemKey: "episode_short", duration: 40, playCount: 1}, {itemKey: "episode_missing", duration: 99, playCount: 1}, {itemKey: "episode_no_series", duration: 88, playCount: 1}}
-			items, total, err := service.aggregateEpisodeRows(rows, time.Now(), time.Now(), "admin", libraries)
+			items, total, err := service.aggregateEpisodeRows(context.Background(), rows, time.Now(), time.Now(), "admin", libraries)
 			if err != nil || len(items) != 1 || items[0].ItemKey != "series_good" || total != 140 {
 				t.Fatalf("items=%+v total=%d err=%v", items, total, err)
 			}
@@ -201,8 +203,8 @@ func TestRankingObsoleteAllowlistPublishesEmptyBatch(t *testing.T) {
 			service := &PlaybackRankingService{embyService: embyint.NewEmbyService(), notifier: notifications,
 				loadLibraryAllowlist: func() ([]string, error) { return []string{"missing_library"}, nil },
 				saveLibraryAllowlist: func([]string, *string) error { writes++; return nil },
-				asyncGo:              func(_ string, task func()) { task() },
-				persistBatch: func(result *RankingComputeResult) (bool, error) {
+				asyncGo:              func(ctx context.Context, _ string, task func(context.Context)) { task(ctx) },
+				persistBatch: func(_ context.Context, result *RankingComputeResult) (bool, error) {
 					if result.TotalDuration != 0 || len(result.Movies) != 0 || len(result.Episodes) != 0 {
 						t.Errorf("obsolete allowlist leaked full-library data: %+v", result)
 					}
@@ -211,12 +213,12 @@ func TestRankingObsoleteAllowlistPublishesEmptyBatch(t *testing.T) {
 					return created, nil
 				},
 			}
-			settings, err := service.GetRankingLibraryAllowlist()
+			settings, err := service.GetRankingLibraryAllowlist(context.Background())
 			if err != nil || settings.AllowAll || len(settings.InvalidLibraryIDs) != 1 {
 				t.Errorf("settings=%+v err=%v", settings, err)
 			}
 			for i := 0; i < 2; i++ {
-				if err := service.GenerateRanking(period, nil, nil); err != nil {
+				if err := service.GenerateRanking(context.Background(), period, nil, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -253,7 +255,7 @@ func TestRankingAggregateResponseValidation(t *testing.T) {
 			t.Setenv("EMBY_URL", server.URL)
 			t.Setenv("EMBY_API_KEY", "fixture-key")
 			service := &PlaybackRankingService{embyService: embyint.NewEmbyService()}
-			rows, err := service.queryPlaybackAggregates("Movie", "ItemId", "ItemName", "movie_item", time.Now(), time.Now(), 0)
+			rows, err := service.queryPlaybackAggregates(context.Background(), "Movie", "ItemId", "ItemName", "movie_item", time.Now(), time.Now(), 0)
 			if (err != nil) != tt.wantError || (!tt.wantError && len(rows) != tt.wantRows) {
 				t.Fatalf("rows=%+v err=%v", rows, err)
 			}
@@ -282,7 +284,7 @@ func TestRankingAllowlistValidatesBeforeNormalizingAll(t *testing.T) {
 	t.Setenv("EMBY_API_KEY", "fixture-key")
 	writes := 0
 	service := &PlaybackRankingService{embyService: embyint.NewEmbyService(), saveLibraryAllowlist: func([]string, *string) error { writes++; return nil }}
-	if _, err := service.UpdateRankingLibraryAllowlist([]string{"lib_movie_only", "missing_library"}, nil); err != ErrRankingLibraryIDInvalid || writes != 0 {
+	if _, err := service.UpdateRankingLibraryAllowlist(context.Background(), []string{"lib_movie_only", "missing_library"}, nil); err != ErrRankingLibraryIDInvalid || writes != 0 {
 		t.Fatalf("err=%v writes=%d", err, writes)
 	}
 }
@@ -322,10 +324,10 @@ func TestRankingUpstreamFailureDoesNotPersistOrNotify(t *testing.T) {
 					}
 					return nil, nil
 				},
-				persistBatch: func(*RankingComputeResult) (bool, error) { writes++; return true, nil },
-				asyncGo:      func(_ string, work func()) { work() },
+				persistBatch: func(context.Context, *RankingComputeResult) (bool, error) { writes++; return true, nil },
+				asyncGo:      func(ctx context.Context, _ string, work func(context.Context)) { work(ctx) },
 			}
-			if err := service.GenerateRanking(models.RankingDaily, nil, nil); err == nil || writes != 0 || len(notifications.payloads) != 0 {
+			if err := service.GenerateRanking(context.Background(), models.RankingDaily, nil, nil); err == nil || writes != 0 || len(notifications.payloads) != 0 {
 				t.Fatalf("err=%v writes=%d notifications=%d", err, writes, len(notifications.payloads))
 			}
 		})

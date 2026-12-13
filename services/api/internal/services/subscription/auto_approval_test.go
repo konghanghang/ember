@@ -1,6 +1,8 @@
 package subscription
 
 import (
+	"context"
+
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -215,7 +217,7 @@ func TestCreateSubscriptionWithResultRejectsAccessDisabledEmbyUser(t *testing.T)
 	}
 
 	service := &SubscriptionService{}
-	_, err := service.CreateSubscriptionWithResult("user_1", CreateSubscriptionRequest{
+	_, err := service.CreateSubscriptionWithResult(context.Background(), "user_1", CreateSubscriptionRequest{
 		Type:            models.MediaMovie,
 		Name:            "Inception",
 		TmdbID:          "27205",
@@ -243,7 +245,7 @@ func TestCreateSubscriptionWithResultRejectsExpiredEmbyUser(t *testing.T) {
 	}
 
 	service := &SubscriptionService{}
-	_, err := service.CreateSubscriptionWithResult("user_1", CreateSubscriptionRequest{
+	_, err := service.CreateSubscriptionWithResult(context.Background(), "user_1", CreateSubscriptionRequest{
 		Type:            models.MediaMovie,
 		Name:            "Inception",
 		TmdbID:          "27205",
@@ -315,11 +317,11 @@ func TestEnqueueAutoApprovedSideEffectsNotifiesAdminsForCreateAndResubmit(t *tes
 		ReviewedAt: &reviewedAt,
 	}
 
-	service.enqueueAutoApprovedSideEffects(subscription, "ember-user", insertResult, false)
+	service.enqueueAutoApprovedSideEffects(context.Background(), subscription, "ember-user", insertResult, false)
 	createRequests := waitForNotifierRequests(t, requests, 2)
 	assertAutoApprovedNotificationRequests(t, createRequests, "sub_auto_1", "VIP_A", false)
 
-	service.enqueueAutoApprovedSideEffects(subscription, "ember-user", insertResult, true)
+	service.enqueueAutoApprovedSideEffects(context.Background(), subscription, "ember-user", insertResult, true)
 	resubmitRequests := waitForNotifierRequests(t, requests, 2)
 	assertAutoApprovedNotificationRequests(t, resubmitRequests, "sub_auto_1", "VIP_A", true)
 }

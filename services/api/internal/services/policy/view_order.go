@@ -1,13 +1,14 @@
 package policy
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -53,12 +54,12 @@ func NewViewOrderServiceWithDeps(emby viewOrderEmbyClient, resolve func(userID s
 }
 
 // GetUserViewOrder 返回用户当前可见媒体库，顺序以 Emby Views 返回为准。
-func (s *ViewOrderService) GetUserViewOrder(userID string) (*UserViewOrder, error) {
+func (s *ViewOrderService) GetUserViewOrder(ctx context.Context, userID string) (*UserViewOrder, error) {
 	embyID, err := s.embyIDFor(userID)
 	if err != nil {
 		return nil, err
 	}
-	views, err := s.readViews(userID, embyID)
+	views, err := s.readViews(ctx, userID, embyID)
 	if err != nil {
 		return nil, err
 	}
@@ -67,61 +68,61 @@ func (s *ViewOrderService) GetUserViewOrder(userID string) (*UserViewOrder, erro
 
 // SaveUserViewOrder 校验提交集合与当前可见库一致后，只替换 OrderedViews 并整体写回 Emby。
 // 原 OrderedViews 中本次提交库的旧条目（Guid 或历史 ItemId 形式）先移除，其余 ID（如未展示的合集视图）按原相对顺序追加。
-func (s *ViewOrderService) SaveUserViewOrder(userID string, libraryIDs []string) (*UserViewOrder, error) {
+func (s *ViewOrderService) SaveUserViewOrder(ctx context.Context, userID string, libraryIDs []string) (*UserViewOrder, error) {
 	embyID, err := s.embyIDFor(userID)
 	if err != nil {
 		return nil, err
 	}
-	views, err := s.readViews(userID, embyID)
+	views, err := s.readViews(ctx, userID, embyID)
 	if err != nil {
 		return nil, err
 	}
 	ordered, ok := normalizeSubmittedViewOrder(libraryIDs, views)
 	if !ok {
-		log.Printf("[ViewOrder] 提交顺序与当前可见库不一致: userId=%s embyId=%s submitted=%d visible=%d", userID, embyID, len(libraryIDs), len(views))
+		logging.InfoCtx(ctx, "[ViewOrder] 提交顺序与当前可见库不一致: userId=%s embyId=%s submitted=%d visible=%d", userID, embyID, len(libraryIDs), len(views))
 		return nil, ErrViewOrderMismatch
 	}
 
 	configuration, err := s.emby.GetUserConfigurationRaw(embyID)
 	if err != nil {
-		return nil, unavailableViewOrder("read_configuration", userID, embyID, err)
+		return nil, unavailableViewOrder(ctx, "read_configuration", userID, embyID, err)
 	}
 	configuration["OrderedViews"] = mergeOrderedViews(ordered, legacyItemIDs(views), configuration["OrderedViews"])
 	if err := s.emby.SetUserConfigurationRaw(embyID, configuration); err != nil {
-		return nil, unavailableViewOrder("write_configuration", userID, embyID, err)
+		return nil, unavailableViewOrder(ctx, "write_configuration", userID, embyID, err)
 	}
-	log.Printf("[ViewOrder] 已保存用户媒体库顺序: userId=%s embyId=%s libraries=%d", userID, embyID, len(ordered))
+	logging.InfoCtx(ctx, "[ViewOrder] 已保存用户媒体库顺序: userId=%s embyId=%s libraries=%d", userID, embyID, len(ordered))
 
-	return s.GetUserViewOrder(userID)
+	return s.GetUserViewOrder(ctx, userID)
 }
 
 // GetTelegramUserViewOrder 按 telegramId 定位绑定用户后读取其媒体库顺序。
-func (s *ViewOrderService) GetTelegramUserViewOrder(telegramID int64) (*UserViewOrder, error) {
+func (s *ViewOrderService) GetTelegramUserViewOrder(ctx context.Context, telegramID int64) (*UserViewOrder, error) {
 	userID, err := s.resolveTelegramUserID(telegramID)
 	if err != nil {
 		return nil, err
 	}
-	return s.GetUserViewOrder(userID)
+	return s.GetUserViewOrder(ctx, userID)
 }
 
 // SaveTelegramUserViewOrder 按 telegramId 定位绑定用户后保存其媒体库顺序，校验与写入语义同用户端。
-func (s *ViewOrderService) SaveTelegramUserViewOrder(telegramID int64, libraryIDs []string) (*UserViewOrder, error) {
+func (s *ViewOrderService) SaveTelegramUserViewOrder(ctx context.Context, telegramID int64, libraryIDs []string) (*UserViewOrder, error) {
 	userID, err := s.resolveTelegramUserID(telegramID)
 	if err != nil {
 		return nil, err
 	}
-	return s.SaveUserViewOrder(userID, libraryIDs)
+	return s.SaveUserViewOrder(ctx, userID, libraryIDs)
 }
 
 // readViews 读取用户 Views；顺序以 Guid 标识，任一视图缺少 Guid 时不继续读写。
-func (s *ViewOrderService) readViews(userID, embyID string) ([]embyint.EmbyLibrary, error) {
+func (s *ViewOrderService) readViews(ctx context.Context, userID, embyID string) ([]embyint.EmbyLibrary, error) {
 	views, err := s.emby.GetUserViews(embyID)
 	if err != nil {
-		return nil, unavailableViewOrder("read_views", userID, embyID, err)
+		return nil, unavailableViewOrder(ctx, "read_views", userID, embyID, err)
 	}
 	for _, view := range views {
 		if view.Guid == "" {
-			return nil, unavailableViewOrder("read_views", userID, embyID, fmt.Errorf("视图缺少 Guid: itemId=%s", view.ID))
+			return nil, unavailableViewOrder(ctx, "read_views", userID, embyID, fmt.Errorf("视图缺少 Guid: itemId=%s", view.ID))
 		}
 	}
 	return views, nil
@@ -204,8 +205,8 @@ func mergeOrderedViews(ordered, dropped []string, previous any) []string {
 	return merged
 }
 
-func unavailableViewOrder(stage, userID, embyID string, err error) error {
-	log.Printf("[ViewOrder] Emby 媒体库顺序操作失败: stage=%s userId=%s embyId=%s err=%v", stage, userID, embyID, err)
+func unavailableViewOrder(ctx context.Context, stage, userID, embyID string, err error) error {
+	logging.InfoCtx(ctx, "[ViewOrder] Emby 媒体库顺序操作失败: stage=%s userId=%s embyId=%s err=%v", stage, userID, embyID, err)
 	return fmt.Errorf("%w: %v", ErrViewOrderUnavailable, err)
 }
 

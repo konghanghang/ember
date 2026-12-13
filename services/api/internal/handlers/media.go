@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	mediapkg "github.com/konghang/ember/backend/internal/services/media"
 )
@@ -49,7 +49,7 @@ func NewMediaHandler() *MediaHandler {
 // "configured=false" 是合法的初始化空状态而非错误，前端据此渲染引导卡片。
 func (h *MediaHandler) GetEmbyConfig(c *gin.Context) {
 	if !h.isEmbyConfigured() {
-		log.Printf("[Media] GetEmbyConfig: emby 未配置，返回未初始化态")
+		logging.InfoCtx(c.Request.Context(), "[Media] GetEmbyConfig: emby 未配置，返回未初始化态")
 		c.JSON(http.StatusOK, gin.H{
 			"success":    true,
 			"configured": false,
@@ -66,7 +66,7 @@ func (h *MediaHandler) GetEmbyConfig(c *gin.Context) {
 	}
 	if cfg.URL == "" && cfg.GatewayURL == "" {
 		// 防御：IsConfigured 与 GetEmbyConfig 取值不一致，按未配置态返回。
-		log.Printf("[Media] GetEmbyConfig: IsConfigured=true 但入口地址均为空，按未初始化态返回")
+		logging.InfoCtx(c.Request.Context(), "[Media] GetEmbyConfig: IsConfigured=true 但入口地址均为空，按未初始化态返回")
 		c.JSON(http.StatusOK, gin.H{
 			"success":    true,
 			"configured": false,
@@ -93,7 +93,7 @@ func (h *MediaHandler) GetEmbyConfig(c *gin.Context) {
 //   - 已配置失败 → 500 {error:"上游服务暂不可用"}
 func (h *MediaHandler) GetMediaStats(c *gin.Context) {
 	if !h.isEmbyConfigured() {
-		log.Printf("[Media] GetMediaStats: emby 未配置，返回未初始化态")
+		logging.InfoCtx(c.Request.Context(), "[Media] GetMediaStats: emby 未配置，返回未初始化态")
 		c.JSON(http.StatusOK, gin.H{
 			"success":    true,
 			"configured": false,
@@ -170,7 +170,7 @@ func normalizeEmbyTime(raw string) string {
 //   - 已配置已绑调用失败 → 500 {error:"上游服务暂不可用"}
 func (h *MediaHandler) GetLatestItems(c *gin.Context) {
 	if !h.isEmbyConfigured() {
-		log.Printf("[Media] GetLatestItems: emby 未配置，返回未初始化态")
+		logging.InfoCtx(c.Request.Context(), "[Media] GetLatestItems: emby 未配置，返回未初始化态")
 		c.JSON(http.StatusOK, gin.H{
 			"success":    true,
 			"configured": false,
@@ -186,7 +186,7 @@ func (h *MediaHandler) GetLatestItems(c *gin.Context) {
 	}
 
 	if user.EmbyID == "" {
-		log.Printf("[Media] GetLatestItems: 用户未绑定 Emby 账号，返回未初始化态")
+		logging.InfoCtx(c.Request.Context(), "[Media] GetLatestItems: 用户未绑定 Emby 账号，返回未初始化态")
 		c.JSON(http.StatusOK, gin.H{
 			"success":    true,
 			"configured": true,
@@ -206,7 +206,7 @@ func (h *MediaHandler) GetLatestItems(c *gin.Context) {
 		limit = 20
 	}
 
-	items, err := h.service.GetLatestItems(user.EmbyID, itemType, limit)
+	items, err := h.service.GetLatestItems(c.Request.Context(), user.EmbyID, itemType, limit)
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
@@ -257,7 +257,7 @@ func (h *MediaHandler) GetPoster(c *gin.Context) {
 	maxHeight := parsePositiveInt(c.DefaultQuery("maxHeight", "400"), 400)
 	quality := parsePositiveInt(c.DefaultQuery("quality", "90"), 90)
 
-	if err := h.service.EnsureLatestItemVisible(user.EmbyID, itemType, itemID); err != nil {
+	if err := h.service.EnsureLatestItemVisible(c.Request.Context(), user.EmbyID, itemType, itemID); err != nil {
 		if errors.Is(err, mediapkg.ErrLatestItemNotVisible) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "封面不存在"})
 			return

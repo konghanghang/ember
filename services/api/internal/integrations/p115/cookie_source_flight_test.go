@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // TestSourceDirectoryConcurrentFilesShareSnapshot protects directory-level
@@ -177,13 +179,16 @@ func TestSourceDirectoryWaitersCancelIndependently(t *testing.T) {
 				defer close(stopped)
 				select {
 				case <-release:
+					if got := logging.TraceID(ctx); got != "first" {
+						return nil, fmt.Errorf("shared traceId=%q, want first", got)
+					}
 					return []sourceListEntry{{File: File{ID: "789"}}}, nil
 				case <-ctx.Done():
 					return nil, ctx.Err()
 				}
 			}
-			leader, cancelFirst := context.WithCancel(context.Background())
-			follower, cancelSecond := context.WithCancel(context.Background())
+			leader, cancelFirst := context.WithCancel(logging.WithTraceID(context.Background(), "first"))
+			follower, cancelSecond := context.WithCancel(logging.WithTraceID(context.Background(), "second"))
 			defer cancelFirst()
 			defer cancelSecond()
 			first, second := make(chan error, 1), make(chan error, 1)

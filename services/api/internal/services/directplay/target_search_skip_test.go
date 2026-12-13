@@ -103,7 +103,7 @@ func TestPostgresTaskLockerReportsWaitedAccurately(t *testing.T) {
 		t.Fatalf("first Acquire() error = %v", err)
 	}
 	if taskLockWaited(first) {
-		_ = first.Release()
+		_ = first.Release(t.Context())
 		t.Fatal("uncontended Acquire() reported waited=true")
 	}
 
@@ -117,14 +117,14 @@ func TestPostgresTaskLockerReportsWaitedAccurately(t *testing.T) {
 	}()
 
 	time.Sleep(15 * time.Millisecond)
-	if err := first.Release(); err != nil {
+	if err := first.Release(t.Context()); err != nil {
 		t.Fatalf("first Release() error = %v", err)
 	}
 	wg.Wait()
 	if secondErr != nil {
 		t.Fatalf("second Acquire() error = %v", secondErr)
 	}
-	defer func() { _ = second.Release() }()
+	defer func() { _ = second.Release(t.Context()) }()
 	if !taskLockWaited(second) {
 		t.Fatal("contended Acquire() reported waited=false")
 	}

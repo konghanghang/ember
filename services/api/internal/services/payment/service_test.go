@@ -1,6 +1,7 @@
 package payment
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -220,7 +221,7 @@ func TestFulfillPaymentFulfillsExpiredLatePaidPayment(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment("cs_late", "pi_late", payment.UpdatedAt.Add(-time.Hour), nil)
+	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment(context.Background(), "cs_late", "pi_late", payment.UpdatedAt.Add(-time.Hour), nil)
 	if err != nil {
 		t.Fatalf("fulfillPayment(): %v", err)
 	}
@@ -239,7 +240,7 @@ func TestFulfillPaymentCompletedIsIdempotentWithoutGrant(t *testing.T) {
 	expectPaymentFulfillmentRef(mock, payment)
 	mock.ExpectRollback()
 
-	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment("cs_late", "pi_late", time.Now().UTC(), nil)
+	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment(context.Background(), "cs_late", "pi_late", time.Now().UTC(), nil)
 	if err != nil {
 		t.Fatalf("fulfillPayment(): %v", err)
 	}
@@ -263,14 +264,14 @@ func TestLegacyPaidOrderRequiresReview(t *testing.T) {
 	mock.ExpectExec(`UPDATE "payments" SET "manual_review_reason"=\$1,"paid_at"=\$2,"status"=\$3,"stripe_payment_intent_id"=\$4,"updated_at"=\$5 WHERE id = \$6`).WithArgs("legacy_snapshot_missing", sqlmock.AnyArg(), models.PaymentManualReview, "pi_late", sqlmock.AnyArg(), payment.ID).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 	service := &PaymentService{loadTimezone: func() *time.Location { return time.UTC }}
-	if err := service.fulfillPayment("cs_late", "pi_late", time.Now(), nil); err != nil {
+	if err := service.fulfillPayment(context.Background(), "cs_late", "pi_late", time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	payment.Status = models.PaymentManualReview
 	mock.ExpectBegin()
 	expectPaymentFulfillmentRef(mock, payment)
 	mock.ExpectRollback()
-	if err := service.fulfillPayment("cs_late", "pi_late", time.Now(), nil); err != nil {
+	if err := service.fulfillPayment(context.Background(), "cs_late", "pi_late", time.Now(), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -294,7 +295,7 @@ func TestFulfillPaymentUserMissingReturnsActionableError(t *testing.T) {
 		}))
 	mock.ExpectRollback()
 
-	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment("cs_late", "pi_late", time.Now().UTC(), nil)
+	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment(context.Background(), "cs_late", "pi_late", time.Now().UTC(), nil)
 	if !errors.Is(err, ErrPaymentFailed) || !strings.Contains(err.Error(), "reasonCode=payment_user_lookup_failed") || !strings.Contains(err.Error(), "paymentId=pay_missing_user") {
 		t.Fatalf("expected actionable user missing error, got %v", err)
 	}
@@ -321,7 +322,7 @@ func TestFulfillPaymentIdentityChangedAfterUserLockRollsBack(t *testing.T) {
 		}))
 	mock.ExpectRollback()
 
-	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment("cs_late", "pi_late", time.Now().UTC(), nil)
+	err := (&PaymentService{loadTimezone: func() *time.Location { return time.UTC }}).fulfillPayment(context.Background(), "cs_late", "pi_late", time.Now().UTC(), nil)
 	if !errors.Is(err, ErrPaymentFailed) || !strings.Contains(err.Error(), "reasonCode=payment_recheck_failed") || !strings.Contains(err.Error(), "paymentId=pay_identity_changed") {
 		t.Fatalf("expected actionable identity changed error, got %v", err)
 	}
@@ -388,7 +389,7 @@ func TestMarkPaymentExpiredUsesInjectedStore(t *testing.T) {
 		},
 	}
 
-	if err := service.MarkPaymentExpired(" cs_test_1 "); err != nil {
+	if err := service.MarkPaymentExpired(context.Background(), " cs_test_1 "); err != nil {
 		t.Fatalf("expected mark expired success, got %v", err)
 	}
 	if capturedSessionID != "cs_test_1" {
@@ -403,7 +404,7 @@ func TestMarkPaymentExpiredTreatsNoRowsAsIdempotent(t *testing.T) {
 		},
 	}
 
-	if err := service.MarkPaymentExpired("cs_test_1"); err != nil {
+	if err := service.MarkPaymentExpired(context.Background(), "cs_test_1"); err != nil {
 		t.Fatalf("expected no-op expired webhook to succeed, got %v", err)
 	}
 }
@@ -415,7 +416,7 @@ func TestMarkPaymentExpiredMapsStoreFailure(t *testing.T) {
 		},
 	}
 
-	if err := service.MarkPaymentExpired("cs_test_1"); !errors.Is(err, ErrPaymentFailed) {
+	if err := service.MarkPaymentExpired(context.Background(), "cs_test_1"); !errors.Is(err, ErrPaymentFailed) {
 		t.Fatalf("expected ErrPaymentFailed, got %v", err)
 	}
 }
@@ -428,7 +429,7 @@ func TestMarkPaymentExpiredRejectsBlankSessionBeforeStore(t *testing.T) {
 		},
 	}
 
-	if err := service.MarkPaymentExpired("  "); !errors.Is(err, ErrPaymentFailed) {
+	if err := service.MarkPaymentExpired(context.Background(), "  "); !errors.Is(err, ErrPaymentFailed) {
 		t.Fatalf("expected ErrPaymentFailed, got %v", err)
 	}
 }
@@ -463,7 +464,7 @@ func TestHandleWebhookRedispatchesFailedEventAndClearsError(t *testing.T) {
 	mock.ExpectCommit()
 
 	firstReq := newStripeWebhookTestRequest(payload, header)
-	if err := service.HandleWebhook(firstReq); !errors.Is(err, ErrPaymentFailed) {
+	if err := service.HandleWebhook(context.Background(), firstReq); !errors.Is(err, ErrPaymentFailed) {
 		t.Fatalf("expected first webhook to fail as retryable business error, got %v", err)
 	}
 
@@ -484,7 +485,7 @@ func TestHandleWebhookRedispatchesFailedEventAndClearsError(t *testing.T) {
 	mock.ExpectCommit()
 
 	secondReq := newStripeWebhookTestRequest(payload, header)
-	if err := service.HandleWebhook(secondReq); err != nil {
+	if err := service.HandleWebhook(context.Background(), secondReq); err != nil {
 		t.Fatalf("expected redispatched webhook to succeed, got %v", err)
 	}
 	if calls != 2 {
@@ -507,7 +508,7 @@ func TestMarkPaymentFailedUsesInjectedStore(t *testing.T) {
 		},
 	}
 
-	if err := service.markPaymentFailed(" cs_failed ", eventCreated); err != nil {
+	if err := service.markPaymentFailed(context.Background(), " cs_failed ", eventCreated); err != nil {
 		t.Fatalf("expected mark failed success, got %v", err)
 	}
 	if capturedSessionID != "cs_failed" || !capturedCreated.Equal(eventCreated) {
@@ -522,7 +523,7 @@ func TestMarkPaymentFailedMapsStoreFailure(t *testing.T) {
 		},
 	}
 
-	if err := service.markPaymentFailed("cs_failed", time.Time{}); !errors.Is(err, ErrPaymentFailed) {
+	if err := service.markPaymentFailed(context.Background(), "cs_failed", time.Time{}); !errors.Is(err, ErrPaymentFailed) {
 		t.Fatalf("expected ErrPaymentFailed, got %v", err)
 	}
 }
@@ -535,7 +536,7 @@ func TestMarkPaymentFailedRejectsBlankSessionBeforeStore(t *testing.T) {
 		},
 	}
 
-	if err := service.markPaymentFailed("  ", time.Time{}); !errors.Is(err, ErrPaymentFailed) {
+	if err := service.markPaymentFailed(context.Background(), "  ", time.Time{}); !errors.Is(err, ErrPaymentFailed) {
 		t.Fatalf("expected ErrPaymentFailed, got %v", err)
 	}
 }
@@ -561,7 +562,7 @@ func TestDispatchWebhookRoutesPaidCheckoutCompletedToFulfillment(t *testing.T) {
 	event.Data.Object.PaymentStatus = "paid"
 	event.Data.Object.Metadata = map[string]string{"payment_id": "pay_1"}
 
-	if err := service.dispatchWebhook(event, eventCreated); err != nil {
+	if err := service.dispatchWebhook(context.Background(), event, eventCreated); err != nil {
 		t.Fatalf("expected dispatch success, got %v", err)
 	}
 	if capturedSessionID != "cs_paid" || capturedPaymentIntentID != "pi_1" || !capturedCreated.Equal(eventCreated) ||
@@ -582,7 +583,7 @@ func TestDispatchWebhookIgnoresUnpaidCheckoutCompleted(t *testing.T) {
 	event.Data.Object.ID = "cs_unpaid"
 	event.Data.Object.PaymentStatus = "unpaid"
 
-	if err := service.dispatchWebhook(event, time.Time{}); err != nil {
+	if err := service.dispatchWebhook(context.Background(), event, time.Time{}); err != nil {
 		t.Fatalf("expected unpaid checkout completion to be ignored, got %v", err)
 	}
 }
@@ -606,7 +607,7 @@ func TestDispatchWebhookRoutesAsyncEvents(t *testing.T) {
 
 	successEvent := &stripeWebhookEvent{Type: "checkout.session.async_payment_succeeded"}
 	successEvent.Data.Object.ID = "cs_success"
-	if err := service.dispatchWebhook(successEvent, eventCreated); err != nil {
+	if err := service.dispatchWebhook(context.Background(), successEvent, eventCreated); err != nil {
 		t.Fatalf("expected async success dispatch, got %v", err)
 	}
 	if fulfilledSessionID != "cs_success" {
@@ -615,7 +616,7 @@ func TestDispatchWebhookRoutesAsyncEvents(t *testing.T) {
 
 	failedEvent := &stripeWebhookEvent{Type: "checkout.session.async_payment_failed"}
 	failedEvent.Data.Object.ID = "cs_failed"
-	if err := service.dispatchWebhook(failedEvent, eventCreated); err != nil {
+	if err := service.dispatchWebhook(context.Background(), failedEvent, eventCreated); err != nil {
 		t.Fatalf("expected async failure dispatch, got %v", err)
 	}
 	if failedSessionID != "cs_failed" || !failedCreated.Equal(eventCreated) {
@@ -634,7 +635,7 @@ func TestDispatchWebhookRoutesExpiredCheckout(t *testing.T) {
 	event := &stripeWebhookEvent{Type: "checkout.session.expired"}
 	event.Data.Object.ID = "cs_expired"
 
-	if err := service.dispatchWebhook(event, time.Time{}); err != nil {
+	if err := service.dispatchWebhook(context.Background(), event, time.Time{}); err != nil {
 		t.Fatalf("expected expired checkout dispatch, got %v", err)
 	}
 	if capturedSessionID != "cs_expired" {
@@ -759,7 +760,7 @@ func TestCreateStripeCheckoutSessionBuildsRequest(t *testing.T) {
 		Currency:    "hkd",
 	}
 
-	result, err := service.createStripeCheckoutSession(
+	result, err := service.createStripeCheckoutSession(context.Background(),
 		"sk_test",
 		"https://ember.example.com/payment/success",
 		"https://ember.example.com/payment/cancel",
@@ -831,7 +832,7 @@ func TestCreateStripeCheckoutSessionOmitsOptionalFields(t *testing.T) {
 		},
 	}
 
-	_, err := service.createStripeCheckoutSession("sk_test", "success", "cancel", "user_1", &models.Plan{
+	_, err := service.createStripeCheckoutSession(context.Background(), "sk_test", "success", "cancel", "user_1", &models.Plan{
 		ID:       "plan_1",
 		Name:     "月度方案",
 		Days:     30,
@@ -869,7 +870,7 @@ func TestCreateStripeCheckoutSessionMapsUnsafeUpstreamFailures(t *testing.T) {
 				},
 			}
 
-			_, err := service.createStripeCheckoutSession("sk_test", "success", "cancel", "user_1", &models.Plan{
+			_, err := service.createStripeCheckoutSession(context.Background(), "sk_test", "success", "cancel", "user_1", &models.Plan{
 				ID:       "plan_1",
 				Name:     "月度方案",
 				Days:     30,
@@ -944,7 +945,7 @@ func TestCreateCheckoutSessionReusesExistingPendingCheckout(t *testing.T) {
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: " plan_1 "})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: " plan_1 "})
 
 	if err != nil {
 		t.Fatalf("expected checkout reuse success, got %v", err)
@@ -1030,7 +1031,7 @@ func TestCreateCheckoutSessionCreatesStripeSessionAndBackfillsPayment(t *testing
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: " plan_1 "})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: " plan_1 "})
 
 	if err != nil {
 		t.Fatalf("expected checkout create success, got %v", err)
@@ -1100,7 +1101,7 @@ func TestCreateCheckoutSessionReturnsStripeCreateFailureWithoutBackfill(t *testi
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if !errors.Is(err, stripeErr) {
 		t.Fatalf("expected Stripe create error, got resp=%+v err=%v", resp, err)
@@ -1156,7 +1157,7 @@ func TestCreateCheckoutSessionMapsBackfillFailure(t *testing.T) {
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if err == nil || err.Error() != "创建支付记录失败" {
 		t.Fatalf("expected mapped backfill failure, got resp=%+v err=%v", resp, err)
@@ -1177,7 +1178,7 @@ func TestCreateCheckoutSessionReturnsStripeConfigFailureBeforeStore(t *testing.T
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if !errors.Is(err, ErrStripeNotConfigured) {
 		t.Fatalf("expected ErrStripeNotConfigured, got resp=%+v err=%v", resp, err)
@@ -1205,7 +1206,7 @@ func TestCreateCheckoutSessionMapsUserLookupFailure(t *testing.T) {
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if err == nil || err.Error() != "获取用户信息失败" {
 		t.Fatalf("expected mapped user lookup failure, got resp=%+v err=%v", resp, err)
@@ -1235,7 +1236,7 @@ func TestCreateCheckoutSessionDoesNotFilterByUserPlanGroup(t *testing.T) {
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if !errors.Is(err, ErrPlanNotFound) {
 		t.Fatalf("expected catalog lookup, got resp=%+v err=%v", resp, err)
@@ -1266,7 +1267,7 @@ func TestCreateCheckoutSessionMapsPlanNotFound(t *testing.T) {
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if !errors.Is(err, ErrPlanNotFound) {
 		t.Fatalf("expected ErrPlanNotFound, got resp=%+v err=%v", resp, err)
@@ -1313,7 +1314,7 @@ func TestCreateCheckoutSessionReturnsExpirePendingFailureBeforeReserve(t *testin
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if !errors.Is(err, expireErr) {
 		t.Fatalf("expected expire pending error, got resp=%+v err=%v", resp, err)
@@ -1359,7 +1360,7 @@ func TestCreateCheckoutSessionReturnsReserveFailureBeforeStripe(t *testing.T) {
 		},
 	}
 
-	resp, err := service.CreateCheckoutSession("user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
+	resp, err := service.CreateCheckoutSession(context.Background(), "user_1", &CreateCheckoutRequest{PlanID: "plan_1"})
 
 	if !errors.Is(err, reserveErr) {
 		t.Fatalf("expected reserve pending error, got resp=%+v err=%v", resp, err)
@@ -1387,7 +1388,7 @@ func TestExpireStripeCheckoutSessionsDeduplicatesAndContinuesAfterFailure(t *tes
 		},
 	}
 
-	service.expireStripeCheckoutSessions([]string{" cs_1 ", "", "cs_1", "cs_fail", "cs_2"})
+	service.expireStripeCheckoutSessions(context.Background(), []string{" cs_1 ", "", "cs_1", "cs_fail", "cs_2"})
 
 	want := []string{"cs_1", "cs_fail", "cs_2"}
 	if len(expired) != len(want) {
@@ -1411,7 +1412,7 @@ func TestExpireStripeCheckoutSessionsSkipsWhenSecretMissing(t *testing.T) {
 		},
 	}
 
-	service.expireStripeCheckoutSessions([]string{"cs_1"})
+	service.expireStripeCheckoutSessions(context.Background(), []string{"cs_1"})
 }
 
 func TestParseStripeSignature(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -171,11 +172,16 @@ func TestEmbyCompensationNotifiesAdminOnceWhenRetriesExceedLimit(t *testing.T) {
 			compensation.now = func() time.Time { return now }
 			compensation.location = func() *time.Location { return loc }
 			compensation.updateOpFailure = func(context.Context, string, map[string]interface{}) error { return nil }
-			compensation.notifyExhausted = func(data notifierint.EmbyCompensationAlertNotification) {
+			ctx, cancel := context.WithCancel(logging.WithNewTraceID(context.Background()))
+			defer cancel()
+			compensation.notifyExhausted = func(got context.Context, data notifierint.EmbyCompensationAlertNotification) {
+				if logging.TraceID(got) != logging.TraceID(ctx) || got.Done() != nil {
+					t.Fatalf("alert traceId=%q, want detached traceId=%q", logging.TraceID(got), logging.TraceID(ctx))
+				}
 				alerts = append(alerts, data)
 			}
 
-			compensation.markFailure(context.Background(), models.FailedEmbyAsyncOp{
+			compensation.markFailure(ctx, models.FailedEmbyAsyncOp{
 				ID:          "op_1",
 				Origin:      models.FailedEmbyOriginRegisterCleanup,
 				OriginRefID: "emby_user_1",

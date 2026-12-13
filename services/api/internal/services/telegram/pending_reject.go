@@ -3,11 +3,11 @@ package telegram
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -29,7 +29,7 @@ func EnqueuePendingReject(ctx context.Context, chatID int64, adminUserID, subscr
 	if err := db.DB.WithContext(ctx).Create(record).Error; err != nil {
 		return err
 	}
-	log.Printf("[PendingReject] 入队成功 chatId=%d adminUserId=%s subscriptionId=%s", chatID, adminUserID, subscriptionID)
+	logging.InfoCtx(ctx, "[PendingReject] 入队成功 chatId=%d adminUserId=%s subscriptionId=%s", chatID, adminUserID, subscriptionID)
 	return nil
 }
 

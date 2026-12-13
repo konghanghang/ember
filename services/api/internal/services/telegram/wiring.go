@@ -1,6 +1,8 @@
 package telegram
 
 import (
+	"context"
+
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
@@ -11,8 +13,8 @@ import (
 type defaultTelegramRedeemer struct{}
 
 // Redeem forwards the granted validity without inferring permanence from a nullable expiry.
-func (defaultTelegramRedeemer) Redeem(userID, code string) (*TelegramRedeemResponse, error) {
-	resp, err := (&redemptionpkg.RedemptionService{}).RedeemCode(userID, &redemptionpkg.RedeemCodeRequest{Code: code})
+func (defaultTelegramRedeemer) Redeem(ctx context.Context, userID, code string) (*TelegramRedeemResponse, error) {
+	resp, err := (&redemptionpkg.RedemptionService{}).RedeemCode(ctx, userID, &redemptionpkg.RedeemCodeRequest{Code: code})
 	if err != nil {
 		return nil, err
 	}
@@ -29,8 +31,8 @@ func (defaultTelegramRedeemer) Redeem(userID, code string) (*TelegramRedeemRespo
 
 type defaultTelegramSubscriber struct{}
 
-func (defaultTelegramSubscriber) Create(userID string, req TelegramSubscriptionCommand) error {
-	return subscriptionpkg.NewSubscriptionService().CreateSubscription(userID, subscriptionpkg.CreateSubscriptionRequest{
+func (defaultTelegramSubscriber) Create(ctx context.Context, userID string, req TelegramSubscriptionCommand) error {
+	return subscriptionpkg.NewSubscriptionService().CreateSubscription(ctx, userID, subscriptionpkg.CreateSubscriptionRequest{
 		Type:            req.Type,
 		Name:            req.Name,
 		TmdbID:          req.TmdbID,

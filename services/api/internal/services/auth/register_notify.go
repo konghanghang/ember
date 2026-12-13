@@ -2,13 +2,14 @@ package auth
 
 import (
 	"context"
+
 	"github.com/konghang/ember/backend/internal/async"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
-func (s *AuthService) notifyNewRegistration(user models.User, mode string) {
-	async.SafeGo("auth.notifyNewRegistration", func() {
+func (s *AuthService) notifyNewRegistration(ctx context.Context, user models.User, mode string) {
+	async.SafeGoCtx(ctx, "auth.notifyNewRegistration", func(ctx context.Context) {
 		if s.notifier == nil || !s.notifier.IsConfigured() {
 			return
 		}
@@ -19,7 +20,7 @@ func (s *AuthService) notifyNewRegistration(user models.User, mode string) {
 			expiresAt = &formatted
 		}
 
-		s.notifier.NotifyNewRegistration(context.TODO(), notifierint.RegistrationNotification{
+		s.notifier.NotifyNewRegistration(ctx, notifierint.RegistrationNotification{
 			ID:               user.ID,
 			UserName:         user.Username,
 			Email:            user.Email,

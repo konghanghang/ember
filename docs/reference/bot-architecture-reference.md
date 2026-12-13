@@ -29,6 +29,7 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 - **Telegram update**：`polling` 模式下每个 update 生成一个 traceId；`webhook` 模式下沿用该次 HTTP 请求的 traceId，访问日志与 update 处理日志相同
 - **HTTP 请求**：只有带正确 `X-Internal-Secret` 的 `/notify/*`、`/internal/*` 请求才采用 API 传入的 `X-Request-Id`（需匹配 `^[A-Za-z0-9._-]{1,64}$`）；其余请求（含 `/telegram/webhook`）一律生成 16 位小写十六进制值
 - **调用 Internal API**：`api_client` 把当前 traceId 放进 `X-Request-Id`；当前没有 traceId 时不发送，由 API 生成
+- **API 发起通知**：请求派生的审批、注册等异步通知继承请求 traceId，定时提醒沿用当轮任务标识。`requestId=bot-notify-N` 仅用于区分发送次数
 - **派生任务**：update 处理中用 `asyncio.create_task` 派生的任务（延迟删除消息、群菜单同步）继承该 update 的 traceId
 
 ## 3. Bot 端点

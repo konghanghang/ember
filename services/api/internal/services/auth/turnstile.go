@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 const (
@@ -151,13 +152,13 @@ func (v *CloudflareTurnstileVerifier) VerifyLogin(ctx context.Context, payload T
 	return nil
 }
 
-func (s *AuthService) verifyTurnstileForLogin(req *LoginRequest) error {
+func (s *AuthService) verifyTurnstileForLogin(ctx context.Context, req *LoginRequest) error {
 	if !s.isTurnstileLoginEnabled() {
 		return nil
 	}
 
 	if strings.TrimSpace(s.getConfigString("turnstile_site_key")) == "" {
-		log.Printf("登录 Turnstile 校验失败：reason=missing_site_key, clientIP=%s", strings.TrimSpace(req.ClientIP))
+		logging.InfoCtx(ctx, "登录 Turnstile 校验失败：reason=missing_site_key, clientIP=%s", strings.TrimSpace(req.ClientIP))
 		return ErrTurnstileValidationFailed
 	}
 
@@ -166,10 +167,6 @@ func (s *AuthService) verifyTurnstileForLogin(req *LoginRequest) error {
 		verifier = NewCloudflareTurnstileVerifier()
 	}
 
-	ctx := context.Background()
-	if req.RequestContext != nil {
-		ctx = req.RequestContext
-	}
 	payload := TurnstileVerifyPayload{
 		Token:            strings.TrimSpace(req.TurnstileToken),
 		RemoteIP:         strings.TrimSpace(req.ClientIP),
@@ -182,7 +179,7 @@ func (s *AuthService) verifyTurnstileForLogin(req *LoginRequest) error {
 		if errors.As(err, &verifyErr) && strings.TrimSpace(verifyErr.Reason) != "" {
 			reason = verifyErr.Reason
 		}
-		log.Printf("登录 Turnstile 校验失败：reason=%s, clientIP=%s", reason, strings.TrimSpace(req.ClientIP))
+		logging.InfoCtx(ctx, "登录 Turnstile 校验失败：reason=%s, clientIP=%s", reason, strings.TrimSpace(req.ClientIP))
 		return ErrTurnstileValidationFailed
 	}
 

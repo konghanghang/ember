@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,12 +19,12 @@ type RankingHandler struct {
 }
 
 type rankingService interface {
-	GetLatestRanking(period models.RankingPeriod) (*playbackpkg.RankingResult, error)
-	GenerateRanking(period models.RankingPeriod, start, end *time.Time) error
-	PreviewRanking(period models.RankingPeriod) (*playbackpkg.RankingResult, error)
+	GetLatestRanking(ctx context.Context, period models.RankingPeriod) (*playbackpkg.RankingResult, error)
+	GenerateRanking(ctx context.Context, period models.RankingPeriod, start, end *time.Time) error
+	PreviewRanking(ctx context.Context, period models.RankingPeriod) (*playbackpkg.RankingResult, error)
 	GetHistoryRanking(period models.RankingPeriod, rangeStart, rangeEnd time.Time) (*playbackpkg.RankingResult, error)
-	GetRankingLibraryAllowlist() (*playbackpkg.RankingLibraryAllowlistSettings, error)
-	UpdateRankingLibraryAllowlist(libraryIDs []string, updatedByUserID *string) (*playbackpkg.RankingLibraryAllowlistSettings, error)
+	GetRankingLibraryAllowlist(ctx context.Context) (*playbackpkg.RankingLibraryAllowlistSettings, error)
+	UpdateRankingLibraryAllowlist(ctx context.Context, libraryIDs []string, updatedByUserID *string) (*playbackpkg.RankingLibraryAllowlistSettings, error)
 }
 
 type RankingItemResponse struct {
@@ -66,7 +67,7 @@ func (h *RankingHandler) GetLatestRanking(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.GetLatestRanking(period)
+	result, err := h.service.GetLatestRanking(c.Request.Context(), period)
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
@@ -124,7 +125,7 @@ func (h *RankingHandler) GenerateRanking(c *gin.Context) {
 		endPtr = &endTime
 	}
 
-	if err := h.service.GenerateRanking(period, startPtr, endPtr); err != nil {
+	if err := h.service.GenerateRanking(c.Request.Context(), period, startPtr, endPtr); err != nil {
 		httpx.InternalError(c, err)
 		return
 	}
@@ -151,7 +152,7 @@ func (h *RankingHandler) PreviewRanking(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.PreviewRanking(period)
+	result, err := h.service.PreviewRanking(c.Request.Context(), period)
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
@@ -161,7 +162,7 @@ func (h *RankingHandler) PreviewRanking(c *gin.Context) {
 }
 
 func (h *RankingHandler) GetRankingLibraryAllowlist(c *gin.Context) {
-	resp, err := h.service.GetRankingLibraryAllowlist()
+	resp, err := h.service.GetRankingLibraryAllowlist(c.Request.Context())
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
@@ -183,7 +184,7 @@ func (h *RankingHandler) UpdateRankingLibraryAllowlist(c *gin.Context) {
 		}
 	}
 
-	resp, err := h.service.UpdateRankingLibraryAllowlist(req.LibraryIDs, updatedBy)
+	resp, err := h.service.UpdateRankingLibraryAllowlist(c.Request.Context(), req.LibraryIDs, updatedBy)
 	if err != nil {
 		if errors.Is(err, playbackpkg.ErrRankingLibraryIDInvalid) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

@@ -24,7 +24,7 @@ func (service *warmRecordingDirectPlay) ResolveMediaPath(context.Context, direct
 }
 
 // WarmSource 只记录请求路径并返回预设受理结果。
-func (service *warmRecordingDirectPlay) WarmSource(request directplay.SourceWarmRequest) bool {
+func (service *warmRecordingDirectPlay) WarmSource(_ context.Context, request directplay.SourceWarmRequest) bool {
 	service.mu.Lock()
 	defer service.mu.Unlock()
 	service.paths = append(service.paths, request.Path)

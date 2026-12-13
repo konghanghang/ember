@@ -122,7 +122,7 @@
 |------|----------|------------------|----------|
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
 | [115 共享车位](../plan/architecture/p115-shared-seats.md) | 待开发 | 多账号分组绑定已交付，个人路由、租约与配额实机验收尚未完成 | 先核对端到端参考 §12.1，再推进私家车位 |
-| [日志链路 traceId](../plan/architecture/request-trace-id.md) | 实施中 | 批次 1 已发布，API 访问日志与内部请求传递已核对 | 按批次 2–9 继续迁移，补真实 update 关联 |
+| [日志链路 traceId](../plan/architecture/request-trace-id.md) | 已实现待部署 | 批次 1 已发布，批次 2–9 已完成本地迁移 | 重建 API 与 Gateway，核对浏览器、Bot 双向通知与定时任务 |
 | [Telegram 配置按职责重新归位](../plan/console-admin/telegram-settings-regroup.md) | 已部署待补验收 | 有配置写入与后续读取记录 | 浏览器核对设置归属和保存后刷新 |
 | [Emby 策略同步任务列表](../plan/console-admin/emby-policy-sync-task-list.md) | 草稿待确认 | 页面位置与任务清理规则未确定 | 保留实施计划 |
 | [媒体库显示顺序](../plan/media-subscription/emby-library-view-order.md) | 已部署待补验收 | 第一期已验收，第二期批量应用和新用户写入已有记录 | 核对后台建号、最终顺序、失败重试与 Bot 操作 |
@@ -249,7 +249,7 @@
 
 ## 当前结论
 
-截至 2026-12-13，`docs/plan/` 共 9 份现行实施稿，6 份待开发或待确认，1 份实施中，2 份已部署待补验收。逐项状态见 B 节，归档记录见 A、C 节。实施归档不代表未完成的实机验收通过。
+截至 2026-12-13，`docs/plan/` 共 9 份现行实施稿，6 份待开发或待确认，1 份已实现待部署，2 份已部署待补验收。逐项状态见 B 节，归档记录见 A、C 节。实施归档不代表未完成的实机验收通过。
 
 10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 

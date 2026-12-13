@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
-	"log"
-	"time"
 )
 
 type RetentionQuery func(context.Context, string, time.Time, time.Time, *time.Location) (int64, error)
@@ -18,7 +19,7 @@ type RetentionQuery func(context.Context, string, time.Time, time.Time, *time.Lo
 type WatchRetentionWorker struct {
 	DB       *gorm.DB
 	Query    RetentionQuery
-	Sync     func(string) error
+	Sync     func(context.Context, string) error
 	Location *time.Location
 	Schedule string
 }
@@ -65,14 +66,14 @@ func (w *WatchRetentionWorker) Run(ctx context.Context, at time.Time) (runErr er
 		if ctx.Err() != nil {
 			status = "canceled"
 		}
-		log.Printf("[WatchRetention] 本轮结束 checkedAt=%s status=%s candidates=%d attempted=%d remaining=%d passed=%d invalidated=%d skippedInactive=%d skippedGrace=%d skippedUnbound=%d skippedChanged=%d skippedDuplicate=%d failed=%d syncRequested=%d syncDispatchFailed=%d duration=%s errorType=%T",
+		logging.InfoCtx(ctx, "[WatchRetention] 本轮结束 checkedAt=%s status=%s candidates=%d attempted=%d remaining=%d passed=%d invalidated=%d skippedInactive=%d skippedGrace=%d skippedUnbound=%d skippedChanged=%d skippedDuplicate=%d failed=%d syncRequested=%d syncDispatchFailed=%d duration=%s errorType=%T",
 			checkedAt, status, stats.candidates, stats.attempted, stats.candidates-stats.attempted,
 			stats.passed, stats.invalidated, stats.skippedInactive, stats.skippedGrace, stats.skippedUnbound,
 			stats.skippedChanged, stats.skippedDuplicate, stats.failed, stats.syncRequested, stats.syncDispatchFailed, time.Since(started), runErr)
 	}()
 	if w.DB == nil || w.Query == nil || w.Location == nil {
 		status = "failed"
-		log.Printf("[WatchRetention] 任务配置不完整 checkedAt=%s", checkedAt)
+		logging.InfoCtx(ctx, "[WatchRetention] 任务配置不完整 checkedAt=%s", checkedAt)
 		return errors.New("保号任务未配置")
 	}
 	var users []models.User
@@ -82,11 +83,11 @@ func (w *WatchRetentionWorker) Run(ctx context.Context, at time.Time) (runErr er
 		Where("users.role = 'user' AND users.resource_access_granted = true AND g.watch_retention_enabled = true").
 		Order("scan.last_attempt_at ASC NULLS FIRST, users.id").Find(&users).Error; err != nil {
 		status = "failed"
-		log.Printf("[WatchRetention] 候选用户读取失败 checkedAt=%s errorType=%T", checkedAt, err)
+		logging.InfoCtx(ctx, "[WatchRetention] 候选用户读取失败 checkedAt=%s errorType=%T", checkedAt, err)
 		return err
 	}
 	stats.candidates = len(users)
-	log.Printf("[WatchRetention] 开始考核 candidates=%d checkedAt=%s", len(users), checkedAt)
+	logging.InfoCtx(ctx, "[WatchRetention] 开始考核 candidates=%d checkedAt=%s", len(users), checkedAt)
 	for _, user := range users {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -94,13 +95,13 @@ func (w *WatchRetentionWorker) Run(ctx context.Context, at time.Time) (runErr er
 		stats.attempted++
 		if err := w.recordAttempt(ctx, user.ID, at); err != nil {
 			stats.failed++
-			log.Printf("[WatchRetention] 扫描进度保存失败，跳过考核 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
+			logging.InfoCtx(ctx, "[WatchRetention] 扫描进度保存失败，跳过考核 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
 			continue
 		}
 		snapshot, err := w.snapshot(ctx, user.ID, false)
 		if err != nil {
 			stats.failed++
-			log.Printf("[WatchRetention] 读取失败 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
+			logging.InfoCtx(ctx, "[WatchRetention] 读取失败 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
 			continue
 		}
 		if snapshot == nil {
@@ -114,7 +115,7 @@ func (w *WatchRetentionWorker) Run(ctx context.Context, at time.Time) (runErr er
 		first, err := FirstWatchRetentionCheck(snapshot.Start, snapshot.Group.WatchRetentionDays, schedule, w.Location)
 		if err != nil {
 			stats.failed++
-			log.Printf("[WatchRetention] 调度规则无效 checkedAt=%s userId=%s", checkedAt, user.ID)
+			logging.InfoCtx(ctx, "[WatchRetention] 调度规则无效 checkedAt=%s userId=%s", checkedAt, user.ID)
 			continue
 		}
 		if at.Before(first) {
@@ -123,20 +124,20 @@ func (w *WatchRetentionWorker) Run(ctx context.Context, at time.Time) (runErr er
 		}
 		if snapshot.User.EmbyID == "" {
 			stats.skippedUnbound++
-			log.Printf("[WatchRetention] 跳过未绑定用户 checkedAt=%s userId=%s", checkedAt, user.ID)
+			logging.InfoCtx(ctx, "[WatchRetention] 跳过未绑定用户 checkedAt=%s userId=%s", checkedAt, user.ID)
 			continue
 		}
 		start := WatchRetentionWindowStart(at, snapshot.Group.WatchRetentionDays, w.Location)
 		seconds, err := w.Query(ctx, snapshot.User.EmbyID, start, at, w.Location)
 		if err != nil || seconds < 0 {
 			stats.failed++
-			log.Printf("[WatchRetention] 统计失败，保留权益 checkedAt=%s userId=%s group=%s errorType=%T", checkedAt, user.ID, snapshot.Group.Key, err)
+			logging.InfoCtx(ctx, "[WatchRetention] 统计失败，保留权益 checkedAt=%s userId=%s group=%s errorType=%T", checkedAt, user.ID, snapshot.Group.Key, err)
 			continue
 		}
 		result, err := w.apply(ctx, snapshot, start, at, seconds)
 		if err != nil {
 			stats.failed++
-			log.Printf("[WatchRetention] 考核保存失败 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
+			logging.InfoCtx(ctx, "[WatchRetention] 考核保存失败 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
 			continue
 		}
 		switch {
@@ -153,10 +154,10 @@ func (w *WatchRetentionWorker) Run(ctx context.Context, at time.Time) (runErr er
 			stats.syncRequested++
 		}
 		if result.changed && w.Sync != nil {
-			if err := w.Sync(user.ID); err != nil {
+			if err := w.Sync(context.WithoutCancel(ctx), user.ID); err != nil {
 				stats.failed++
 				stats.syncDispatchFailed++
-				log.Printf("[WatchRetention] 权限同步失败 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
+				logging.InfoCtx(ctx, "[WatchRetention] 权限同步失败 checkedAt=%s userId=%s errorType=%T", checkedAt, user.ID, err)
 			}
 		}
 	}
@@ -208,7 +209,7 @@ func (w *WatchRetentionWorker) snapshot(ctx context.Context, id string, locked b
 	start := RetentionStart(holding)
 	if start == nil {
 		if holding.WatchRetentionInvalidatedAt == nil {
-			log.Printf("[WatchRetention] 考核起点缺失，跳过用户 userId=%s group=%s reason=missing_entitlement_start", user.ID, group.Key)
+			logging.InfoCtx(ctx, "[WatchRetention] 考核起点缺失，跳过用户 userId=%s group=%s reason=missing_entitlement_start", user.ID, group.Key)
 		}
 		return nil, nil
 	}
@@ -233,7 +234,7 @@ func (w *WatchRetentionWorker) apply(ctx context.Context, old *retentionSnapshot
 		}
 		if !sameRetentionSnapshot(old, fresh) {
 			result.skipReason = "state_changed"
-			log.Printf("[WatchRetention] 状态已变，丢弃旧统计 checkedAt=%s userId=%s", at.In(w.Location).Format(time.RFC3339Nano), old.User.ID)
+			logging.InfoCtx(ctx, "[WatchRetention] 状态已变，丢弃旧统计 checkedAt=%s userId=%s", at.In(w.Location).Format(time.RFC3339Nano), old.User.ID)
 			return nil
 		}
 		record := models.WatchRetentionCheck{UserID: fresh.User.ID, PlanGroup: fresh.Group.Key, CheckedAt: at, WindowStart: start, StartedAt: fresh.Start, PeriodDays: fresh.Group.WatchRetentionDays, MinMinutes: fresh.Group.WatchRetentionMinMinutes, WatchedSeconds: seconds, Invalidated: seconds < int64(fresh.Group.WatchRetentionMinMinutes)*60}
@@ -258,7 +259,7 @@ func (w *WatchRetentionWorker) apply(ctx context.Context, old *retentionSnapshot
 				return err
 			}
 			if result.changed {
-				if err := policypkg.EnqueueUserPolicySyncTx(tx, &fresh.User, "watch_retention"); err != nil {
+				if err := policypkg.EnqueueUserPolicySyncTx(ctx, tx, &fresh.User, "watch_retention"); err != nil {
 					return err
 				}
 			}
@@ -270,7 +271,7 @@ func (w *WatchRetentionWorker) apply(ctx context.Context, old *retentionSnapshot
 		return retentionApplyResult{}, err
 	}
 	if record := result.check; record != nil {
-		log.Printf("[WatchRetention] 考核完成 checkedAt=%s userId=%s group=%s start=%s end=%s seconds=%d minMinutes=%d invalidated=%t committed=true policyChanged=%t",
+		logging.InfoCtx(ctx, "[WatchRetention] 考核完成 checkedAt=%s userId=%s group=%s start=%s end=%s seconds=%d minMinutes=%d invalidated=%t committed=true policyChanged=%t",
 			at.In(w.Location).Format(time.RFC3339Nano), record.UserID, record.PlanGroup, start.In(w.Location).Format(time.RFC3339), at.In(w.Location).Format(time.RFC3339), seconds, record.MinMinutes, record.Invalidated, result.changed)
 	}
 	return result, nil

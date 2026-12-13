@@ -190,7 +190,7 @@ func TestBuildWeeklyCalendarAggregatesConsecutiveEpisodes(t *testing.T) {
 }
 
 func TestParseTVCalendarWeekDateUsesWeekStart(t *testing.T) {
-	got, err := ParseTVCalendarWeekDate("2026-03-12", "")
+	got, err := ParseTVCalendarWeekDate(context.Background(), "2026-03-12", "")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}

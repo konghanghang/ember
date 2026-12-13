@@ -84,7 +84,7 @@ func TestIntegrationWatchRetentionRecoversInterruptedSync(t *testing.T) {
 			}
 			worker := entitlementpkg.WatchRetentionWorker{DB: h.database, Location: loc,
 				Query: func(context.Context, string, time.Time, time.Time, *time.Location) (int64, error) { return 0, nil },
-				Sync:  func(string) error { panic("simulated interruption before Policy sync") },
+				Sync:  func(context.Context, string) error { panic("simulated interruption before Policy sync") },
 			}
 			func() {
 				defer func() {
@@ -164,7 +164,7 @@ func TestIntegrationWatchRetentionImmediateSync(t *testing.T) {
 					}
 					return 3600, nil
 				},
-				Sync: func(id string) error { return service.ProcessPendingUserPolicySync(context.Background(), id) },
+				Sync: service.ProcessPendingUserPolicySync,
 			}
 			if err := worker.Run(context.Background(), at); (err != nil) != fail {
 				t.Fatalf("Run error=%v fail=%t", err, fail)

@@ -6,10 +6,10 @@ import (
 	"database/sql/driver"
 	"errors"
 	"hash/crc32"
-	"log"
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"gorm.io/gorm"
 )
 
@@ -78,7 +78,7 @@ func (locker postgresPolicySyncLocker) WithUserLock(
 			}
 			waited := time.Since(startedAt)
 			if attempts > 1 {
-				log.Printf("[Policy] 已获得 Emby Policy 用户锁: userID=%s reason=%s attempts=%d waited=%s",
+				logging.InfoCtx(ctx, "[Policy] 已获得 Emby Policy 用户锁: userID=%s reason=%s attempts=%d waited=%s",
 					userID, strings.TrimSpace(reason), attempts, waited)
 			}
 			return locker.executeSessionLockedBody(ctx, database, conn, keyA, keyB, userID, reason, fn)
@@ -114,10 +114,10 @@ func (locker postgresPolicySyncLocker) withTransactionUserLock(
 		return normalizePolicyError("获取 Emby Policy 事务用户锁失败", err)
 	}
 	if !locked {
-		log.Printf("[Policy] Emby Policy 事务用户锁正忙: userID=%s reason=%s", userID, strings.TrimSpace(reason))
+		logging.InfoCtx(ctx, "[Policy] Emby Policy 事务用户锁正忙: userID=%s reason=%s", userID, strings.TrimSpace(reason))
 		return errPolicySyncLockBusy
 	}
-	if err := ensurePolicySyncSpareConnection(tx); err != nil {
+	if err := ensurePolicySyncSpareConnection(ctx, tx); err != nil {
 		return err
 	}
 	return fn(tx.WithContext(ctx))
@@ -136,10 +136,10 @@ func (locker postgresPolicySyncLocker) executeSessionLockedBody(
 	fn func(*gorm.DB) error,
 ) (err error) {
 	defer func() {
-		unlockErr := unlockPolicySyncSessionLock(conn, keyA, keyB, userID, reason)
+		unlockErr := unlockPolicySyncSessionLock(ctx, conn, keyA, keyB, userID, reason)
 		if recovered := recover(); recovered != nil {
 			if unlockErr != nil {
-				log.Printf("[Policy] panic 前释放 Emby Policy 用户锁失败: userID=%s reason=%s err=%v", userID, strings.TrimSpace(reason), unlockErr)
+				logging.InfoCtx(ctx, "[Policy] panic 前释放 Emby Policy 用户锁失败: userID=%s reason=%s err=%v", userID, strings.TrimSpace(reason), unlockErr)
 			}
 			panic(recovered)
 		}
@@ -147,7 +147,7 @@ func (locker postgresPolicySyncLocker) executeSessionLockedBody(
 			err = errors.Join(err, unlockErr)
 		}
 	}()
-	if err := ensurePolicySyncSpareConnection(rootDB); err != nil {
+	if err := ensurePolicySyncSpareConnection(ctx, rootDB); err != nil {
 		return err
 	}
 	return fn(conn.WithContext(ctx))
@@ -156,14 +156,14 @@ func (locker postgresPolicySyncLocker) executeSessionLockedBody(
 // ensurePolicySyncSpareConnection prevents known deadlocks where the held
 // advisory-lock session is the only available pooled connection but the real
 // Emby client still refreshes config through the shared db.DB.
-func ensurePolicySyncSpareConnection(database *gorm.DB) error {
+func ensurePolicySyncSpareConnection(ctx context.Context, database *gorm.DB) error {
 	sqlDB, err := database.DB()
 	if err != nil {
 		return normalizePolicyError("读取 Emby Policy 数据库连接池状态失败", err)
 	}
 	stats := sqlDB.Stats()
 	if stats.MaxOpenConnections > 0 && stats.InUse >= stats.MaxOpenConnections {
-		log.Printf("[Policy] Emby Policy 同步连接池容量不足: maxOpen=%d inUse=%d waitCount=%d",
+		logging.InfoCtx(ctx, "[Policy] Emby Policy 同步连接池容量不足: maxOpen=%d inUse=%d waitCount=%d",
 			stats.MaxOpenConnections, stats.InUse, stats.WaitCount)
 		return errPolicySyncConnectionCapacity
 	}
@@ -182,20 +182,20 @@ func isTransactionalGormDB(database *gorm.DB) bool {
 
 // unlockPolicySyncSessionLock releases a session advisory lock using a fresh
 // timeout; failures mark the physical connection bad so it cannot re-enter the pool locked.
-func unlockPolicySyncSessionLock(conn *gorm.DB, keyA, keyB int32, userID, reason string) error {
-	unlockCtx, cancel := context.WithTimeout(context.Background(), policySyncUnlockTimeout)
+func unlockPolicySyncSessionLock(ctx context.Context, conn *gorm.DB, keyA, keyB int32, userID, reason string) error {
+	unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), policySyncUnlockTimeout)
 	defer cancel()
 
 	var released bool
 	if err := conn.WithContext(unlockCtx).Raw("SELECT pg_advisory_unlock(?, ?)", keyA, keyB).Scan(&released).Error; err != nil {
 		discardPolicySyncConnection(conn)
-		log.Printf("[Policy] 释放 Emby Policy 用户锁失败: userID=%s reason=%s err=%v", userID, strings.TrimSpace(reason), err)
+		logging.InfoCtx(ctx, "[Policy] 释放 Emby Policy 用户锁失败: userID=%s reason=%s err=%v", userID, strings.TrimSpace(reason), err)
 		return normalizePolicyError("释放 Emby Policy 用户锁失败", err)
 	}
 	if !released {
 		discardPolicySyncConnection(conn)
 		err := errors.New("Emby Policy 用户锁释放结果异常")
-		log.Printf("[Policy] Emby Policy 用户锁释放结果异常: userID=%s reason=%s released=false", userID, strings.TrimSpace(reason))
+		logging.InfoCtx(ctx, "[Policy] Emby Policy 用户锁释放结果异常: userID=%s reason=%s released=false", userID, strings.TrimSpace(reason))
 		return err
 	}
 	return nil
@@ -218,10 +218,12 @@ func discardPolicySyncConnection(database *gorm.DB) {
 	})
 }
 
-// policySyncOperationContext derives a bounded sync context from the request or
-// DB context so production lock waits and SQL work cannot run forever.
-func policySyncOperationContext(database *gorm.DB) (context.Context, context.CancelFunc) {
+// policySyncOperationContext 沿用数据库上下文的取消与超时边界，只从调用方补入链路标识。
+func policySyncOperationContext(ctx context.Context, database *gorm.DB) (context.Context, context.CancelFunc) {
 	base := policySyncDBContext(database)
+	if id := logging.TraceID(ctx); id != "" {
+		base = logging.WithTraceID(base, id)
+	}
 	return context.WithTimeout(base, defaultPolicySyncTotalTimeout)
 }
 

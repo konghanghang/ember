@@ -55,10 +55,10 @@ type stubAdminUser struct {
 func (s *stubAdminUser) GetUsers(req *userpkg.GetUsersRequest) (*userpkg.GetUsersResponse, error) {
 	return s.listResp, nil
 }
-func (s *stubAdminUser) ExtendExpiry(userID string, days int) (*userpkg.UserView, error) {
+func (s *stubAdminUser) ExtendExpiry(ctx context.Context, userID string, days int) (*userpkg.UserView, error) {
 	return s.extendResp, s.extendErr
 }
-func (s *stubAdminUser) ResetPassword(userID string, newPassword string) error {
+func (s *stubAdminUser) ResetPassword(ctx context.Context, userID string, newPassword string) error {
 	s.resetPwd = newPassword
 	return s.resetErr
 }

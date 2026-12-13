@@ -2,11 +2,11 @@ package p115account
 
 import (
 	"context"
-	"log"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -97,9 +97,9 @@ func (s *Service) ReportRuntimeHealth(
 	if err := s.store.CompleteRuntimeHealth(ctx, ref, mutation); err != nil {
 		return err
 	}
-	log.Printf("[P115Account] 运行期健康已更新 accountId=%s role=%s outcome=%s status=%s",
+	logging.InfoCtx(ctx, "[P115Account] 运行期健康已更新 accountId=%s role=%s outcome=%s status=%s",
 		ref.accountID, account.Role, outcome, mutation.Status)
-	s.emitStatusAlert(account, mutation)
+	s.emitStatusAlert(ctx, account, mutation)
 	return nil
 }
 

@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
 	"math/big"
 	"net/http"
 	"strconv"
@@ -17,6 +16,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	devicepkg "github.com/konghang/ember/backend/internal/services/device"
 	mediapkg "github.com/konghang/ember/backend/internal/services/media"
@@ -49,8 +49,8 @@ type internalAdminMediaService interface {
 
 type internalAdminUserService interface {
 	GetUsers(req *userpkg.GetUsersRequest) (*userpkg.GetUsersResponse, error)
-	ExtendExpiry(userID string, days int) (*userpkg.UserView, error)
-	ResetPassword(userID string, newPassword string) error
+	ExtendExpiry(ctx context.Context, userID string, days int) (*userpkg.UserView, error)
+	ResetPassword(ctx context.Context, userID string, newPassword string) error
 }
 
 type internalAdminPolicyService interface {
@@ -126,7 +126,7 @@ func (h *InternalAdminHandler) authorizeAdminTelegramID(c *gin.Context, adminTel
 	}
 	configuredID, err := strconv.ParseInt(configuredRaw, 10, 64)
 	if err != nil || configuredID != adminTelegramID {
-		log.Printf("[InternalAdmin] 拒绝越权管理请求 adminTelegramId=%d", adminTelegramID)
+		logging.InfoCtx(c.Request.Context(), "[InternalAdmin] 拒绝越权管理请求 adminTelegramId=%d", adminTelegramID)
 		c.JSON(http.StatusForbidden, gin.H{"error": "无权执行管理员操作"})
 		return false
 	}
@@ -351,7 +351,7 @@ func (h *InternalAdminHandler) ExtendUserExpiry(c *gin.Context) {
 	}
 
 	userID := strings.TrimSpace(c.Param("id"))
-	updated, err := h.user.ExtendExpiry(userID, req.Days)
+	updated, err := h.user.ExtendExpiry(c.Request.Context(), userID, req.Days)
 	if err != nil {
 		if errors.Is(err, userpkg.ErrUserNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -361,7 +361,7 @@ func (h *InternalAdminHandler) ExtendUserExpiry(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[InternalAdmin] action=extend_expiry source=telegram_bot adminTelegramId=%d userId=%s days=%d", req.AdminTelegramID, userID, req.Days)
+	logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=extend_expiry source=telegram_bot adminTelegramId=%d userId=%s days=%d", req.AdminTelegramID, userID, req.Days)
 	c.JSON(http.StatusOK, gin.H{
 		"userId":    updated.ID,
 		"username":  updated.Username,
@@ -392,7 +392,7 @@ func (h *InternalAdminHandler) UpdateUserEmbyAccess(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[InternalAdmin] action=update_emby_access source=telegram_bot adminTelegramId=%d userId=%s disabled=%v", req.AdminTelegramID, userID, req.Disabled)
+	logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=update_emby_access source=telegram_bot adminTelegramId=%d userId=%s disabled=%v", req.AdminTelegramID, userID, req.Disabled)
 	c.JSON(http.StatusOK, gin.H{
 		"userId":   userID,
 		"disabled": req.Disabled,
@@ -425,7 +425,7 @@ func (h *InternalAdminHandler) ResetUserPassword(c *gin.Context) {
 		return
 	}
 	if target.IsAdmin() {
-		log.Printf("[InternalAdmin] action=reset_password outcome=rejected reason=target_is_admin adminTelegramId=%d userId=%s", req.AdminTelegramID, userID)
+		logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=reset_password outcome=rejected reason=target_is_admin adminTelegramId=%d userId=%s", req.AdminTelegramID, userID)
 		c.JSON(http.StatusForbidden, gin.H{"error": "禁止通过 Bot 重置管理员密码"})
 		return
 	}
@@ -435,12 +435,12 @@ func (h *InternalAdminHandler) ResetUserPassword(c *gin.Context) {
 		httpx.InternalError(c, err)
 		return
 	}
-	if err := h.user.ResetPassword(userID, tempPassword); err != nil {
+	if err := h.user.ResetPassword(c.Request.Context(), userID, tempPassword); err != nil {
 		httpx.InternalError(c, err)
 		return
 	}
 
-	log.Printf("[InternalAdmin] action=reset_password source=telegram_bot adminTelegramId=%d userId=%s outcome=ok", req.AdminTelegramID, userID)
+	logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=reset_password source=telegram_bot adminTelegramId=%d userId=%s outcome=ok", req.AdminTelegramID, userID)
 	c.JSON(http.StatusOK, gin.H{
 		"userId":            target.ID,
 		"username":          target.Username,
@@ -511,7 +511,7 @@ func (h *InternalAdminHandler) CreateRedemptionCode(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[InternalAdmin] action=create_redemption_code source=telegram_bot adminTelegramId=%d group=%s validityType=%s days=%d",
+	logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=create_redemption_code source=telegram_bot adminTelegramId=%d group=%s validityType=%s days=%d",
 		req.AdminTelegramID, created.RegistrationPlanGroup, created.ValidityType, created.DefaultDays)
 	c.JSON(http.StatusOK, gin.H{
 		"code":                  created.Code,
@@ -546,7 +546,7 @@ func (h *InternalAdminHandler) LogoutDevice(c *gin.Context) {
 	err := h.device.LogoutDeviceWithContext(c.Request.Context(), deviceID, operator)
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "not found") || strings.Contains(err.Error(), "不存在") {
-			log.Printf("[InternalAdmin] action=logout_device source=telegram_bot adminTelegramId=%d deviceId=%s outcome=already_offline", req.AdminTelegramID, deviceID)
+			logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=logout_device source=telegram_bot adminTelegramId=%d deviceId=%s outcome=already_offline", req.AdminTelegramID, deviceID)
 			c.JSON(http.StatusOK, gin.H{
 				"ok":             true,
 				"alreadyOffline": true,
@@ -558,7 +558,7 @@ func (h *InternalAdminHandler) LogoutDevice(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[InternalAdmin] action=logout_device source=telegram_bot adminTelegramId=%d deviceId=%s riskEventId=%s outcome=ok",
+	logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=logout_device source=telegram_bot adminTelegramId=%d deviceId=%s riskEventId=%s outcome=ok",
 		req.AdminTelegramID, deviceID, strings.TrimSpace(req.RiskEventID))
 	c.JSON(http.StatusOK, gin.H{
 		"ok":             true,

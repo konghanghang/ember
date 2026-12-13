@@ -1,8 +1,8 @@
 package auth
 
 import (
+	"context"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
@@ -10,6 +10,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
@@ -19,6 +20,7 @@ import (
 
 // persistRegisteredUser atomically grants the registration benefit and consumes the invite code.
 func (s *AuthService) persistRegisteredUser(
+	ctx context.Context,
 	req *RegisterUserRequest,
 	prepared *registerPreparation,
 	embyUser *embyint.EmbyUser,
@@ -35,7 +37,7 @@ func (s *AuthService) persistRegisteredUser(
 	}
 
 	if s.emailService.IsEnabled() {
-		if err := s.emailService.ConsumeCodeTx(tx, req.Email, req.EmailCode, models.VerificationTypeRegister); err != nil {
+		if err := s.emailService.ConsumeCodeTx(ctx, tx, req.Email, req.EmailCode, models.VerificationTypeRegister); err != nil {
 			tx.Rollback()
 			return nil, "", err
 		}
@@ -51,7 +53,7 @@ func (s *AuthService) persistRegisteredUser(
 		if validityType == "" {
 			validityType = entitlementpkg.Duration
 		}
-		if err := entitlementpkg.GrantLocked(tx, user, []entitlementpkg.Benefit{{PlanGroup: *user.PlanGroup, ValidityType: validityType, DurationDays: prepared.defaultDays}}, "registration:"+user.ID, "system:registration", time.Now(), location); err != nil {
+		if err := entitlementpkg.GrantLocked(ctx, tx, user, []entitlementpkg.Benefit{{PlanGroup: *user.PlanGroup, ValidityType: validityType, DurationDays: prepared.defaultDays}}, "registration:"+user.ID, "system:registration", time.Now(), location); err != nil {
 			tx.Rollback()
 			return nil, "", err
 		}
@@ -65,21 +67,21 @@ func (s *AuthService) persistRegisteredUser(
 	if err := tx.Commit().Error; err != nil {
 		return nil, "", errors.New("创建用户失败")
 	}
-	policySyncStatus := s.applyRegisteredUserPolicy(user)
+	policySyncStatus := s.applyRegisteredUserPolicy(ctx, user)
 
 	return user, policySyncStatus, nil
 }
 
 // applyRegisteredUserPolicy 在注册主事务完成后尝试写入 Emby Policy。
 // 外部 Policy 写入失败不能再改变注册结果；失败只入同步任务，由 worker 后续重试。
-func (s *AuthService) applyRegisteredUserPolicy(user *models.User) string {
+func (s *AuthService) applyRegisteredUserPolicy(ctx context.Context, user *models.User) string {
 	policyService := policypkg.NewService(s.newEmbyClient())
-	if err := policyService.ApplyEffectiveUserPolicy(user.ID, "user_registered"); err != nil {
+	if err := policyService.ApplyEffectiveUserPolicy(ctx, user.ID, "user_registered"); err != nil {
 		if queueErr := policyService.EnqueueUserPolicySyncRetry(user, "user_registered", err); queueErr != nil {
-			log.Printf("[Auth] 注册成功但记录 Emby Policy 同步重试任务失败: userID=%s embyID=%s err=%v queueErr=%v", user.ID, user.EmbyID, err, queueErr)
+			logging.InfoCtx(ctx, "[Auth] 注册成功但记录 Emby Policy 同步重试任务失败: userID=%s embyID=%s err=%v queueErr=%v", user.ID, user.EmbyID, err, queueErr)
 			return policypkg.SyncStatusFailed
 		}
-		log.Printf("[Auth] 注册成功但 Emby Policy 同步失败，已记录重试任务: userID=%s embyID=%s err=%v", user.ID, user.EmbyID, err)
+		logging.InfoCtx(ctx, "[Auth] 注册成功但 Emby Policy 同步失败，已记录重试任务: userID=%s embyID=%s err=%v", user.ID, user.EmbyID, err)
 		return policypkg.SyncStatusPending
 	}
 	return policypkg.SyncStatusSynced

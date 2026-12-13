@@ -1,19 +1,20 @@
 package email
 
 import (
+	"context"
 	"crypto/tls"
-	"log"
 	"net"
 	"net/smtp"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/common/upstream"
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	"github.com/konghang/ember/backend/internal/logging"
 	"gopkg.in/gomail.v2"
 )
 
 // sendEmail 通过 SMTP 发送邮件（使用 gomail 生成 MIME，并设置全链路超时）
-func (s *EmailService) sendEmail(to, subject, body string) error {
+func (s *EmailService) sendEmail(ctx context.Context, to, subject, body string) error {
 	if s.sendEmailFunc != nil {
 		return s.sendEmailFunc(to, subject, body)
 	}
@@ -73,7 +74,7 @@ func (s *EmailService) sendEmail(to, subject, body string) error {
 	}
 
 	if err := client.Quit(); err != nil {
-		log.Printf("SMTP QUIT 失败 [%s]: %v", to, err)
+		logging.InfoCtx(ctx, "SMTP QUIT 失败 [%s]: %v", to, err)
 	}
 
 	return nil

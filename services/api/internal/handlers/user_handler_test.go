@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -53,7 +54,7 @@ func TestUserHandlerAdminMutationsReturn404WhenUserMissing(t *testing.T) {
 		FindUserByID: func(userID string) (*models.User, error) {
 			return nil, userpkg.ErrUserNotFound
 		},
-		ExtendExpiryStore: func(userID string, days int) (*models.User, error) {
+		ExtendExpiryStore: func(ctx context.Context, userID string, days int) (*models.User, error) {
 			return nil, userpkg.ErrUserNotFound
 		},
 	})

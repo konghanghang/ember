@@ -2,12 +2,12 @@ package moviepilot
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"sort"
@@ -17,6 +17,7 @@ import (
 
 	"github.com/konghang/ember/backend/internal/common/upstream"
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // MoviePilotClient MoviePilot API 客户端
@@ -364,7 +365,7 @@ func (c *MoviePilotClient) SearchTitleCandidates(data SearchTitleRequest) ([]map
 }
 
 // DispatchDownloadCandidate 将候选资源下发给 MoviePilot 下载入口。
-func (c *MoviePilotClient) DispatchDownloadCandidate(data DownloadCandidateRequest) (*DownloadCandidateResponse, error) {
+func (c *MoviePilotClient) DispatchDownloadCandidate(ctx context.Context, data DownloadCandidateRequest) (*DownloadCandidateResponse, error) {
 	if err := c.ensureConfigured(); err != nil {
 		return nil, err
 	}
@@ -442,7 +443,7 @@ func (c *MoviePilotClient) DispatchDownloadCandidate(data DownloadCandidateReque
 		}
 		// 关键路径排障日志：记录 HTTP 200 业务失败命中点，便于区分上游故障与业务拒绝。
 		// 不打印原始响应体，避免回显可能包含的敏感片段。
-		log.Printf("[MoviePilot] 下载下发被上游业务拒绝 path=/api/v1/download/add statusCode=200 success=false message=%q", businessMsg)
+		logging.InfoCtx(ctx, "[MoviePilot] 下载下发被上游业务拒绝 path=/api/v1/download/add statusCode=200 success=false message=%q", businessMsg)
 		return result, fmt.Errorf("%w: %s", ErrMoviePilotBusinessRejected, businessMsg)
 	}
 
@@ -450,8 +451,8 @@ func (c *MoviePilotClient) DispatchDownloadCandidate(data DownloadCandidateReque
 }
 
 // DispatchGapCandidate 将缺集候选下发给 MoviePilot。
-func (c *MoviePilotClient) DispatchGapCandidate(data GapDispatchRequest) (*GapDispatchResponse, error) {
-	return c.DispatchDownloadCandidate(DownloadCandidateRequest{
+func (c *MoviePilotClient) DispatchGapCandidate(ctx context.Context, data GapDispatchRequest) (*GapDispatchResponse, error) {
+	return c.DispatchDownloadCandidate(ctx, DownloadCandidateRequest{
 		CandidatePayload: data.CandidatePayload,
 		TmdbID:           data.TmdbID,
 	})
@@ -463,7 +464,7 @@ func (c *MoviePilotClient) DispatchGapCandidate(data GapDispatchRequest) (*GapDi
 // @param data.Name - 影视名称
 // @param data.TmdbID - TMDB ID（字符串，会转为整数）
 // @returns MoviePilot API 响应
-func (c *MoviePilotClient) CreateSubscription(data SubscribeRequest) error {
+func (c *MoviePilotClient) CreateSubscription(ctx context.Context, data SubscribeRequest) error {
 	if err := c.ensureConfigured(); err != nil {
 		return err
 	}
@@ -488,11 +489,11 @@ func (c *MoviePilotClient) CreateSubscription(data SubscribeRequest) error {
 	if err != nil {
 		return err
 	}
-	return subscribeRejection(body)
+	return subscribeRejection(ctx, body)
 }
 
 // subscribeRejection 识别 HTTP 200 下的业务拒绝；响应缺少 success 字段时按成功处理。
-func subscribeRejection(body []byte) error {
+func subscribeRejection(ctx context.Context, body []byte) error {
 	parsed := parseJSONMap(body)
 	present, isSuccess := lookupResponseSuccess(parsed)
 	if !present || isSuccess {
@@ -502,7 +503,7 @@ func subscribeRejection(body []byte) error {
 	if len(message) > subscribeRejectionMessageLimit {
 		message = message[:subscribeRejectionMessageLimit]
 	}
-	log.Printf("[MoviePilot] 新增订阅被上游业务拒绝 path=/api/v1/subscribe/ statusCode=200 success=false message=%q", string(message))
+	logging.InfoCtx(ctx, "[MoviePilot] 新增订阅被上游业务拒绝 path=/api/v1/subscribe/ statusCode=200 success=false message=%q", string(message))
 	if len(message) == 0 {
 		return ErrMoviePilotSubscribeRejected
 	}

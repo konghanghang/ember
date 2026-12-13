@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 func TestCookieHTTPAdapterInitRapidUploadCachesUploadInfoAcrossCalls(t *testing.T) {
@@ -135,7 +137,6 @@ func TestShouldRetryRapidUploadWithRefresh(t *testing.T) {
 // TestUploadInfoCacheSingleFlightMergesConcurrentFetches 锁定并发未命中只触发一次拉取，
 // 单个调用方取消不影响其他等待方，且共享拉取保留首个调用方的上下文值。
 func TestUploadInfoCacheSingleFlightMergesConcurrentFetches(t *testing.T) {
-	type traceKey struct{}
 	var cache uploadInfoCache
 	key := uploadInfoCacheKey(fixtureCredential())
 	now := func() time.Time { return time.Unix(fixtureUploadTimestamp, 0).UTC() }
@@ -147,7 +148,7 @@ func TestUploadInfoCacheSingleFlightMergesConcurrentFetches(t *testing.T) {
 		if fetches.Add(1) == 1 {
 			close(started)
 		}
-		sawTrace.Store(ctx.Value(traceKey{}) == "trace-1")
+		sawTrace.Store(logging.TraceID(ctx) == "trace-1")
 		select {
 		case <-release:
 			return UploadInfo{UserID: "12345", UserKey: "fixture-user-key"}, nil
@@ -156,7 +157,7 @@ func TestUploadInfoCacheSingleFlightMergesConcurrentFetches(t *testing.T) {
 		}
 	}
 
-	canceledCtx, cancelFirst := context.WithCancel(context.WithValue(context.Background(), traceKey{}, "trace-1"))
+	canceledCtx, cancelFirst := context.WithCancel(logging.WithTraceID(context.Background(), "trace-1"))
 	firstDone := make(chan error, 1)
 	go func() {
 		_, _, err := cache.getOrFetch(canceledCtx, key, now, fetch)

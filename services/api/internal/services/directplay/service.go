@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -14,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/p115account"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
@@ -174,7 +174,7 @@ type taskLocker interface {
 }
 
 type taskLock interface {
-	Release() error
+	Release(context.Context) error
 }
 
 type waitAwareTaskLock interface {
@@ -736,7 +736,7 @@ func (service *Service) resolveWithAccounts(
 		// playback. Wait until all source reads finish so a later source failure
 		// is not hidden by advancing the account's optimistic-lock version.
 		if !InspectFailure(resolveErr).sourceHealthFailed {
-			service.reportRuntimeHealth(source, p115account.RuntimeHealthSucceeded)
+			service.reportRuntimeHealth(ctx, source, p115account.RuntimeHealthSucceeded)
 		}
 		if resolveErr == nil {
 			candidate.resolvedSHA1, candidate.resolvedSize = sha1Value, sourceFile.Size
@@ -764,7 +764,7 @@ func (service *Service) resolveWithAccounts(
 			return RedirectCandidate{}, err
 		}
 		finishHealth := observeStep(ctx, "healthUpdate")
-		service.reportPlaybackSuccess(playback, !candidate.downloadCacheHit)
+		service.reportPlaybackSuccess(ctx, playback, !candidate.downloadCacheHit)
 		finishHealth()
 		return candidate, nil
 	}
@@ -778,8 +778,8 @@ func (service *Service) resolveWithAccounts(
 	released := false
 	defer func() {
 		if !released {
-			if releaseErr := lock.Release(); releaseErr != nil {
-				log.Printf("[DirectPlay] 释放 transfer lock 失败 playbackAccountId=%s errorType=%T", playback.Credential.AccountID, releaseErr)
+			if releaseErr := lock.Release(ctx); releaseErr != nil {
+				logging.InfoCtx(ctx, "[DirectPlay] 释放 transfer lock 失败 playbackAccountId=%s errorType=%T", playback.Credential.AccountID, releaseErr)
 			}
 		}
 	}()
@@ -790,7 +790,7 @@ func (service *Service) resolveWithAccounts(
 	if err != nil {
 		return RedirectCandidate{}, err
 	}
-	if err := lock.Release(); err != nil {
+	if err := lock.Release(ctx); err != nil {
 		return RedirectCandidate{}, fmt.Errorf("%w: release", ErrLockUnavailable)
 	}
 	released = true
@@ -804,7 +804,7 @@ func (service *Service) resolveWithAccounts(
 		}
 	}
 	finishHealth := observeStep(ctx, "healthUpdate")
-	service.reportPlaybackSuccess(playback, !candidate.downloadCacheHit)
+	service.reportPlaybackSuccess(ctx, playback, !candidate.downloadCacheHit)
 	finishHealth()
 	return candidate, nil
 }
@@ -872,7 +872,7 @@ func (service *Service) resolveUnderLock(
 		authorization = authorizeTransfer()
 	}
 	if !authorization.Allowed {
-		log.Printf("[DirectPlay] 跳过新增转存 code=playback_intent_required playbackAccountId=%s", playback.Credential.AccountID)
+		logging.InfoCtx(ctx, "[DirectPlay] 跳过新增转存 code=playback_intent_required playbackAccountId=%s", playback.Credential.AccountID)
 		return p115integration.File{}, "", false, ErrPlaybackIntentRequired
 	}
 	if err := service.cachedSourceFailure(ctx, failureKey, source, sourceFile); err != nil {
@@ -915,7 +915,7 @@ func (service *Service) resolveUnderLock(
 		releasePending = true
 		defer func() {
 			if releasePending {
-				service.releaseTransferReservations(quota, transferAttemptID)
+				service.releaseTransferReservations(ctx, quota, transferAttemptID)
 			}
 		}()
 	}
@@ -929,7 +929,7 @@ func (service *Service) resolveUnderLock(
 	if err != nil {
 		return p115integration.File{}, "", false, fmt.Errorf("%w: begin", ErrStoreUnavailable)
 	}
-	log.Printf("[DirectPlay] transfer task 开始 taskId=%s sourceAccountId=%s playbackAccountId=%s size=%d",
+	logging.InfoCtx(ctx, "[DirectPlay] transfer task 开始 taskId=%s sourceAccountId=%s playbackAccountId=%s size=%d",
 		task.ID, source.Credential.AccountID, playback.Credential.AccountID, sourceFile.Size)
 
 	if err := service.markStatus(ctx, task.ID, models.PlaybackTransferTaskStatusInitializing); err != nil {
@@ -1027,28 +1027,28 @@ func (service *Service) resolveUnderLock(
 		// original five-minute TTL remains the only automatic release path.
 		releasePending = false
 		finishCommit := measureStage(ctx, "transferCommit")
-		commit, commitErr := service.commitTransferWithRetry(quota.UserID, transferAttemptID, quota.AdditionalScopes...)
+		commit, commitErr := service.commitTransferWithRetry(ctx, quota.UserID, transferAttemptID, quota.AdditionalScopes...)
 		finishCommit()
 		if commitErr != nil {
-			log.Printf("[DirectPlay] level=warn code=transfer_quota_commit_failed userId=%q taskId=%q playbackAccountId=%q usageAvailable=false errorType=%T",
+			logging.InfoCtx(ctx, "[DirectPlay] level=warn code=transfer_quota_commit_failed userId=%q taskId=%q playbackAccountId=%q usageAvailable=false errorType=%T",
 				quota.UserID, task.ID, playback.Credential.AccountID, commitErr)
 			return service.failTask(ctx, task.ID, "transfer_quota_commit_failed", "transfer quota success bookkeeping failed", ErrTransferQuotaCommitFailed)
 		}
-		log.Printf("[DirectPlay] level=info code=transfer_quota_committed userId=%q taskId=%q playbackAccountId=%q added=%t pendingExpiredBeforeCommit=%t transferPending=%d transferHourlyUsed=%d transferDailyUsed=%d",
+		logging.InfoCtx(ctx, "[DirectPlay] level=info code=transfer_quota_committed userId=%q taskId=%q playbackAccountId=%q added=%t pendingExpiredBeforeCommit=%t transferPending=%d transferHourlyUsed=%d transferDailyUsed=%d",
 			quota.UserID, task.ID, playback.Credential.AccountID, commit.Added, commit.PendingExpiredBeforeCommit,
 			commit.Usage.Pending, commit.Usage.HourlyUsed, commit.Usage.DailyUsed)
 		if commit.PendingExpiredBeforeCommit {
-			log.Printf("[DirectPlay] code=transfer_pending_expired_before_commit userId=%s", quota.UserID)
+			logging.InfoCtx(ctx, "[DirectPlay] code=transfer_pending_expired_before_commit userId=%s", quota.UserID)
 		}
 		quota.Usage = commit.Usage
 	}
 	completedAt := service.now().UTC()
-	persistCtx, cancelPersist := context.WithTimeout(context.Background(), taskTerminalWriteTimeout)
+	persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), taskTerminalWriteTimeout)
 	defer cancelPersist()
 	if err := service.store.MarkSucceeded(persistCtx, task.ID, *target, completedAt); err != nil {
 		return p115integration.File{}, "", false, fmt.Errorf("%w: mark_succeeded", ErrStoreUnavailable)
 	}
-	log.Printf("[DirectPlay] transfer task 成功 taskId=%s playbackAccountId=%s size=%d", task.ID, playback.Credential.AccountID, sourceFile.Size)
+	logging.InfoCtx(ctx, "[DirectPlay] transfer task 成功 taskId=%s playbackAccountId=%s size=%d", task.ID, playback.Credential.AccountID, sourceFile.Size)
 	return *target, task.ID, false, nil
 }
 
@@ -1062,17 +1062,17 @@ func newTransferAttemptID() (string, error) {
 
 // releaseTransferReservation refunds failed attempts independently of request
 // cancellation; Redis failures leave the original pending TTL to reclaim usage.
-func (service *Service) releaseTransferReservation(userID, scopeID, attemptID string) {
-	ctx, cancel := context.WithTimeout(context.Background(), reservationReleaseTimeout)
+func (service *Service) releaseTransferReservation(ctx context.Context, userID, scopeID, attemptID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reservationReleaseTimeout)
 	defer cancel()
 	if _, err := service.transferQuotas.ReleaseTransfer(ctx, scopeID, attemptID, service.now().UTC()); err != nil {
-		log.Printf("[DirectPlay] level=warn code=transfer_quota_release_failed userId=%q errorType=%T", userID, err)
+		logging.InfoCtx(ctx, "[DirectPlay] level=warn code=transfer_quota_release_failed userId=%q errorType=%T", userID, err)
 	}
 }
 
 // commitTransferWithRetry commits total and sublimit successes atomically under
 // the same independent bounded budget, preserving late Provider success.
-func (service *Service) commitTransferWithRetry(userID, attemptID string, scopes ...p115quota.TransferQuotaScope) (p115quota.TransferCommitResult, error) {
+func (service *Service) commitTransferWithRetry(ctx context.Context, userID, attemptID string, scopes ...p115quota.TransferQuotaScope) (p115quota.TransferCommitResult, error) {
 	budget := service.transferCommitBudget
 	if budget <= 0 {
 		budget = transferCommitTimeout
@@ -1081,7 +1081,7 @@ func (service *Service) commitTransferWithRetry(userID, attemptID string, scopes
 	if retryInterval <= 0 {
 		retryInterval = transferCommitRetryInterval
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), budget)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budget)
 	defer cancel()
 	for {
 		now := service.now().UTC()
@@ -1178,7 +1178,7 @@ func (service *Service) reportProviderFailure(
 ) error {
 	providerDetail := p115integration.InspectFailureDetail(providerErr)
 	if fields := providerDetail.LogFields(); len(fields) > 0 {
-		log.Printf("[DirectPlay] code=provider_operation_failed accountId=%s operation=%s %s", account.Credential.AccountID, operation, strings.Join(fields, " "))
+		logging.InfoCtx(ctx, "[DirectPlay] code=provider_operation_failed accountId=%s operation=%s %s", account.Credential.AccountID, operation, strings.Join(fields, " "))
 	}
 	// Request budgets and lease cancellation do not diagnose Provider health.
 	if ctx.Err() != nil {
@@ -1189,7 +1189,7 @@ func (service *Service) reportProviderFailure(
 	detail.ProviderDetail = p115integration.InspectFailureDetail(providerErr)
 	mapped = withFailureContext(mapped, detail)
 	if outcome, ok := runtimeHealthOutcome(operation, providerErr); ok {
-		service.reportRuntimeHealth(account, outcome)
+		service.reportRuntimeHealth(ctx, account, outcome)
 		failure := InspectFailure(mapped)
 		failure.sourceHealthFailed = account.Role == models.P115AccountRoleSource
 		mapped = withFailureContext(mapped, failure)
@@ -1199,8 +1199,8 @@ func (service *Service) reportProviderFailure(
 
 // reportPlaybackSuccess recovers playback accounts only after a fresh download
 // endpoint call; a cached URL cannot prove that the account has recovered.
-func (service *Service) reportPlaybackSuccess(playback p115account.ActiveAccountCredential, playbackObserved bool) {
-	persistCtx, cancelPersist := context.WithTimeout(context.Background(), accountHealthWriteTimeout)
+func (service *Service) reportPlaybackSuccess(ctx context.Context, playback p115account.ActiveAccountCredential, playbackObserved bool) {
+	persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), accountHealthWriteTimeout)
 	defer cancelPersist()
 	if playbackObserved {
 		service.reportRuntimeHealthWithContext(persistCtx, playback, p115account.RuntimeHealthSucceeded)
@@ -1209,8 +1209,8 @@ func (service *Service) reportPlaybackSuccess(playback p115account.ActiveAccount
 
 // reportRuntimeHealth persists a bounded account outcome without changing the
 // redirect/fallback result when the health side effect is stale or unavailable.
-func (service *Service) reportRuntimeHealth(account p115account.ActiveAccountCredential, outcome p115account.RuntimeHealthOutcome) {
-	persistCtx, cancelPersist := context.WithTimeout(context.Background(), accountHealthWriteTimeout)
+func (service *Service) reportRuntimeHealth(ctx context.Context, account p115account.ActiveAccountCredential, outcome p115account.RuntimeHealthOutcome) {
+	persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), accountHealthWriteTimeout)
 	defer cancelPersist()
 	service.reportRuntimeHealthWithContext(persistCtx, account, outcome)
 }
@@ -1224,11 +1224,11 @@ func (service *Service) reportRuntimeHealthWithContext(
 ) {
 	if err := service.accounts.ReportRuntimeHealth(persistCtx, account, outcome); err != nil {
 		if errors.Is(err, p115account.ErrRuntimeStateChanged) {
-			log.Printf("[DirectPlay] 账号运行期健康结果已过期 accountId=%s role=%s outcome=%s",
+			logging.InfoCtx(persistCtx, "[DirectPlay] 账号运行期健康结果已过期 accountId=%s role=%s outcome=%s",
 				account.Credential.AccountID, account.Role, outcome)
 			return
 		}
-		log.Printf("[DirectPlay] 账号运行期健康回写失败 accountId=%s role=%s outcome=%s errorType=%T",
+		logging.InfoCtx(persistCtx, "[DirectPlay] 账号运行期健康回写失败 accountId=%s role=%s outcome=%s errorType=%T",
 			account.Credential.AccountID, account.Role, outcome, err)
 	}
 }
@@ -1290,14 +1290,14 @@ func (service *Service) failTask(
 	taskID, code, message string,
 	cause error,
 ) (p115integration.File, string, bool, error) {
-	persistCtx, cancelPersist := context.WithTimeout(context.Background(), taskTerminalWriteTimeout)
+	persistCtx, cancelPersist := context.WithTimeout(context.WithoutCancel(ctx), taskTerminalWriteTimeout)
 	defer cancelPersist()
 	if err := service.store.MarkFailed(persistCtx, taskID, code, message, service.now().UTC()); err != nil {
 		// Preserve the failed provider operation: a persistence failure must
 		// not turn a failed source probe into a successful health observation.
 		return p115integration.File{}, "", false, withFailureContext(fmt.Errorf("%w: mark_failed", ErrStoreUnavailable), InspectFailure(cause))
 	}
-	log.Printf("[DirectPlay] transfer task 失败 taskId=%s code=%s", taskID, code)
+	logging.InfoCtx(ctx, "[DirectPlay] transfer task 失败 taskId=%s code=%s", taskID, code)
 	return p115integration.File{}, "", false, cause
 }
 

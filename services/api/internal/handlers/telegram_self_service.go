@@ -3,7 +3,6 @@ package handlers
 import (
 	"context"
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	mediapkg "github.com/konghang/ember/backend/internal/services/media"
@@ -25,14 +25,14 @@ import (
 
 type telegramSelfSubscriptionService interface {
 	GetUserSubscriptionsPaginated(userID string, status *models.SubscriptionStatus, page, pageSize int) (*subscriptionpkg.GetAllSubscriptionsResponse, error)
-	DeleteSubscription(subscriptionID, userID string) error
-	ResubmitSubscriptionWithResult(userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error)
+	DeleteSubscription(ctx context.Context, subscriptionID, userID string) error
+	ResubmitSubscriptionWithResult(ctx context.Context, userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error)
 }
 
 type telegramSelfMediaService interface {
 	IsEmbyConfigured() bool
 	GetEmbyConfig() (mediapkg.EmbyAccessConfig, error)
-	GetLatestItems(embyUserID, itemType string, limit int) ([]embyint.EmbyItem, error)
+	GetLatestItems(ctx context.Context, embyUserID, itemType string, limit int) ([]embyint.EmbyItem, error)
 }
 
 type telegramSelfPlaybackProfileService interface {
@@ -40,12 +40,12 @@ type telegramSelfPlaybackProfileService interface {
 }
 
 type telegramSelfRankingService interface {
-	GetLatestRanking(period models.RankingPeriod) (*playbackpkg.RankingResult, error)
+	GetLatestRanking(ctx context.Context, period models.RankingPeriod) (*playbackpkg.RankingResult, error)
 }
 
 type telegramSelfPaymentService interface {
 	GetPlansForUser(userID string) ([]paymentpkg.PlanView, error)
-	CreateCheckoutSession(userID string, req *paymentpkg.CreateCheckoutRequest) (*paymentpkg.CreateCheckoutResponse, error)
+	CreateCheckoutSession(ctx context.Context, userID string, req *paymentpkg.CreateCheckoutRequest) (*paymentpkg.CreateCheckoutResponse, error)
 }
 
 type telegramSelfP115Service interface {
@@ -185,7 +185,7 @@ func (h *TelegramSelfServiceHandler) DeleteSubscription(c *gin.Context) {
 		return
 	}
 
-	if err := h.subscription.DeleteSubscription(subscriptionID, user.ID); err != nil {
+	if err := h.subscription.DeleteSubscription(c.Request.Context(), subscriptionID, user.ID); err != nil {
 		switch {
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound),
 			errors.Is(err, subscriptionpkg.ErrSubscriptionForbidden),
@@ -236,7 +236,7 @@ func (h *TelegramSelfServiceHandler) ResubmitSubscription(c *gin.Context) {
 		return
 	}
 
-	result, err := h.subscription.ResubmitSubscriptionWithResult(user.ID, subscriptionID, subscriptionpkg.ResubmitSubscriptionRequest{
+	result, err := h.subscription.ResubmitSubscriptionWithResult(c.Request.Context(), user.ID, subscriptionID, subscriptionpkg.ResubmitSubscriptionRequest{
 		Note: note,
 	})
 	if err != nil {
@@ -321,7 +321,7 @@ func (h *TelegramSelfServiceHandler) GetLatestMedia(c *gin.Context) {
 		limit = 20
 	}
 
-	items, err := h.media.GetLatestItems(user.EmbyID, itemType, limit)
+	items, err := h.media.GetLatestItems(c.Request.Context(), user.EmbyID, itemType, limit)
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
@@ -423,7 +423,7 @@ func (h *TelegramSelfServiceHandler) GetLatestRanking(c *gin.Context) {
 		return
 	}
 
-	result, err := h.ranking.GetLatestRanking(period)
+	result, err := h.ranking.GetLatestRanking(c.Request.Context(), period)
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
@@ -484,7 +484,7 @@ func (h *TelegramSelfServiceHandler) CreatePaymentCheckout(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.payment.CreateCheckoutSession(user.ID, &paymentpkg.CreateCheckoutRequest{
+	resp, err := h.payment.CreateCheckoutSession(c.Request.Context(), user.ID, &paymentpkg.CreateCheckoutRequest{
 		PlanID: req.PlanID,
 	})
 	if err != nil {
@@ -561,7 +561,7 @@ func (h *TelegramSelfServiceHandler) GetServerInfo(c *gin.Context) {
 		summary := &telegramP115Summary{}
 		account, accErr := h.p115.GetPersonalAccount(c.Request.Context(), user.ID)
 		if accErr != nil {
-			log.Printf("[TelegramSelfService] 读取用户 115 账号摘要失败 userId=%s err=%v", user.ID, accErr)
+			logging.InfoCtx(c.Request.Context(), "[TelegramSelfService] 读取用户 115 账号摘要失败 userId=%s err=%v", user.ID, accErr)
 		} else if account != nil {
 			summary.Configured = true
 			summary.Status = string(account.Status)
@@ -571,7 +571,7 @@ func (h *TelegramSelfServiceHandler) GetServerInfo(c *gin.Context) {
 
 		usage, usageErr := h.p115.GetPersonalUsage(c.Request.Context(), user.ID)
 		if usageErr != nil {
-			log.Printf("[TelegramSelfService] 读取用户 115 用量失败 userId=%s err=%v", user.ID, usageErr)
+			logging.InfoCtx(c.Request.Context(), "[TelegramSelfService] 读取用户 115 用量失败 userId=%s err=%v", user.ID, usageErr)
 		} else if usage != nil {
 			summary.UsageAvailable = usage.UsageAvailable
 			summary.HourlyUsed = usage.TransferHourlyUsed

@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -32,7 +32,7 @@ func (s *gormAccountStore) Create(ctx context.Context, account *models.P115Accou
 	if err != nil {
 		err = mapP115AccountConstraintError(err)
 	}
-	return safeP115AccountStoreError("create", err)
+	return safeP115AccountStoreError(ctx, "create", err)
 }
 
 func (s *gormAccountStore) List(ctx context.Context) ([]models.P115Account, error) {
@@ -43,7 +43,7 @@ func (s *gormAccountStore) List(ctx context.Context) ([]models.P115Account, erro
 		Order("created_at ASC").
 		Order("id ASC").
 		Find(&accounts).Error
-	return accounts, safeP115AccountStoreError("list", err)
+	return accounts, safeP115AccountStoreError(ctx, "list", err)
 }
 
 // ListBoundPlanGroups 按账号 ID 返回绑定它的套餐分组，顺序与套餐分组列表一致。
@@ -56,7 +56,7 @@ func (s *gormAccountStore) ListBoundPlanGroups(ctx context.Context) (map[string]
 		Order("key ASC").
 		Find(&groups).Error
 	if err != nil {
-		return nil, safeP115AccountStoreError("list_bound_plan_groups", err)
+		return nil, safeP115AccountStoreError(ctx, "list_bound_plan_groups", err)
 	}
 	bound := make(map[string][]BoundPlanGroup)
 	for i := range groups {
@@ -73,7 +73,7 @@ func (s *gormAccountStore) GetByID(ctx context.Context, id string) (*models.P115
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("get", err)
+		return nil, safeP115AccountStoreError(ctx, "get", err)
 	}
 	return &account, nil
 }
@@ -88,7 +88,7 @@ func (s *gormAccountStore) GetByOwner(ctx context.Context, ownerUserID string) (
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("get_by_owner", err)
+		return nil, safeP115AccountStoreError(ctx, "get_by_owner", err)
 	}
 	return &account, nil
 }
@@ -113,14 +113,14 @@ func (s *gormAccountStore) UpdatePlaybackConfig(
 			"config_version":         gorm.Expr("config_version + 1"),
 		})
 	if result.Error != nil {
-		return nil, safeP115AccountStoreError("update_playback_config", result.Error)
+		return nil, safeP115AccountStoreError(ctx, "update_playback_config", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		var count int64
 		if err := s.database(ctx).Model(&models.P115Account{}).
 			Where("id = ? AND owner_user_id IS NULL AND status <> ?", id, models.P115AccountStatusRevoked).
 			Count(&count).Error; err != nil {
-			return nil, safeP115AccountStoreError("update_playback_config", err)
+			return nil, safeP115AccountStoreError(ctx, "update_playback_config", err)
 		}
 		if count == 0 {
 			return nil, ErrAccountNotFound
@@ -129,7 +129,7 @@ func (s *gormAccountStore) UpdatePlaybackConfig(
 	}
 	var account models.P115Account
 	if err := s.database(ctx).Where("id = ?", id).First(&account).Error; err != nil {
-		return nil, safeP115AccountStoreError("update_playback_config", err)
+		return nil, safeP115AccountStoreError(ctx, "update_playback_config", err)
 	}
 	return &account, nil
 }
@@ -148,7 +148,7 @@ func (s *gormAccountStore) GetEnabledSourceLocation(ctx context.Context) (*model
 		return nil, ErrAccountUnavailable
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("get_enabled_source_location", err)
+		return nil, safeP115AccountStoreError(ctx, "get_enabled_source_location", err)
 	}
 	return &account, nil
 }
@@ -188,7 +188,7 @@ func (s *gormAccountStore) AcquireRuntimeByRole(
 		return nil, ErrAccountUnavailable
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("acquire_runtime_by_role", err)
+		return nil, safeP115AccountStoreError(ctx, "acquire_runtime_by_role", err)
 	}
 	return &account, nil
 }
@@ -204,7 +204,7 @@ func (s *gormAccountStore) GetActiveRuntimeByRole(ctx context.Context, role mode
 		return nil, ErrAccountUnavailable
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("get_active_runtime_by_role", err)
+		return nil, safeP115AccountStoreError(ctx, "get_active_runtime_by_role", err)
 	}
 	return &account, nil
 }
@@ -262,7 +262,7 @@ func (s *gormAccountStore) UpdateSourceLocation(ctx context.Context, id, embyPat
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("update_source_location", err)
+		return nil, safeP115AccountStoreError(ctx, "update_source_location", err)
 	}
 	return &account, nil
 }
@@ -298,7 +298,7 @@ func (s *gormAccountStore) ReplaceCredential(ctx context.Context, id string, rep
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("replace_credential", err)
+		return nil, safeP115AccountStoreError(ctx, "replace_credential", err)
 	}
 	return &account, nil
 }
@@ -338,7 +338,7 @@ func (s *gormAccountStore) ReplacePersonalCredential(ctx context.Context, ownerU
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("replace_personal_credential", err)
+		return nil, safeP115AccountStoreError(ctx, "replace_personal_credential", err)
 	}
 	return &account, nil
 }
@@ -387,7 +387,7 @@ func (s *gormAccountStore) RevokePersonal(ctx context.Context, ownerUserID strin
 		return nil
 	})
 	if err != nil {
-		return "", safeP115AccountStoreError("revoke_personal", err)
+		return "", safeP115AccountStoreError(ctx, "revoke_personal", err)
 	}
 	return providerUserID, nil
 }
@@ -470,12 +470,12 @@ func (s *gormAccountStore) CompleteRuntimeHealth(
 		Where("id = ? AND cookie_ciphertext = ? AND config_version = ? AND updated_at = ?", ref.accountID, ref.expectedCiphertext, ref.expectedConfigVersion, ref.expectedUpdatedAt).
 		Updates(updates)
 	if result.Error != nil {
-		return safeP115AccountStoreError("complete_runtime_health", result.Error)
+		return safeP115AccountStoreError(ctx, "complete_runtime_health", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		var count int64
 		if err := s.database(ctx).Model(&models.P115Account{}).Where("id = ?", ref.accountID).Count(&count).Error; err != nil {
-			return safeP115AccountStoreError("complete_runtime_health", err)
+			return safeP115AccountStoreError(ctx, "complete_runtime_health", err)
 		}
 		if count == 0 {
 			return ErrAccountNotFound
@@ -515,7 +515,7 @@ func (s *gormAccountStore) completeValidation(
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("complete_validation", err)
+		return nil, safeP115AccountStoreError(ctx, "complete_validation", err)
 	}
 	return &account, nil
 }
@@ -550,7 +550,7 @@ func (s *gormAccountStore) SetEnabled(ctx context.Context, id string, enabled bo
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("set_enabled", err)
+		return nil, safeP115AccountStoreError(ctx, "set_enabled", err)
 	}
 	return &account, nil
 }
@@ -585,7 +585,7 @@ func validateP115AccountEnableState(account *models.P115Account) error {
 	return nil
 }
 
-func safeP115AccountStoreError(operation string, err error) error {
+func safeP115AccountStoreError(ctx context.Context, operation string, err error) error {
 	if err == nil || errors.Is(err, ErrAccountNotFound) || errors.Is(err, ErrCredentialChanged) ||
 		errors.Is(err, ErrAccountCoolingDown) || errors.Is(err, ErrRuntimeStateChanged) ||
 		errors.Is(err, ErrAccountUnavailable) || errors.Is(err, ErrRoleAlreadyEnabled) ||
@@ -597,10 +597,10 @@ func safeP115AccountStoreError(operation string, err error) error {
 
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		log.Printf("[P115AccountStore] 数据库操作失败 operation=%s code=%s constraint=%s",
+		logging.InfoCtx(ctx, "[P115AccountStore] 数据库操作失败 operation=%s code=%s constraint=%s",
 			operation, pgErr.Code, pgErr.ConstraintName)
 	} else {
-		log.Printf("[P115AccountStore] 存储操作失败 operation=%s errorType=%T", operation, err)
+		logging.InfoCtx(ctx, "[P115AccountStore] 存储操作失败 operation=%s errorType=%T", operation, err)
 	}
 	return fmt.Errorf("%w: %s", errStoreOperation, operation)
 }
@@ -628,7 +628,7 @@ func (s *gormAccountStore) UpdateCleanupCapacity(ctx context.Context, id string,
 		Where("id = ? AND status <> ?", id, models.P115AccountStatusRevoked).
 		UpdateColumn("cleanup_capacity_gb", capacityGB)
 	if result.Error != nil {
-		return nil, safeP115AccountStoreError("update_cleanup_capacity", result.Error)
+		return nil, safeP115AccountStoreError(ctx, "update_cleanup_capacity", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		return nil, ErrAccountNotFound

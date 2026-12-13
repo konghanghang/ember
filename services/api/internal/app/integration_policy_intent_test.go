@@ -134,7 +134,7 @@ func TestIntegrationRedemptionPersistsPolicyIntent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (&redemptionpkg.RedemptionService{}).RedeemCode(user.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code}); err != nil {
+	if _, err := (&redemptionpkg.RedemptionService{}).RedeemCode(t.Context(), user.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code}); err != nil {
 		t.Fatalf("RedeemCode(): %v", err)
 	}
 	requireDurablePolicyIntent(t, harness, fake, user.ID, "redemption_renewal")

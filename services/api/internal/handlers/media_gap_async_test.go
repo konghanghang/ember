@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	mediagappkg "github.com/konghang/ember/backend/internal/services/mediagap"
 )
@@ -118,7 +119,7 @@ func TestMediaGapScanManagerStartAndComplete(t *testing.T) {
 		}, nil
 	}, &fakeScanRecorder{})
 
-	status, started := manager.Start(mediagappkg.ScanRequest{TMDBID: "123", Force: true})
+	status, started := manager.Start(context.Background(), mediagappkg.ScanRequest{TMDBID: "123", Force: true})
 	if !started {
 		t.Fatal("expected scan to start")
 	}
@@ -160,12 +161,12 @@ func TestMediaGapScanManagerRejectsConcurrentStart(t *testing.T) {
 		return &mediagappkg.ScanResult{}, nil
 	}, recorder)
 
-	firstStatus, started := manager.Start(mediagappkg.ScanRequest{})
+	firstStatus, started := manager.Start(context.Background(), mediagappkg.ScanRequest{})
 	if !started {
 		t.Fatal("expected first scan to start")
 	}
 
-	secondStatus, started := manager.Start(mediagappkg.ScanRequest{TMDBID: "456"})
+	secondStatus, started := manager.Start(context.Background(), mediagappkg.ScanRequest{TMDBID: "456"})
 	if started {
 		t.Fatal("expected second start to be rejected while running")
 	}
@@ -186,7 +187,7 @@ func TestMediaGapScanManagerMarksFailure(t *testing.T) {
 		return nil, errors.New("scan failed")
 	}, &fakeScanRecorder{})
 
-	_, started := manager.Start(mediagappkg.ScanRequest{})
+	_, started := manager.Start(context.Background(), mediagappkg.ScanRequest{})
 	if !started {
 		t.Fatal("expected scan to start")
 	}
@@ -208,26 +209,20 @@ func TestMediaGapScanManagerMarksFailure(t *testing.T) {
 	}
 }
 
-// TestMediaGapScanManagerFinalizesWithFreshContext 防止终态写回再次依赖
-// 已超时 / 被 cancel 的扫描业务 ctx，导致 media_gap_scans 留下假 running 行。
-//
-// 验证手段：scan ctx 在 scanFn 内打上 sentinel value，finalize ctx 不应带该 sentinel
-// （只有"复用同一个 ctx"才会带）。
+// 扫描和终态写入各自使用独立超时，同时保留已结束请求的链路标识。
 func TestMediaGapScanManagerFinalizesWithFreshContext(t *testing.T) {
-	type sentinelKey struct{}
-
+	request, cancel := context.WithCancel(logging.WithTraceID(context.Background(), "scan-trace"))
+	cancel()
 	done := make(chan struct{})
 	recorder := &fakeScanRecorder{}
 	manager := newMediaGapScanManagerWithRecorder(func(ctx context.Context, req mediagappkg.ScanRequest) (*mediagappkg.ScanResult, error) {
 		defer close(done)
-		// scanFn 把 sentinel 注入 scan ctx 链；如果 finalize 复用 scan ctx，sentinel 会泄漏到 finalize ctx。
-		if v := ctx.Value(sentinelKey{}); v != nil {
-			t.Fatalf("scan ctx should not carry sentinel before scanFn injects it")
+		if ctx.Err() != nil || logging.TraceID(ctx) != "scan-trace" {
+			t.Errorf("scan context: trace=%q err=%v", logging.TraceID(ctx), ctx.Err())
 		}
 		return nil, nil
 	}, recorder)
-
-	_, started := manager.Start(mediagappkg.ScanRequest{})
+	_, started := manager.Start(request, mediagappkg.ScanRequest{})
 	if !started {
 		t.Fatal("expected scan to start")
 	}
@@ -243,6 +238,9 @@ func TestMediaGapScanManagerFinalizesWithFreshContext(t *testing.T) {
 	if finalizeCtx == nil {
 		t.Fatal("recorder did not receive a finalize context")
 	}
+	if logging.TraceID(finalizeCtx) != "scan-trace" {
+		t.Errorf("finalize trace=%q", logging.TraceID(finalizeCtx))
+	}
 	if finalizeErr != nil {
 		t.Fatalf("finalize context must be live at call time; got err=%v", finalizeErr)
 	}
@@ -257,7 +255,7 @@ func TestMediaGapScanPanicFinalizes(t *testing.T) {
 	manager := newMediaGapScanManagerWithRecorder(func(context.Context, mediagappkg.ScanRequest) (*mediagappkg.ScanResult, error) {
 		panic("private upstream detail")
 	}, recorder)
-	manager.Start(mediagappkg.ScanRequest{})
+	manager.Start(context.Background(), mediagappkg.ScanRequest{})
 	recorder.waitForFinish(t)
 	status := waitForManagerIdle(t, manager)
 	if status.Status != mediaGapScanStateFailed || strings.Contains(status.Error, "private") {
@@ -277,7 +275,7 @@ func TestMediaGapScanIncompleteResults(t *testing.T) {
 		manager := newMediaGapScanManagerWithRecorder(func(context.Context, mediagappkg.ScanRequest) (*mediagappkg.ScanResult, error) {
 			return &mediagappkg.ScanResult{ScannedSeries: successes, SkippedSeries: 1, Failures: []mediagappkg.ScanFailure{{TmdbID: "123", Reason: "季元数据获取失败"}}}, nil
 		}, recorder)
-		manager.Start(mediagappkg.ScanRequest{})
+		manager.Start(context.Background(), mediagappkg.ScanRequest{})
 		recorder.waitForFinish(t)
 		status := waitForManagerIdle(t, manager)
 		want := mediaGapScanStatePartial

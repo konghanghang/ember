@@ -57,6 +57,6 @@ func TestScanLockReleaseAfterCancellation(t *testing.T) {
 	}
 	cancel()
 	mock.ExpectQuery(`SELECT pg_advisory_unlock\(\$1\)`).WithArgs(scanLockKey).WillReturnRows(sqlmock.NewRows([]string{"unlocked"}).AddRow(true))
-	handle.Release()
-	handle.Release()
+	handle.Release(context.Background())
+	handle.Release(context.Background())
 }

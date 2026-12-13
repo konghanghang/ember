@@ -5,13 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"log"
 	"strconv"
 	"strings"
 	"time"
 
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	"gorm.io/gorm"
@@ -100,7 +100,7 @@ func (w *ProactiveReminderWorker) Run(ctx context.Context, now time.Time) (*Remi
 	expiryEnabled := w.Config.IsTelegramExpiryReminderEnabled()
 	retentionEnabled := w.Config.IsTelegramRetentionReminderEnabled()
 	if !expiryEnabled && !retentionEnabled {
-		log.Printf("[TelegramReminder] 两项主动预警均未启用，跳过本轮扫描")
+		logging.InfoCtx(ctx, "[TelegramReminder] 两项主动预警均未启用，跳过本轮扫描")
 		return summary, nil
 	}
 
@@ -119,23 +119,23 @@ func (w *ProactiveReminderWorker) Run(ctx context.Context, now time.Time) (*Remi
 	}
 	if !acquired {
 		summary.SkippedByLock = true
-		log.Printf("[TelegramReminder] 其他实例正在执行预警扫描，跳过本轮")
+		logging.InfoCtx(ctx, "[TelegramReminder] 其他实例正在执行预警扫描，跳过本轮")
 		return summary, nil
 	}
 	defer release()
 
 	if expiryEnabled {
 		if err := w.runExpiryReminders(ctx, now, loc, tzName, summary); err != nil {
-			log.Printf("[TelegramReminder] 到期预警扫描异常 err=%v", err)
+			logging.InfoCtx(ctx, "[TelegramReminder] 到期预警扫描异常 err=%v", err)
 		}
 	}
 	if retentionEnabled {
 		if err := w.runRetentionReminders(ctx, now, loc, tzName, summary); err != nil {
-			log.Printf("[TelegramReminder] 保号临检预警扫描异常 err=%v", err)
+			logging.InfoCtx(ctx, "[TelegramReminder] 保号临检预警扫描异常 err=%v", err)
 		}
 	}
 
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[TelegramReminder] 本轮完成 timezone=%s expiry(scanned=%d sent=%d skipped=%d failed=%d) retention(scanned=%d sent=%d skipped=%d failed=%d)",
 		tzName,
 		summary.ExpiryScanned, summary.ExpirySent, summary.ExpirySkipped, summary.ExpiryFailed,
@@ -185,7 +185,7 @@ func (w *ProactiveReminderWorker) runExpiryReminders(
 		exists, err := w.hasReminderLog(ctx, models.ReminderTypeEntitlementExpiringSoon, dedupeKey)
 		if err != nil {
 			summary.ExpiryFailed++
-			log.Printf("[TelegramReminder] 查询到期预警去重记录失败 userId=%s err=%v", c.UserID, err)
+			logging.InfoCtx(ctx, "[TelegramReminder] 查询到期预警去重记录失败 userId=%s err=%v", c.UserID, err)
 			continue
 		}
 		if exists {
@@ -215,7 +215,7 @@ func (w *ProactiveReminderWorker) runExpiryReminders(
 			summary.ExpirySent++
 		} else {
 			summary.ExpiryFailed++
-			log.Printf("[TelegramReminder] 到期预警发送失败 userId=%s telegramId=%d errorCode=%s", c.UserID, c.TelegramID, errCode)
+			logging.InfoCtx(ctx, "[TelegramReminder] 到期预警发送失败 userId=%s telegramId=%d errorCode=%s", c.UserID, c.TelegramID, errCode)
 		}
 
 		if err := w.saveReminderLog(ctx, &models.TelegramReminderLog{
@@ -228,7 +228,7 @@ func (w *ProactiveReminderWorker) runExpiryReminders(
 			ErrorCode:     optionalStringPtr(errCode),
 			SentAt:        sentAt,
 		}); err != nil {
-			log.Printf("[TelegramReminder] 写入到期预警审计记录失败 userId=%s err=%v", c.UserID, err)
+			logging.InfoCtx(ctx, "[TelegramReminder] 写入到期预警审计记录失败 userId=%s err=%v", c.UserID, err)
 		}
 
 		w.sleepRateLimit(ctx)
@@ -310,7 +310,7 @@ func (w *ProactiveReminderWorker) runRetentionReminders(
 		exists, err := w.hasReminderLog(ctx, models.ReminderTypeWatchRetentionWarning, dedupeKey)
 		if err != nil {
 			summary.RetentionFailed++
-			log.Printf("[TelegramReminder] 查询保号预警去重记录失败 userId=%s err=%v", c.UserID, err)
+			logging.InfoCtx(ctx, "[TelegramReminder] 查询保号预警去重记录失败 userId=%s err=%v", c.UserID, err)
 			continue
 		}
 		if exists {
@@ -323,7 +323,7 @@ func (w *ProactiveReminderWorker) runRetentionReminders(
 		if queryErr != nil || seconds < 0 {
 			// Emby / Playback Reporting 异常时严禁把未知当成 0 分钟误报警。
 			summary.RetentionSkipped++
-			log.Printf("[TelegramReminder] 读取观看时长失败，跳过保号预警 userId=%s group=%s err=%v", c.UserID, c.PlanGroupKey, queryErr)
+			logging.InfoCtx(ctx, "[TelegramReminder] 读取观看时长失败，跳过保号预警 userId=%s group=%s err=%v", c.UserID, c.PlanGroupKey, queryErr)
 			continue
 		}
 
@@ -358,7 +358,7 @@ func (w *ProactiveReminderWorker) runRetentionReminders(
 			summary.RetentionSent++
 		} else {
 			summary.RetentionFailed++
-			log.Printf("[TelegramReminder] 保号预警发送失败 userId=%s telegramId=%d errorCode=%s", c.UserID, c.TelegramID, errCode)
+			logging.InfoCtx(ctx, "[TelegramReminder] 保号预警发送失败 userId=%s telegramId=%d errorCode=%s", c.UserID, c.TelegramID, errCode)
 		}
 
 		if err := w.saveReminderLog(ctx, &models.TelegramReminderLog{
@@ -371,7 +371,7 @@ func (w *ProactiveReminderWorker) runRetentionReminders(
 			ErrorCode:     optionalStringPtr(errCode),
 			SentAt:        sentAt,
 		}); err != nil {
-			log.Printf("[TelegramReminder] 写入保号预警审计记录失败 userId=%s err=%v", c.UserID, err)
+			logging.InfoCtx(ctx, "[TelegramReminder] 写入保号预警审计记录失败 userId=%s err=%v", c.UserID, err)
 		}
 
 		w.sleepRateLimit(ctx)
@@ -404,7 +404,7 @@ func (w *ProactiveReminderWorker) acquireLock(ctx context.Context) (func(), bool
 		return func() {}, false, nil
 	}
 	release := func() {
-		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		unlockCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 		_, _ = conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1)", proactiveReminderAdvisoryLockKey)
 		_ = conn.Close()

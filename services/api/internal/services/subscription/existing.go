@@ -1,15 +1,16 @@
 package subscription
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
 
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -32,7 +33,7 @@ type embyExistingItem struct {
 	MediaSources      []interface{}     `json:"MediaSources"`
 }
 
-func (s *SubscriptionService) CheckExisting(req CheckExistingRequest) (*CheckExistingResponse, error) {
+func (s *SubscriptionService) CheckExisting(ctx context.Context, req CheckExistingRequest) (*CheckExistingResponse, error) {
 	season, err := normalizeSubscriptionSeason(req.Type, req.Season)
 	if err != nil {
 		return nil, err
@@ -40,7 +41,7 @@ func (s *SubscriptionService) CheckExisting(req CheckExistingRequest) (*CheckExi
 
 	embyService := embyint.GetSharedService()
 	if !embyService.IsConfigured() {
-		log.Printf("[Subscription] 跳过库内检测：Emby 未配置 type=%s tmdbId=%s season=%d", req.Type, strings.TrimSpace(req.TmdbID), season)
+		logging.InfoCtx(ctx, "[Subscription] 跳过库内检测：Emby 未配置 type=%s tmdbId=%s season=%d", req.Type, strings.TrimSpace(req.TmdbID), season)
 		return detectionFailedResponse("库内检测暂时不可用，确认后仍可继续提交。"), nil
 	}
 
@@ -51,9 +52,9 @@ func (s *SubscriptionService) CheckExisting(req CheckExistingRequest) (*CheckExi
 	})
 	if err != nil {
 		if req.Type == models.MediaMovie {
-			log.Printf("[Subscription] 电影库内检测失败 tmdbId=%s err=%v", strings.TrimSpace(req.TmdbID), err)
+			logging.InfoCtx(ctx, "[Subscription] 电影库内检测失败 tmdbId=%s err=%v", strings.TrimSpace(req.TmdbID), err)
 		} else {
-			log.Printf("[Subscription] 剧集库内检测失败 tmdbId=%s season=%d err=%v", strings.TrimSpace(req.TmdbID), season, err)
+			logging.InfoCtx(ctx, "[Subscription] 剧集库内检测失败 tmdbId=%s season=%d err=%v", strings.TrimSpace(req.TmdbID), season, err)
 		}
 		return detectionFailedResponse("库内检测失败，确认后仍可继续提交。"), nil
 	}

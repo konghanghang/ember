@@ -1,6 +1,8 @@
 package playback
 
 import (
+	"context"
+
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -107,7 +109,7 @@ func TestEpisodeAllowlistAggregatesEveryEpisode(t *testing.T) {
 			t.Setenv("CRON_TIMEZONE", "Asia/Singapore")
 			svc := &PlaybackRankingService{embyService: embyint.NewEmbyService()}
 			start := time.Date(2026, 9, 14, 0, 0, 0, 0, loadCronTimezone())
-			rankings, total, err := svc.fetchEpisodeRankingWithFilter(playbackActivityColumns{itemID: "ItemId", itemName: "ItemName"}, start, start.AddDate(0, 0, 1), rankingLibraryFilter{adminUserID: "admin", allowedLibraryIDs: map[string]struct{}{"allowed": {}}})
+			rankings, total, err := svc.fetchEpisodeRankingWithFilter(context.Background(), playbackActivityColumns{itemID: "ItemId", itemName: "ItemName"}, start, start.AddDate(0, 0, 1), rankingLibraryFilter{adminUserID: "admin", allowedLibraryIDs: map[string]struct{}{"allowed": {}}})
 			if err != nil {
 				t.Fatal(err)
 			}

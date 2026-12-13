@@ -19,7 +19,7 @@ type SystemService struct {
 	now                func() time.Time
 	countExpiredUsers  func(context.Context, time.Time) (int64, error)
 	findExpiredUsers   func(context.Context, time.Time) ([]models.User, error)
-	applyExpiredPolicy func(string) error
+	applyExpiredPolicy func(context.Context, string) error
 }
 
 // NewSystemService 创建系统服务
@@ -33,8 +33,8 @@ func NewSystemService() *SystemService {
 		return entitlementpkg.Reconcile(db.DB.WithContext(ctx), userID, at)
 	}
 	service.findExpiredUsers = findExpiredUsers
-	service.applyExpiredPolicy = func(userID string) error {
-		return policypkg.NewService(service.embyService).ApplyEffectiveUserPolicyOrRecordFailure(userID, "expired_user_check")
+	service.applyExpiredPolicy = func(ctx context.Context, userID string) error {
+		return policypkg.NewService(service.embyService).ApplyEffectiveUserPolicyOrRecordFailure(ctx, userID, "expired_user_check")
 	}
 
 	return service

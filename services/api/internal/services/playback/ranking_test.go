@@ -14,6 +14,7 @@ import (
 
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/oklog/ulid/v2"
 )
@@ -109,7 +110,7 @@ func TestQueryPlaybackAggregatesUsesGlobalTimezoneAndHalfOpenRange(t *testing.T)
 	t.Setenv("CRON_TIMEZONE", "Asia/Shanghai")
 	loc := loadPlaybackTimezone()
 	svc := &PlaybackRankingService{embyService: embyint.NewEmbyService()}
-	_, err := svc.queryPlaybackAggregates(
+	_, err := svc.queryPlaybackAggregates(context.Background(),
 		"Movie",
 		"ItemId",
 		"ItemName",
@@ -172,7 +173,7 @@ func TestFilterPlaybackAggregateRowsAndSumDuration(t *testing.T) {
 }
 
 func TestConvertAggregateRowsFiltersShortRowsAndRanksRemaining(t *testing.T) {
-	rankings := convertAggregateRows(models.RankingMediaMovie, []playbackAggregateRow{
+	rankings := convertAggregateRows(context.Background(), models.RankingMediaMovie, []playbackAggregateRow{
 		{itemKey: "short", itemName: "Too Short", playCount: 1, duration: minRankingDurationSeconds - 1},
 		{itemKey: "movie_1", itemSourceType: "movie", itemName: "Movie 1", playCount: 3, duration: 7200},
 		{itemKey: "movie_2", itemSourceType: "movie", itemName: "Movie 2", playCount: 2, duration: minRankingDurationSeconds},
@@ -341,7 +342,7 @@ func TestPreviewRankingGroupsEpisodesBySeriesID(t *testing.T) {
 	svc := &PlaybackRankingService{
 		embyService: embyint.NewEmbyService(),
 	}
-	result, err := svc.PreviewRanking(models.RankingWeekly)
+	result, err := svc.PreviewRanking(context.Background(), models.RankingWeekly)
 	if err != nil {
 		t.Fatalf("preview ranking failed: %v", err)
 	}
@@ -422,7 +423,7 @@ func TestPreviewRankingFiltersByLibraryAllowlist(t *testing.T) {
 		},
 	}
 
-	result, err := svc.PreviewRanking(models.RankingWeekly)
+	result, err := svc.PreviewRanking(context.Background(), models.RankingWeekly)
 	if err != nil {
 		t.Fatalf("preview ranking failed: %v", err)
 	}
@@ -477,7 +478,7 @@ func TestPreviewRankingFiltersWhenViewAndAncestorIDsUseDifferentNamespaces(t *te
 		},
 	}
 
-	result, err := svc.PreviewRanking(models.RankingWeekly)
+	result, err := svc.PreviewRanking(context.Background(), models.RankingWeekly)
 	if err != nil {
 		t.Fatalf("preview ranking failed: %v", err)
 	}
@@ -514,7 +515,7 @@ func TestResolveEntityLibrariesDoesNotCacheAllowlistMissAsUnknown(t *testing.T) 
 		entityLibraryCache: newSFCache[string, string](time.Hour),
 	}
 
-	first, err := svc.resolveEntityLibraries("admin_1", "movie", []string{"movie_1"}, map[string]struct{}{
+	first, err := svc.resolveEntityLibraries(context.Background(), "admin_1", "movie", []string{"movie_1"}, map[string]struct{}{
 		"lib_series_only": {},
 	})
 	if err != nil {
@@ -524,7 +525,7 @@ func TestResolveEntityLibrariesDoesNotCacheAllowlistMissAsUnknown(t *testing.T) 
 		t.Fatalf("expected first resolve to miss allowlist, got %q", got)
 	}
 
-	second, err := svc.resolveEntityLibraries("admin_1", "movie", []string{"movie_1"}, map[string]struct{}{
+	second, err := svc.resolveEntityLibraries(context.Background(), "admin_1", "movie", []string{"movie_1"}, map[string]struct{}{
 		"lib_movie_only": {},
 	})
 	if err != nil {
@@ -571,7 +572,7 @@ func TestComputeRankingFiltersTotalDurationByLibraryAllowlist(t *testing.T) {
 		},
 	}
 
-	result, err := svc.computeRanking(models.RankingWeekly, nil, nil)
+	result, err := svc.computeRanking(context.Background(), models.RankingWeekly, nil, nil)
 	if err != nil {
 		t.Fatalf("compute ranking failed: %v", err)
 	}
@@ -607,7 +608,7 @@ func TestComputeRankingUsesMovieAndEpisodeDurationWhenAllowlistIsEmpty(t *testin
 		},
 	}
 
-	result, err := svc.computeRanking(models.RankingWeekly, nil, nil)
+	result, err := svc.computeRanking(context.Background(), models.RankingWeekly, nil, nil)
 	if err != nil {
 		t.Fatalf("compute ranking failed: %v", err)
 	}
@@ -688,15 +689,15 @@ func TestGenerateRankingNotifiesFilteredPayload(t *testing.T) {
 			return []string{"lib_movie_only"}, nil
 		},
 		notifier: notifier,
-		asyncGo: func(_ string, fn func()) {
-			fn()
+		asyncGo: func(ctx context.Context, _ string, fn func(context.Context)) {
+			fn(ctx)
 		},
-		persistBatch: func(*RankingComputeResult) (bool, error) {
+		persistBatch: func(context.Context, *RankingComputeResult) (bool, error) {
 			return true, nil
 		},
 	}
 
-	if err := svc.GenerateRanking(models.RankingWeekly, nil, nil); err != nil {
+	if err := svc.GenerateRanking(context.Background(), models.RankingWeekly, nil, nil); err != nil {
 		t.Fatalf("generate ranking failed: %v", err)
 	}
 	if len(notifier.payloads) != 1 {
@@ -712,6 +713,12 @@ func TestGenerateRankingNotifiesFilteredPayload(t *testing.T) {
 	if len(payload.Episodes) != 0 {
 		t.Fatalf("expected no episode payloads, got %+v", payload.Episodes)
 	}
+}
+
+type rankingContextNotifier chan context.Context
+
+func (n rankingContextNotifier) NotifyRanking(ctx context.Context, _ notifierint.RankingNotification) {
+	n <- ctx
 }
 
 func TestGenerateRankingUsesDefaultAsyncGoWhenNil(t *testing.T) {
@@ -743,24 +750,34 @@ func TestGenerateRankingUsesDefaultAsyncGoWhenNil(t *testing.T) {
 	t.Setenv("EMBY_API_KEY", "test-key")
 	t.Setenv("CRON_TIMEZONE", "UTC")
 
-	notifier := &captureRankingNotifier{}
+	notifier := make(rankingContextNotifier, 1)
+	ctx, cancel := context.WithCancel(logging.WithTraceID(context.Background(), "ranking-request"))
+	defer cancel()
 	svc := &PlaybackRankingService{
 		embyService: embyint.NewEmbyService(),
 		loadLibraryAllowlist: func() ([]string, error) {
 			return []string{"lib_movie_only"}, nil
 		},
-		notifier:     notifier,
-		persistBatch: func(*RankingComputeResult) (bool, error) { return true, nil },
+		notifier: notifier,
+		persistBatch: func(persistCtx context.Context, _ *RankingComputeResult) (bool, error) {
+			if logging.TraceID(persistCtx) != "ranking-request" {
+				t.Fatal("missing ranking persistence trace")
+			}
+			cancel()
+			return true, nil
+		},
 	}
 
-	defer func() {
-		if r := recover(); r != nil {
-			t.Fatalf("GenerateRanking should not panic when asyncGo is nil, got %v", r)
-		}
-	}()
-
-	if err := svc.GenerateRanking(models.RankingWeekly, nil, nil); err != nil {
+	if err := svc.GenerateRanking(ctx, models.RankingWeekly, nil, nil); err != nil {
 		t.Fatalf("generate ranking failed: %v", err)
+	}
+	select {
+	case notifyCtx := <-notifier:
+		if id := logging.TraceID(notifyCtx); id != "ranking-request" || notifyCtx.Err() != nil {
+			t.Fatalf("notification traceId=%q err=%v", id, notifyCtx.Err())
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing asynchronous ranking notification")
 	}
 }
 
@@ -787,7 +804,7 @@ func TestGetRankingLibraryAllowlistReportsInvalidIDs(t *testing.T) {
 		},
 	}
 
-	settings, err := svc.GetRankingLibraryAllowlist()
+	settings, err := svc.GetRankingLibraryAllowlist(context.Background())
 	if err != nil {
 		t.Fatalf("get ranking allowlist: %v", err)
 	}
@@ -830,7 +847,7 @@ func TestGetRankingLibraryAllowlistPreservesObsoleteConfig(t *testing.T) {
 		},
 	}
 
-	settings, err := svc.GetRankingLibraryAllowlist()
+	settings, err := svc.GetRankingLibraryAllowlist(context.Background())
 	if err != nil {
 		t.Fatalf("get ranking allowlist: %v", err)
 	}
@@ -867,7 +884,7 @@ func TestUpdateRankingLibraryAllowlistNormalizesFullSelectionToAllowAll(t *testi
 		},
 	}
 
-	settings, err := svc.UpdateRankingLibraryAllowlist([]string{"lib_movie_only", "lib_series_only"}, nil)
+	settings, err := svc.UpdateRankingLibraryAllowlist(context.Background(), []string{"lib_movie_only", "lib_series_only"}, nil)
 	if err != nil {
 		t.Fatalf("update ranking allowlist: %v", err)
 	}
@@ -961,7 +978,7 @@ func TestPreviewRankingReadsAllMovieCandidatesWithoutScanningLibraryItems(t *tes
 		},
 	}
 
-	result, err := svc.PreviewRanking(models.RankingWeekly)
+	result, err := svc.PreviewRanking(context.Background(), models.RankingWeekly)
 	if err != nil {
 		t.Fatalf("preview ranking failed: %v", err)
 	}
@@ -996,7 +1013,7 @@ func TestPreviewRankingFailsWhenAnyEpisodeLookupBatchFails(t *testing.T) {
 	svc := &PlaybackRankingService{
 		embyService: embyint.NewEmbyService(),
 	}
-	result, err := svc.PreviewRanking(models.RankingWeekly)
+	result, err := svc.PreviewRanking(context.Background(), models.RankingWeekly)
 	if err == nil || result != nil {
 		t.Fatalf("request failure must not publish partial results: result=%+v err=%v", result, err)
 	}
@@ -1022,7 +1039,7 @@ func TestPreviewRankingFailsWhenAllEpisodeLookupBatchesFail(t *testing.T) {
 	svc := &PlaybackRankingService{
 		embyService: embyint.NewEmbyService(),
 	}
-	result, err := svc.PreviewRanking(models.RankingWeekly)
+	result, err := svc.PreviewRanking(context.Background(), models.RankingWeekly)
 	if err == nil || result != nil {
 		t.Fatalf("request failure must not become a valid empty ranking: result=%+v err=%v", result, err)
 	}

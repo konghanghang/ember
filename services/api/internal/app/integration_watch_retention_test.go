@@ -34,7 +34,7 @@ func TestIntegrationWatchRetentionLifecycle(t *testing.T) {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", user.ID).First(&locked).Error; err != nil {
 				return err
 			}
-			return entitlementpkg.GrantLocked(tx, &locked, benefits, key, "test:fixture", at, loc)
+			return entitlementpkg.GrantLocked(t.Context(), tx, &locked, benefits, key, "test:fixture", at, loc)
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -44,7 +44,7 @@ func TestIntegrationWatchRetentionLifecycle(t *testing.T) {
 	worker := entitlementpkg.WatchRetentionWorker{DB: h.database, Location: loc, Query: func(context.Context, string, time.Time, time.Time, *time.Location) (int64, error) {
 		queries++
 		return 0, nil
-	}, Sync: func(string) error { syncs++; return nil }}
+	}, Sync: func(context.Context, string) error { syncs++; return nil }}
 	if err := worker.Run(context.Background(), now.AddDate(0, 0, 20)); err != nil || queries != 0 {
 		t.Fatalf("paid period queried: %v", err)
 	}

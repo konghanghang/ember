@@ -69,16 +69,33 @@ func TestApplyLevelSwitchesDynamicallyAndRejectsInvalidValue(t *testing.T) {
 	t.Cleanup(func() { currentLevel.Store(originalLevel) })
 	currentLevel.Store(uint32(LevelInfo))
 
-	if err := ApplyLevel(" DeBuG "); err != nil || !DebugEnabled() {
+	var output bytes.Buffer
+	originalOutput := log.Writer()
+	log.SetOutput(&output)
+	roleMu.Lock()
+	originalRole := currentRole
+	currentRole = ProcessRoleAPI
+	roleMu.Unlock()
+	t.Cleanup(func() {
+		log.SetOutput(originalOutput)
+		roleMu.Lock()
+		currentRole = originalRole
+		roleMu.Unlock()
+	})
+	ctx := WithTraceID(t.Context(), "config-change")
+	if err := ApplyLevel(ctx, " DeBuG "); err != nil || !DebugEnabled() {
 		t.Fatalf("ApplyLevel(debug) error=%v debug=%t", err, DebugEnabled())
 	}
-	if err := ApplyLevel("trace"); !errors.Is(err, ErrInvalidLevel) {
+	if !strings.Contains(output.String(), "source=database traceId=config-change") {
+		t.Errorf("missing log level change traceId: %s", output.String())
+	}
+	if err := ApplyLevel(t.Context(), "trace"); !errors.Is(err, ErrInvalidLevel) {
 		t.Fatalf("ApplyLevel(trace) error=%v, want ErrInvalidLevel", err)
 	}
 	if !DebugEnabled() {
 		t.Fatal("invalid level changed the last valid runtime level")
 	}
-	if err := ApplyLevel("info"); err != nil || DebugEnabled() {
+	if err := ApplyLevel(t.Context(), "info"); err != nil || DebugEnabled() {
 		t.Fatalf("ApplyLevel(info) error=%v debug=%t", err, DebugEnabled())
 	}
 }

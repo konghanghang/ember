@@ -91,7 +91,7 @@ func (h *TelegramModerationHandler) CreateAdminKeywordRule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数不完整或格式无效"})
 		return
 	}
-	rule, err := h.service.CreateKeywordRule(req)
+	rule, err := h.service.CreateKeywordRule(c.Request.Context(), req)
 	if err != nil {
 		if errors.Is(err, telegrampkg.ErrKeywordRuleInvalid) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -110,7 +110,7 @@ func (h *TelegramModerationHandler) UpdateAdminKeywordRule(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数不完整或格式无效"})
 		return
 	}
-	rule, err := h.service.UpdateKeywordRule(c.Param("id"), req)
+	rule, err := h.service.UpdateKeywordRule(c.Request.Context(), c.Param("id"), req)
 	if err != nil {
 		switch {
 		case errors.Is(err, telegrampkg.ErrKeywordRuleNotFound):
@@ -127,7 +127,7 @@ func (h *TelegramModerationHandler) UpdateAdminKeywordRule(c *gin.Context) {
 
 // DeleteAdminKeywordRule 删除指定关键词回复规则。
 func (h *TelegramModerationHandler) DeleteAdminKeywordRule(c *gin.Context) {
-	if err := h.service.DeleteKeywordRule(c.Param("id")); err != nil {
+	if err := h.service.DeleteKeywordRule(c.Request.Context(), c.Param("id")); err != nil {
 		if errors.Is(err, telegrampkg.ErrKeywordRuleNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -188,7 +188,7 @@ func (h *TelegramModerationHandler) AdminUnbanGroupMember(c *gin.Context) {
 			operatorName = s
 		}
 	}
-	record, err := h.service.AdminUnbanGroupMember(c.Param("id"), operatorName)
+	record, err := h.service.AdminUnbanGroupMember(c.Request.Context(), c.Param("id"), operatorName)
 	if err != nil {
 		switch {
 		case errors.Is(err, telegrampkg.ErrGroupBanNotFound):

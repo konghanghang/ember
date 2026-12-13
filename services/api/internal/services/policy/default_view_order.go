@@ -1,10 +1,10 @@
 package policy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -12,6 +12,7 @@ import (
 	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -87,10 +88,10 @@ type DefaultViewOrderDeps struct {
 	Store            defaultViewOrderStore
 	ListLibraries    func() ([]MediaLibraryOption, error)
 	NewClient        func() viewOrderConfigurationClient
-	ResolveEnabled   func(userID string, planGroup *string) ([]string, error)
+	ResolveEnabled   func(ctx context.Context, userID string, planGroup *string) ([]string, error)
 	ListTargetUsers  func() ([]ViewOrderTargetUser, error)
 	CountTargetUsers func() (int, error)
-	Run              func(name string, fn func())
+	Run              func(ctx context.Context, name string, fn func(context.Context))
 	Now              func() time.Time
 }
 
@@ -135,8 +136,8 @@ func NewDefaultViewOrderService(deps DefaultViewOrderDeps) *DefaultViewOrderServ
 		deps.NewClient = func() viewOrderConfigurationClient { return embyint.GetSharedService() }
 	}
 	if deps.ResolveEnabled == nil {
-		deps.ResolveEnabled = func(userID string, planGroup *string) ([]string, error) {
-			return NewService(embyint.GetSharedService()).resolveUserEnabledLibraryIDs(userID, planGroup)
+		deps.ResolveEnabled = func(ctx context.Context, userID string, planGroup *string) ([]string, error) {
+			return NewService(embyint.GetSharedService()).resolveUserEnabledLibraryIDs(ctx, userID, planGroup)
 		}
 	}
 	if deps.ListTargetUsers == nil {
@@ -146,7 +147,7 @@ func NewDefaultViewOrderService(deps DefaultViewOrderDeps) *DefaultViewOrderServ
 		deps.CountTargetUsers = countDefaultViewOrderTargetUsers
 	}
 	if deps.Run == nil {
-		deps.Run = async.SafeGo
+		deps.Run = async.SafeGoCtx
 	}
 	if deps.Now == nil {
 		deps.Now = time.Now
@@ -173,20 +174,20 @@ func (s *DefaultViewOrderService) GetDefaultViewOrder() (*DefaultViewOrder, erro
 }
 
 // SaveDefaultViewOrder 要求提交 ID 恰为当前全部媒体库的一个排列，保存后只影响之后的新用户。
-func (s *DefaultViewOrderService) SaveDefaultViewOrder(libraryIDs []string, updatedByUserID string) (*DefaultViewOrder, error) {
+func (s *DefaultViewOrderService) SaveDefaultViewOrder(ctx context.Context, libraryIDs []string, updatedByUserID string) (*DefaultViewOrder, error) {
 	libraries, err := s.deps.ListLibraries()
 	if err != nil {
 		return nil, err
 	}
 	ordered, ok := normalizeDefaultViewOrderSubmission(libraryIDs, libraries)
 	if !ok {
-		log.Printf("[DefaultViewOrder] 提交顺序与当前媒体库不一致: submitted=%d libraries=%d", len(libraryIDs), len(libraries))
+		logging.InfoCtx(ctx, "[DefaultViewOrder] 提交顺序与当前媒体库不一致: submitted=%d libraries=%d", len(libraryIDs), len(libraries))
 		return nil, ErrViewOrderMismatch
 	}
 	if err := s.deps.Store.SaveDefaultViewOrder(ordered, updatedByUserID); err != nil {
 		return nil, err
 	}
-	log.Printf("[DefaultViewOrder] 已保存默认媒体库顺序: libraries=%d updatedBy=%s", len(ordered), updatedByUserID)
+	logging.InfoCtx(ctx, "[DefaultViewOrder] 已保存默认媒体库顺序: libraries=%d updatedBy=%s", len(ordered), updatedByUserID)
 	return &DefaultViewOrder{
 		Configured: len(ordered) > 0,
 		Libraries:  arrangeLibrariesByDefaultOrder(libraries, ordered),
@@ -203,15 +204,15 @@ func (s *DefaultViewOrderService) PreviewApply() (*DefaultViewOrderApplyPreview,
 }
 
 // StartApply 快照当前默认顺序与目标用户后在后台串行写入；同一时间只允许一个批量。
-func (s *DefaultViewOrderService) StartApply() (*DefaultViewOrderApplyStatus, error) {
-	return s.startBatch("apply", func() ([]ViewOrderTargetUser, error) {
+func (s *DefaultViewOrderService) StartApply(ctx context.Context) (*DefaultViewOrderApplyStatus, error) {
+	return s.startBatch(ctx, "apply", func() ([]ViewOrderTargetUser, error) {
 		return s.deps.ListTargetUsers()
 	})
 }
 
 // RetryFailed 以当前默认顺序重新处理最近一次批量中失败的用户。
-func (s *DefaultViewOrderService) RetryFailed() (*DefaultViewOrderApplyStatus, error) {
-	return s.startBatch("retry_failed", func() ([]ViewOrderTargetUser, error) {
+func (s *DefaultViewOrderService) RetryFailed(ctx context.Context) (*DefaultViewOrderApplyStatus, error) {
+	return s.startBatch(ctx, "retry_failed", func() ([]ViewOrderTargetUser, error) {
 		if len(s.batch.failedTargets) == 0 {
 			return nil, ErrDefaultViewOrderNoFailures
 		}
@@ -227,21 +228,21 @@ func (s *DefaultViewOrderService) ApplyStatus() *DefaultViewOrderApplyStatus {
 }
 
 // ApplyToNewUser 在新用户创建成功后写入默认顺序；未配置时跳过，任何失败只记日志，不影响创建结果。
-func (s *DefaultViewOrderService) ApplyToNewUser(user ViewOrderTargetUser) {
+func (s *DefaultViewOrderService) ApplyToNewUser(ctx context.Context, user ViewOrderTargetUser) {
 	order, err := s.deps.Store.LoadDefaultViewOrder()
 	if err != nil {
-		log.Printf("[DefaultViewOrder] 新用户写入默认顺序失败: userId=%s embyId=%s stage=load_default err=%v", user.ID, user.EmbyID, err)
+		logging.InfoCtx(ctx, "[DefaultViewOrder] 新用户写入默认顺序失败: userId=%s embyId=%s stage=load_default err=%v", user.ID, user.EmbyID, err)
 		return
 	}
 	if len(order) == 0 {
 		return
 	}
-	enabledCount, err := s.applyToUser(s.deps.NewClient(), order, user)
+	enabledCount, err := s.applyToUser(ctx, s.deps.NewClient(), order, user)
 	if err != nil {
-		log.Printf("[DefaultViewOrder] 新用户写入默认顺序失败: userId=%s embyId=%s enabled=%d err=%s", user.ID, user.EmbyID, enabledCount, summarizeViewOrderError(err))
+		logging.InfoCtx(ctx, "[DefaultViewOrder] 新用户写入默认顺序失败: userId=%s embyId=%s enabled=%d err=%s", user.ID, user.EmbyID, enabledCount, summarizeViewOrderError(err))
 		return
 	}
-	log.Printf("[DefaultViewOrder] 新用户已写入默认顺序: userId=%s embyId=%s enabled=%d", user.ID, user.EmbyID, enabledCount)
+	logging.InfoCtx(ctx, "[DefaultViewOrder] 新用户已写入默认顺序: userId=%s embyId=%s enabled=%d", user.ID, user.EmbyID, enabledCount)
 }
 
 func (s *DefaultViewOrderService) loadConfiguredOrder() ([]string, error) {
@@ -257,7 +258,7 @@ func (s *DefaultViewOrderService) loadConfiguredOrder() ([]string, error) {
 
 // startBatch 在互斥锁内校验无运行中批量、快照默认顺序与目标用户并置为 running，释放锁后再启动后台执行。
 // loadTargets 在持锁状态下调用。
-func (s *DefaultViewOrderService) startBatch(kind string, loadTargets func() ([]ViewOrderTargetUser, error)) (*DefaultViewOrderApplyStatus, error) {
+func (s *DefaultViewOrderService) startBatch(ctx context.Context, kind string, loadTargets func() ([]ViewOrderTargetUser, error)) (*DefaultViewOrderApplyStatus, error) {
 	s.mu.Lock()
 	if s.batch.status.Status == DefaultViewOrderStatusRunning {
 		s.mu.Unlock()
@@ -283,25 +284,25 @@ func (s *DefaultViewOrderService) startBatch(kind string, loadTargets func() ([]
 	snapshot := s.statusSnapshotLocked()
 	s.mu.Unlock()
 
-	log.Printf("[DefaultViewOrder] 批量应用开始: kind=%s users=%d libraries=%d", kind, len(targets), len(order))
-	s.deps.Run("policy.applyDefaultViewOrder", func() {
-		s.runBatch(kind, order, targets, startedAt)
+	logging.InfoCtx(ctx, "[DefaultViewOrder] 批量应用开始: kind=%s users=%d libraries=%d", kind, len(targets), len(order))
+	s.deps.Run(ctx, "policy.applyDefaultViewOrder", func(ctx context.Context) {
+		s.runBatch(ctx, kind, order, targets, startedAt)
 	})
 	return snapshot, nil
 }
 
 // runBatch 逐个用户串行写入，不并发访问 Emby；单个用户失败只记入失败列表。
 // 收尾放在 defer 中，执行体 panic 时批量也会结束，避免状态永久停留在 running。
-func (s *DefaultViewOrderService) runBatch(kind string, order []string, targets []ViewOrderTargetUser, startedAt time.Time) {
-	defer s.finishBatch(kind, len(targets), startedAt)
+func (s *DefaultViewOrderService) runBatch(ctx context.Context, kind string, order []string, targets []ViewOrderTargetUser, startedAt time.Time) {
+	defer s.finishBatch(ctx, kind, len(targets), startedAt)
 	client := s.deps.NewClient()
 	for _, target := range targets {
-		_, err := s.applyToUser(client, order, target)
-		s.recordBatchResult(target, err)
+		_, err := s.applyToUser(ctx, client, order, target)
+		s.recordBatchResult(ctx, target, err)
 	}
 }
 
-func (s *DefaultViewOrderService) finishBatch(kind string, total int, startedAt time.Time) {
+func (s *DefaultViewOrderService) finishBatch(ctx context.Context, kind string, total int, startedAt time.Time) {
 	s.mu.Lock()
 	finishedAt := s.deps.Now()
 	s.batch.status.Status = DefaultViewOrderStatusCompleted
@@ -309,11 +310,11 @@ func (s *DefaultViewOrderService) finishBatch(kind string, total int, startedAt 
 	completed := s.batch.status.Completed
 	failed := s.batch.status.Failed
 	s.mu.Unlock()
-	log.Printf("[DefaultViewOrder] 批量应用结束: kind=%s users=%d processed=%d succeeded=%d failed=%d duration=%s",
+	logging.InfoCtx(ctx, "[DefaultViewOrder] 批量应用结束: kind=%s users=%d processed=%d succeeded=%d failed=%d duration=%s",
 		kind, total, completed, completed-failed, failed, finishedAt.Sub(startedAt))
 }
 
-func (s *DefaultViewOrderService) recordBatchResult(target ViewOrderTargetUser, err error) {
+func (s *DefaultViewOrderService) recordBatchResult(ctx context.Context, target ViewOrderTargetUser, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.batch.status.Completed++
@@ -321,7 +322,7 @@ func (s *DefaultViewOrderService) recordBatchResult(target ViewOrderTargetUser, 
 		return
 	}
 	summary := summarizeViewOrderError(err)
-	log.Printf("[DefaultViewOrder] 批量应用单用户失败: userId=%s embyId=%s err=%s", target.ID, target.EmbyID, summary)
+	logging.InfoCtx(ctx, "[DefaultViewOrder] 批量应用单用户失败: userId=%s embyId=%s err=%s", target.ID, target.EmbyID, summary)
 	s.batch.status.Failed++
 	s.batch.status.Failures = append(s.batch.status.Failures, DefaultViewOrderApplyFailure{
 		UserID:   target.ID,
@@ -339,12 +340,12 @@ func (s *DefaultViewOrderService) statusSnapshotLocked() *DefaultViewOrderApplyS
 
 // applyToUser 计算用户可见库的默认顺序，只替换 OrderedViews 后整体写回；配置缺失时不写入。
 // 返回可见库数量供日志使用。
-func (s *DefaultViewOrderService) applyToUser(client viewOrderConfigurationClient, order []string, user ViewOrderTargetUser) (int, error) {
+func (s *DefaultViewOrderService) applyToUser(ctx context.Context, client viewOrderConfigurationClient, order []string, user ViewOrderTargetUser) (int, error) {
 	embyID := strings.TrimSpace(user.EmbyID)
 	if embyID == "" {
 		return 0, ErrUserEmbyNotBound
 	}
-	enabled, err := s.deps.ResolveEnabled(user.ID, user.PlanGroup)
+	enabled, err := s.deps.ResolveEnabled(ctx, user.ID, user.PlanGroup)
 	if err != nil {
 		return 0, err
 	}
@@ -463,12 +464,12 @@ func summarizeViewOrderError(err error) string {
 }
 
 // resolveUserEnabledLibraryIDs 解析用户有效分组后返回其实际启用的媒体库 ID。
-func (s *Service) resolveUserEnabledLibraryIDs(userID string, planGroup *string) ([]string, error) {
+func (s *Service) resolveUserEnabledLibraryIDs(ctx context.Context, userID string, planGroup *string) ([]string, error) {
 	planGroupKey, err := resolveEffectivePlanGroupKey(s.db, planGroup)
 	if err != nil {
 		return nil, normalizePolicyError("解析用户有效分组失败", err)
 	}
-	return s.resolveEnabledLibraryIDs(userID, planGroupKey)
+	return s.resolveEnabledLibraryIDs(ctx, userID, planGroupKey)
 }
 
 func defaultViewOrderTargetQuery() *gorm.DB {

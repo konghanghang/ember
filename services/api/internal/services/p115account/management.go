@@ -3,11 +3,11 @@ package p115account
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -42,7 +42,7 @@ func (s *Service) validateAccount(ctx context.Context, account *models.P115Accou
 	}
 	cookie, err := s.cipher.Decrypt(ciphertext)
 	if err != nil {
-		log.Printf("[P115Account] 验证前 Cookie 解密失败 accountId=%s errorType=%T", account.ID, err)
+		logging.InfoCtx(ctx, "[P115Account] 验证前 Cookie 解密失败 accountId=%s errorType=%T", account.ID, err)
 		return nil, err
 	}
 
@@ -58,7 +58,7 @@ func (s *Service) validateAccount(ctx context.Context, account *models.P115Accou
 		if updateErr != nil {
 			return nil, updateErr
 		}
-		log.Printf("[P115Account] Cookie 验证失效 accountId=%s status=%s", updated.ID, updated.Status)
+		logging.InfoCtx(ctx, "[P115Account] Cookie 验证失效 accountId=%s status=%s", updated.ID, updated.Status)
 		return &ValidationResult{Valid: false, Account: accountSummary(updated)}, nil
 	}
 	if validationErr != nil {
@@ -73,7 +73,7 @@ func (s *Service) validateAccount(ctx context.Context, account *models.P115Accou
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[P115Account] Cookie 验证成功 accountId=%s role=%s status=%s enabled=%t",
+	logging.InfoCtx(ctx, "[P115Account] Cookie 验证成功 accountId=%s role=%s status=%s enabled=%t",
 		updated.ID, updated.Role, updated.Status, updated.Enabled)
 	return &ValidationResult{Valid: true, Account: accountSummary(updated)}, nil
 }
@@ -109,7 +109,7 @@ func (s *Service) completeValidationError(ctx context.Context, account *models.P
 	if _, err := s.store.CompleteValidationError(ctx, account.ID, *account.CookieCiphertext, code, message, validatedAt); err != nil {
 		return nil, err
 	}
-	log.Printf("[P115Account] Cookie 验证失败 accountId=%s code=%s errorType=%T", account.ID, code, validationErr)
+	logging.InfoCtx(ctx, "[P115Account] Cookie 验证失败 accountId=%s code=%s errorType=%T", account.ID, code, validationErr)
 	return nil, publicErr
 }
 
@@ -126,7 +126,7 @@ func (s *Service) SetEnabled(ctx context.Context, accountID string, enabled bool
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[P115Account] 账号启用状态更新 accountId=%s role=%s enabled=%t status=%s",
+	logging.InfoCtx(ctx, "[P115Account] 账号启用状态更新 accountId=%s role=%s enabled=%t status=%s",
 		account.ID, account.Role, account.Enabled, account.Status)
 	return accountSummary(account), nil
 }

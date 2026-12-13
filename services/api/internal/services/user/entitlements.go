@@ -138,9 +138,9 @@ func (s *UserService) AdjustEntitlement(ctx context.Context, userID, actor strin
 		key := "admin:" + userID + ":" + req.OperationID
 		switch req.Action {
 		case "extend":
-			return entitlementpkg.GrantLocked(tx, &user, []entitlementpkg.Benefit{{PlanGroup: req.PlanGroup, ValidityType: entitlementpkg.Duration, DurationDays: req.Days}}, key, actor, time.Now(), location)
+			return entitlementpkg.GrantLocked(ctx, tx, &user, []entitlementpkg.Benefit{{PlanGroup: req.PlanGroup, ValidityType: entitlementpkg.Duration, DurationDays: req.Days}}, key, actor, time.Now(), location)
 		case "set", "revoke":
-			return entitlementpkg.AdjustLocked(tx, &user, entitlementpkg.Holding{PlanGroup: req.PlanGroup, ValidityType: req.ValidityType, ExpiresAt: expiresAt}, req.Action == "revoke", key, actor, time.Now())
+			return entitlementpkg.AdjustLocked(ctx, tx, &user, entitlementpkg.Holding{PlanGroup: req.PlanGroup, ValidityType: req.ValidityType, ExpiresAt: expiresAt}, req.Action == "revoke", key, actor, time.Now())
 		default:
 			return ErrRequestInvalid
 		}
@@ -148,7 +148,7 @@ func (s *UserService) AdjustEntitlement(ctx context.Context, userID, actor strin
 	if err != nil {
 		return err
 	}
-	return s.syncEmbyPolicy(&user, "admin_entitlement_update")
+	return s.syncEmbyPolicy(ctx, &user, "admin_entitlement_update")
 }
 
 // parseAdminExpiryInput accepts explicit-offset API timestamps or wall time in the global business timezone.

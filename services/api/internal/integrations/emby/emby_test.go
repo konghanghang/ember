@@ -1,6 +1,8 @@
 package emby
 
 import (
+	"context"
+
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -80,7 +82,7 @@ func TestCreateEmbyUserConfiguredInitialDisabledBeforePassword(t *testing.T) {
 	t.Setenv("EMBY_API_KEY", "token_1")
 
 	service := &EmbyService{baseURL: server.URL, apiKey: "token_1", client: server.Client()}
-	user, err := service.createEmbyUserConfigured("ember", "secret123", true)
+	user, err := service.createEmbyUserConfigured(context.Background(), "ember", "secret123", true)
 	if err != nil {
 		t.Fatalf("expected create success, got %v", err)
 	}
@@ -132,7 +134,7 @@ func TestCreateEmbyUserConfiguredReportsOrphanWhenRollbackDeleteFails(t *testing
 			t.Setenv("EMBY_URL", server.URL)
 			t.Setenv("EMBY_API_KEY", "token_1")
 			service := &EmbyService{baseURL: server.URL, apiKey: "token_1", client: server.Client()}
-			user, err := service.createEmbyUserConfigured("alice", "secret123", false)
+			user, err := service.createEmbyUserConfigured(context.Background(), "alice", "secret123", false)
 			if err == nil || user != nil {
 				t.Fatalf("expected create failure, got user=%+v err=%v", user, err)
 			}

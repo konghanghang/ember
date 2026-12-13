@@ -1,16 +1,17 @@
 package handlers
 
 import (
+	"context"
 	"errors"
-	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
-	"log"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	"github.com/konghang/ember/backend/internal/logging"
 	emailpkg "github.com/konghang/ember/backend/internal/services/email"
+	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 	userpkg "github.com/konghang/ember/backend/internal/services/user"
@@ -53,7 +54,7 @@ func (h *UserHandler) CreateUserByAdmin(c *gin.Context) {
 		return
 	}
 
-	user, err := h.userService.CreateUserByAdmin(&req)
+	user, err := h.userService.CreateUserByAdmin(c.Request.Context(), &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, userpkg.ErrUsernameLengthInvalid),
@@ -220,7 +221,7 @@ func (h *UserHandler) ExtendExpiry(c *gin.Context) {
 		return
 	}
 
-	user, err := h.userService.ExtendExpiry(userID, req.Days)
+	user, err := h.userService.ExtendExpiry(c.Request.Context(), userID, req.Days)
 	if err != nil {
 		if errors.Is(err, userpkg.ErrUserNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -312,7 +313,7 @@ func (h *UserHandler) ResetPassword(c *gin.Context) {
 		return
 	}
 
-	err := h.userService.ResetPassword(userID, req.NewPassword)
+	err := h.userService.ResetPassword(c.Request.Context(), userID, req.NewPassword)
 	if err != nil {
 		if errors.Is(err, userpkg.ErrUserNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -428,10 +429,10 @@ func (h *UserHandler) SendEmailChangeCode(c *gin.Context) {
 		return
 	}
 
-	log.Printf("[UserEmailChange] step=send-code userId=%s newHash=%s ip=%s",
+	logging.InfoCtx(c.Request.Context(), "[UserEmailChange] step=send-code userId=%s newHash=%s ip=%s",
 		userID, hashEmailForLog(newEmail), clientIP)
 
-	if err := h.emailService.SendEmailChangeCode(currentUser.Email, newEmail, clientIP); err != nil {
+	if err := h.emailService.SendEmailChangeCode(c.Request.Context(), currentUser.Email, newEmail, clientIP); err != nil {
 		switch {
 		case errors.Is(err, emailpkg.ErrEmailUnchanged),
 			errors.Is(err, emailpkg.ErrEmailAlreadyBound),
@@ -444,7 +445,7 @@ func (h *UserHandler) SendEmailChangeCode(c *gin.Context) {
 		case errors.Is(err, emailpkg.ErrEmailNotConfigured):
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
 		default:
-			log.Printf("[UserEmailChange] send-code failed userId=%s newHash=%s ip=%s err=%v",
+			logging.InfoCtx(c.Request.Context(), "[UserEmailChange] send-code failed userId=%s newHash=%s ip=%s err=%v",
 				userID, hashEmailForLog(newEmail), clientIP, err)
 			httpx.InternalError(c, err)
 		}
@@ -475,7 +476,7 @@ func (h *UserHandler) UpdateEmail(c *gin.Context) {
 		return
 	}
 
-	result, err := h.userService.UpdateEmail(userID, &req)
+	result, err := h.userService.UpdateEmail(c.Request.Context(), userID, &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, userpkg.ErrEmailAlreadyExists),
@@ -495,21 +496,22 @@ func (h *UserHandler) UpdateEmail(c *gin.Context) {
 	if result.OldEmail != "" {
 		newEmail := result.User.Email
 		oldEmail := result.OldEmail
+		ctx := context.WithoutCancel(c.Request.Context())
 		go func(oldEmail, newEmail string) {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Printf("[UserEmailChange] notify-old-email panic oldHash=%s recovered=%v",
+					logging.InfoCtx(ctx, "[UserEmailChange] notify-old-email panic oldHash=%s recovered=%v",
 						hashEmailForLog(oldEmail), r)
 				}
 			}()
-			log.Printf("[UserEmailChange] notify-old-email start oldHash=%s newHash=%s",
+			logging.InfoCtx(ctx, "[UserEmailChange] notify-old-email start oldHash=%s newHash=%s",
 				hashEmailForLog(oldEmail), hashEmailForLog(newEmail))
-			if err := h.emailService.SendEmailChangeNotification(oldEmail, newEmail); err != nil {
-				log.Printf("[UserEmailChange] notify-old-email failed oldHash=%s err=%v",
+			if err := h.emailService.SendEmailChangeNotification(ctx, oldEmail, newEmail); err != nil {
+				logging.InfoCtx(ctx, "[UserEmailChange] notify-old-email failed oldHash=%s err=%v",
 					hashEmailForLog(oldEmail), err)
 				return
 			}
-			log.Printf("[UserEmailChange] notify-old-email sent oldHash=%s newHash=%s",
+			logging.InfoCtx(ctx, "[UserEmailChange] notify-old-email sent oldHash=%s newHash=%s",
 				hashEmailForLog(oldEmail), hashEmailForLog(newEmail))
 		}(oldEmail, newEmail)
 	}
@@ -526,7 +528,7 @@ func (h *UserHandler) RedeemCode(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.redemptionService.RedeemCode(userID.(string), &req)
+	resp, err := h.redemptionService.RedeemCode(c.Request.Context(), userID.(string), &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, entitlementpkg.ErrAlreadyOwned), errors.Is(err, entitlementpkg.ErrGroupsNotReady), errors.Is(err, redemptionpkg.ErrRedemptionCodeNotFound),

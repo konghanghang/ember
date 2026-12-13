@@ -1,6 +1,8 @@
 package moviepilot
 
 import (
+	"context"
+
 	"encoding/json"
 	"errors"
 	"io"
@@ -123,7 +125,7 @@ func TestCreateSubscriptionHonoursResponseSuccessFlag(t *testing.T) {
 				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(tc.body)), Header: make(http.Header)}, nil
 			})}
 
-			err := client.CreateSubscription(SubscribeRequest{Type: "movie", Name: "Inception", TmdbID: "27205"})
+			err := client.CreateSubscription(context.Background(), SubscribeRequest{Type: "movie", Name: "Inception", TmdbID: "27205"})
 			if !tc.wantErr {
 				if err != nil {
 					t.Fatalf("expected success, got %v", err)
@@ -172,7 +174,7 @@ func TestCreateSubscriptionUsesXAPIKeyHeader(t *testing.T) {
 		}, nil
 	})}
 
-	err := client.CreateSubscription(SubscribeRequest{
+	err := client.CreateSubscription(context.Background(), SubscribeRequest{
 		Type:   "movie",
 		Name:   "Inception",
 		TmdbID: "27205",
@@ -256,7 +258,7 @@ func TestDispatchDownloadCandidateIncludesTMDBID(t *testing.T) {
 		}, nil
 	})}
 
-	resp, err := client.DispatchDownloadCandidate(DownloadCandidateRequest{
+	resp, err := client.DispatchDownloadCandidate(context.Background(), DownloadCandidateRequest{
 		TmdbID: "27205",
 		Season: 2,
 		CandidatePayload: map[string]interface{}{
@@ -311,7 +313,7 @@ func TestDispatchDownloadCandidateRejectsBusinessFailure(t *testing.T) {
 		}, nil
 	})}
 
-	resp, err := client.DispatchDownloadCandidate(DownloadCandidateRequest{
+	resp, err := client.DispatchDownloadCandidate(context.Background(), DownloadCandidateRequest{
 		TmdbID: "27205",
 		CandidatePayload: map[string]interface{}{
 			"title": "Inception",
@@ -356,7 +358,7 @@ func TestDispatchDownloadCandidateFallsBackToDefaultMessageWhenMissing(t *testin
 		}, nil
 	})}
 
-	resp, err := client.DispatchDownloadCandidate(DownloadCandidateRequest{
+	resp, err := client.DispatchDownloadCandidate(context.Background(), DownloadCandidateRequest{
 		TmdbID: "27205",
 		CandidatePayload: map[string]interface{}{
 			"title": "Inception",
@@ -392,7 +394,7 @@ func TestDispatchDownloadCandidateAcceptsSuccessResponse(t *testing.T) {
 		}, nil
 	})}
 
-	resp, err := client.DispatchDownloadCandidate(DownloadCandidateRequest{
+	resp, err := client.DispatchDownloadCandidate(context.Background(), DownloadCandidateRequest{
 		TmdbID: "27205",
 		CandidatePayload: map[string]interface{}{
 			"title": "Inception",
@@ -425,7 +427,7 @@ func TestDispatchDownloadCandidateKeepsLegacyBehaviourWhenSuccessMissing(t *test
 		}, nil
 	})}
 
-	resp, err := client.DispatchDownloadCandidate(DownloadCandidateRequest{
+	resp, err := client.DispatchDownloadCandidate(context.Background(), DownloadCandidateRequest{
 		TmdbID: "27205",
 		CandidatePayload: map[string]interface{}{
 			"title": "Inception",

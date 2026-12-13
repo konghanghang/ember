@@ -2,6 +2,7 @@ package playbackgateway
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"mime"
@@ -23,7 +24,7 @@ const (
 
 // directPlaySourceWarmer 是 DirectPlay 可选的只读预热能力；未实现时 PlaybackInfo 行为不变。
 type directPlaySourceWarmer interface {
-	WarmSource(directplay.SourceWarmRequest) bool
+	WarmSource(context.Context, directplay.SourceWarmRequest) bool
 }
 
 type playbackInfoRequestPayload struct {
@@ -278,7 +279,7 @@ func (gateway *Gateway) warmPlaybackSources(proofs []PlaybackProof, intents []Pl
 			return true
 		}
 		seen[candidate.Path] = struct{}{}
-		accepted := warmer.WarmSource(directplay.SourceWarmRequest{Path: candidate.Path})
+		accepted := warmer.WarmSource(context.Background(), directplay.SourceWarmRequest{Path: candidate.Path})
 		gateway.debugf("[PlaybackGateway] level=debug code=playback_source_warm_requested itemId=%s accepted=%t",
 			candidate.ItemID, accepted)
 		return true

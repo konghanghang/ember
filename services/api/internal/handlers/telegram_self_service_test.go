@@ -29,11 +29,11 @@ func (s *stubSelfSubscriptionService) GetUserSubscriptionsPaginated(userID strin
 	return s.getPaginatedFn(userID, status, page, pageSize)
 }
 
-func (s *stubSelfSubscriptionService) DeleteSubscription(subscriptionID, userID string) error {
+func (s *stubSelfSubscriptionService) DeleteSubscription(ctx context.Context, subscriptionID, userID string) error {
 	return s.deleteFn(subscriptionID, userID)
 }
 
-func (s *stubSelfSubscriptionService) ResubmitSubscriptionWithResult(userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error) {
+func (s *stubSelfSubscriptionService) ResubmitSubscriptionWithResult(ctx context.Context, userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error) {
 	return s.resubmitFn(userID, subscriptionID, req)
 }
 
@@ -49,7 +49,7 @@ func (s *stubSelfMediaService) IsEmbyConfigured() bool { return s.configured }
 func (s *stubSelfMediaService) GetEmbyConfig() (mediapkg.EmbyAccessConfig, error) {
 	return s.cfg, s.cfgErr
 }
-func (s *stubSelfMediaService) GetLatestItems(embyUserID, itemType string, limit int) ([]embyint.EmbyItem, error) {
+func (s *stubSelfMediaService) GetLatestItems(ctx context.Context, embyUserID, itemType string, limit int) ([]embyint.EmbyItem, error) {
 	return s.items, s.itemsErr
 }
 
@@ -67,7 +67,7 @@ type stubSelfRankingService struct {
 	err error
 }
 
-func (s *stubSelfRankingService) GetLatestRanking(period models.RankingPeriod) (*playbackpkg.RankingResult, error) {
+func (s *stubSelfRankingService) GetLatestRanking(ctx context.Context, period models.RankingPeriod) (*playbackpkg.RankingResult, error) {
 	return s.res, s.err
 }
 
@@ -82,7 +82,7 @@ func (s *stubSelfPaymentService) GetPlansForUser(userID string) ([]paymentpkg.Pl
 	return s.plans, s.plansErr
 }
 
-func (s *stubSelfPaymentService) CreateCheckoutSession(userID string, req *paymentpkg.CreateCheckoutRequest) (*paymentpkg.CreateCheckoutResponse, error) {
+func (s *stubSelfPaymentService) CreateCheckoutSession(ctx context.Context, userID string, req *paymentpkg.CreateCheckoutRequest) (*paymentpkg.CreateCheckoutResponse, error) {
 	return s.checkout, s.checkoutErr
 }
 

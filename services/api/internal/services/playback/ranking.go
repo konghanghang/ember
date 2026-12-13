@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/oklog/ulid/v2"
 	"gorm.io/gorm"
@@ -32,8 +32,8 @@ type PlaybackRankingService struct {
 	notifier              rankingNotifier
 	loadLibraryAllowlist  func() ([]string, error)
 	saveLibraryAllowlist  func([]string, *string) error
-	asyncGo               func(string, func())
-	persistBatch          func(*RankingComputeResult) (bool, error)
+	asyncGo               func(context.Context, string, func(context.Context))
+	persistBatch          func(context.Context, *RankingComputeResult) (bool, error)
 	rankingLibrariesCache *sfCache[string, rankingLibraryContext]
 	entityLibraryCache    *sfCache[string, string]
 }
@@ -94,7 +94,7 @@ func NewPlaybackRankingService() *PlaybackRankingService {
 		notifier:              notifierint.GetSharedBotNotifier(),
 		loadLibraryAllowlist:  loadPlaybackRankingLibraryAllowlist,
 		saveLibraryAllowlist:  savePlaybackRankingLibraryAllowlist,
-		asyncGo:               async.SafeGo,
+		asyncGo:               async.SafeGoCtx,
 		persistBatch:          persistRankingBatch,
 		rankingLibrariesCache: newSFCache[string, rankingLibraryContext](10 * time.Minute),
 		entityLibraryCache:    newSFCache[string, string](time.Hour),
@@ -102,7 +102,7 @@ func NewPlaybackRankingService() *PlaybackRankingService {
 }
 
 // fetchMovieRankingWithFilter 完整聚合后筛选媒体库，先算总量，再应用上榜门槛与 Top N。
-func (s *PlaybackRankingService) fetchMovieRankingWithFilter(
+func (s *PlaybackRankingService) fetchMovieRankingWithFilter(ctx context.Context,
 	columns playbackActivityColumns,
 	start, end time.Time,
 	limit int,
@@ -111,29 +111,29 @@ func (s *PlaybackRankingService) fetchMovieRankingWithFilter(
 	if !filter.allowAll && len(filter.allowedLibraryIDs) == 0 {
 		return []models.PlaybackRanking{}, 0, nil
 	}
-	rows, err := s.queryPlaybackAggregates("Movie", columns.itemID, columns.itemName, "movie_item", start, end, 0)
+	rows, err := s.queryPlaybackAggregates(ctx, "Movie", columns.itemID, columns.itemName, "movie_item", start, end, 0)
 	if err != nil {
 		return nil, 0, err
 	}
 	filteredRows := rows
 	if !filter.allowAll {
-		filteredRows, err = s.filterMovieRowsByLibraries(rows, filter.adminUserID, filter.allowedLibraryIDs)
+		filteredRows, err = s.filterMovieRowsByLibraries(ctx, rows, filter.adminUserID, filter.allowedLibraryIDs)
 		if err != nil {
 			return nil, 0, err
 		}
 	}
 	totalDuration := sumPlaybackAggregateDuration(filteredRows)
-	rankings := convertAggregateRows(models.RankingMediaMovie, filteredRows)
+	rankings := convertAggregateRows(ctx, models.RankingMediaMovie, filteredRows)
 	if limit > 0 && len(rankings) > limit {
 		rankings = rankings[:limit]
 	}
-	log.Printf("[PlaybackRanking] movie aggregates rows=%d filtered=%d rankings=%d totalDuration=%d range=%s~%s", len(rows), len(filteredRows), len(rankings), totalDuration, start.Format(time.RFC3339), end.Format(time.RFC3339))
+	logging.InfoCtx(ctx, "[PlaybackRanking] movie aggregates rows=%d filtered=%d rankings=%d totalDuration=%d range=%s~%s", len(rows), len(filteredRows), len(rankings), totalDuration, start.Format(time.RFC3339), end.Format(time.RFC3339))
 	return rankings, totalDuration, nil
 }
 
 // fetchEpisodeRankingWithFilter 完整读取单集聚合后再按 Series 和媒体库筛选，最后取前十。
 // 单集时长排名不能作为剧集总时长排名的候选截断条件；条目详情仍由集成层分批查询。
-func (s *PlaybackRankingService) fetchEpisodeRankingWithFilter(
+func (s *PlaybackRankingService) fetchEpisodeRankingWithFilter(ctx context.Context,
 	columns playbackActivityColumns,
 	start, end time.Time,
 	filter rankingLibraryFilter,
@@ -141,18 +141,18 @@ func (s *PlaybackRankingService) fetchEpisodeRankingWithFilter(
 	if !filter.allowAll && len(filter.allowedLibraryIDs) == 0 {
 		return []models.PlaybackRanking{}, 0, nil
 	}
-	rows, err := s.queryPlaybackAggregates("Episode", columns.itemID, columns.itemName, "episode_item", start, end, 0)
+	rows, err := s.queryPlaybackAggregates(ctx, "Episode", columns.itemID, columns.itemName, "episode_item", start, end, 0)
 	if err != nil {
 		return nil, 0, err
 	}
 	if filter.allowAll {
-		return s.aggregateEpisodeRows(rows, start, end, "", nil)
+		return s.aggregateEpisodeRows(ctx, rows, start, end, "", nil)
 	}
-	return s.aggregateEpisodeRows(rows, start, end, filter.adminUserID, filter.allowedLibraryIDs)
+	return s.aggregateEpisodeRows(ctx, rows, start, end, filter.adminUserID, filter.allowedLibraryIDs)
 }
 
 // queryPlaybackAggregates 按稳定 ID 汇总；MAX 名称仅用于确定展示值，不代表最新名称。
-func (s *PlaybackRankingService) queryPlaybackAggregates(
+func (s *PlaybackRankingService) queryPlaybackAggregates(ctx context.Context,
 	itemType string,
 	itemIDColumn string,
 	itemNameColumn string,
@@ -188,11 +188,11 @@ ORDER BY total_duration DESC, play_count DESC, item_name ASC, item_key ASC
 	if err != nil {
 		return nil, err
 	}
-	return parseRankingAggregateResponse(itemType, resp)
+	return parseRankingAggregateResponse(ctx, itemType, resp)
 }
 
 // parseRankingAggregateResponse 按别名解析聚合合同；损坏行返回错误，明确缺失或非正时长条目跳过并记录。
-func parseRankingAggregateResponse(itemType string, resp *embyint.CustomQueryResponse) ([]playbackAggregateRow, error) {
+func parseRankingAggregateResponse(ctx context.Context, itemType string, resp *embyint.CustomQueryResponse) ([]playbackAggregateRow, error) {
 	rows := make([]playbackAggregateRow, 0, len(resp.Results))
 	if len(resp.Results) == 0 {
 		return rows, nil
@@ -227,7 +227,7 @@ func parseRankingAggregateResponse(itemType string, resp *embyint.CustomQueryRes
 		if itemKey == "" || itemName == "" {
 			missingIdentity++
 			if missingIdentity <= rankingFilteredLogSampleLimit {
-				log.Printf("[PlaybackRanking] skip aggregate itemType=%s itemId=%q row=%d reason=missing_identity_or_name", itemType, itemKey, rowIndex)
+				logging.InfoCtx(ctx, "[PlaybackRanking] skip aggregate itemType=%s itemId=%q row=%d reason=missing_identity_or_name", itemType, itemKey, rowIndex)
 			}
 			continue
 		}
@@ -254,14 +254,14 @@ func parseRankingAggregateResponse(itemType string, resp *embyint.CustomQueryRes
 		})
 	}
 	if missingIdentity > 0 || nonPositive > 0 {
-		log.Printf("[PlaybackRanking] aggregate skipped itemType=%s missingIdentity=%d nonPositiveDuration=%d", itemType, missingIdentity, nonPositive)
+		logging.InfoCtx(ctx, "[PlaybackRanking] aggregate skipped itemType=%s missingIdentity=%d nonPositiveDuration=%d", itemType, missingIdentity, nonPositive)
 	}
 
 	return rows, nil
 }
 
 // convertAggregateRows 仅应用上榜资格并编号，不参与总量计算。
-func convertAggregateRows(category models.RankingCategory, rows []playbackAggregateRow) []models.PlaybackRanking {
+func convertAggregateRows(ctx context.Context, category models.RankingCategory, rows []playbackAggregateRow) []models.PlaybackRanking {
 	rankings := make([]models.PlaybackRanking, 0, len(rows))
 	shortDurationCount := 0
 	for _, row := range rows {
@@ -280,7 +280,7 @@ func convertAggregateRows(category models.RankingCategory, rows []playbackAggreg
 		})
 	}
 	if shortDurationCount > 0 {
-		log.Printf("[PlaybackRanking] skip short %s rows count=%d minDuration=%ds", category, shortDurationCount, minRankingDurationSeconds)
+		logging.InfoCtx(ctx, "[PlaybackRanking] skip short %s rows count=%d minDuration=%ds", category, shortDurationCount, minRankingDurationSeconds)
 	}
 	return rankings
 }
@@ -314,7 +314,7 @@ func weekRange(t time.Time) (time.Time, time.Time) {
 
 // computeRanking 按业务时区计算所选范围的电影 / 剧集总量和榜单；全失效范围产生有效空榜。
 // 查询失败返回错误，只有成功响应中明确缺少信息的条目可以跳过。
-func (s *PlaybackRankingService) computeRanking(period models.RankingPeriod, start, end *time.Time) (*RankingComputeResult, error) {
+func (s *PlaybackRankingService) computeRanking(ctx context.Context, period models.RankingPeriod, start, end *time.Time) (*RankingComputeResult, error) {
 	if period != models.RankingDaily && period != models.RankingWeekly {
 		return nil, fmt.Errorf("无效的 period: %s", period)
 	}
@@ -337,19 +337,19 @@ func (s *PlaybackRankingService) computeRanking(period models.RankingPeriod, sta
 		rangeEnd = end.In(tz)
 	}
 
-	log.Printf("[PlaybackRanking] compute start period=%s start=%s end=%s", period, rangeStart.Format(time.RFC3339), rangeEnd.Format(time.RFC3339))
+	logging.InfoCtx(ctx, "[PlaybackRanking] compute start period=%s start=%s end=%s", period, rangeStart.Format(time.RFC3339), rangeEnd.Format(time.RFC3339))
 
-	filter, err := s.loadRankingLibraryFilter()
+	filter, err := s.loadRankingLibraryFilter(ctx)
 	if err != nil {
 		return nil, err
 	}
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackRanking] compute filter allowAll=%v libraryIds=%v",
 		filter.allowAll,
 		filter.libraryIDs,
 	)
 	if !filter.allowAll && len(filter.allowedLibraryIDs) == 0 {
-		log.Printf("[PlaybackRanking] empty ranking reason=no_valid_selected_libraries period=%s start=%s end=%s", period, rangeStart.Format(time.RFC3339), rangeEnd.Format(time.RFC3339))
+		logging.InfoCtx(ctx, "[PlaybackRanking] empty ranking reason=no_valid_selected_libraries period=%s start=%s end=%s", period, rangeStart.Format(time.RFC3339), rangeEnd.Format(time.RFC3339))
 		return &RankingComputeResult{Period: period, Start: rangeStart, End: rangeEnd, ComputedAt: now,
 			Movies: []models.PlaybackRanking{}, Episodes: []models.PlaybackRanking{}}, nil
 	}
@@ -358,11 +358,11 @@ func (s *PlaybackRankingService) computeRanking(period models.RankingPeriod, sta
 		return nil, err
 	}
 
-	movies, movieDuration, err := s.fetchMovieRankingWithFilter(columns, rangeStart, rangeEnd, rankingLimit, filter)
+	movies, movieDuration, err := s.fetchMovieRankingWithFilter(ctx, columns, rangeStart, rangeEnd, rankingLimit, filter)
 	if err != nil {
 		return nil, err
 	}
-	episodes, episodeDuration, err := s.fetchEpisodeRankingWithFilter(columns, rangeStart, rangeEnd, filter)
+	episodes, episodeDuration, err := s.fetchEpisodeRankingWithFilter(ctx, columns, rangeStart, rangeEnd, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -378,13 +378,13 @@ func (s *PlaybackRankingService) computeRanking(period models.RankingPeriod, sta
 	}, nil
 }
 
-func (s *PlaybackRankingService) filterMovieRowsByLibraries(rows []playbackAggregateRow, adminUserID string, allowedLibraryIDs map[string]struct{}) ([]playbackAggregateRow, error) {
+func (s *PlaybackRankingService) filterMovieRowsByLibraries(ctx context.Context, rows []playbackAggregateRow, adminUserID string, allowedLibraryIDs map[string]struct{}) ([]playbackAggregateRow, error) {
 	if len(rows) == 0 || len(allowedLibraryIDs) == 0 {
 		return []playbackAggregateRow{}, nil
 	}
 
 	itemIDs := uniqueAggregateItemKeys(rows)
-	libraryByItemID, err := s.resolveEntityLibraries(adminUserID, "movie", itemIDs, allowedLibraryIDs)
+	libraryByItemID, err := s.resolveEntityLibraries(ctx, adminUserID, "movie", itemIDs, allowedLibraryIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -395,7 +395,7 @@ func (s *PlaybackRankingService) filterMovieRowsByLibraries(rows []playbackAggre
 		if libraryByItemID[row.itemKey] == rankingUnknownLibraryID {
 			filteredOutCount++
 			if filteredOutCount <= rankingFilteredLogSampleLimit {
-				log.Printf(
+				logging.InfoCtx(ctx,
 					"[PlaybackRanking] 电影未进入排行榜：itemId=%s itemName=%s reason=未在所选媒体库中匹配",
 					row.itemKey,
 					row.itemName,
@@ -406,7 +406,7 @@ func (s *PlaybackRankingService) filterMovieRowsByLibraries(rows []playbackAggre
 		filtered = append(filtered, row)
 	}
 	if filteredOutCount > rankingFilteredLogSampleLimit {
-		log.Printf(
+		logging.InfoCtx(ctx,
 			"[PlaybackRanking] movie library filter omitted additional logs count=%d sampleLimit=%d",
 			filteredOutCount-rankingFilteredLogSampleLimit,
 			rankingFilteredLogSampleLimit,
@@ -417,7 +417,7 @@ func (s *PlaybackRankingService) filterMovieRowsByLibraries(rows []playbackAggre
 
 // aggregateEpisodeRows 汇总已解析剧集，缺失信息只跳过并记录；请求失败不等同于条目缺失。
 // 总量在上榜门槛和 Top 10 之前计算，包含可归属的短时长剧集。
-func (s *PlaybackRankingService) aggregateEpisodeRows(
+func (s *PlaybackRankingService) aggregateEpisodeRows(ctx context.Context,
 	rows []playbackAggregateRow,
 	start, end time.Time,
 	adminUserID string,
@@ -425,7 +425,7 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 ) ([]models.PlaybackRanking, int64, error) {
 	totalDuration := int64(0)
 	if len(rows) == 0 {
-		log.Printf("[PlaybackRanking] episode aggregates rows=0 range=%s~%s", start.Format(time.RFC3339), end.Format(time.RFC3339))
+		logging.InfoCtx(ctx, "[PlaybackRanking] episode aggregates rows=0 range=%s~%s", start.Format(time.RFC3339), end.Format(time.RFC3339))
 		return []models.PlaybackRanking{}, totalDuration, nil
 	}
 
@@ -439,13 +439,13 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 		itemIDs = append(itemIDs, row.itemKey)
 	}
 	if len(itemIDs) == 0 {
-		log.Printf("[PlaybackRanking] episode aggregates skipped all rows because duration<=0 count=%d", zeroDurationCount)
+		logging.InfoCtx(ctx, "[PlaybackRanking] episode aggregates skipped all rows because duration<=0 count=%d", zeroDurationCount)
 		return []models.PlaybackRanking{}, totalDuration, nil
 	}
 
-	items, err := s.embyService.GetItemsByIDs(itemIDs)
+	items, err := s.embyService.GetItemsByIDs(ctx, itemIDs)
 	if err != nil {
-		log.Printf("[PlaybackRanking] episode item lookup failed itemIDs=%d resolvedItems=%d partial=%t", len(itemIDs), len(items), embyint.IsGetItemsByIDsPartialFailure(err))
+		logging.InfoCtx(ctx, "[PlaybackRanking] episode item lookup failed itemIDs=%d resolvedItems=%d partial=%t", len(itemIDs), len(items), embyint.IsGetItemsByIDsPartialFailure(err))
 		return nil, 0, fmt.Errorf("排行榜剧集信息查询失败: %w", err)
 	}
 
@@ -477,7 +477,7 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 		if !ok {
 			missingItemDetailCount++
 			if missingItemDetailCount <= rankingFilteredLogSampleLimit {
-				log.Printf("[PlaybackRanking] skip episode itemId=%q reason=missing_item_detail", row.itemKey)
+				logging.InfoCtx(ctx, "[PlaybackRanking] skip episode itemId=%q reason=missing_item_detail", row.itemKey)
 			}
 			continue
 		}
@@ -487,7 +487,7 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 		if seriesID == "" || seriesName == "" {
 			missingSeriesInfoCount++
 			if missingSeriesInfoCount <= rankingFilteredLogSampleLimit {
-				log.Printf("[PlaybackRanking] skip episode itemId=%q reason=missing_series_info", row.itemKey)
+				logging.InfoCtx(ctx, "[PlaybackRanking] skip episode itemId=%q reason=missing_series_info", row.itemKey)
 			}
 			continue
 		}
@@ -510,7 +510,7 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 		for seriesID := range seriesRows {
 			seriesIDs = append(seriesIDs, seriesID)
 		}
-		libraryBySeriesID, err := s.resolveEntityLibraries(adminUserID, "series", seriesIDs, allowedLibraryIDs)
+		libraryBySeriesID, err := s.resolveEntityLibraries(ctx, adminUserID, "series", seriesIDs, allowedLibraryIDs)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -521,7 +521,7 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 			}
 			filteredOutCount++
 			if filteredOutCount <= rankingFilteredLogSampleLimit {
-				log.Printf(
+				logging.InfoCtx(ctx,
 					"[PlaybackRanking] 剧集未进入排行榜：seriesId=%s seriesName=%s reason=未在所选媒体库中匹配",
 					seriesID,
 					row.itemName,
@@ -530,7 +530,7 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 			delete(seriesRows, seriesID)
 		}
 		if filteredOutCount > rankingFilteredLogSampleLimit {
-			log.Printf(
+			logging.InfoCtx(ctx,
 				"[PlaybackRanking] series library filter omitted additional logs count=%d sampleLimit=%d",
 				filteredOutCount-rankingFilteredLogSampleLimit,
 				rankingFilteredLogSampleLimit,
@@ -576,7 +576,7 @@ func (s *PlaybackRankingService) aggregateEpisodeRows(
 		aggregated[i].Rank = i + 1
 	}
 
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackRanking] episode aggregates rows=%d itemIDs=%d resolvedItems=%d series=%d rankings=%d zeroDuration=%d shortSeries=%d missingDetail=%d missingSeries=%d range=%s~%s",
 		len(rows),
 		len(itemIDs),
@@ -628,7 +628,7 @@ func filterPlaybackAggregateRows(rows []playbackAggregateRow, allowedItemIDs map
 
 // resolveEntityLibraries 在已选 View 中批量匹配尚未归属的条目，首次匹配后不再查询其他库。
 // 任一已选库命中即可参与统计；仅沿用成功归属缓存，未匹配或请求失败不能扩大范围。
-func (s *PlaybackRankingService) resolveEntityLibraries(adminUserID string, kind string, ids []string, allowedLibraryIDs map[string]struct{}) (map[string]string, error) {
+func (s *PlaybackRankingService) resolveEntityLibraries(ctx context.Context, adminUserID string, kind string, ids []string, allowedLibraryIDs map[string]struct{}) (map[string]string, error) {
 	adminUserID = strings.TrimSpace(adminUserID)
 	if adminUserID == "" {
 		return nil, errors.New("排行榜媒体库过滤缺少 Emby 管理员用户上下文")
@@ -650,7 +650,7 @@ func (s *PlaybackRankingService) resolveEntityLibraries(adminUserID string, kind
 	}
 
 	if len(unresolved) == 0 {
-		log.Printf("[PlaybackRanking] %s library resolve from cache candidates=%d", kind, len(ids))
+		logging.InfoCtx(ctx, "[PlaybackRanking] %s library resolve from cache candidates=%d", kind, len(ids))
 		return results, nil
 	}
 
@@ -687,7 +687,7 @@ func (s *PlaybackRankingService) resolveEntityLibraries(adminUserID string, kind
 			}
 		}
 		unresolved = remaining
-		log.Printf(
+		logging.InfoCtx(ctx,
 			"[PlaybackRanking] %s library membership adminUserId=%s libraryId=%s candidates=%d matched=%d remaining=%d",
 			kind,
 			adminUserID,
@@ -703,7 +703,7 @@ func (s *PlaybackRankingService) resolveEntityLibraries(adminUserID string, kind
 		unmatched++
 	}
 
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackRanking] %s library resolve summary candidates=%d cacheHits=%d unmatched=%d",
 		kind,
 		len(ids),
@@ -772,55 +772,55 @@ func sumPlaybackAggregateDuration(rows []playbackAggregateRow) int64 {
 
 // GenerateRanking 完整提交一个周期批次，仅本次创建成功的批次触发既有通知。
 // 同周期竞争者和空榜都由批次唯一约束去重；通知结果仅记日志，不会回滚快照或触发补发。
-func (s *PlaybackRankingService) GenerateRanking(period models.RankingPeriod, start, end *time.Time) error {
+func (s *PlaybackRankingService) GenerateRanking(ctx context.Context, period models.RankingPeriod, start, end *time.Time) error {
 	persist := s.persistBatch
 	if persist == nil {
 		persist = persistRankingBatch
 	}
 	runAsync := s.asyncGo
 	if runAsync == nil {
-		runAsync = async.SafeGo
+		runAsync = async.SafeGoCtx
 	}
 
-	res, err := s.computeRanking(period, start, end)
+	res, err := s.computeRanking(ctx, period, start, end)
 	if err != nil {
 		return err
 	}
 
 	res.BatchID = generateRankingBatchID()
-	created, err := persist(res)
+	created, err := persist(ctx, res)
 	if err != nil {
 		return err
 	}
 	if !created {
-		log.Printf("[PlaybackRanking] duplicate period=%s start=%s end=%s; skip notification", period, res.Start.Format(time.RFC3339), res.End.Format(time.RFC3339))
+		logging.InfoCtx(ctx, "[PlaybackRanking] duplicate period=%s start=%s end=%s; skip notification", period, res.Start.Format(time.RFC3339), res.End.Format(time.RFC3339))
 		return nil
 	}
 
-	log.Printf("[PlaybackRanking] generate done period=%s batchId=%s movies=%d episodes=%d start=%s end=%s snapshot=%s", period, res.BatchID, len(res.Movies), len(res.Episodes), res.Start.Format(time.RFC3339), res.End.Format(time.RFC3339), res.ComputedAt.Format(time.RFC3339))
+	logging.InfoCtx(ctx, "[PlaybackRanking] generate done period=%s batchId=%s movies=%d episodes=%d start=%s end=%s snapshot=%s", period, res.BatchID, len(res.Movies), len(res.Episodes), res.Start.Format(time.RFC3339), res.End.Format(time.RFC3339), res.ComputedAt.Format(time.RFC3339))
 
 	rankingPayload := buildRankingNotificationPayload(res)
 	if s.notifier != nil {
-		runAsync("playback.notifyRanking", func() { s.notifier.NotifyRanking(context.TODO(), rankingPayload) })
+		runAsync(ctx, "playback.notifyRanking", func(ctx context.Context) { s.notifier.NotifyRanking(ctx, rankingPayload) })
 	}
 
 	return nil
 }
 
 // PreviewRanking 预览生成排行榜（仅计算，不入库、不推送）
-func (s *PlaybackRankingService) PreviewRanking(period models.RankingPeriod) (*RankingResult, error) {
-	res, err := s.computeRanking(period, nil, nil)
+func (s *PlaybackRankingService) PreviewRanking(ctx context.Context, period models.RankingPeriod) (*RankingResult, error) {
+	res, err := s.computeRanking(ctx, period, nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[PlaybackRanking] preview done period=%s movies=%d episodes=%d start=%s end=%s snapshot=%s", period, len(res.Movies), len(res.Episodes), res.Start.Format(time.RFC3339), res.End.Format(time.RFC3339), res.ComputedAt.Format(time.RFC3339))
+	logging.InfoCtx(ctx, "[PlaybackRanking] preview done period=%s movies=%d episodes=%d start=%s end=%s snapshot=%s", period, len(res.Movies), len(res.Episodes), res.Start.Format(time.RFC3339), res.End.Format(time.RFC3339), res.ComputedAt.Format(time.RFC3339))
 	result := buildRankingResult(res.Period, "", res.ComputedAt, res.Start, res.End, res.Movies, res.Episodes)
 	result.TotalDuration = res.TotalDuration
 	return result, nil
 }
 
 // GetLatestRanking 读取已经生成的最近周期，允许周期尚未结束，并保留空批次。
-func (s *PlaybackRankingService) GetLatestRanking(period models.RankingPeriod) (*RankingResult, error) {
+func (s *PlaybackRankingService) GetLatestRanking(ctx context.Context, period models.RankingPeriod) (*RankingResult, error) {
 	if period != models.RankingDaily && period != models.RankingWeekly {
 		return nil, fmt.Errorf("无效的 period: %s", period)
 	}
@@ -841,7 +841,7 @@ func (s *PlaybackRankingService) GetLatestRanking(period models.RankingPeriod) (
 		return nil, err
 	}
 
-	log.Printf("[PlaybackRanking] latest period=%s batchId=%s periodStart=%s periodEnd=%s snapshot=%s", period, latest.ID, latest.PeriodStart.Format(time.RFC3339), latest.PeriodEnd.Format(time.RFC3339), latest.SnapshotAt.Format(time.RFC3339))
+	logging.InfoCtx(ctx, "[PlaybackRanking] latest period=%s batchId=%s periodStart=%s periodEnd=%s snapshot=%s", period, latest.ID, latest.PeriodStart.Format(time.RFC3339), latest.PeriodEnd.Format(time.RFC3339), latest.SnapshotAt.Format(time.RFC3339))
 	return s.loadRankingBatch(&latest)
 }
 

@@ -26,7 +26,7 @@ func (s *stubAuthEmailVerifier) IsEnabled() bool {
 	return s.enabled
 }
 
-func (s *stubAuthEmailVerifier) CheckCode(email, code, codeType string) error {
+func (s *stubAuthEmailVerifier) CheckCode(_ context.Context, email, code, codeType string) error {
 	s.checkCalled = true
 	s.lastEmail = email
 	s.lastCode = code
@@ -34,7 +34,7 @@ func (s *stubAuthEmailVerifier) CheckCode(email, code, codeType string) error {
 	return s.verifyCodeErr
 }
 
-func (s *stubAuthEmailVerifier) ConsumeCodeTx(_ *gorm.DB, email, code, codeType string) error {
+func (s *stubAuthEmailVerifier) ConsumeCodeTx(_ context.Context, _ *gorm.DB, email, code, codeType string) error {
 	s.lastEmail = email
 	s.lastCode = code
 	s.lastCodeType = codeType
@@ -107,7 +107,7 @@ func TestVerifyRegisterEmailCode(t *testing.T) {
 		emailVerifier := &stubAuthEmailVerifier{enabled: false}
 		service := &AuthService{emailService: emailVerifier}
 
-		err := service.verifyRegisterEmailCode(&RegisterUserRequest{
+		err := service.verifyRegisterEmailCode(context.Background(), &RegisterUserRequest{
 			Email:     "ember@example.com",
 			EmailCode: "",
 		})
@@ -123,7 +123,7 @@ func TestVerifyRegisterEmailCode(t *testing.T) {
 		emailVerifier := &stubAuthEmailVerifier{enabled: true}
 		service := &AuthService{emailService: emailVerifier}
 
-		err := service.verifyRegisterEmailCode(&RegisterUserRequest{
+		err := service.verifyRegisterEmailCode(context.Background(), &RegisterUserRequest{
 			Email: "ember@example.com",
 		})
 		if err == nil || err.Error() != "请先获取邮箱验证码" {
@@ -138,7 +138,7 @@ func TestVerifyRegisterEmailCode(t *testing.T) {
 		emailVerifier := &stubAuthEmailVerifier{enabled: true}
 		service := &AuthService{emailService: emailVerifier}
 
-		err := service.verifyRegisterEmailCode(&RegisterUserRequest{
+		err := service.verifyRegisterEmailCode(context.Background(), &RegisterUserRequest{
 			Email:     "ember@example.com",
 			EmailCode: "123456",
 		})
@@ -158,7 +158,7 @@ func TestVerifyRegisterEmailCode(t *testing.T) {
 		emailVerifier := &stubAuthEmailVerifier{enabled: true, verifyCodeErr: expectedErr}
 		service := &AuthService{emailService: emailVerifier}
 
-		err := service.verifyRegisterEmailCode(&RegisterUserRequest{
+		err := service.verifyRegisterEmailCode(context.Background(), &RegisterUserRequest{
 			Email:     "ember@example.com",
 			EmailCode: "123456",
 		})
@@ -171,7 +171,7 @@ func TestVerifyRegisterEmailCode(t *testing.T) {
 func TestEnforceRegisterEmailDomain(t *testing.T) {
 	t.Run("nil hook treats as allowlist disabled", func(t *testing.T) {
 		service := &AuthService{}
-		if err := service.enforceRegisterEmailDomain(&RegisterUserRequest{Email: "user@anywhere.com"}); err != nil {
+		if err := service.enforceRegisterEmailDomain(context.Background(), &RegisterUserRequest{Email: "user@anywhere.com"}); err != nil {
 			t.Fatalf("expected nil hook to allow registration, got %v", err)
 		}
 	})
@@ -187,7 +187,7 @@ func TestEnforceRegisterEmailDomain(t *testing.T) {
 			},
 		}
 
-		err := service.enforceRegisterEmailDomain(&RegisterUserRequest{
+		err := service.enforceRegisterEmailDomain(context.Background(), &RegisterUserRequest{
 			Username: "ember",
 			Email:    "user@yahoo.com",
 		})
@@ -212,7 +212,7 @@ func TestRegisterUserStopsWhenEmailDomainRejected(t *testing.T) {
 		// 一旦域名拦截没生效，链路会立刻 panic 暴露问题。
 	}
 
-	_, err := service.RegisterUser(&RegisterUserRequest{
+	_, err := service.RegisterUser(context.Background(), &RegisterUserRequest{
 		Username:  "ember123",
 		Password:  "secret123",
 		Email:     "user@yahoo.com",
@@ -235,7 +235,7 @@ func TestRegisterUserSkipsDomainCheckWhenHookNil(t *testing.T) {
 		// isRegistrationEmailAllowed 故意留空
 	}
 
-	_, err := service.RegisterUser(&RegisterUserRequest{
+	_, err := service.RegisterUser(context.Background(), &RegisterUserRequest{
 		Username:  "ember123",
 		Password:  "secret123",
 		Email:     "user@anywhere.com",
@@ -253,7 +253,7 @@ func TestCreateEmbyUserForRegistrationCleansUpLeftoverAccount(t *testing.T) {
 	}
 	service := &AuthService{}
 
-	user, err := service.createEmbyUserForRegistration(client, &RegisterUserRequest{Username: "ember123", Password: "secret123"}, &registerPreparation{defaultDays: 30})
+	user, err := service.createEmbyUserForRegistration(context.Background(), client, &RegisterUserRequest{Username: "ember123", Password: "secret123"}, &registerPreparation{defaultDays: 30})
 	if err == nil || user != nil {
 		t.Fatalf("expected create failure, got user=%+v err=%v", user, err)
 	}
@@ -269,7 +269,7 @@ func TestNotifyNewRegistration(t *testing.T) {
 			calledCh:   make(chan notifierint.RegistrationNotification, 1),
 		}
 		service := &AuthService{notifier: notifier}
-		service.notifyNewRegistration(models.User{Username: "ember"}, "open")
+		service.notifyNewRegistration(context.Background(), models.User{Username: "ember"}, "open")
 
 		select {
 		case payload := <-notifier.calledCh:
@@ -286,7 +286,7 @@ func TestNotifyNewRegistration(t *testing.T) {
 		service := &AuthService{notifier: notifier}
 
 		expiresAtTime := time.Date(2026, 3, 27, 10, 30, 0, 0, time.UTC)
-		service.notifyNewRegistration(models.User{
+		service.notifyNewRegistration(context.Background(), models.User{
 			ID:        "user_1",
 			Username:  "ember",
 			Email:     "ember@example.com",
@@ -313,7 +313,7 @@ func TestPrepareRegisterInviteUsesRegistrationValidation(t *testing.T) {
 	validateCalled := false
 	service := &AuthService{
 		getRegistrationMode: func() string { return "invite" },
-		validateRegistrationCode: func(code string) (*models.RedemptionCode, error) {
+		validateRegistrationCode: func(_ context.Context, code string) (*models.RedemptionCode, error) {
 			validateCalled = true
 			if code != "invite-code" {
 				t.Fatalf("unexpected code: %s", code)
@@ -327,7 +327,7 @@ func TestPrepareRegisterInviteUsesRegistrationValidation(t *testing.T) {
 		},
 	}
 
-	prepared, err := service.prepareRegister(&RegisterUserRequest{Code: "invite-code"})
+	prepared, err := service.prepareRegister(context.Background(), &RegisterUserRequest{Code: "invite-code"})
 	if err != nil {
 		t.Fatalf("expected success, got %v", err)
 	}
@@ -359,7 +359,7 @@ func TestCreateEmbyUserForRegistrationInitialDisabled(t *testing.T) {
 			}
 			service := &AuthService{}
 
-			user, err := service.createEmbyUserForRegistration(embyClient, &RegisterUserRequest{
+			user, err := service.createEmbyUserForRegistration(context.Background(), embyClient, &RegisterUserRequest{
 				Username: "ember",
 				Password: "secret123",
 			}, &registerPreparation{
@@ -431,15 +431,15 @@ func TestPermanentInviteRegistration(t *testing.T) {
 	}
 	service := &AuthService{
 		getRegistrationMode:      func() string { return "invite" },
-		validateRegistrationCode: func(string) (*models.RedemptionCode, error) { return &code, nil },
+		validateRegistrationCode: func(context.Context, string) (*models.RedemptionCode, error) { return &code, nil },
 	}
 	req := &RegisterUserRequest{Code: "fixture", Username: "fixture", Password: "fixture-password", Email: "fixture@example.com"}
-	prepared, err := service.prepareRegister(req)
+	prepared, err := service.prepareRegister(context.Background(), req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	client := &stubAuthEmbyClient{createUserResp: &embyint.EmbyUser{ID: "fixture"}}
-	remote, err := service.createEmbyUserForRegistration(client, req, prepared)
+	remote, err := service.createEmbyUserForRegistration(context.Background(), client, req, prepared)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,17 +457,17 @@ func TestPermanentInviteRegistration(t *testing.T) {
 
 func TestApplyRegisteredUserDefaultViewOrderInvokesHook(t *testing.T) {
 	var hooked *models.User
-	service := &AuthService{applyDefaultViewOrderFn: func(user *models.User) { hooked = user }}
+	service := &AuthService{applyDefaultViewOrderFn: func(_ context.Context, user *models.User) { hooked = user }}
 	planGroup := "DEFAULT"
 	user := &models.User{ID: "user_1", EmbyID: "emby_1", PlanGroup: &planGroup}
 
-	service.applyRegisteredUserDefaultViewOrder(user)
+	service.applyRegisteredUserDefaultViewOrder(context.Background(), user)
 	if hooked != user {
 		t.Fatalf("expected hook to receive registered user, got %+v", hooked)
 	}
 
-	(&AuthService{}).applyRegisteredUserDefaultViewOrder(user)
-	service.applyRegisteredUserDefaultViewOrder(nil)
+	(&AuthService{}).applyRegisteredUserDefaultViewOrder(context.Background(), user)
+	service.applyRegisteredUserDefaultViewOrder(context.Background(), nil)
 	if hooked != user {
 		t.Fatalf("nil user must not invoke hook")
 	}
@@ -475,8 +475,8 @@ func TestApplyRegisteredUserDefaultViewOrderInvokesHook(t *testing.T) {
 
 func TestNewAuthServiceWithDepsWiresDefaultViewOrderHook(t *testing.T) {
 	called := false
-	service := NewAuthServiceWithDeps(AuthServiceDeps{ApplyDefaultViewOrder: func(*models.User) { called = true }})
-	service.applyRegisteredUserDefaultViewOrder(&models.User{ID: "user_1"})
+	service := NewAuthServiceWithDeps(AuthServiceDeps{ApplyDefaultViewOrder: func(context.Context, *models.User) { called = true }})
+	service.applyRegisteredUserDefaultViewOrder(context.Background(), &models.User{ID: "user_1"})
 	if !called {
 		t.Fatalf("injected default view order hook must be used")
 	}

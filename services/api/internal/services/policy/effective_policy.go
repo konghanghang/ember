@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	"gorm.io/gorm"
@@ -29,7 +29,7 @@ type Service struct {
 	revokeUserTokens   func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
 	defaultRevoker     bool
 	syncLocker         policySyncLocker
-	notifyUserDisabled func(notifierint.UserDisabledNotification)
+	notifyUserDisabled func(context.Context, notifierint.UserDisabledNotification)
 	loadTZ             func() *time.Location
 	now                func() time.Time
 }
@@ -45,9 +45,9 @@ func NewServiceWithDB(database *gorm.DB, embyClient embyPolicyClient) *Service {
 	service.revokeUserTokens = newPolicyTokenRevoker(database)
 	service.defaultRevoker = true
 	service.syncLocker = postgresPolicySyncLocker{}
-	service.notifyUserDisabled = func(data notifierint.UserDisabledNotification) {
-		async.SafeGo("policy.notifyUserDisabled", func() {
-			notifierint.GetSharedBotNotifier().NotifyUserDisabled(context.TODO(), data)
+	service.notifyUserDisabled = func(ctx context.Context, data notifierint.UserDisabledNotification) {
+		async.SafeGoCtx(ctx, "policy.notifyUserDisabled", func(ctx context.Context) {
+			notifierint.GetSharedBotNotifier().NotifyUserDisabled(ctx, data)
 		})
 	}
 	service.loadTZ = configpkg.LoadConfiguredTimezone
@@ -56,7 +56,7 @@ func NewServiceWithDB(database *gorm.DB, embyClient embyPolicyClient) *Service {
 }
 
 // ApplyEffectiveUserPolicy 重算并写入某个用户所有 Ember 托管的 Emby Policy 字段。
-func (s *Service) ApplyEffectiveUserPolicy(userID, reason string) error {
+func (s *Service) ApplyEffectiveUserPolicy(ctx context.Context, userID, reason string) error {
 	if s == nil || s.db == nil {
 		return errors.New("Policy 服务未配置数据库")
 	}
@@ -68,7 +68,7 @@ func (s *Service) ApplyEffectiveUserPolicy(userID, reason string) error {
 	if reason == "" {
 		reason = "unspecified"
 	}
-	ctx, cancel := policySyncOperationContext(s.db)
+	ctx, cancel := policySyncOperationContext(ctx, s.db)
 	defer cancel()
 	var disableEvent *notifierint.UserDisabledNotification
 	err := locker.WithUserLock(ctx, s.db, userID, reason, func(lockedDB *gorm.DB) error {
@@ -77,7 +77,7 @@ func (s *Service) ApplyEffectiveUserPolicy(userID, reason string) error {
 		if s.defaultRevoker {
 			scoped.revokeUserTokens = newPolicyTokenRevoker(lockedDB)
 		}
-		event, applyErr := scoped.applyEffectiveUserPolicyLocked(userID, reason)
+		event, applyErr := scoped.applyEffectiveUserPolicyLocked(ctx, userID, reason)
 		disableEvent = event
 		return applyErr
 	})
@@ -85,23 +85,23 @@ func (s *Service) ApplyEffectiveUserPolicy(userID, reason string) error {
 		return err
 	}
 	if disableEvent != nil && s.notifyUserDisabled != nil {
-		s.notifyUserDisabled(*disableEvent)
+		s.notifyUserDisabled(ctx, *disableEvent)
 	}
 	return nil
 }
 
 // applyEffectiveUserPolicyLocked 在用户级串行边界内重读本地状态并同步 Emby Policy。
-func (s *Service) applyEffectiveUserPolicyLocked(userID, reason string) (*notifierint.UserDisabledNotification, error) {
+func (s *Service) applyEffectiveUserPolicyLocked(ctx context.Context, userID, reason string) (*notifierint.UserDisabledNotification, error) {
 	var user models.User
 	if err := s.db.Where("id = ?", userID).First(&user).Error; err != nil {
 		return nil, normalizePolicyError("读取用户失败", err)
 	}
 	if user.IsAdmin() {
-		log.Printf("[Policy] 跳过 Emby Policy 同步：管理员不接管普通用户权益模板 userID=%s reason=%s", user.ID, reason)
+		logging.InfoCtx(ctx, "[Policy] 跳过 Emby Policy 同步：管理员不接管普通用户权益模板 userID=%s reason=%s", user.ID, reason)
 		return nil, nil
 	}
 	if !shouldApplyEffectivePolicyToUser(&user) {
-		log.Printf("[Policy] 跳过 Emby Policy 同步：用户未绑定 Emby userId=%s reason=%s", user.ID, reason)
+		logging.InfoCtx(ctx, "[Policy] 跳过 Emby Policy 同步：用户未绑定 Emby userId=%s reason=%s", user.ID, reason)
 		return nil, nil
 	}
 	if s.embyClient == nil {
@@ -121,7 +121,7 @@ func (s *Service) applyEffectiveUserPolicyLocked(userID, reason string) (*notifi
 	if err != nil {
 		return nil, err
 	}
-	libraryIDs, err := s.resolveEnabledLibraryIDs(user.ID, planGroupKey)
+	libraryIDs, err := s.resolveEnabledLibraryIDs(ctx, user.ID, planGroupKey)
 	if err != nil {
 		return nil, err
 	}
@@ -138,20 +138,20 @@ func (s *Service) applyEffectiveUserPolicyLocked(userID, reason string) (*notifi
 		return nil, normalizePolicyError("Emby Policy 同步已取消", err)
 	}
 	if isEmbyAdministratorPolicy(rawPolicy) {
-		log.Printf("[Policy] 跳过 Emby Policy 同步：绑定的 Emby 账号是管理员 userID=%s embyID=%s reason=%s", user.ID, user.EmbyID, reason)
+		logging.InfoCtx(ctx, "[Policy] 跳过 Emby Policy 同步：绑定的 Emby 账号是管理员 userID=%s embyID=%s reason=%s", user.ID, user.EmbyID, reason)
 		return nil, s.resolveFailedUserPolicySyncTasks(user.ID)
 	}
 
 	targetDisabled := !user.ResourceAccessGranted || user.EmbyAccessDisabled
-	managedPolicy, fields := buildManagedPolicyFields(rawPolicy, targetDisabled, template, libraryIDs)
-	log.Printf("[Policy] 应用用户有效 Emby Policy: userID=%s embyID=%s planGroup=%s reason=%s libraryCount=%d isDisabled=%t",
+	managedPolicy, fields := buildManagedPolicyFields(ctx, rawPolicy, targetDisabled, template, libraryIDs)
+	logging.InfoCtx(ctx, "[Policy] 应用用户有效 Emby Policy: userID=%s embyID=%s planGroup=%s reason=%s libraryCount=%d isDisabled=%t",
 		user.ID, user.EmbyID, planGroupKey, reason, len(libraryIDs), managedPolicy["IsDisabled"])
 	if disabled, _ := managedPolicy["IsDisabled"].(bool); disabled || user.EmbyDisabled {
 		revokeReason := embytokenpkg.RevokeReasonEmbyDisabled
 		if !disabled {
 			revokeReason = embytokenpkg.RevokeReasonSecurityRevoke
 		}
-		revokeCtx := context.Background()
+		revokeCtx := context.WithoutCancel(ctx)
 		if s.db != nil && s.db.Statement != nil && s.db.Statement.Context != nil {
 			revokeCtx = s.db.Statement.Context
 		}
@@ -159,7 +159,7 @@ func (s *Service) applyEffectiveUserPolicyLocked(userID, reason string) (*notifi
 		if revokeErr != nil {
 			return nil, ErrUserTokenRevocation
 		}
-		log.Printf("[Policy] 写入 Emby 禁用状态前已撤销登录 userID=%s targetDisabled=%t reason=%s count=%d",
+		logging.InfoCtx(ctx, "[Policy] 写入 Emby 禁用状态前已撤销登录 userID=%s targetDisabled=%t reason=%s count=%d",
 			user.ID, disabled, revokeReason, count)
 	}
 
@@ -183,7 +183,7 @@ func (s *Service) applyEffectiveUserPolicyLocked(userID, reason string) (*notifi
 	}
 
 	if targetDisabled && !user.EmbyDisabled && isAutoDisableNotifyReason(reason) && s.notifyUserDisabled != nil {
-		return s.buildUserDisabledNotification(&user, group, reason), nil
+		return s.buildUserDisabledNotification(ctx, &user, group, reason), nil
 	}
 	return nil, nil
 }
@@ -194,7 +194,7 @@ func isAutoDisableNotifyReason(reason string) bool {
 }
 
 // buildUserDisabledNotification 组装管理员自动禁用通知载荷，保号场景附带最近一次失效统计。
-func (s *Service) buildUserDisabledNotification(user *models.User, group *models.PlanGroup, reason string) *notifierint.UserDisabledNotification {
+func (s *Service) buildUserDisabledNotification(ctx context.Context, user *models.User, group *models.PlanGroup, reason string) *notifierint.UserDisabledNotification {
 	tz := time.UTC
 	if s.loadTZ != nil {
 		if loaded := s.loadTZ(); loaded != nil {
@@ -234,7 +234,7 @@ func (s *Service) buildUserDisabledNotification(user *models.User, group *models
 			event.MinMinutes = check.MinMinutes
 			event.WatchedSeconds = &watched
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("[Policy] 读取保号失效记录用于通知失败 userId=%s group=%s errorType=%T", user.ID, planGroupKey, err)
+			logging.InfoCtx(ctx, "[Policy] 读取保号失效记录用于通知失败 userId=%s group=%s errorType=%T", user.ID, planGroupKey, err)
 		}
 	}
 	return event
@@ -251,9 +251,9 @@ func newPolicyTokenRevoker(database *gorm.DB) func(context.Context, string, emby
 }
 
 // ApplyEffectiveUserPolicyOrRecordFailure 应用用户当前有效 Policy；失败时写入单用户 failed 处理记录。
-func (s *Service) ApplyEffectiveUserPolicyOrRecordFailure(userID, reason string) error {
-	if err := s.ApplyEffectiveUserPolicy(userID, reason); err != nil {
-		if recordErr := s.RecordUserPolicySyncFailure(userID, reason, err); recordErr != nil {
+func (s *Service) ApplyEffectiveUserPolicyOrRecordFailure(ctx context.Context, userID, reason string) error {
+	if err := s.ApplyEffectiveUserPolicy(ctx, userID, reason); err != nil {
+		if recordErr := s.RecordUserPolicySyncFailure(ctx, userID, reason, err); recordErr != nil {
 			return fmt.Errorf("%w；记录同步失败任务失败：%v", err, recordErr)
 		}
 		return err
@@ -262,7 +262,7 @@ func (s *Service) ApplyEffectiveUserPolicyOrRecordFailure(userID, reason string)
 }
 
 // RecordUserPolicySyncFailure 记录单用户 Emby Policy 同步失败，供管理员在后台人工重试。
-func (s *Service) RecordUserPolicySyncFailure(userID, reason string, cause error) error {
+func (s *Service) RecordUserPolicySyncFailure(ctx context.Context, userID, reason string, cause error) error {
 	if s == nil || s.db == nil {
 		return errors.New("Policy 服务未配置数据库")
 	}
@@ -271,7 +271,7 @@ func (s *Service) RecordUserPolicySyncFailure(userID, reason string, cause error
 		return normalizePolicyError("读取用户失败", err)
 	}
 	if user.EmbyID == "" {
-		log.Printf("[Policy] 跳过记录 Emby Policy 同步失败：用户未绑定 Emby userID=%s reason=%s", user.ID, strings.TrimSpace(reason))
+		logging.InfoCtx(ctx, "[Policy] 跳过记录 Emby Policy 同步失败：用户未绑定 Emby userID=%s reason=%s", user.ID, strings.TrimSpace(reason))
 		return nil
 	}
 	planGroupKey, err := resolveEffectivePlanGroupKey(s.db, user.PlanGroup)
@@ -292,7 +292,7 @@ func (s *Service) loadPolicyTemplate(planGroupKey string) (models.PlanGroupEmbyP
 	return template, nil
 }
 
-func (s *Service) resolveEnabledLibraryIDs(userID, planGroupKey string) ([]string, error) {
+func (s *Service) resolveEnabledLibraryIDs(ctx context.Context, userID, planGroupKey string) ([]string, error) {
 	var groupLibraries []models.PlanGroupMediaLibrary
 	if err := s.db.
 		Where("plan_group_key = ?", planGroupKey).
@@ -302,7 +302,7 @@ func (s *Service) resolveEnabledLibraryIDs(userID, planGroupKey string) ([]strin
 		return nil, normalizePolicyError("读取分组媒体库模板失败", err)
 	}
 	if len(groupLibraries) == 0 {
-		log.Printf("[Policy] 分组媒体库模板为空：userID=%s planGroup=%s", userID, planGroupKey)
+		logging.InfoCtx(ctx, "[Policy] 分组媒体库模板为空：userID=%s planGroup=%s", userID, planGroupKey)
 		return []string{}, nil
 	}
 
@@ -348,7 +348,7 @@ func isEmbyAdministratorPolicy(rawPolicy map[string]any) bool {
 	return boolPolicyValue(rawPolicy["IsAdministrator"])
 }
 
-func buildManagedPolicyFields(
+func buildManagedPolicyFields(ctx context.Context,
 	rawPolicy map[string]any,
 	isDisabled bool,
 	template models.PlanGroupEmbyPolicyTemplate,
@@ -401,7 +401,7 @@ func buildManagedPolicyFields(
 		managed["MaxActiveSessions"] = template.SimultaneousStreamLimit
 		fields = append(fields, "MaxActiveSessions")
 	} else {
-		log.Printf("[Policy] Emby Policy 缺少并发播放限制字段，跳过写入 SimultaneousStreamLimit/MaxActiveSessions")
+		logging.InfoCtx(ctx, "[Policy] Emby Policy 缺少并发播放限制字段，跳过写入 SimultaneousStreamLimit/MaxActiveSessions")
 	}
 
 	return managed, fields

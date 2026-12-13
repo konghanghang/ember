@@ -1,27 +1,28 @@
 package telegram
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type telegramRedeemer interface {
-	Redeem(userID, code string) (*TelegramRedeemResponse, error)
+	Redeem(ctx context.Context, userID, code string) (*TelegramRedeemResponse, error)
 }
 
 type telegramSubscriber interface {
-	Create(userID string, req TelegramSubscriptionCommand) error
+	Create(ctx context.Context, userID string, req TelegramSubscriptionCommand) error
 }
 
 // TelegramService Telegram 绑定与 Bot 能力
@@ -220,7 +221,7 @@ func (s *TelegramService) GenerateBindCode(userID string) (string, time.Time, er
 }
 
 // VerifyBind 校验绑定验证码并绑定 Telegram 账号
-func (s *TelegramService) VerifyBind(telegramID int64, code string) (*BindResult, error) {
+func (s *TelegramService) VerifyBind(ctx context.Context, telegramID int64, code string) (*BindResult, error) {
 	bindCodes, err := s.findActiveBindCodes(code, s.now())
 	if err != nil {
 		return nil, errors.New("绑定失败，请稍后重试")
@@ -231,7 +232,7 @@ func (s *TelegramService) VerifyBind(telegramID int64, code string) (*BindResult
 	if len(bindCodes) > 1 {
 		// 同 code 命中多条只可能来自历史脏数据或人为构造，不应让所有用户绑不上。
 		// 记 ERROR 供运维排障，对调用方仍按"码无效"返回。
-		log.Printf("[Telegram] VerifyBind 异常：同 code 命中多条记录 code=%s count=%d", code, len(bindCodes))
+		logging.InfoCtx(ctx, "[Telegram] VerifyBind 异常：同 code 命中多条记录 code=[REDACTED] count=%d", len(bindCodes))
 		return nil, ErrTelegramBindCodeInvalid
 	}
 	bindCode := bindCodes[0]
@@ -403,7 +404,7 @@ func (s *TelegramService) GetAccountInfo(telegramID int64) (*AccountInfoResponse
 }
 
 // RedeemByTelegram 通过 Telegram 兑换续期码
-func (s *TelegramService) RedeemByTelegram(telegramID int64, code string) (*TelegramRedeemResponse, error) {
+func (s *TelegramService) RedeemByTelegram(ctx context.Context, telegramID int64, code string) (*TelegramRedeemResponse, error) {
 	user, err := s.findUserByTelegramID(telegramID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -412,7 +413,7 @@ func (s *TelegramService) RedeemByTelegram(telegramID int64, code string) (*Tele
 		return nil, errors.New("兑换失败，请稍后重试")
 	}
 
-	return s.redeemForUser(user.ID, code)
+	return s.redeemForUser(ctx, user.ID, code)
 }
 
 // ResetPassword 通过 Telegram 身份重置密码
@@ -444,7 +445,7 @@ func (s *TelegramService) ResetPassword(telegramID int64, newPassword string) er
 }
 
 // SubscribeByTelegram 通过 Telegram 身份创建求片订阅
-func (s *TelegramService) SubscribeByTelegram(req TelegramSubscribeRequest) error {
+func (s *TelegramService) SubscribeByTelegram(ctx context.Context, req TelegramSubscribeRequest) error {
 	user, err := s.findUserByTelegramID(req.TelegramID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -457,7 +458,7 @@ func (s *TelegramService) SubscribeByTelegram(req TelegramSubscribeRequest) erro
 	if req.PosterPath != "" {
 		posterPath = &req.PosterPath
 	}
-	return s.subscribeForUser(user.ID, req, posterPath)
+	return s.subscribeForUser(ctx, user.ID, req, posterPath)
 }
 
 // CleanupExpiredBindCodes 清理过期绑定码
@@ -489,16 +490,17 @@ func isTelegramUniqueViolation(err error, field string) bool {
 		strings.Contains(strings.ToLower(pgErr.Detail), field)
 }
 
-func (s *TelegramService) redeemForUser(userID, code string) (*TelegramRedeemResponse, error) {
-	return s.redemptionService.Redeem(userID, code)
+func (s *TelegramService) redeemForUser(ctx context.Context, userID, code string) (*TelegramRedeemResponse, error) {
+	return s.redemptionService.Redeem(ctx, userID, code)
 }
 
 func (s *TelegramService) subscribeForUser(
+	ctx context.Context,
 	userID string,
 	req TelegramSubscribeRequest,
 	posterPath *string,
 ) error {
-	return s.subscriptionService.Create(userID, TelegramSubscriptionCommand{
+	return s.subscriptionService.Create(ctx, userID, TelegramSubscriptionCommand{
 		Type:       models.MediaType(req.Type),
 		Name:       req.Name,
 		TmdbID:     req.TmdbID,

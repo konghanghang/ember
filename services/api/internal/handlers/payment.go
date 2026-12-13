@@ -55,7 +55,7 @@ func (h *PaymentHandler) CreateCheckout(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.service.CreateCheckoutSession(userID.(string), &req)
+	resp, err := h.service.CreateCheckoutSession(c.Request.Context(), userID.(string), &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, entitlementpkg.ErrInvalidBenefit), errors.Is(err, entitlementpkg.ErrAlreadyOwned), errors.Is(err, entitlementpkg.ErrGroupsNotReady):
@@ -88,7 +88,7 @@ func (h *PaymentHandler) GetMyPayments(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.service.GetUserPayments(userID.(string), &req)
+	resp, err := h.service.GetUserPayments(c.Request.Context(), userID.(string), &req)
 	if err != nil {
 		httpx.InternalError(c, err)
 		return
@@ -98,7 +98,7 @@ func (h *PaymentHandler) GetMyPayments(c *gin.Context) {
 }
 
 func (h *PaymentHandler) HandleStripeWebhook(c *gin.Context) {
-	if err := h.service.HandleWebhook(c.Request); err != nil {
+	if err := h.service.HandleWebhook(c.Request.Context(), c.Request); err != nil {
 		switch {
 		case errors.Is(err, entitlementpkg.ErrInvalidBenefit), errors.Is(err, entitlementpkg.ErrAlreadyOwned), errors.Is(err, entitlementpkg.ErrGroupsNotReady):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -154,7 +154,7 @@ func (h *PaymentHandler) CreatePlanGroup(c *gin.Context) {
 		return
 	}
 
-	group, err := h.service.CreatePlanGroup(&req)
+	group, err := h.service.CreatePlanGroup(c.Request.Context(), &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, paymentpkg.ErrWatchRetentionInvalid), errors.Is(err, paymentpkg.ErrPlanGroupInvalid),
@@ -184,7 +184,7 @@ func (h *PaymentHandler) UpdatePlanGroup(c *gin.Context) {
 		return
 	}
 
-	group, err := h.service.UpdatePlanGroup(key, &req)
+	group, err := h.service.UpdatePlanGroup(c.Request.Context(), key, &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, paymentpkg.ErrWatchRetentionInvalid), errors.Is(err, paymentpkg.ErrPlanGroupInvalid),
@@ -299,7 +299,7 @@ func (h *PaymentHandler) GetAllPayments(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.service.GetAllPayments(&req)
+	resp, err := h.service.GetAllPayments(c.Request.Context(), &req)
 	if err != nil {
 		httpx.InternalError(c, err)
 		return

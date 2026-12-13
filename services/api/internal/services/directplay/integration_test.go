@@ -436,14 +436,14 @@ func TestIntegrationPostgresContentLockSmallPoolWaiterCancellation(t *testing.T)
 	if err != nil {
 		t.Fatalf("holder Acquire() error = %v", err)
 	}
-	defer holder.Release()
+	defer holder.Release(t.Context())
 
 	waitCtx, cancelWait := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		lock, err := waiterLocker.Acquire(waitCtx, "account", directPlaySourceSHA1, 1024)
 		if lock != nil {
-			_ = lock.Release()
+			_ = lock.Release(t.Context())
 		}
 		done <- err
 	}()
@@ -472,14 +472,14 @@ func TestIntegrationPostgresContentLockSmallPoolWaiterCancellation(t *testing.T)
 	case <-time.After(time.Second):
 		t.Fatal("waiter did not cancel")
 	}
-	if err := holder.Release(); err != nil {
+	if err := holder.Release(t.Context()); err != nil {
 		t.Fatalf("holder Release() error = %v", err)
 	}
 	next, err := waiterLocker.Acquire(context.Background(), "account", directPlaySourceSHA1, 1024)
 	if err != nil {
 		t.Fatalf("Acquire(after cancel) error = %v", err)
 	}
-	if err := next.Release(); err != nil {
+	if err := next.Release(t.Context()); err != nil {
 		t.Fatalf("Release(after cancel) error = %v", err)
 	}
 }

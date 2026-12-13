@@ -86,7 +86,7 @@ func (group *sourceDirectoryFlights) doOnce(ctx context.Context, key [sha256.Siz
 		}
 		priority := &dataPlanePriority{}
 		priority.background.Store(background)
-		sharedCtx, cancel := context.WithTimeout(context.WithValue(context.Background(), dataPlanePriorityKey{}, priority), budget)
+		sharedCtx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), dataPlanePriorityKey{}, priority), budget)
 		call = &sourceDirectoryFlight{done: make(chan struct{}), yield: make(chan struct{}), cancel: cancel, priority: priority}
 		group.calls[key] = call
 		go group.run(sharedCtx, key, call, resolve)
@@ -172,7 +172,7 @@ func (group *sourceDirectoryFlights) run(ctx context.Context, key [sha256.Size]b
 	joined := call.joined
 	close(call.done)
 	group.mu.Unlock()
-	logging.Debugf("[P115] code=source_directory_resolved shared=%t callers=%d entries=%d parentResolveMs=%d listMs=%d listPages=%d durationMs=%d success=%t",
+	logging.DebugCtx(ctx, "[P115] code=source_directory_resolved shared=%t callers=%d entries=%d parentResolveMs=%d listMs=%d listPages=%d durationMs=%d success=%t",
 		joined > 1, joined, len(entries), readTiming.parent.Milliseconds(), readTiming.listing.Milliseconds(), readTiming.pages,
 		time.Since(started).Milliseconds(), err == nil)
 }

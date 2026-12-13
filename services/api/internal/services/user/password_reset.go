@@ -1,6 +1,7 @@
 package user
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -17,12 +18,12 @@ type ResetPasswordByCodeRequest struct {
 }
 
 // ResetPasswordByCode 校验邮箱验证码后重置密码；验证码失败计数独立提交，不随重置事务回滚。
-func (s *UserService) ResetPasswordByCode(req *ResetPasswordByCodeRequest) error {
+func (s *UserService) ResetPasswordByCode(ctx context.Context, req *ResetPasswordByCodeRequest) error {
 	if db.DB == nil {
-		return s.resetPasswordByCodeCompat(req)
+		return s.resetPasswordByCodeCompat(ctx, req)
 	}
 
-	if err := s.getEmailVerifier().CheckCode(req.Email, req.Code, models.VerificationTypeReset); err != nil {
+	if err := s.getEmailVerifier().CheckCode(ctx, req.Email, req.Code, models.VerificationTypeReset); err != nil {
 		return err
 	}
 
@@ -31,7 +32,7 @@ func (s *UserService) ResetPasswordByCode(req *ResetPasswordByCodeRequest) error
 		return errors.New("密码重置失败：本地密码保存失败")
 	}
 
-	if err := s.getEmailVerifier().ConsumeCodeTx(tx, req.Email, req.Code, models.VerificationTypeReset); err != nil {
+	if err := s.getEmailVerifier().ConsumeCodeTx(ctx, tx, req.Email, req.Code, models.VerificationTypeReset); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -75,8 +76,8 @@ func (s *UserService) ResetPasswordByCode(req *ResetPasswordByCodeRequest) error
 	return nil
 }
 
-func (s *UserService) resetPasswordByCodeCompat(req *ResetPasswordByCodeRequest) error {
-	if err := s.getEmailVerifier().VerifyCode(req.Email, req.Code, models.VerificationTypeReset); err != nil {
+func (s *UserService) resetPasswordByCodeCompat(ctx context.Context, req *ResetPasswordByCodeRequest) error {
+	if err := s.getEmailVerifier().VerifyCode(ctx, req.Email, req.Code, models.VerificationTypeReset); err != nil {
 		return err
 	}
 

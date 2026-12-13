@@ -1,6 +1,8 @@
 package media
 
 import (
+	"context"
+
 	"errors"
 	"testing"
 
@@ -212,7 +214,7 @@ func TestLoadQualityItemsAllLibrariesKeepsPartialSuccess(t *testing.T) {
 		},
 	}
 
-	items, failedLibraries, err := service.loadQualityItems("all")
+	items, failedLibraries, err := service.loadQualityItems(context.Background(), "all")
 	if err != nil {
 		t.Fatalf("expected partial success, got error: %v", err)
 	}
@@ -244,7 +246,7 @@ func TestLoadQualityItemsSingleLibraryStillFailFast(t *testing.T) {
 		},
 	}
 
-	items, failedLibraries, err := service.loadQualityItems("lib_fail")
+	items, failedLibraries, err := service.loadQualityItems(context.Background(), "lib_fail")
 	if err == nil {
 		t.Fatal("expected single library path to fail fast")
 	}

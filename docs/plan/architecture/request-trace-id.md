@@ -1,6 +1,6 @@
 # 日志链路 traceId 实现方案
 
-> 状态：实施中，批次 1 已随 `v2.7.0` 发布，批次 2–9 待实施
+> 状态：批次 1 已随 `v2.7.0` 发布，批次 2–9 已实现，待部署与实机验收
 > 负责人：Ember
 > 更新时间：2026-12-13
 
@@ -22,7 +22,7 @@
 
 - 不改 Playback Gateway：它已有进程内 `requestId`，并有意不信任外部请求头；本方案不统一其格式，也不接入 API 的 `traceId`。
 - 不接入 Nginx、Web 前端日志或外部日志平台（OpenTelemetry、Jaeger 等）。
-- 不改变日志级别语义、现有日志字段与文案（只追加 `traceId`）；唯一例外是两处读取外部 `X-Request-Id` 的日志，见方案设计第 2 节。
+- 不改变日志级别语义、现有日志字段与文案（只追加 `traceId`）；两处外部 `X-Request-Id` 读取按方案第 2 节收口。Telegram 重复绑定码告警保留 `code` 字段，值固定为 `[REDACTED]`。
 - 不给以下日志加 `traceId`：GORM SQL 日志（独立 logger）、cron 库自身日志、进程启动 / 关闭阶段日志与 `log.Fatalf`。
 - 不新增前端读取或展示 `X-Request-Id` 的入口。
 - 不改变任何调用的取消语义，见方案设计第 2 节。
@@ -30,8 +30,17 @@
 
 ## 当前事实
 
-- 批次 1 已部署。API 在请求入口生成 `traceId`，已鉴权的内部请求可沿用合法的上游 ID。Bot 的 HTTP 入口和 Telegram update 已接入，API 业务日志随所属批次迁移。现行规则见[系统架构](../../system-architecture.md)和[部署排障](../../runbooks/deployment-troubleshooting.md)。
+- 批次 1 已部署。API 在请求入口生成 `traceId`，已鉴权的内部请求可沿用合法的上游 ID。Bot 的 HTTP 入口和 Telegram update 已接入，API 业务日志的本地迁移已完成。现行规则见[系统架构](../../system-architecture.md)和[部署排障](../../runbooks/deployment-troubleshooting.md)。
 - 部署验证已覆盖普通成功与失败请求的 API 访问日志。通过 Bot 客户端读取非敏感配置时，Internal API 响应头与访问日志均沿用调用方传入的标识。真实 Telegram update 到业务处理的完整链路仍待核对。
+
+### 批次 2–9 本地进度
+
+- Handler、服务、内部接口、测试替身及共用适配器已同步签名。请求派生的异步通知和独立超时任务继承链路标识，原本接受请求取消的调用保持原有取消边界。
+- 115 合并调用采用首个发起者的标识。账号告警直接派生后台任务，沿用触发方标识。日历按非空校正批次分配标识，异常时通过 `workerTraceId` 关联常驻任务堆栈。
+- 调度器封装为每轮任务分配独立标识，panic 与本轮业务日志关联。防重入跳过事件单独记录。原有启动、关闭、进程级限流配置初始化、日志包和 Gateway 保持豁免。
+- 已清空待迁移目录和过渡用 `context.TODO()`。日志检查覆盖业务闭包，旧的无上下文 `async.SafeGo` 已移除，异步异常保留 `[async.SafeGo]` 日志前缀。
+- 各域完成定向验证，合并工作区运行 Go 全量单测、竞态检测、静态检查、构建和 Bot 回归。未对每个中间批次分别构建或提交。全量回归未启用 PostgreSQL 集成库。
+- 后续发布需重建 API 和 Gateway。完成下方手工验证后再归档。
 
 ### 批次 1 接入前的代码盘点
 
@@ -42,7 +51,7 @@
 - `BotNotifier`：`post` / `postAndDecode` 与约 25 个 `Notify*` 方法都不接收 `ctx`；日志自带 `requestId=bot-notify-N` 字段，逐次调用可区分。
 - panic：`gin.Recovery()` 的 panic 日志经 `gin.DefaultErrorWriter` 输出，不经过 `logging`。
 - 异步：`internal/async/safe.go` 的 `SafeGo(name, fn)` 不携带上下文，调用点 28 处。Gateway 之外另有 7 处裸 `go`：`handlers/user.go`（旧邮箱通知）、`services/tvcalendar/service.go`、`services/directplay/lease_guard.go` 与 `source_warm.go`、`services/p115alert/dispatcher.go`、`integrations/p115/cookie_source_flight.go` 与 `cookie_upload_info_cache.go`。
-- 多请求共用一次执行的结构：`integrations/p115` 的两个合并请求、`services/tvcalendar/correction_debouncer.go` 的去抖、`services/p115alert/dispatcher.go` 的队列。
+- 多请求共用一次执行的结构：`integrations/p115` 的两个合并请求、`services/tvcalendar/correction_debouncer.go` 的去抖、`services/p115alert/dispatcher.go` 的异步告警。
 - 取消语义现状：`internal` 下有 77 处 `context.Background()` / `context.TODO()`，这些调用目前不随请求取消。
 - 定时任务与 worker：`internal/app/cron.go`、`cron_scheduler.go`、`p115_cleanup_cron.go`，`services/policy/sync_worker.go`，`services/telegram/reminder_worker.go`，`services/entitlement/watch_retention_worker.go`。
 - 上下文现状：`internal/services` 下 1367 个函数中约 295 个接收 `ctx context.Context`；其余需要补参数。
@@ -62,7 +71,7 @@
 | Bot 处理 Telegram 更新 | 每个 update 生成一个 |
 | 请求派生的异步任务（`SafeGo` 与裸 `go`） | 继承原请求 traceId |
 | 合并请求（多个调用方共用一次执行） | 沿用首个发起者的 traceId |
-| 队列 | 条目携带入队方的 traceId，消费时使用 |
+| 115 账号告警 | 后台发送沿用触发状态变更的 traceId |
 | 去抖合并后的执行 | 独立生成 |
 | 定时任务 / worker | 每次运行（cron 一次触发、worker 一次批量 / 一个任务）生成一个 |
 
@@ -98,7 +107,7 @@
 
 ### 4. 分批交付
 
-每批单独测试、单独提交，按顺序推进：
+原计划按以下批次单独测试与提交，实际验证范围见上方本地进度。
 
 | 批次 | 范围 | 说明 |
 | --- | --- | --- |
@@ -140,14 +149,14 @@
 
 - `go -C services/api test ./...`、`go -C services/api vet ./...`、`go -C services/api build ./...`（每批）。
 - `services/bot`：`python -m py_compile main.py`、`python -m pytest tests`（批次 1 及涉及 Bot 的批次）。
-- 新增测试：中间件生成 / 忽略公网头 / 接收合法内部头 / 响应头；上下文日志输出 traceId、无值不追加、多行日志追加在首行；panic 后响应头与 traceId 日志；`InternalError` 与 Emby webhook 不再输出外部请求头的值；`SafeGo` 上下文版本继承且不继承取消；合并请求、队列、去抖的 traceId 归属；cron / worker 每次运行生成新 ID；`BotNotifier` 发送当前 traceId、无值时生成、保留 `requestId` 字段；Bot 过滤器、update 与 FastAPI 入口设置 traceId、并发 update 之间 traceId 不串、`api_client` 携带请求头；禁用检查及其白名单。
+- 新增测试：中间件生成 / 忽略公网头 / 接收合法内部头 / 响应头；上下文日志输出 traceId、无值不追加、多行日志追加在首行；panic 后响应头与 traceId 日志；`InternalError` 与 Emby webhook 不再输出外部请求头的值；`SafeGo` 上下文版本继承且不继承取消；合并请求、异步告警、去抖的 traceId 归属；cron / worker 每次运行生成新 ID；`BotNotifier` 发送当前 traceId、无值时生成、保留 `requestId` 字段；Bot 过滤器、update 与 FastAPI 入口设置 traceId、并发 update 之间 traceId 不串、`api_client` 携带请求头；禁用检查及其白名单。
 
 ### 手工验证
 
 - 已核对失败响应带 `X-Request-Id`、失败访问日志带 `traceId`。仍需从浏览器对同一次失败请求逐值比对。
-- Bot `/libraries` 调整顺序：Bot 日志与 API Internal API 日志 traceId 一致（批次 1 后可验访问日志，批次 4 后可验业务日志）。
-- 订阅审批通知：API 触发通知与 Bot 处理通知日志 traceId 一致（批次 6 后）。
-- 定时任务一次运行内日志 traceId 一致，不同运行不同（对应域批次迁移后）。
+- Bot `/libraries` 调整顺序：Bot 日志与 API Internal API 日志 traceId 一致，同时核对响应头、访问日志和业务日志。
+- 订阅审批通知：API 触发通知与 Bot 处理通知日志 traceId 一致。
+- 定时任务一次运行内日志 traceId 一致，不同运行不同。
 
 ## 落地后文档处理
 

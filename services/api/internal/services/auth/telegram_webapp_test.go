@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -112,7 +113,7 @@ func TestAuthServiceLoginWithTelegramWebApp(t *testing.T) {
 			"TELEGRAM_MINI_APP_ENABLED": "false",
 			"TELEGRAM_BOT_TOKEN":        botToken,
 		}, nil)
-		if _, err := svc.LoginWithTelegramWebApp(validInitData); !errors.Is(err, ErrTelegramMiniAppDisabled) {
+		if _, err := svc.LoginWithTelegramWebApp(context.Background(), validInitData); !errors.Is(err, ErrTelegramMiniAppDisabled) {
 			t.Fatalf("expected ErrTelegramMiniAppDisabled, got %v", err)
 		}
 	})
@@ -124,7 +125,7 @@ func TestAuthServiceLoginWithTelegramWebApp(t *testing.T) {
 		}, func(id int64) (*models.User, error) {
 			return nil, ErrTelegramAccountNotBound
 		})
-		if _, err := svc.LoginWithTelegramWebApp(validInitData); !errors.Is(err, ErrTelegramAccountNotBound) {
+		if _, err := svc.LoginWithTelegramWebApp(context.Background(), validInitData); !errors.Is(err, ErrTelegramAccountNotBound) {
 			t.Fatalf("expected ErrTelegramAccountNotBound, got %v", err)
 		}
 	})
@@ -137,7 +138,7 @@ func TestAuthServiceLoginWithTelegramWebApp(t *testing.T) {
 		}, func(id int64) (*models.User, error) {
 			return &models.User{ID: "u-1", Username: "alice", Role: "user", IsActive: false, TelegramID: &tgID}, nil
 		})
-		if _, err := svc.LoginWithTelegramWebApp(validInitData); !errors.Is(err, ErrAuthInvalidCredentials) {
+		if _, err := svc.LoginWithTelegramWebApp(context.Background(), validInitData); !errors.Is(err, ErrAuthInvalidCredentials) {
 			t.Fatalf("expected ErrAuthInvalidCredentials, got %v", err)
 		}
 	})
@@ -158,7 +159,7 @@ func TestAuthServiceLoginWithTelegramWebApp(t *testing.T) {
 				TelegramID:            &tgID,
 			}, nil
 		})
-		resp, err := svc.LoginWithTelegramWebApp(validInitData)
+		resp, err := svc.LoginWithTelegramWebApp(context.Background(), validInitData)
 		if err != nil {
 			t.Fatalf("expected success, got err=%v", err)
 		}

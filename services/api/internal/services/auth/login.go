@@ -3,22 +3,21 @@ package auth
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 
 	"github.com/konghang/ember/backend/internal/common"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
 
 // LoginRequest 统一登录请求
 type LoginRequest struct {
-	Username       string          `json:"username" binding:"required"`
-	Password       string          `json:"password" binding:"required"`
-	TurnstileToken string          `json:"turnstileToken"`
-	ClientIP       string          `json:"-" swaggerignore:"true"`
-	RequestContext context.Context `json:"-" swaggerignore:"true"`
+	Username       string `json:"username" binding:"required"`
+	Password       string `json:"password" binding:"required"`
+	TurnstileToken string `json:"turnstileToken"`
+	ClientIP       string `json:"-" swaggerignore:"true"`
 }
 
 // LoginResponse 统一登录响应
@@ -29,17 +28,17 @@ type LoginResponse struct {
 	PasswordResetRequired bool         `json:"passwordResetRequired,omitempty"`
 }
 
-func (s *AuthService) Login(req *LoginRequest) (*LoginResponse, error) {
-	if err := s.verifyTurnstileForLogin(req); err != nil {
+func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*LoginResponse, error) {
+	if err := s.verifyTurnstileForLogin(ctx, req); err != nil {
 		return nil, err
 	}
 
-	user, err := s.findLoginUser(req.Username)
+	user, err := s.findLoginUser(ctx, req.Username)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := s.authenticateLoginUser(user, req.Password); err != nil {
+	if err := s.authenticateLoginUser(ctx, user, req.Password); err != nil {
 		return nil, err
 	}
 
@@ -56,21 +55,21 @@ func (s *AuthService) Login(req *LoginRequest) (*LoginResponse, error) {
 	}, nil
 }
 
-func (s *AuthService) findLoginUser(username string) (*models.User, error) {
+func (s *AuthService) findLoginUser(ctx context.Context, username string) (*models.User, error) {
 	if s.findLoginUserFn == nil {
-		return s.findLoginUserFromDB(username)
+		return s.findLoginUserFromDB(ctx, username)
 	}
-	return s.findLoginUserFn(username)
+	return s.findLoginUserFn(ctx, username)
 }
 
-func (s *AuthService) findLoginUserFromDB(username string) (*models.User, error) {
+func (s *AuthService) findLoginUserFromDB(ctx context.Context, username string) (*models.User, error) {
 	var user models.User
 	result := db.DB.Where("lower(username) = ?", strings.ToLower(username)).
 		Order("\"created_at\" ASC").
 		First(&user)
 	if result.Error != nil {
 		if !errors.Is(result.Error, gorm.ErrRecordNotFound) {
-			log.Printf("[Login] 查询账号失败 err=%v", result.Error)
+			logging.InfoCtx(ctx, "[Login] 查询账号失败 err=%v", result.Error)
 			return nil, ErrAuthCredentialsUnverified
 		}
 		return nil, ErrAuthInvalidCredentials
@@ -78,7 +77,7 @@ func (s *AuthService) findLoginUserFromDB(username string) (*models.User, error)
 	return &user, nil
 }
 
-func (s *AuthService) authenticateLoginUser(user *models.User, password string) error {
+func (s *AuthService) authenticateLoginUser(ctx context.Context, user *models.User, password string) error {
 	// 账号被管理员显式停用（is_active=false）直接拒绝，避免停用账号重新登录换取新 token。
 	// 仅校验 Ember 账号状态；过期 / Emby 侧停用用户不在此拦截，仍可登录续费/兑换。
 	if !user.IsActive {
@@ -96,10 +95,10 @@ func (s *AuthService) authenticateLoginUser(user *models.User, password string) 
 	embyUser, err := embyService.AuthenticateUser(user.Username, password)
 	if err == nil {
 		if embyUser.ID != user.EmbyID {
-			log.Printf("[Login] EmbyID 错配 username=%s localEmbyID=%s remoteEmbyID=%s", user.Username, user.EmbyID, embyUser.ID)
+			logging.InfoCtx(ctx, "[Login] EmbyID 错配 username=%s localEmbyID=%s remoteEmbyID=%s", user.Username, user.EmbyID, embyUser.ID)
 			return ErrAuthInvalidCredentials
 		}
-		s.syncLocalLoginHash(user, password)
+		s.syncLocalLoginHash(ctx, user, password)
 		return nil
 	}
 
@@ -110,15 +109,15 @@ func (s *AuthService) authenticateLoginUser(user *models.User, password string) 
 	return ErrAuthInvalidCredentials
 }
 
-func (s *AuthService) syncLocalLoginHash(user *models.User, password string) {
+func (s *AuthService) syncLocalLoginHash(ctx context.Context, user *models.User, password string) {
 	if user.CheckPassword(password) {
 		return
 	}
 	if err := user.SetPassword(password); err != nil {
-		log.Printf("⚠️  登录时更新本地密码哈希失败（不影响登录）：userID=%s, err=%v", user.ID, err)
+		logging.InfoCtx(ctx, "⚠️  登录时更新本地密码哈希失败（不影响登录）：userID=%s, err=%v", user.ID, err)
 		return
 	}
 	if err := s.saveUser(user); err != nil {
-		log.Printf("⚠️  登录时保存本地密码哈希失败（不影响登录）：userID=%s, err=%v", user.ID, err)
+		logging.InfoCtx(ctx, "⚠️  登录时保存本地密码哈希失败（不影响登录）：userID=%s, err=%v", user.ID, err)
 	}
 }

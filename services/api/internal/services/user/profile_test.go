@@ -1,6 +1,8 @@
 package user
 
 import (
+	"context"
+
 	"errors"
 	"testing"
 
@@ -73,7 +75,7 @@ func TestUpdateEmailUsesInjectedPersistenceAndReturnsOldEmail(t *testing.T) {
 			}
 			return &models.User{ID: userID, Email: "old@example.com"}, nil
 		},
-		updateEmailWithCode: func(userID, newEmail, code string) error {
+		updateEmailWithCode: func(_ context.Context, userID, newEmail, code string) error {
 			if userID != "user_1" || newEmail != "new@example.com" || code != "123456" {
 				t.Fatalf("unexpected update payload: userID=%s newEmail=%s code=%s", userID, newEmail, code)
 			}
@@ -81,7 +83,7 @@ func TestUpdateEmailUsesInjectedPersistenceAndReturnsOldEmail(t *testing.T) {
 		},
 	}
 
-	result, err := service.UpdateEmail("user_1", &UpdateEmailRequest{
+	result, err := service.UpdateEmail(context.Background(), "user_1", &UpdateEmailRequest{
 		NewEmail: " new@example.com ",
 		Code:     "123456",
 	})
@@ -104,13 +106,13 @@ func TestUpdateEmailRejectsUnchangedEmailBeforeAllowlistAndPersistence(t *testin
 		findUserByID: func(userID string) (*models.User, error) {
 			return &models.User{ID: userID, Email: "old@example.com"}, nil
 		},
-		updateEmailWithCode: func(userID, newEmail, code string) error {
+		updateEmailWithCode: func(_ context.Context, userID, newEmail, code string) error {
 			t.Fatalf("updateEmailWithCode must not run for unchanged email")
 			return nil
 		},
 	}
 
-	result, err := service.UpdateEmail("user_1", &UpdateEmailRequest{
+	result, err := service.UpdateEmail(context.Background(), "user_1", &UpdateEmailRequest{
 		NewEmail: " OLD@example.com ",
 		Code:     "123456",
 	})
@@ -133,13 +135,13 @@ func TestUpdateEmailStopsWhenDomainRejectedBeforePersistence(t *testing.T) {
 		findUserByID: func(userID string) (*models.User, error) {
 			return &models.User{ID: userID, Email: "old@example.com"}, nil
 		},
-		updateEmailWithCode: func(userID, newEmail, code string) error {
+		updateEmailWithCode: func(_ context.Context, userID, newEmail, code string) error {
 			t.Fatalf("updateEmailWithCode must not run when allowlist rejects")
 			return nil
 		},
 	}
 
-	result, err := service.UpdateEmail("user_1", &UpdateEmailRequest{
+	result, err := service.UpdateEmail(context.Background(), "user_1", &UpdateEmailRequest{
 		NewEmail: "new@example.com",
 		Code:     "123456",
 	})
@@ -159,13 +161,13 @@ func TestUpdateEmailMapsMissingUserBeforeAllowlistAndPersistence(t *testing.T) {
 		findUserByID: func(userID string) (*models.User, error) {
 			return nil, gorm.ErrRecordNotFound
 		},
-		updateEmailWithCode: func(userID, newEmail, code string) error {
+		updateEmailWithCode: func(_ context.Context, userID, newEmail, code string) error {
 			t.Fatalf("updateEmailWithCode must not run when user is missing")
 			return nil
 		},
 	}
 
-	result, err := service.UpdateEmail("missing_user", &UpdateEmailRequest{
+	result, err := service.UpdateEmail(context.Background(), "missing_user", &UpdateEmailRequest{
 		NewEmail: "new@example.com",
 		Code:     "123456",
 	})

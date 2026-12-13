@@ -1,10 +1,10 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	authpkg "github.com/konghang/ember/backend/internal/services/auth"
 	emailpkg "github.com/konghang/ember/backend/internal/services/email"
@@ -29,9 +30,9 @@ type AuthHandler struct {
 	loginIPLimiter     *authFailureLimiter
 	resetCodeIPLimiter *authFailureLimiter
 	registerIPLimiter  *authFailureLimiter
-	loginFn            func(*authpkg.LoginRequest) (*authpkg.LoginResponse, error)
-	registerFn         func(*authpkg.RegisterUserRequest) (*authpkg.RegisterUserResponse, error)
-	resetPasswordFn    func(*userpkg.ResetPasswordByCodeRequest) error
+	loginFn            func(context.Context, *authpkg.LoginRequest) (*authpkg.LoginResponse, error)
+	registerFn         func(context.Context, *authpkg.RegisterUserRequest) (*authpkg.RegisterUserResponse, error)
+	resetPasswordFn    func(context.Context, *userpkg.ResetPasswordByCodeRequest) error
 }
 
 // NewAuthHandler 创建认证处理器
@@ -79,21 +80,20 @@ func (h *AuthHandler) Login(c *gin.Context) {
 	}
 
 	req.ClientIP = c.ClientIP()
-	req.RequestContext = c.Request.Context()
 
 	ipKey := authFailureIPKey(req.ClientIP)
 	ipUserKey := authFailureIPUserKey(req.ClientIP, req.Username)
-	if wait, ok := h.loginIPLimiter.reserve(ipKey, req.ClientIP); !ok {
+	if wait, ok := h.loginIPLimiter.reserve(c.Request.Context(), ipKey, req.ClientIP); !ok {
 		respondTooManyAttempts(c, wait)
 		return
 	}
-	if wait, ok := h.loginIPUserLimiter.reserve(ipUserKey, req.ClientIP); !ok {
+	if wait, ok := h.loginIPUserLimiter.reserve(c.Request.Context(), ipUserKey, req.ClientIP); !ok {
 		h.loginIPLimiter.release(ipKey)
 		respondTooManyAttempts(c, wait)
 		return
 	}
 
-	resp, err := h.loginFn(&req)
+	resp, err := h.loginFn(c.Request.Context(), &req)
 	if !errors.Is(err, authpkg.ErrAuthInvalidCredentials) || errors.Is(err, authpkg.ErrAuthCredentialsUnverified) {
 		h.loginIPLimiter.release(ipKey)
 		h.loginIPUserLimiter.release(ipUserKey)
@@ -140,7 +140,7 @@ func (h *AuthHandler) LoginWithTelegram(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.authService.LoginWithTelegram(&req)
+	resp, err := h.authService.LoginWithTelegram(c.Request.Context(), &req)
 	if err != nil {
 		switch {
 		case errors.Is(err, authpkg.ErrTelegramLoginDisabled):
@@ -182,7 +182,7 @@ func (h *AuthHandler) LoginWithTelegramWebApp(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.authService.LoginWithTelegramWebApp(req.InitData)
+	resp, err := h.authService.LoginWithTelegramWebApp(c.Request.Context(), req.InitData)
 	if err != nil {
 		switch {
 		case errors.Is(err, authpkg.ErrTelegramMiniAppDisabled):
@@ -253,7 +253,7 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 func (h *AuthHandler) ListAdminEmbyUsers(c *gin.Context) {
 	userID, _ := c.Get("userID")
 
-	resp, err := h.authService.ListAdminEmbyUsers(userID.(string), authpkg.ListAdminEmbyUsersRequest{
+	resp, err := h.authService.ListAdminEmbyUsers(c.Request.Context(), userID.(string), authpkg.ListAdminEmbyUsersRequest{
 		Query: c.Query("query"),
 		Limit: parsePositiveIntQuery(c, "limit"),
 	})
@@ -382,12 +382,12 @@ func (h *AuthHandler) RegisterUser(c *gin.Context) {
 	// 只统计注册成功次数：先占用名额防并发越限，注册失败时归还。
 	clientIP := c.ClientIP()
 	ipKey := authFailureIPKey(clientIP)
-	if wait, ok := h.registerIPLimiter.reserve(ipKey, clientIP); !ok {
+	if wait, ok := h.registerIPLimiter.reserve(c.Request.Context(), ipKey, clientIP); !ok {
 		respondTooManyAttempts(c, wait)
 		return
 	}
 
-	resp, err := h.registerFn(&req)
+	resp, err := h.registerFn(c.Request.Context(), &req)
 	if err != nil {
 		h.registerIPLimiter.release(ipKey)
 		if isAuthRegisterBadRequest(err) {
@@ -420,7 +420,7 @@ func (h *AuthHandler) SendEmailCode(c *gin.Context) {
 		return
 	}
 
-	if err := h.emailService.SendVerificationCode(req.Email, c.ClientIP(), models.VerificationTypeRegister); err != nil {
+	if err := h.emailService.SendVerificationCode(c.Request.Context(), req.Email, c.ClientIP(), models.VerificationTypeRegister); err != nil {
 		switch {
 		case errors.Is(err, emailpkg.ErrEmailAlreadyRegistered),
 			errors.Is(err, emailpkg.ErrEmailDomainNotAllowed):
@@ -452,7 +452,7 @@ func (h *AuthHandler) SendResetCode(c *gin.Context) {
 	clientIP := c.ClientIP()
 	const uniformMessage = "如果该邮箱已注册，验证码已发送"
 
-	err := h.emailService.SendVerificationCode(req.Email, clientIP, models.VerificationTypeReset)
+	err := h.emailService.SendVerificationCode(c.Request.Context(), req.Email, clientIP, models.VerificationTypeReset)
 
 	if shouldExposeResetCodeSendError(err) {
 		// SMTP 未配置是运维侧问题，向调用方明确返回，便于配置中心 / 测试链路定位
@@ -461,7 +461,7 @@ func (h *AuthHandler) SendResetCode(c *gin.Context) {
 	}
 
 	if err != nil {
-		log.Printf("[Auth] 重置码请求内部异常 emailHash=%s ip=%s err=%v",
+		logging.InfoCtx(c.Request.Context(), "[Auth] 重置码请求内部异常 emailHash=%s ip=%s err=%v",
 			hashEmailForLog(req.Email), clientIP, err)
 	}
 
@@ -519,12 +519,12 @@ func (h *AuthHandler) ResetPasswordByCode(c *gin.Context) {
 
 	clientIP := c.ClientIP()
 	ipKey := authFailureIPKey(clientIP)
-	if wait, ok := h.resetCodeIPLimiter.reserve(ipKey, clientIP); !ok {
+	if wait, ok := h.resetCodeIPLimiter.reserve(c.Request.Context(), ipKey, clientIP); !ok {
 		respondTooManyAttempts(c, wait)
 		return
 	}
 
-	err := h.resetPasswordFn(&req)
+	err := h.resetPasswordFn(c.Request.Context(), &req)
 	if !errors.Is(err, emailpkg.ErrEmailCodeInvalid) {
 		h.resetCodeIPLimiter.release(ipKey)
 	}

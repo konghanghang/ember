@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"reflect"
 	"sort"
 	"strings"
 	"time"
 
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	"gorm.io/gorm"
@@ -224,12 +224,12 @@ func (s *Service) GetPlanGroupMediaLibraries(key string) (*PlanGroupMediaLibrary
 }
 
 // UpdatePlanGroupMediaLibraries 保存分组媒体库模板，可选是否立刻同步现有用户。
-func (s *Service) UpdatePlanGroupMediaLibraries(key string, libraryIDs []string, applyToExistingUsers bool, createdBy *string) (*PlanGroupMediaLibraryUpdateResult, error) {
+func (s *Service) UpdatePlanGroupMediaLibraries(ctx context.Context, key string, libraryIDs []string, applyToExistingUsers bool, createdBy *string) (*PlanGroupMediaLibraryUpdateResult, error) {
 	group, err := getPlanGroupByKey(s.db, key)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureNoActiveGroupTasks(group.Key); err != nil {
+	if err := s.ensureNoActiveGroupTasks(ctx, group.Key); err != nil {
 		return nil, err
 	}
 	options, err := s.GetAdminMediaLibraries()
@@ -372,7 +372,7 @@ func (s *Service) GetPlanGroupEmbyPolicyTemplate(key string) (*PlanGroupEmbyPoli
 	return buildPolicyTemplateResponse(group, template, count), nil
 }
 
-func (s *Service) UpdatePlanGroupEmbyPolicyTemplate(key string, req PlanGroupEmbyPolicyTemplateUpdateRequest, createdBy *string) (*EmbyPolicySyncBatchCreated, error) {
+func (s *Service) UpdatePlanGroupEmbyPolicyTemplate(ctx context.Context, key string, req PlanGroupEmbyPolicyTemplateUpdateRequest, createdBy *string) (*EmbyPolicySyncBatchCreated, error) {
 	if req.SimultaneousStreamLimit < 0 || req.SimultaneousStreamLimit > 100 {
 		return nil, ErrPolicyTemplateInvalid
 	}
@@ -380,7 +380,7 @@ func (s *Service) UpdatePlanGroupEmbyPolicyTemplate(key string, req PlanGroupEmb
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureNoActiveGroupTasks(group.Key); err != nil {
+	if err := s.ensureNoActiveGroupTasks(ctx, group.Key); err != nil {
 		return nil, err
 	}
 	tx := s.db.Begin()
@@ -434,7 +434,7 @@ func (s *Service) GetUserMediaLibrarySettings(userID string) (*UserMediaLibraryS
 	return s.buildUserMediaLibrarySettings(user, group, libraries, preferences)
 }
 
-func (s *Service) SaveUserMediaLibraryPreferences(userID string, enabledLibraryIDs []string) (*UserMediaLibrarySettings, error) {
+func (s *Service) SaveUserMediaLibraryPreferences(ctx context.Context, userID string, enabledLibraryIDs []string) (*UserMediaLibrarySettings, error) {
 	user, group, libraries, _, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
@@ -442,7 +442,7 @@ func (s *Service) SaveUserMediaLibraryPreferences(userID string, enabledLibraryI
 	if user.EmbyID == "" {
 		return nil, ErrUserEmbyNotBound
 	}
-	if err := s.ensureNoActiveUserTasks(user.ID); err != nil {
+	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return nil, err
 	}
 	enabledSet, err := normalizeEnabledSet(enabledLibraryIDs, libraries)
@@ -452,13 +452,13 @@ func (s *Service) SaveUserMediaLibraryPreferences(userID string, enabledLibraryI
 	if err := s.replaceUserPreferences(user.ID, libraries, enabledSet); err != nil {
 		return nil, err
 	}
-	if err := s.applyPolicyOrRecordFailure(user, group.Key, "user_media_library_preferences_update"); err != nil {
-		log.Printf("[Policy] 用户媒体库偏好已保存但 Emby 同步失败: userID=%s err=%v", user.ID, err)
+	if err := s.applyPolicyOrRecordFailure(ctx, user, group.Key, "user_media_library_preferences_update"); err != nil {
+		logging.InfoCtx(ctx, "[Policy] 用户媒体库偏好已保存但 Emby 同步失败: userID=%s err=%v", user.ID, err)
 	}
 	return s.GetUserMediaLibrarySettings(user.ID)
 }
 
-func (s *Service) ResetUserMediaLibraryPreferences(userID string) (*UserMediaLibrarySettings, error) {
+func (s *Service) ResetUserMediaLibraryPreferences(ctx context.Context, userID string) (*UserMediaLibrarySettings, error) {
 	user, group, _, _, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
@@ -466,21 +466,21 @@ func (s *Service) ResetUserMediaLibraryPreferences(userID string) (*UserMediaLib
 	if user.EmbyID == "" {
 		return nil, ErrUserEmbyNotBound
 	}
-	if err := s.ensureNoActiveUserTasks(user.ID); err != nil {
+	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return nil, err
 	}
 	if err := s.db.Where("user_id = ?", user.ID).Delete(&models.UserMediaLibraryPreference{}).Error; err != nil {
 		return nil, err
 	}
-	if err := s.applyPolicyOrRecordFailure(user, group.Key, "user_media_library_preferences_reset"); err != nil {
-		log.Printf("[Policy] 用户媒体库偏好已清除但 Emby 同步失败: userID=%s err=%v", user.ID, err)
+	if err := s.applyPolicyOrRecordFailure(ctx, user, group.Key, "user_media_library_preferences_reset"); err != nil {
+		logging.InfoCtx(ctx, "[Policy] 用户媒体库偏好已清除但 Emby 同步失败: userID=%s err=%v", user.ID, err)
 	}
 	return s.GetUserMediaLibrarySettings(user.ID)
 }
 
 // ApplyUserCurrentPolicy 立即对单个用户应用当前有效的 Emby Policy，并返回最新媒体库设置。
 // 若写 Emby 失败但失败状态已成功记账，仍返回 200 与最新状态，让前端能明确展示“同步失败”。
-func (s *Service) ApplyUserCurrentPolicy(userID, reason string) (*UserMediaLibrarySettings, error) {
+func (s *Service) ApplyUserCurrentPolicy(ctx context.Context, userID, reason string) (*UserMediaLibrarySettings, error) {
 	user, group, _, _, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
@@ -488,21 +488,21 @@ func (s *Service) ApplyUserCurrentPolicy(userID, reason string) (*UserMediaLibra
 	if user.EmbyID == "" {
 		return nil, ErrUserEmbyNotBound
 	}
-	if err := s.ensureNoActiveUserTasks(user.ID); err != nil {
+	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return nil, err
 	}
-	if err := s.ApplyEffectiveUserPolicy(user.ID, reason); err != nil {
+	if err := s.ApplyEffectiveUserPolicy(ctx, user.ID, reason); err != nil {
 		if recordErr := s.recordUserPolicySyncFailure(user, group.Key, reason, err); recordErr != nil {
 			return nil, recordErr
 		}
-		log.Printf("[Policy] 单用户 Emby Policy 同步失败但已记录状态: userID=%s reason=%s err=%v", user.ID, reason, err)
+		logging.InfoCtx(ctx, "[Policy] 单用户 Emby Policy 同步失败但已记录状态: userID=%s reason=%s err=%v", user.ID, reason, err)
 	}
 	return s.GetUserMediaLibrarySettings(user.ID)
 }
 
 // SyncUserMediaLibraryPreferencesFromEmby 将用户当前 Emby Policy 中的媒体库集合保存为个人偏好。
 // 只在用户所属分组模板范围内写入 preferences，不能借由 Emby 当前状态扩大分组权限。
-func (s *Service) SyncUserMediaLibraryPreferencesFromEmby(userID string) (*UserMediaLibrarySettings, error) {
+func (s *Service) SyncUserMediaLibraryPreferencesFromEmby(ctx context.Context, userID string) (*UserMediaLibrarySettings, error) {
 	user, group, libraries, _, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
@@ -510,7 +510,7 @@ func (s *Service) SyncUserMediaLibraryPreferencesFromEmby(userID string) (*UserM
 	if user.EmbyID == "" {
 		return nil, ErrUserEmbyNotBound
 	}
-	if err := s.ensureNoActiveUserTasks(user.ID); err != nil {
+	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return nil, err
 	}
 	libraryIDs, err := s.readCurrentUserPolicyLibraryIDs(user.EmbyID, planGroupLibraryIDs(libraries))
@@ -520,8 +520,8 @@ func (s *Service) SyncUserMediaLibraryPreferencesFromEmby(userID string) (*UserM
 	if err := s.replaceUserPreferences(user.ID, libraries, idSet(libraryIDs)); err != nil {
 		return nil, err
 	}
-	if err := s.applyPolicyOrRecordFailure(user, group.Key, "admin_user_media_library_preferences_sync_from_emby"); err != nil {
-		log.Printf("[Policy] 已从 Emby 同步用户媒体库偏好但重算 Policy 失败: userID=%s err=%v", user.ID, err)
+	if err := s.applyPolicyOrRecordFailure(ctx, user, group.Key, "admin_user_media_library_preferences_sync_from_emby"); err != nil {
+		logging.InfoCtx(ctx, "[Policy] 已从 Emby 同步用户媒体库偏好但重算 Policy 失败: userID=%s err=%v", user.ID, err)
 	}
 	return s.GetUserMediaLibrarySettings(user.ID)
 }
@@ -534,7 +534,7 @@ func (s *Service) GetTelegramMediaLibrarySettings(telegramID int64) (*UserMediaL
 	return s.GetUserMediaLibrarySettings(user.ID)
 }
 
-func (s *Service) ToggleTelegramMediaLibrary(telegramID int64, libraryID string) (*UserMediaLibrarySettings, error) {
+func (s *Service) ToggleTelegramMediaLibrary(ctx context.Context, telegramID int64, libraryID string) (*UserMediaLibrarySettings, error) {
 	user, group, libraries, preferences, err := s.loadTelegramLibraryContext(telegramID)
 	if err != nil {
 		return nil, err
@@ -542,7 +542,7 @@ func (s *Service) ToggleTelegramMediaLibrary(telegramID int64, libraryID string)
 	if user.EmbyID == "" {
 		return nil, ErrUserEmbyNotBound
 	}
-	if err := s.ensureNoActiveUserTasks(user.ID); err != nil {
+	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return nil, err
 	}
 	libraryID = strings.TrimSpace(libraryID)
@@ -565,18 +565,18 @@ func (s *Service) ToggleTelegramMediaLibrary(telegramID int64, libraryID string)
 	if err := s.replaceUserPreferences(user.ID, libraries, enabledSet); err != nil {
 		return nil, err
 	}
-	if err := s.applyPolicyOrRecordFailure(user, group.Key, "telegram_media_library_toggle"); err != nil {
-		log.Printf("[Policy] Telegram 媒体库偏好已保存但 Emby 同步失败: userID=%s err=%v", user.ID, err)
+	if err := s.applyPolicyOrRecordFailure(ctx, user, group.Key, "telegram_media_library_toggle"); err != nil {
+		logging.InfoCtx(ctx, "[Policy] Telegram 媒体库偏好已保存但 Emby 同步失败: userID=%s err=%v", user.ID, err)
 	}
 	return s.GetUserMediaLibrarySettings(user.ID)
 }
 
-func (s *Service) ResetTelegramMediaLibraryPreferences(telegramID int64) (*UserMediaLibrarySettings, error) {
+func (s *Service) ResetTelegramMediaLibraryPreferences(ctx context.Context, telegramID int64) (*UserMediaLibrarySettings, error) {
 	user, err := s.findUserByTelegramID(telegramID)
 	if err != nil {
 		return nil, err
 	}
-	return s.ResetUserMediaLibraryPreferences(user.ID)
+	return s.ResetUserMediaLibraryPreferences(ctx, user.ID)
 }
 
 func (s *Service) UpdateUserEmbyAccess(userID string, disabled bool) error {
@@ -601,7 +601,7 @@ func (s *Service) UpdateUserEmbyAccessWithContext(ctx context.Context, userID st
 	if err != nil {
 		return ErrUserTokenRevocation
 	}
-	log.Printf("[Policy] Emby 访问状态变更前已撤销登录 userID=%s disabled=%t reason=%s count=%d",
+	logging.InfoCtx(ctx, "[Policy] Emby 访问状态变更前已撤销登录 userID=%s disabled=%t reason=%s count=%d",
 		user.ID, disabled, reason, count)
 	if err := s.db.Model(&models.User{}).
 		Where("id = ?", user.ID).
@@ -615,18 +615,18 @@ func (s *Service) UpdateUserEmbyAccessWithContext(ctx context.Context, userID st
 	if err != nil {
 		return normalizePolicyError("解析用户有效分组失败", err)
 	}
-	if err := s.ApplyEffectiveUserPolicy(user.ID, "admin_emby_access_update"); err != nil {
+	if err := s.ApplyEffectiveUserPolicy(ctx, user.ID, "admin_emby_access_update"); err != nil {
 		if recordErr := s.recordUserPolicySyncFailure(&user, planGroupKey, "admin_emby_access_update", err); recordErr != nil {
 			return recordErr
 		}
-		log.Printf("[Policy] Emby 访问禁用意图已更新但 Policy 同步失败: userID=%s disabled=%t err=%v", user.ID, disabled, err)
+		logging.InfoCtx(ctx, "[Policy] Emby 访问禁用意图已更新但 Policy 同步失败: userID=%s disabled=%t err=%v", user.ID, disabled, err)
 	}
 	return nil
 }
 
 // RetryUserPolicySyncFailure 由管理员手动重试用户当前有效 Emby Policy 同步。
 // 失败任务保留为 failed 供后台识别；重试成功后由 ApplyEffectiveUserPolicy 统一收口旧失败任务。
-func (s *Service) RetryUserPolicySyncFailure(userID string) error {
+func (s *Service) RetryUserPolicySyncFailure(ctx context.Context, userID string) error {
 	var user models.User
 	if err := s.db.Where("id = ?", userID).First(&user).Error; err != nil {
 		return normalizePolicyError("读取用户失败", err)
@@ -634,7 +634,7 @@ func (s *Service) RetryUserPolicySyncFailure(userID string) error {
 	if user.EmbyID == "" {
 		return ErrUserEmbyNotBound
 	}
-	if err := s.ensureNoActiveUserTasks(user.ID); err != nil {
+	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return err
 	}
 	planGroupKey, err := resolveEffectivePlanGroupKey(s.db, user.PlanGroup)
@@ -642,7 +642,7 @@ func (s *Service) RetryUserPolicySyncFailure(userID string) error {
 		return normalizePolicyError("解析用户有效分组失败", err)
 	}
 	reason := "admin_user_policy_sync_retry"
-	if err := s.ApplyEffectiveUserPolicy(user.ID, reason); err != nil {
+	if err := s.ApplyEffectiveUserPolicy(ctx, user.ID, reason); err != nil {
 		if recordErr := s.recordUserPolicySyncFailure(&user, planGroupKey, reason, err); recordErr != nil {
 			return recordErr
 		}
@@ -702,7 +702,7 @@ func (s *Service) GetEmbyPolicySyncBatch(id string) (*EmbyPolicySyncBatchDetail,
 	return &detail, nil
 }
 
-func (s *Service) RetryFailedEmbyPolicySyncBatch(id string) (*EmbyPolicySyncBatchCreated, error) {
+func (s *Service) RetryFailedEmbyPolicySyncBatch(ctx context.Context, id string) (*EmbyPolicySyncBatchCreated, error) {
 	var tasks []models.EmbyPolicySyncTask
 	if err := actionableFailedBatchTasksQuery(s.db, id).
 		Select("tasks.*").
@@ -713,7 +713,7 @@ func (s *Service) RetryFailedEmbyPolicySyncBatch(id string) (*EmbyPolicySyncBatc
 		return s.buildBatchCreated(id)
 	}
 	for _, task := range tasks {
-		if err := s.ensureNoActiveUserTasks(task.UserID); err != nil {
+		if err := s.ensureNoActiveUserTasks(ctx, task.UserID); err != nil {
 			return nil, err
 		}
 	}
@@ -809,12 +809,12 @@ func (s *Service) BuildPlanGroupMediaLibrarySyncPreview(key string) (*MediaLibra
 }
 
 // ApplyPlanGroupMediaLibrarySync 将管理员确认的历史媒体库集合写入分组模板，并创建同步批次。
-func (s *Service) ApplyPlanGroupMediaLibrarySync(key string, req MediaLibrarySyncApplyRequest, createdBy *string) (*MediaLibrarySyncApplyResult, error) {
+func (s *Service) ApplyPlanGroupMediaLibrarySync(ctx context.Context, key string, req MediaLibrarySyncApplyRequest, createdBy *string) (*MediaLibrarySyncApplyResult, error) {
 	group, err := getPlanGroupByKey(s.db, key)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureNoActiveGroupTasks(group.Key); err != nil {
+	if err := s.ensureNoActiveGroupTasks(ctx, group.Key); err != nil {
 		return nil, err
 	}
 	options, err := s.GetAdminMediaLibraries()
@@ -1349,8 +1349,8 @@ func (s *Service) findUserByTelegramID(telegramID int64) (*models.User, error) {
 	return &user, nil
 }
 
-func (s *Service) ensureNoActiveGroupTasks(planGroupKey string) error {
-	if _, _, err := s.recoverStalePolicySyncTasks(context.Background(), defaultPolicySyncProcessingTTL); err != nil {
+func (s *Service) ensureNoActiveGroupTasks(ctx context.Context, planGroupKey string) error {
+	if _, _, err := s.recoverStalePolicySyncTasks(context.WithoutCancel(ctx), defaultPolicySyncProcessingTTL); err != nil {
 		return err
 	}
 	var count int64
@@ -1365,8 +1365,8 @@ func (s *Service) ensureNoActiveGroupTasks(planGroupKey string) error {
 	return nil
 }
 
-func (s *Service) ensureNoActiveUserTasks(userID string) error {
-	if _, _, err := s.recoverStalePolicySyncTasks(context.Background(), defaultPolicySyncProcessingTTL); err != nil {
+func (s *Service) ensureNoActiveUserTasks(ctx context.Context, userID string) error {
+	if _, _, err := s.recoverStalePolicySyncTasks(context.WithoutCancel(ctx), defaultPolicySyncProcessingTTL); err != nil {
 		return err
 	}
 	var count int64
@@ -1428,8 +1428,8 @@ func insertUserMediaLibraryPreferenceTx(tx *gorm.DB, preference *models.UserMedi
 	return tx.Select("id", "user_id", "library_id", "enabled").Create(preference)
 }
 
-func (s *Service) applyPolicyOrRecordFailure(user *models.User, planGroupKey, reason string) error {
-	if err := s.ApplyEffectiveUserPolicy(user.ID, reason); err != nil {
+func (s *Service) applyPolicyOrRecordFailure(ctx context.Context, user *models.User, planGroupKey, reason string) error {
+	if err := s.ApplyEffectiveUserPolicy(ctx, user.ID, reason); err != nil {
 		if recordErr := s.recordUserPolicySyncFailure(user, planGroupKey, reason, err); recordErr != nil {
 			return recordErr
 		}

@@ -1,13 +1,14 @@
 package entitlement
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -44,7 +45,7 @@ func Transfer(owned []Holding, source, target string) ([]Holding, error) {
 
 // TransferLocked atomically renames the grant and current-group projection under the caller's user lock.
 // History and access/expiry flags remain untouched; the caller synchronizes Policy after commit.
-func TransferLocked(tx *gorm.DB, user *models.User, source, target, key, actor string) error {
+func TransferLocked(ctx context.Context, tx *gorm.DB, user *models.User, source, target, key, actor string) error {
 	if key == "" || actor == "" {
 		return ErrInvalidHolding
 	}
@@ -102,6 +103,6 @@ func TransferLocked(tx *gorm.DB, user *models.User, source, target, key, actor s
 	if err = tx.Create(&models.EntitlementEvent{SourceKey: key, UserID: user.ID, Actor: actor, Reason: "admin_transfer", BeforeState: string(beforeJSON), AfterState: string(afterJSON)}).Error; err != nil {
 		return err
 	}
-	log.Printf("[Entitlement] 更换分组已写入事务 userId=%s sourceGroup=%s targetGroup=%s", user.ID, source, target)
+	logging.InfoCtx(ctx, "[Entitlement] 更换分组已写入事务 userId=%s sourceGroup=%s targetGroup=%s", user.ID, source, target)
 	return nil
 }

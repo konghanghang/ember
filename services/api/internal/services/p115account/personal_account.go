@@ -2,11 +2,11 @@ package p115account
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -76,7 +76,7 @@ func (s *Service) CreatePersonalAccount(ctx context.Context, ownerUserID, cookie
 	}
 	ciphertext, err := s.cipher.Encrypt(cookie)
 	if err != nil {
-		log.Printf("[P115Account] 个人 Cookie 加密失败 ownerUserId=%s errorType=%T", ownerUserID, err)
+		logging.InfoCtx(ctx, "[P115Account] 个人 Cookie 加密失败 ownerUserId=%s errorType=%T", ownerUserID, err)
 		return nil, err
 	}
 	account := &models.P115Account{
@@ -93,7 +93,7 @@ func (s *Service) CreatePersonalAccount(ctx context.Context, ownerUserID, cookie
 	if err := s.store.Create(ctx, account); err != nil {
 		return nil, err
 	}
-	log.Printf("[P115Account] 个人账号已创建 accountId=%s ownerUserId=%s status=%s", account.ID, ownerUserID, account.Status)
+	logging.InfoCtx(ctx, "[P115Account] 个人账号已创建 accountId=%s ownerUserId=%s status=%s", account.ID, ownerUserID, account.Status)
 	return personalAccountSummary(account), nil
 }
 

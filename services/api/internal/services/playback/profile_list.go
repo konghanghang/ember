@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -92,7 +92,7 @@ func (s *UserPlaybackProfileService) GetUserProfilesOverview(ctx context.Context
 	if err != nil {
 		return nil, err
 	}
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackProfileOverview] start range=%s keyword=%q sortBy=%s sortOrder=%s page=%d pageSize=%d filteredPlaybackUsers=%d keywordMiss=%t",
 		query.rangeValue,
 		query.keyword,
@@ -104,7 +104,7 @@ func (s *UserPlaybackProfileService) GetUserProfilesOverview(ctx context.Context
 		query.keywordMiss,
 	)
 	if query.keywordMiss {
-		log.Printf("[PlaybackProfileOverview] keyword miss range=%s keyword=%q cost=%s", query.rangeValue, query.keyword, time.Since(startedAt))
+		logging.InfoCtx(ctx, "[PlaybackProfileOverview] keyword miss range=%s keyword=%q cost=%s", query.rangeValue, query.keyword, time.Since(startedAt))
 		return &PlaybackProfileListResponse{
 			Data:     []PlaybackProfileListItem{},
 			Total:    0,
@@ -116,16 +116,16 @@ func (s *UserPlaybackProfileService) GetUserProfilesOverview(ctx context.Context
 
 	totalRows, err := s.countPlaybackProfileOverviewRows(query.playbackUserIDs, query.startAt, query.endAt)
 	if err != nil {
-		log.Printf("[PlaybackProfileOverview] playback query failed range=%s keyword=%q err=%v", query.rangeValue, query.keyword, err)
+		logging.InfoCtx(ctx, "[PlaybackProfileOverview] playback query failed range=%s keyword=%q err=%v", query.rangeValue, query.keyword, err)
 		return nil, fmt.Errorf("%w: %v", ErrPlaybackHistoryQueryFailed, err)
 	}
 	if totalRows > maxPlaybackProfileOverviewRows {
 		return nil, ErrPlaybackProfileOverviewTooLarge
 	}
 
-	aggregateRows, err := s.loadPlaybackProfileOverviewAggregateRows(query.playbackUserIDs, query.startAt, query.endAt)
+	aggregateRows, err := s.loadPlaybackProfileOverviewAggregateRows(ctx, query.playbackUserIDs, query.startAt, query.endAt)
 	if err != nil {
-		log.Printf("[PlaybackProfileOverview] aggregate query failed range=%s keyword=%q err=%v", query.rangeValue, query.keyword, err)
+		logging.InfoCtx(ctx, "[PlaybackProfileOverview] aggregate query failed range=%s keyword=%q err=%v", query.rangeValue, query.keyword, err)
 		if errors.Is(err, ErrPlaybackHistorySchemaUnsupported) {
 			return nil, err
 		}
@@ -145,7 +145,7 @@ func (s *UserPlaybackProfileService) GetUserProfilesOverview(ctx context.Context
 
 	offset := (query.page - 1) * query.pageSize
 	if offset >= len(items) {
-		log.Printf(
+		logging.InfoCtx(ctx,
 			"[PlaybackProfileOverview] done range=%s keyword=%q rows=%d mappedUsers=%d overviewUsers=%d page=%d pageSize=%d returned=0 cost=%s",
 			query.rangeValue,
 			query.keyword,
@@ -178,9 +178,9 @@ func (s *UserPlaybackProfileService) GetUserProfilesOverview(ctx context.Context
 		}
 	}
 	if len(pagePlaybackUserIDs) > 0 {
-		pageRows, pageRowsErr := s.loadPlaybackProfileRowsForOverviewPage(pagePlaybackUserIDs, query.startAt, query.endAt)
+		pageRows, pageRowsErr := s.loadPlaybackProfileRowsForOverviewPage(ctx, pagePlaybackUserIDs, query.startAt, query.endAt)
 		if pageRowsErr != nil {
-			log.Printf("[PlaybackProfileOverview] page enrichment failed range=%s keyword=%q page=%d pageSize=%d err=%v", query.rangeValue, query.keyword, query.page, query.pageSize, pageRowsErr)
+			logging.InfoCtx(ctx, "[PlaybackProfileOverview] page enrichment failed range=%s keyword=%q page=%d pageSize=%d err=%v", query.rangeValue, query.keyword, query.page, query.pageSize, pageRowsErr)
 			if errors.Is(pageRowsErr, ErrPlaybackHistorySchemaUnsupported) {
 				return nil, pageRowsErr
 			}
@@ -196,7 +196,7 @@ func (s *UserPlaybackProfileService) GetUserProfilesOverview(ctx context.Context
 		PageSize: query.pageSize,
 		Summary:  summary,
 	}
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackProfileOverview] done range=%s keyword=%q rows=%d mappedUsers=%d overviewUsers=%d page=%d pageSize=%d returned=%d cost=%s",
 		query.rangeValue,
 		query.keyword,
@@ -312,7 +312,7 @@ func (s *UserPlaybackProfileService) findUsersByKeyword(ctx context.Context, key
 		Find(&users).Error; err != nil {
 		return nil, fmt.Errorf("查询用户失败: %w", err)
 	}
-	log.Printf("[PlaybackProfileOverview] keyword matched keyword=%q users=%d", keyword, len(users))
+	logging.InfoCtx(ctx, "[PlaybackProfileOverview] keyword matched keyword=%q users=%d", keyword, len(users))
 	return users, nil
 }
 
@@ -334,7 +334,7 @@ WHERE %s
 	return totalRows, nil
 }
 
-func (s *UserPlaybackProfileService) loadPlaybackProfileOverviewAggregateRows(playbackUserIDs []string, startAt *time.Time, endAt *time.Time) ([]playbackProfileOverviewAggregateRow, error) {
+func (s *UserPlaybackProfileService) loadPlaybackProfileOverviewAggregateRows(ctx context.Context, playbackUserIDs []string, startAt *time.Time, endAt *time.Time) ([]playbackProfileOverviewAggregateRow, error) {
 	whereClause := buildPlaybackProfileOverviewWhereClause(playbackUserIDs, startAt, endAt)
 	localDateExpr := playbackSQLiteLocalDateExpr("DateCreated")
 	querySQL := fmt.Sprintf(`
@@ -358,11 +358,11 @@ GROUP BY UserId
 	if err != nil {
 		return nil, fmt.Errorf("解析用户画像总览聚合结果失败: %w", err)
 	}
-	log.Printf("[PlaybackProfileOverview] aggregate rows loaded rangeStart=%s rangeEnd=%s filterUsers=%d aggregateUsers=%d", formatOptionalTime(startAt), formatOptionalTime(endAt), len(playbackUserIDs), len(rows))
+	logging.InfoCtx(ctx, "[PlaybackProfileOverview] aggregate rows loaded rangeStart=%s rangeEnd=%s filterUsers=%d aggregateUsers=%d", formatOptionalTime(startAt), formatOptionalTime(endAt), len(playbackUserIDs), len(rows))
 	return rows, nil
 }
 
-func (s *UserPlaybackProfileService) loadPlaybackProfileRowsForOverviewPage(playbackUserIDs []string, startAt *time.Time, endAt *time.Time) ([]playbackActivityRow, error) {
+func (s *UserPlaybackProfileService) loadPlaybackProfileRowsForOverviewPage(ctx context.Context, playbackUserIDs []string, startAt *time.Time, endAt *time.Time) ([]playbackActivityRow, error) {
 	whereClause := buildPlaybackProfileOverviewWhereClause(playbackUserIDs, startAt, endAt)
 
 	detailResp, err := s.queryPlaybackStats(fmt.Sprintf(`
@@ -397,7 +397,7 @@ ORDER BY DateCreated DESC
 	if err != nil {
 		return nil, fmt.Errorf("解析用户画像总览页明细失败: %w", err)
 	}
-	log.Printf("[PlaybackProfileOverview] page rows loaded rangeStart=%s rangeEnd=%s filterUsers=%d rows=%d", formatOptionalTime(startAt), formatOptionalTime(endAt), len(playbackUserIDs), len(rows))
+	logging.InfoCtx(ctx, "[PlaybackProfileOverview] page rows loaded rangeStart=%s rangeEnd=%s filterUsers=%d rows=%d", formatOptionalTime(startAt), formatOptionalTime(endAt), len(playbackUserIDs), len(rows))
 	return rows, nil
 }
 
@@ -521,7 +521,7 @@ func (s *UserPlaybackProfileService) loadLocalUsersForOverview(ctx context.Conte
 			userMap[trimmedID] = user
 		}
 	}
-	log.Printf("[PlaybackProfileOverview] mapped local users identifiers=%d users=%d mapKeys=%d", len(identifiers), len(users), len(userMap))
+	logging.InfoCtx(ctx, "[PlaybackProfileOverview] mapped local users identifiers=%d users=%d mapKeys=%d", len(identifiers), len(users), len(userMap))
 
 	return userMap, nil
 }

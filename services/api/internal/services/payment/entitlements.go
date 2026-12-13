@@ -3,12 +3,12 @@ package payment
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
@@ -70,7 +70,7 @@ func (s *PaymentService) SetEntitlementRanks(ctx context.Context, req SetEntitle
 				return err
 			}
 			if changed {
-				if err := policypkg.EnqueueUserPolicySyncTx(tx, &users[i], "entitlement_rank_changed"); err != nil {
+				if err := policypkg.EnqueueUserPolicySyncTx(ctx, tx, &users[i], "entitlement_rank_changed"); err != nil {
 					return err
 				}
 				changedUsers = append(changedUsers, users[i].ID)
@@ -82,8 +82,8 @@ func (s *PaymentService) SetEntitlementRanks(ctx context.Context, req SetEntitle
 		return err
 	}
 	for _, id := range changedUsers {
-		if err := policypkg.NewService(s.embyService).ProcessPendingUserPolicySync(context.Background(), id); err != nil {
-			log.Printf("[Entitlement] 等级变更同步失败 userId=%s err=%v", id, err)
+		if err := policypkg.NewService(s.embyService).ProcessPendingUserPolicySync(context.WithoutCancel(ctx), id); err != nil {
+			logging.InfoCtx(ctx, "[Entitlement] 等级变更同步失败 userId=%s err=%v", id, err)
 		}
 	}
 	return nil
@@ -123,10 +123,10 @@ func (s *PaymentService) ResolvePayment(ctx context.Context, id, actor string, r
 			return ErrManualResolutionInvalid
 		}
 		if req.Resolution == "compensation" {
-			if err := entitlementpkg.GrantLocked(tx, &user, req.Benefits, "payment-resolution:"+id, actor, time.Now(), location); err != nil {
+			if err := entitlementpkg.GrantLocked(ctx, tx, &user, req.Benefits, "payment-resolution:"+id, actor, time.Now(), location); err != nil {
 				return err
 			}
-			if err := policypkg.EnqueueUserPolicySyncTx(tx, &user, "payment_manual_compensation"); err != nil {
+			if err := policypkg.EnqueueUserPolicySyncTx(ctx, tx, &user, "payment_manual_compensation"); err != nil {
 				return err
 			}
 			changed = true

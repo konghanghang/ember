@@ -1,8 +1,8 @@
 package handlers
 
 import (
+	"context"
 	"crypto/sha256"
-	"log"
 	"math"
 	"net/http"
 	"strconv"
@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 const (
@@ -59,7 +60,7 @@ func newAuthWindowLimiter(name string, limit int, window time.Duration) *authFai
 
 // reserve 在校验凭证前占用一次失败名额，防止并发请求越过上限；超限时返回剩余等待时间。
 // 校验结果不是凭证错误时，调用方必须 release。
-func (l *authFailureLimiter) reserve(key authFailureKey, clientIP string) (time.Duration, bool) {
+func (l *authFailureLimiter) reserve(ctx context.Context, key authFailureKey, clientIP string) (time.Duration, bool) {
 	if l == nil {
 		return 0, true
 	}
@@ -76,7 +77,7 @@ func (l *authFailureLimiter) reserve(key authFailureKey, clientIP string) (time.
 	if entry.count >= l.limit {
 		if !entry.logged {
 			entry.logged = true
-			log.Printf("[AuthLimit] 失败次数超限 scope=%s clientIP=%s limit=%d", l.name, clientIP, l.limit)
+			logging.InfoCtx(ctx, "[AuthLimit] 失败次数超限 scope=%s clientIP=%s limit=%d", l.name, clientIP, l.limit)
 		}
 		return entry.expiresAt.Sub(now), false
 	}

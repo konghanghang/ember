@@ -53,7 +53,7 @@ func (s *gormAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, own
 		return nil, policy, ErrAccountUnavailable
 	}
 	if err != nil {
-		return nil, policy, safeP115AccountStoreError("resolve_playback_route_metadata", err)
+		return nil, policy, safeP115AccountStoreError(ctx, "resolve_playback_route_metadata", err)
 	}
 	return account, policy, nil
 }
@@ -68,7 +68,7 @@ func (s *gormAccountStore) GetPersonalPlaybackMetadata(ctx context.Context, owne
 		return nil, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("get_personal_playback_metadata", err)
+		return nil, safeP115AccountStoreError(ctx, "get_personal_playback_metadata", err)
 	}
 	return &account, nil
 }
@@ -104,7 +104,7 @@ func (s *gormAccountStore) AcquirePlaybackRoute(ctx context.Context, route Playb
 		return nil, ErrRuntimeStateChanged
 	}
 	if err != nil {
-		return nil, safeP115AccountStoreError("acquire_playback_route", err)
+		return nil, safeP115AccountStoreError(ctx, "acquire_playback_route", err)
 	}
 	return &account, nil
 }

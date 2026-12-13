@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -50,7 +50,7 @@ func (s *Service) SetCleanupCapacity(ctx context.Context, accountID string, capa
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[P115Account] 容量上限已更新 accountId=%s capacityGb=%s", account.ID, capacityLogValue(capacityGB))
+	logging.InfoCtx(ctx, "[P115Account] 容量上限已更新 accountId=%s capacityGb=%s", account.ID, capacityLogValue(capacityGB))
 	return s.accountSummary(ctx, updated), nil
 }
 
@@ -71,7 +71,7 @@ func (s *Service) SetPersonalCleanupCapacity(ctx context.Context, ownerUserID st
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[P115Account] 个人容量上限已更新 accountId=%s ownerUserId=%s capacityGb=%s", account.ID, ownerUserID, capacityLogValue(capacityGB))
+	logging.InfoCtx(ctx, "[P115Account] 个人容量上限已更新 accountId=%s ownerUserId=%s capacityGb=%s", account.ID, ownerUserID, capacityLogValue(capacityGB))
 	summary := personalAccountSummary(updated)
 	summary.TransferUsageBytes = s.readTransferUsage(ctx, updated)
 	return summary, nil
@@ -87,7 +87,7 @@ func (s *Service) LoadCleanupCredential(ctx context.Context, accountID string) (
 		account.Status != models.P115AccountStatusActive {
 		return ActiveAccountCredential{}, ErrAccountUnavailable
 	}
-	return s.activeCredentialFromAccount(models.P115AccountRolePlayback, account)
+	return s.activeCredentialFromAccount(ctx, models.P115AccountRolePlayback, account)
 }
 
 // PlaybackAccountBusy 读取 Redis 租约判断账号当前是否有预留或活跃播放；读取失败返回 ErrPlaybackUsageUnavailable。
@@ -114,7 +114,7 @@ func (s *Service) readTransferUsage(ctx context.Context, account *models.P115Acc
 	}
 	bytes, err := s.transferUsage(ctx, account.ID, strings.TrimSpace(*account.TargetParentID))
 	if err != nil {
-		log.Printf("[P115Account] 转存占用读取失败 accountId=%s errorType=%T", account.ID, err)
+		logging.InfoCtx(ctx, "[P115Account] 转存占用读取失败 accountId=%s errorType=%T", account.ID, err)
 		return nil
 	}
 	return &bytes

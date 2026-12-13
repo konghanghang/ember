@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"context"
+
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +41,7 @@ func TestAuthFailureLimiterConcurrentReserve(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, ok := limiter.reserve(authFailureIPKey("ip"), "ip"); ok {
+			if _, ok := limiter.reserve(context.Background(), authFailureIPKey("ip"), "ip"); ok {
 				atomic.AddInt32(&allowed, 1)
 			}
 		}()
@@ -57,20 +59,20 @@ func TestAuthFailureLimiterWindowReleaseAndCapacity(t *testing.T) {
 	limiter.now = func() time.Time { return now }
 	limiter.maxKeys = 2
 	key := authFailureIPKey("a")
-	limiter.reserve(key, "a")
-	if wait, ok := limiter.reserve(key, "a"); ok || wait != authFailureWindow {
+	limiter.reserve(context.Background(), key, "a")
+	if wait, ok := limiter.reserve(context.Background(), key, "a"); ok || wait != authFailureWindow {
 		t.Fatalf("ok=%t wait=%s", ok, wait)
 	}
 	limiter.release(key)
-	if _, ok := limiter.reserve(key, "a"); !ok {
+	if _, ok := limiter.reserve(context.Background(), key, "a"); !ok {
 		t.Fatal("released slot must be reusable")
 	}
 	now = now.Add(authFailureWindow)
-	if _, ok := limiter.reserve(key, "a"); !ok {
+	if _, ok := limiter.reserve(context.Background(), key, "a"); !ok {
 		t.Fatal("expired window must reset")
 	}
 	for _, ip := range []string{"b", "c", "d"} {
-		limiter.reserve(authFailureIPKey(ip), ip)
+		limiter.reserve(context.Background(), authFailureIPKey(ip), ip)
 	}
 	if len(limiter.entries) > 2 {
 		t.Fatalf("entries=%d, want <= 2", len(limiter.entries))
@@ -84,7 +86,7 @@ func TestLoginFailureLimits(t *testing.T) {
 	handler := &AuthHandler{
 		loginIPUserLimiter: newAuthFailureLimiter("login_ip_user", loginIPUserFailureLimit),
 		loginIPLimiter:     newAuthFailureLimiter("login_ip", loginIPFailureLimit),
-		loginFn: func(*authpkg.LoginRequest) (*authpkg.LoginResponse, error) {
+		loginFn: func(context.Context, *authpkg.LoginRequest) (*authpkg.LoginResponse, error) {
 			if outcome != nil {
 				return nil, outcome
 			}
@@ -130,7 +132,7 @@ func TestResetCodeFailureLimit(t *testing.T) {
 	outcome := errors.New("internal")
 	handler := &AuthHandler{
 		resetCodeIPLimiter: newAuthFailureLimiter("reset_ip", resetCodeIPFailureLimit),
-		resetPasswordFn:    func(*userpkg.ResetPasswordByCodeRequest) error { return outcome },
+		resetPasswordFn:    func(context.Context, *userpkg.ResetPasswordByCodeRequest) error { return outcome },
 	}
 	reset := func() int {
 		return limitedRequest(handler.ResetPasswordByCode, `{"email":"demo@example.com","code":"000000","newPassword":"new-password"}`).Code
@@ -160,7 +162,7 @@ func TestRegisterSuccessLimit(t *testing.T) {
 	calls := 0
 	handler := &AuthHandler{
 		registerIPLimiter: limiter,
-		registerFn: func(*authpkg.RegisterUserRequest) (*authpkg.RegisterUserResponse, error) {
+		registerFn: func(context.Context, *authpkg.RegisterUserRequest) (*authpkg.RegisterUserResponse, error) {
 			calls++
 			if outcome != nil {
 				return nil, outcome

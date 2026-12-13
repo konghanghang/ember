@@ -3,7 +3,6 @@ package media
 import (
 	"context"
 	"errors"
-	"log"
 	"os"
 	"strconv"
 	"strings"
@@ -12,6 +11,7 @@ import (
 
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // latestCacheEntry 最近入库缓存条目
@@ -130,8 +130,8 @@ func (s *MediaService) GetPoster(_ context.Context, itemID string, maxHeight int
 
 // EnsureLatestItemVisible 校验 item 是否出现在当前用户可见的最近入库列表中。
 // 这是用户侧海报代理的最小权限边界：只允许拉取当前页面已经暴露给该用户的最近入库条目。
-func (s *MediaService) EnsureLatestItemVisible(embyUserID string, itemType string, itemID string) error {
-	items, err := s.GetLatestItems(embyUserID, itemType, s.latestCacheLimit)
+func (s *MediaService) EnsureLatestItemVisible(ctx context.Context, embyUserID string, itemType string, itemID string) error {
+	items, err := s.GetLatestItems(ctx, embyUserID, itemType, s.latestCacheLimit)
 	if err != nil {
 		return err
 	}
@@ -187,7 +187,7 @@ func (s *MediaService) GetMediaStats() (*embyint.MediaStats, error) {
 }
 
 // GetLatestItems 获取最近入库项（带 singleflight + 分桶缓存）
-func (s *MediaService) GetLatestItems(embyUserID string, itemType string, limit int) ([]embyint.EmbyItem, error) {
+func (s *MediaService) GetLatestItems(ctx context.Context, embyUserID string, itemType string, limit int) ([]embyint.EmbyItem, error) {
 	if limit <= 0 {
 		limit = 20
 	}
@@ -242,7 +242,7 @@ func (s *MediaService) GetLatestItems(embyUserID string, itemType string, limit 
 	// 固定拉取 latestCacheLimit 条，再按需截断，避免"按 limit 缓存"导致的特殊情况
 	items, err := s.embyService.GetLatestItems(refreshOwnerID, itemType, s.latestCacheLimit)
 	if err == nil {
-		items = dedupeLatestItems(items)
+		items = dedupeLatestItems(ctx, items)
 		ownerID := refreshOwnerID
 		s.latestMu.Lock()
 		if ok && entry != nil && entry.ownerID != "" {
@@ -280,7 +280,7 @@ func (s *MediaService) GetLatestItems(embyUserID string, itemType string, limit 
 // dedupeLatestItems 按 ID 或更精确的兜底特征去重。
 // ID 非空时优先使用 ID；否则组合 Type/Name/Year/DateCreated/ChildCount/PrimaryImageTag，
 // 尽量避免同名同年但实际是不同条目的资源被误去重。
-func dedupeLatestItems(items []embyint.EmbyItem) []embyint.EmbyItem {
+func dedupeLatestItems(ctx context.Context, items []embyint.EmbyItem) []embyint.EmbyItem {
 	if len(items) <= 1 {
 		return items
 	}
@@ -300,7 +300,7 @@ func dedupeLatestItems(items []embyint.EmbyItem) []embyint.EmbyItem {
 				primaryImageTag(item.ImageTags)
 		}
 		if _, exists := seen[key]; exists {
-			log.Printf("[Media] 去重最近入库重复项: type=%s key=%s name=%q id=%s", item.Type, key, item.Name, item.ID)
+			logging.InfoCtx(ctx, "[Media] 去重最近入库重复项: type=%s key=%s name=%q id=%s", item.Type, key, item.Name, item.ID)
 			continue
 		}
 		seen[key] = struct{}{}

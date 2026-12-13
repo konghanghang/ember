@@ -5,12 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -102,7 +102,7 @@ func (s *TransferTaskService) List(ctx context.Context, query TransferTaskQuery)
 
 	var total int64
 	if err := filter.apply(s.database(ctx).Model(&models.PlaybackTransferTask{})).Count(&total).Error; err != nil {
-		return nil, storeError("count", err)
+		return nil, storeError(ctx, "count", err)
 	}
 
 	var tasks []models.PlaybackTransferTask
@@ -112,7 +112,7 @@ func (s *TransferTaskService) List(ctx context.Context, query TransferTaskQuery)
 		page = page.Offset(offset)
 	}
 	if err := page.Find(&tasks).Error; err != nil {
-		return nil, storeError("list", err)
+		return nil, storeError(ctx, "list", err)
 	}
 
 	aliases, err := s.accountAliases(ctx, tasks)
@@ -141,7 +141,7 @@ func (s *TransferTaskService) FailureSummary(ctx context.Context, query Transfer
 		Group(codeExpr).Order("count DESC, code ASC").
 		Scan(&out).Error
 	if err != nil {
-		return nil, storeError("failure_summary", err)
+		return nil, storeError(ctx, "failure_summary", err)
 	}
 	return out, nil
 }
@@ -237,7 +237,7 @@ func (s *TransferTaskService) accountAliases(ctx context.Context, tasks []models
 		Alias string
 	}
 	if err := s.database(ctx).Model(&models.P115Account{}).Select("id, alias").Where("id IN ?", ids).Scan(&rows).Error; err != nil {
-		return nil, storeError("account_aliases", err)
+		return nil, storeError(ctx, "account_aliases", err)
 	}
 	for _, row := range rows {
 		aliases[row.ID] = row.Alias
@@ -264,7 +264,7 @@ func toTransferTaskItem(task models.PlaybackTransferTask, aliases map[string]str
 }
 
 // storeError 记录操作名与底层错误，对外只返回固定错误。
-func storeError(operation string, err error) error {
-	log.Printf("[P115Ops] transfer task query failed: op=%s err=%v", operation, err)
+func storeError(ctx context.Context, operation string, err error) error {
+	logging.InfoCtx(ctx, "[P115Ops] transfer task query failed: op=%s err=%v", operation, err)
 	return fmt.Errorf("%w: %s", ErrTransferTaskStoreUnavailable, operation)
 }

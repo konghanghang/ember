@@ -10,6 +10,7 @@ import (
 	"time"
 
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/p115account"
 )
@@ -325,7 +326,7 @@ func TestServiceResolveReportsRuntimeSuccessForBothAccounts(t *testing.T) {
 	provider.searchResults = [][]p115integration.File{{provider.targetFile}}
 	service := newServiceWithDependencies(fakeAccountLoader{health: health}, provider, &fakeTaskStore{}, &fakeTaskLocker{})
 
-	result, err := service.Resolve(context.Background(), fixtureResolveRequest())
+	result, err := service.Resolve(logging.WithTraceID(t.Context(), "health-test"), fixtureResolveRequest())
 	if err != nil {
 		t.Fatalf("Resolve() error = %v", err)
 	}
@@ -333,8 +334,8 @@ func TestServiceResolveReportsRuntimeSuccessForBothAccounts(t *testing.T) {
 		t.Fatal("Resolve() returned empty URL")
 	}
 	want := []runtimeHealthEvent{
-		{accountID: "playback_account", role: models.P115AccountRolePlayback, outcome: p115account.RuntimeHealthSucceeded},
-		{accountID: "source_account", role: models.P115AccountRoleSource, outcome: p115account.RuntimeHealthSucceeded},
+		{traceID: "health-test", accountID: "playback_account", role: models.P115AccountRolePlayback, outcome: p115account.RuntimeHealthSucceeded},
+		{traceID: "health-test", accountID: "source_account", role: models.P115AccountRoleSource, outcome: p115account.RuntimeHealthSucceeded},
 	}
 	if !reflect.DeepEqual(health.events, want) {
 		t.Fatalf("runtime health events = %+v, want %+v", health.events, want)
@@ -534,7 +535,7 @@ func (loader fakeAccountLoader) LoadActiveCredentialByRole(_ context.Context, ro
 }
 
 func (loader fakeAccountLoader) ReportRuntimeHealth(
-	_ context.Context,
+	ctx context.Context,
 	account p115account.ActiveAccountCredential,
 	outcome p115account.RuntimeHealthOutcome,
 ) error {
@@ -542,6 +543,7 @@ func (loader fakeAccountLoader) ReportRuntimeHealth(
 		return nil
 	}
 	loader.health.events = append(loader.health.events, runtimeHealthEvent{
+		traceID:   logging.TraceID(ctx),
 		accountID: account.Credential.AccountID,
 		role:      account.Role,
 		outcome:   outcome,
@@ -550,6 +552,7 @@ func (loader fakeAccountLoader) ReportRuntimeHealth(
 }
 
 type runtimeHealthEvent struct {
+	traceID   string
 	accountID string
 	role      models.P115AccountRole
 	outcome   p115account.RuntimeHealthOutcome
@@ -741,7 +744,7 @@ type fakeTaskLock struct {
 	release func()
 }
 
-func (lock fakeTaskLock) Release() error {
+func (lock fakeTaskLock) Release(context.Context) error {
 	lock.release()
 	return nil
 }

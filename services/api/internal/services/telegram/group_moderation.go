@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	neturl "net/url"
 	"regexp"
 	"strings"
@@ -17,6 +16,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	authpkg "github.com/konghang/ember/backend/internal/services/auth"
 	"gorm.io/gorm"
@@ -345,11 +345,11 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 		}
 		tgUser, err := authpkg.VerifyTelegramWebAppInitData(initData, botToken, now)
 		if err != nil {
-			log.Printf("[GroupVerify] initData 验签失败 verificationId=%s userId=%d err=%v", record.ID, record.TelegramUserID, err)
+			logging.InfoCtx(ctx, "[GroupVerify] initData 验签失败 verificationId=%s userId=%d err=%v", record.ID, record.TelegramUserID, err)
 			return ErrGroupVerificationInitData
 		}
 		if tgUser.ID != record.TelegramUserID {
-			log.Printf("[GroupVerify] initData 用户不匹配 verificationId=%s expected=%d actual=%d", record.ID, record.TelegramUserID, tgUser.ID)
+			logging.InfoCtx(ctx, "[GroupVerify] initData 用户不匹配 verificationId=%s expected=%d actual=%d", record.ID, record.TelegramUserID, tgUser.ID)
 			return ErrGroupVerificationUserMismatch
 		}
 	}
@@ -367,7 +367,7 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 		ExpectedAction:   turnstileGroupVerifyAction,
 		ExpectedHostname: expectedHostname,
 	}); err != nil {
-		log.Printf("[GroupVerify] Turnstile 校验失败 verificationId=%s userId=%d err=%v", record.ID, record.TelegramUserID, err)
+		logging.InfoCtx(ctx, "[GroupVerify] Turnstile 校验失败 verificationId=%s userId=%d err=%v", record.ID, record.TelegramUserID, err)
 		return ErrGroupVerificationTurnstile
 	}
 
@@ -394,8 +394,8 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 			DisplayName:     record.TelegramDisplayName,
 			PromptMessageID: record.PromptMessageID,
 		}); err != nil {
-			reverted := s.revertVerificationToPending(record.ID, models.TelegramGroupVerifyStatusPassed, now)
-			log.Printf("[GroupVerify] 回调 Bot 解禁失败 verificationId=%s chatId=%d userId=%d reverted=%t err=%v", record.ID, record.ChatID, record.TelegramUserID, reverted, err)
+			reverted := s.revertVerificationToPending(ctx, record.ID, models.TelegramGroupVerifyStatusPassed, now)
+			logging.InfoCtx(ctx, "[GroupVerify] 回调 Bot 解禁失败 verificationId=%s chatId=%d userId=%d reverted=%t err=%v", record.ID, record.ChatID, record.TelegramUserID, reverted, err)
 			return ErrGroupVerificationSyncFailed
 		}
 	}
@@ -480,7 +480,7 @@ func (s *GroupModerationService) ResolveGroupVerification(req ResolveGroupVerifi
 }
 
 // ProcessExpiredGroupVerifications 扫描并处置已超时的 pending 入群验证记录。
-func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Context) (int, error) {
+func (s *GroupModerationService) ProcessExpiredGroupVerifications(ctx context.Context) (int, error) {
 	now := s.nowFn().UTC()
 	var expired []models.TelegramGroupVerification
 	if err := s.getDB().
@@ -515,7 +515,7 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Cont
 				"updated_at":  now,
 			})
 		if updateRes.Error != nil {
-			log.Printf("[GroupVerify] 标记超时状态失败 verificationId=%s err=%v", item.ID, updateRes.Error)
+			logging.InfoCtx(ctx, "[GroupVerify] 标记超时状态失败 verificationId=%s err=%v", item.ID, updateRes.Error)
 			continue
 		}
 		if updateRes.RowsAffected == 0 {
@@ -523,7 +523,7 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Cont
 		}
 
 		if s.notifier != nil {
-			if err := s.notifier.NotifyGroupVerifyExpire(context.TODO(), notifier.GroupVerifyExpireRequest{
+			if err := s.notifier.NotifyGroupVerifyExpire(context.WithoutCancel(ctx), notifier.GroupVerifyExpireRequest{
 				VerificationID:  item.ID,
 				ChatID:          item.ChatID,
 				TelegramUserID:  item.TelegramUserID,
@@ -531,8 +531,8 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Cont
 				Action:          action,
 				BanSeconds:      banSeconds,
 			}); err != nil {
-				willRetry := s.requeueExpiredVerification(item, targetStatus, now)
-				log.Printf("[GroupVerify] 回调 Bot 超时清理失败 verificationId=%s chatId=%d userId=%d action=%s willRetry=%t err=%v",
+				willRetry := s.requeueExpiredVerification(ctx, item, targetStatus, now)
+				logging.InfoCtx(ctx, "[GroupVerify] 回调 Bot 超时清理失败 verificationId=%s chatId=%d userId=%d action=%s willRetry=%t err=%v",
 					item.ID, item.ChatID, item.TelegramUserID, action, willRetry, err)
 				continue
 			}
@@ -563,15 +563,15 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(_ context.Cont
 
 // requeueExpiredVerification 在 Bot 处置失败时把记录退回 pending，交给下一轮扫描重试。
 // 超过重试窗口后保留超时终态不再重试，避免 Bot 长期不可用时无限重扫；返回是否已退回。
-func (s *GroupModerationService) requeueExpiredVerification(item models.TelegramGroupVerification, expiredStatus string, now time.Time) bool {
+func (s *GroupModerationService) requeueExpiredVerification(ctx context.Context, item models.TelegramGroupVerification, expiredStatus string, now time.Time) bool {
 	if now.Sub(item.ExpiresAt) >= groupVerifyExpireRetryWindow {
 		return false
 	}
-	return s.revertVerificationToPending(item.ID, expiredStatus, now)
+	return s.revertVerificationToPending(ctx, item.ID, expiredStatus, now)
 }
 
 // revertVerificationToPending 在 Bot 回调失败时把记录从 fromStatus 条件退回 pending；返回是否已退回。
-func (s *GroupModerationService) revertVerificationToPending(id string, fromStatus string, now time.Time) bool {
+func (s *GroupModerationService) revertVerificationToPending(ctx context.Context, id string, fromStatus string, now time.Time) bool {
 	updateRes := s.getDB().Model(&models.TelegramGroupVerification{}).
 		Where("id = ? AND status = ?", id, fromStatus).
 		Updates(map[string]any{
@@ -580,7 +580,7 @@ func (s *GroupModerationService) revertVerificationToPending(id string, fromStat
 			"updated_at":  now,
 		})
 	if updateRes.Error != nil {
-		log.Printf("[GroupVerify] 退回待重试状态失败 verificationId=%s err=%v", id, updateRes.Error)
+		logging.InfoCtx(ctx, "[GroupVerify] 退回待重试状态失败 verificationId=%s err=%v", id, updateRes.Error)
 		return false
 	}
 	return updateRes.RowsAffected > 0
@@ -774,7 +774,7 @@ func (s *GroupModerationService) ListKeywordRules(onlyEnabled bool) ([]KeywordRu
 }
 
 // CreateKeywordRule 新增关键词规则并通知 Bot 刷新缓存。
-func (s *GroupModerationService) CreateKeywordRule(req UpsertKeywordRuleRequest) (*KeywordRuleDTO, error) {
+func (s *GroupModerationService) CreateKeywordRule(ctx context.Context, req UpsertKeywordRuleRequest) (*KeywordRuleDTO, error) {
 	rule, err := validateAndNormalizeKeywordRule(req)
 	if err != nil {
 		return nil, err
@@ -783,14 +783,14 @@ func (s *GroupModerationService) CreateKeywordRule(req UpsertKeywordRuleRequest)
 		return nil, err
 	}
 	if s.notifier != nil {
-		s.notifier.NotifyKeywordRulesRefresh(context.TODO())
+		s.notifier.NotifyKeywordRulesRefresh(context.WithoutCancel(ctx))
 	}
 	dto := toKeywordRuleDTO(rule)
 	return &dto, nil
 }
 
 // UpdateKeywordRule 更新指定关键词规则并通知 Bot 刷新缓存。
-func (s *GroupModerationService) UpdateKeywordRule(id string, req UpsertKeywordRuleRequest) (*KeywordRuleDTO, error) {
+func (s *GroupModerationService) UpdateKeywordRule(ctx context.Context, id string, req UpsertKeywordRuleRequest) (*KeywordRuleDTO, error) {
 	var existing models.TelegramKeywordRule
 	if err := s.getDB().Where("id = ?", strings.TrimSpace(id)).First(&existing).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -816,14 +816,14 @@ func (s *GroupModerationService) UpdateKeywordRule(id string, req UpsertKeywordR
 		return nil, err
 	}
 	if s.notifier != nil {
-		s.notifier.NotifyKeywordRulesRefresh(context.TODO())
+		s.notifier.NotifyKeywordRulesRefresh(context.WithoutCancel(ctx))
 	}
 	dto := toKeywordRuleDTO(existing)
 	return &dto, nil
 }
 
 // DeleteKeywordRule 删除指定关键词规则并通知 Bot 刷新缓存。
-func (s *GroupModerationService) DeleteKeywordRule(id string) error {
+func (s *GroupModerationService) DeleteKeywordRule(ctx context.Context, id string) error {
 	result := s.getDB().Where("id = ?", strings.TrimSpace(id)).Delete(&models.TelegramKeywordRule{})
 	if result.Error != nil {
 		return result.Error
@@ -832,7 +832,7 @@ func (s *GroupModerationService) DeleteKeywordRule(id string) error {
 		return ErrKeywordRuleNotFound
 	}
 	if s.notifier != nil {
-		s.notifier.NotifyKeywordRulesRefresh(context.TODO())
+		s.notifier.NotifyKeywordRulesRefresh(context.WithoutCancel(ctx))
 	}
 	return nil
 }
@@ -1022,7 +1022,7 @@ func (s *GroupModerationService) ListGroupBans(req ListGroupBansRequest) ([]mode
 }
 
 // AdminUnbanGroupMember 由管理后台触发一键解封：先调用 Bot 解除群黑名单，再更新记录为 unbanned。
-func (s *GroupModerationService) AdminUnbanGroupMember(id string, operatorName string) (*models.TelegramGroupBan, error) {
+func (s *GroupModerationService) AdminUnbanGroupMember(ctx context.Context, id string, operatorName string) (*models.TelegramGroupBan, error) {
 	var record models.TelegramGroupBan
 	if err := s.getDB().Where("id = ?", strings.TrimSpace(id)).First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1035,7 +1035,7 @@ func (s *GroupModerationService) AdminUnbanGroupMember(id string, operatorName s
 	}
 
 	if s.notifier != nil {
-		if err := s.notifier.NotifyGroupBanUnban(context.TODO(), notifier.GroupBanUnbanRequest{
+		if err := s.notifier.NotifyGroupBanUnban(context.WithoutCancel(ctx), notifier.GroupBanUnbanRequest{
 			BanID:          record.ID,
 			ChatID:         record.ChatID,
 			TelegramUserID: record.TelegramUserID,

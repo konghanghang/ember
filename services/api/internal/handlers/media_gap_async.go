@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/async"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	mediagappkg "github.com/konghang/ember/backend/internal/services/mediagap"
 )
@@ -79,8 +79,8 @@ func newMediaGapScanManagerWithRecorder(scanFn func(context.Context, mediagappkg
 // Start 申请跨副本扫描锁；锁被其他节点持有时返回 (status, false)，调用方映射为 409。
 //
 // 锁绑定在持有连接的 PG session 上，进程 crash 后由 PG 端回收，不会永久卡死。
-func (m *mediaGapScanManager) Start(req mediagappkg.ScanRequest) (mediaGapAsyncScanStatus, bool) {
-	ctx := context.Background()
+func (m *mediaGapScanManager) Start(ctx context.Context, req mediagappkg.ScanRequest) (mediaGapAsyncScanStatus, bool) {
+	ctx = context.WithoutCancel(ctx)
 	handle, scanID, err := m.recorder.AcquireAndRecord(ctx)
 	if err != nil {
 		m.mu.RLock()
@@ -118,8 +118,8 @@ func (m *mediaGapScanManager) Start(req mediagappkg.ScanRequest) (mediaGapAsyncS
 	startedStatus := m.status
 	m.mu.Unlock()
 
-	async.SafeGo("mediagap.scan", func() {
-		m.run(scanID, req, handle)
+	async.SafeGoCtx(ctx, "mediagap.scan", func(ctx context.Context) {
+		m.run(ctx, scanID, req, handle)
 	})
 	return startedStatus, true
 }
@@ -131,17 +131,17 @@ func (m *mediaGapScanManager) Status() mediaGapAsyncScanStatus {
 }
 
 // run 无论正常返回、取消还是 panic，均使用独立上下文写终态并释放扫描锁。
-func (m *mediaGapScanManager) run(scanID string, req mediagappkg.ScanRequest, handle *mediagappkg.MediaGapScanLockHandleHolder) {
-	ctx, cancel := context.WithTimeout(context.Background(), mediaGapAsyncScanTimeout)
+func (m *mediaGapScanManager) run(ctx context.Context, scanID string, req mediagappkg.ScanRequest, handle *mediagappkg.MediaGapScanLockHandleHolder) {
+	ctx, cancel := context.WithTimeout(ctx, mediaGapAsyncScanTimeout)
 	defer cancel()
 	var result *mediagappkg.ScanResult
 	var err error
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			log.Printf("[MediaGap] 扫描异常 scanId=%s panicType=%T", scanID, recovered)
+			logging.InfoCtx(ctx, "[MediaGap] 扫描异常 scanId=%s panicType=%T", scanID, recovered)
 			err = errors.New("扫描异常中止，请重试")
 		}
-		m.finish(scanID, handle, result, err)
+		m.finish(ctx, scanID, handle, result, err)
 	}()
 	result, err = m.scanFn(ctx, req)
 	if err == nil && ctx.Err() != nil {
@@ -150,7 +150,7 @@ func (m *mediaGapScanManager) run(scanID string, req mediagappkg.ScanRequest, ha
 }
 
 // finish 将不完整扫描与成功区分；持久化仍使用 failed 并保存摘要，避免伪成功审计。
-func (m *mediaGapScanManager) finish(scanID string, handle *mediagappkg.MediaGapScanLockHandleHolder, result *mediagappkg.ScanResult, err error) {
+func (m *mediaGapScanManager) finish(ctx context.Context, scanID string, handle *mediagappkg.MediaGapScanLockHandleHolder, result *mediagappkg.ScanResult, err error) {
 	finishedAt := time.Now().UTC()
 	status := mediaGapScanStateSucceeded
 	message := "缺集扫描完成"
@@ -173,7 +173,7 @@ func (m *mediaGapScanManager) finish(scanID string, handle *mediagappkg.MediaGap
 	if status != mediaGapScanStateSucceeded {
 		finalStatus = models.MediaGapScanStatusFailed
 	}
-	finalizeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	m.recorder.FinishAndReleaseHolder(finalizeCtx, handle, scanID, finalStatus, errMsg)
 	m.mu.Lock()

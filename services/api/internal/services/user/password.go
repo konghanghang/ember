@@ -1,9 +1,10 @@
 package user
 
 import (
+	"context"
 	"errors"
-	"log"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"gorm.io/gorm"
 )
 
@@ -20,7 +21,7 @@ type UpdatePasswordRequest struct {
 
 // ResetPassword 处理后台管理员发起的密码重置。
 // 管理员账号只更新 Ember 本地密码；普通用户必须先同步 Emby 密码，再保存本地 hash。
-func (s *UserService) ResetPassword(userID string, newPassword string) error {
+func (s *UserService) ResetPassword(ctx context.Context, userID string, newPassword string) error {
 	user, err := s.findUserByID(userID)
 	if err != nil {
 		if errors.Is(err, ErrUserNotFound) || errors.Is(err, gorm.ErrRecordNotFound) {
@@ -31,26 +32,26 @@ func (s *UserService) ResetPassword(userID string, newPassword string) error {
 
 	if !user.IsAdmin() {
 		if user.EmbyID == "" {
-			log.Printf("ResetPassword: member missing emby id userId=%s", user.ID)
+			logging.InfoCtx(ctx, "ResetPassword: member missing emby id userId=%s", user.ID)
 			return errors.New("重置密码失败：用户缺少 Emby ID")
 		}
 
 		embyService := s.embyClient()
 		if err := embyService.UpdateUserPassword(user.EmbyID, newPassword); err != nil {
-			log.Printf("ResetPassword: emby password update failed userId=%s embyId=%s errType=%T", user.ID, user.EmbyID, err)
+			logging.InfoCtx(ctx, "ResetPassword: emby password update failed userId=%s embyId=%s errType=%T", user.ID, user.EmbyID, err)
 			return errors.New("重置密码失败：" + err.Error())
 		}
 	} else {
-		log.Printf("ResetPassword: updating local admin password userId=%s", user.ID)
+		logging.InfoCtx(ctx, "ResetPassword: updating local admin password userId=%s", user.ID)
 	}
 
 	if err := user.SetPassword(newPassword); err != nil {
-		log.Printf("ResetPassword: local password hash failed userId=%s role=%s errType=%T", user.ID, user.Role, err)
+		logging.InfoCtx(ctx, "ResetPassword: local password hash failed userId=%s role=%s errType=%T", user.ID, user.Role, err)
 		return errors.New("重置密码失败：本地密码更新失败")
 	}
 	user.PasswordResetRequired = false
 	if err := s.saveUser(user); err != nil {
-		log.Printf("ResetPassword: local password save failed userId=%s role=%s errType=%T", user.ID, user.Role, err)
+		logging.InfoCtx(ctx, "ResetPassword: local password save failed userId=%s role=%s errType=%T", user.ID, user.Role, err)
 		return errors.New("重置密码失败：本地密码保存失败")
 	}
 

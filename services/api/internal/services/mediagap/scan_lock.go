@@ -6,11 +6,11 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
-	"log"
 	"os"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -65,11 +65,11 @@ func tryAcquireScanLock(ctx context.Context) (*scanLockHandle, error) {
 //
 // 在 panic / 异常路径上必须 defer 调用，否则连接及锁会一直被持有，
 // 期间其他节点会一直拿到 ErrMediaGapScanInProgress。
-func (h *scanLockHandle) Release() {
+func (h *scanLockHandle) Release(ctx context.Context) {
 	if h == nil || h.conn == nil {
 		return
 	}
-	releaseSessionLock(h.conn, "SELECT pg_advisory_unlock($1)", scanLockKey)
+	releaseSessionLock(ctx, h.conn, "SELECT pg_advisory_unlock($1)", scanLockKey)
 
 	h.conn = nil
 }
@@ -105,7 +105,7 @@ func (r *MediaGapScanRecorder) AcquireAndRecord(ctx context.Context) (*MediaGapS
 		StartedAt: time.Now().UTC(),
 	}
 	if err := db.DB.WithContext(ctx).Create(&scan).Error; err != nil {
-		handle.Release()
+		handle.Release(ctx)
 		return nil, "", fmt.Errorf("写入 media_gap_scans running 记录失败：%w", err)
 	}
 	return &MediaGapScanLockHandleHolder{inner: handle}, scan.ID, nil
@@ -115,7 +115,7 @@ func (r *MediaGapScanRecorder) AcquireAndRecord(ctx context.Context) (*MediaGapS
 func (r *MediaGapScanRecorder) FinishAndReleaseHolder(ctx context.Context, holder *MediaGapScanLockHandleHolder, scanID string, status models.MediaGapScanStatus, errMsg string) {
 	defer func() {
 		if holder != nil && holder.inner != nil {
-			holder.inner.Release()
+			holder.inner.Release(ctx)
 			holder.inner = nil
 		}
 	}()
@@ -135,7 +135,7 @@ func (r *MediaGapScanRecorder) FinishAndReleaseHolder(ctx context.Context, holde
 	if err := db.DB.WithContext(ctx).Model(&models.MediaGapScan{}).
 		Where("id = ?", scanID).
 		Updates(updates).Error; err != nil {
-		log.Printf("[MediaGap] 写回 media_gap_scans 终态失败 scanId=%s status=%s err=%v", scanID, status, err)
+		logging.InfoCtx(ctx, "[MediaGap] 写回 media_gap_scans 终态失败 scanId=%s status=%s err=%v", scanID, status, err)
 	}
 }
 

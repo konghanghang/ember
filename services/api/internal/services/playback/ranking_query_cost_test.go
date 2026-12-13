@@ -1,6 +1,8 @@
 package playback
 
 import (
+	"context"
+
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -71,7 +73,7 @@ func TestRankingLibraryLookupOnlyQueriesUnresolvedIDs(t *testing.T) {
 				t.Setenv("EMBY_URL", server.URL)
 				t.Setenv("EMBY_API_KEY", "fixture-key")
 				service := &PlaybackRankingService{embyService: embyint.NewEmbyService(), entityLibraryCache: newSFCache[string, string](time.Hour)}
-				got, err := service.resolveEntityLibraries("admin", kind, ids, allowed)
+				got, err := service.resolveEntityLibraries(context.Background(), "admin", kind, ids, allowed)
 				if err != nil || !reflect.DeepEqual(got, want) {
 					t.Fatalf("lookup changed membership: err=%v got=%v", err, got)
 				}
@@ -94,7 +96,7 @@ func TestRankingLibraryLookupOnlyQueriesUnresolvedIDs(t *testing.T) {
 				}
 
 				// 成功归属沿用已有缓存；缺失结果仍要重查，不能新增负缓存。
-				got, err = service.resolveEntityLibraries("admin", kind, ids, allowed)
+				got, err = service.resolveEntityLibraries(context.Background(), "admin", kind, ids, allowed)
 				wantWarmCalls := ((tc.missing + 99) / 100) * len(libraryIDs)
 				if err != nil || !reflect.DeepEqual(got, want) || len(calls) != wantWarmCalls {
 					t.Fatalf("unexpected warm lookup: calls=%d want=%d err=%v", len(calls), wantWarmCalls, err)
@@ -127,7 +129,7 @@ func TestRankingLibraryLookupStopsOnUnresolvedFailure(t *testing.T) {
 	t.Setenv("EMBY_URL", server.URL)
 	t.Setenv("EMBY_API_KEY", "fixture-key")
 	service := &PlaybackRankingService{embyService: embyint.NewEmbyService()}
-	got, err := service.resolveEntityLibraries("admin", "movie", []string{"resolved", "unresolved"}, map[string]struct{}{"lib_a": {}, "lib_b": {}, "lib_c": {}})
+	got, err := service.resolveEntityLibraries(context.Background(), "admin", "movie", []string{"resolved", "unresolved"}, map[string]struct{}{"lib_a": {}, "lib_b": {}, "lib_c": {}})
 	if err == nil || got != nil || len(calls) != 2 {
 		t.Fatalf("partial success must not hide failure: got=%v err=%v calls=%d", got, err, len(calls))
 	}
@@ -161,7 +163,7 @@ func TestRankingLibraryLookupKeepsPositiveCacheScoped(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			before := len(calls)
-			got, err := service.resolveEntityLibraries(tc.user, tc.kind, []string{"item"}, tc.libraries)
+			got, err := service.resolveEntityLibraries(context.Background(), tc.user, tc.kind, []string{"item"}, tc.libraries)
 			if err != nil || got["item"] != tc.wantLibrary || len(calls)-before != tc.wantCalls {
 				t.Fatalf("membership=%v calls=%d, want library=%s calls=%d err=%v", got, len(calls)-before, tc.wantLibrary, tc.wantCalls, err)
 			}

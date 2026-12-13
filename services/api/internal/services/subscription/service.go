@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,6 +21,7 @@ import (
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	moviepilotint "github.com/konghang/ember/backend/internal/integrations/moviepilot"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	"gorm.io/gorm"
@@ -37,9 +37,9 @@ type SubscriptionService struct {
 
 type subscriptionMoviePilotClient interface {
 	IsConfigured() bool
-	CreateSubscription(moviepilotint.SubscribeRequest) error
+	CreateSubscription(context.Context, moviepilotint.SubscribeRequest) error
 	SearchMediaCandidates(moviepilotint.SearchMediaRequest) (*moviepilotint.SearchMediaResponse, error)
-	DispatchDownloadCandidate(moviepilotint.DownloadCandidateRequest) (*moviepilotint.DownloadCandidateResponse, error)
+	DispatchDownloadCandidate(context.Context, moviepilotint.DownloadCandidateRequest) (*moviepilotint.DownloadCandidateResponse, error)
 }
 
 type subscriptionEmbyLookup interface {
@@ -214,8 +214,8 @@ var persistSubscriptionMpError = func(subscriptionID string, mpError *string) er
 		Update("mp_error", mpError).Error
 }
 
-var runAdminNotificationSync = func(s *SubscriptionService, subscription models.Subscription) {
-	s.syncAdminNotifications(subscription)
+var runAdminNotificationSync = func(ctx context.Context, s *SubscriptionService, subscription models.Subscription) {
+	s.syncAdminNotifications(ctx, subscription)
 }
 
 const (
@@ -265,8 +265,8 @@ func buildConfirmationRequiredResult(checkResult *CheckExistingResponse) *Create
 	}
 }
 
-func (s *SubscriptionService) requireExistingConfirmation(userID string, mediaType models.MediaType, tmdbID string, season int, action string) (*CreateSubscriptionResult, error) {
-	checkResult, err := s.CheckExisting(CheckExistingRequest{
+func (s *SubscriptionService) requireExistingConfirmation(ctx context.Context, userID string, mediaType models.MediaType, tmdbID string, season int, action string) (*CreateSubscriptionResult, error) {
+	checkResult, err := s.CheckExisting(ctx, CheckExistingRequest{
 		Type:   mediaType,
 		TmdbID: tmdbID,
 		Season: season,
@@ -275,15 +275,15 @@ func (s *SubscriptionService) requireExistingConfirmation(userID string, mediaTy
 		return nil, err
 	}
 	if checkResult.ExistsInLibrary || checkResult.DetectionFailed {
-		log.Printf("[Subscription] %s 前需要二次确认 userId=%s type=%s tmdbId=%s season=%d exists=%t detectionFailed=%t", action, userID, mediaType, tmdbID, season, checkResult.ExistsInLibrary, checkResult.DetectionFailed)
+		logging.InfoCtx(ctx, "[Subscription] %s 前需要二次确认 userId=%s type=%s tmdbId=%s season=%d exists=%t detectionFailed=%t", action, userID, mediaType, tmdbID, season, checkResult.ExistsInLibrary, checkResult.DetectionFailed)
 		return buildConfirmationRequiredResult(checkResult), nil
 	}
 	return nil, nil
 }
 
 // CreateSubscription 兼容旧调用方的创建入口。
-func (s *SubscriptionService) CreateSubscription(userID string, req CreateSubscriptionRequest) error {
-	result, err := s.CreateSubscriptionWithResult(userID, req)
+func (s *SubscriptionService) CreateSubscription(ctx context.Context, userID string, req CreateSubscriptionRequest) error {
+	result, err := s.CreateSubscriptionWithResult(ctx, userID, req)
 	if err != nil {
 		return err
 	}
@@ -294,7 +294,7 @@ func (s *SubscriptionService) CreateSubscription(userID string, req CreateSubscr
 }
 
 // CreateSubscriptionWithResult 创建订阅并返回结构化结果。
-func (s *SubscriptionService) CreateSubscriptionWithResult(userID string, req CreateSubscriptionRequest) (*CreateSubscriptionResult, error) {
+func (s *SubscriptionService) CreateSubscriptionWithResult(ctx context.Context, userID string, req CreateSubscriptionRequest) (*CreateSubscriptionResult, error) {
 	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.TmdbID) == "" {
 		return nil, errors.New("影视名称和 TMDB ID 为必填项")
 	}
@@ -316,7 +316,7 @@ func (s *SubscriptionService) CreateSubscriptionWithResult(userID string, req Cr
 
 	// 不带 ConfirmExisting 的请求：先做"库内已存在"二次确认（不写状态，外部 Emby 调用）。
 	if !req.ConfirmExisting {
-		confirmation, err := s.requireExistingConfirmation(userID, req.Type, req.TmdbID, season, "创建")
+		confirmation, err := s.requireExistingConfirmation(ctx, userID, req.Type, req.TmdbID, season, "创建")
 		if err != nil {
 			return nil, err
 		}
@@ -341,17 +341,17 @@ func (s *SubscriptionService) CreateSubscriptionWithResult(userID string, req Cr
 		return nil, err
 	}
 	if !insertResult.Created {
-		log.Printf("[Subscription] 创建命中已有活跃订阅，幂等返回 userId=%s existingSubscriptionId=%s type=%s tmdbId=%s season=%d",
+		logging.InfoCtx(ctx, "[Subscription] 创建命中已有活跃订阅，幂等返回 userId=%s existingSubscriptionId=%s type=%s tmdbId=%s season=%d",
 			userID, insertResult.ExistingID, req.Type, req.TmdbID, season)
 		return &CreateSubscriptionResult{Success: true, SubscriptionID: insertResult.ExistingID, AlreadyExists: true}, nil
 	}
 
-	log.Printf("[Subscription] 创建成功 userId=%s subscriptionId=%s type=%s tmdbId=%s season=%d", userID, subscription.ID, req.Type, req.TmdbID, season)
+	logging.InfoCtx(ctx, "[Subscription] 创建成功 userId=%s subscriptionId=%s type=%s tmdbId=%s season=%d", userID, subscription.ID, req.Type, req.TmdbID, season)
 	if insertResult.AutoApproved {
-		s.enqueueAutoApprovedSideEffects(*subscription, user.Username, insertResult, false)
+		s.enqueueAutoApprovedSideEffects(ctx, *subscription, user.Username, insertResult, false)
 	} else {
-		async.SafeGo("subscription.notifyNew", func() {
-			s.notifyNewSubscription(subscription.ID, userID, req, season)
+		async.SafeGoCtx(ctx, "subscription.notifyNew", func(ctx context.Context) {
+			s.notifyNewSubscription(ctx, subscription.ID, userID, req, season)
 		})
 	}
 
@@ -365,7 +365,7 @@ func (s *SubscriptionService) CreateSubscriptionWithResult(userID string, req Cr
 }
 
 // ResubmitSubscriptionWithResult 从已拒绝记录重新提交一条新的待审核订阅。
-func (s *SubscriptionService) ResubmitSubscriptionWithResult(userID, subscriptionID string, req ResubmitSubscriptionRequest) (*CreateSubscriptionResult, error) {
+func (s *SubscriptionService) ResubmitSubscriptionWithResult(ctx context.Context, userID, subscriptionID string, req ResubmitSubscriptionRequest) (*CreateSubscriptionResult, error) {
 	note := strings.TrimSpace(req.Note)
 	if note == "" {
 		return nil, ErrSubscriptionResubmitNote
@@ -388,7 +388,7 @@ func (s *SubscriptionService) ResubmitSubscriptionWithResult(userID, subscriptio
 	}
 
 	if !req.ConfirmExisting {
-		confirmation, err := s.requireExistingConfirmation(userID, original.Type, original.TmdbID, original.Season, "重新提交")
+		confirmation, err := s.requireExistingConfirmation(ctx, userID, original.Type, original.TmdbID, original.Season, "重新提交")
 		if err != nil {
 			return nil, err
 		}
@@ -415,12 +415,12 @@ func (s *SubscriptionService) ResubmitSubscriptionWithResult(userID, subscriptio
 		return nil, err
 	}
 	if !insertResult.Created {
-		log.Printf("[Subscription] 重新提交命中已有活跃订阅，幂等返回 userId=%s originalSubscriptionId=%s existingSubscriptionId=%s",
+		logging.InfoCtx(ctx, "[Subscription] 重新提交命中已有活跃订阅，幂等返回 userId=%s originalSubscriptionId=%s existingSubscriptionId=%s",
 			userID, original.ID, insertResult.ExistingID)
 		return &CreateSubscriptionResult{Success: true, SubscriptionID: insertResult.ExistingID, AlreadyExists: true}, nil
 	}
 
-	log.Printf("[Subscription] 重新提交成功 userId=%s originalSubscriptionId=%s subscriptionId=%s type=%s tmdbId=%s season=%d", userID, original.ID, subscription.ID, original.Type, original.TmdbID, original.Season)
+	logging.InfoCtx(ctx, "[Subscription] 重新提交成功 userId=%s originalSubscriptionId=%s subscriptionId=%s type=%s tmdbId=%s season=%d", userID, original.ID, subscription.ID, original.Type, original.TmdbID, original.Season)
 	resubmitReq := CreateSubscriptionRequest{
 		Type:       original.Type,
 		Name:       original.Name,
@@ -430,10 +430,10 @@ func (s *SubscriptionService) ResubmitSubscriptionWithResult(userID, subscriptio
 		Note:       &note,
 	}
 	if insertResult.AutoApproved {
-		s.enqueueAutoApprovedSideEffects(*subscription, user.Username, insertResult, true)
+		s.enqueueAutoApprovedSideEffects(ctx, *subscription, user.Username, insertResult, true)
 	} else {
-		async.SafeGo("subscription.notifyResubmit", func() {
-			s.notifyNewSubscription(subscription.ID, userID, resubmitReq, original.Season)
+		async.SafeGoCtx(ctx, "subscription.notifyResubmit", func(ctx context.Context) {
+			s.notifyNewSubscription(ctx, subscription.ID, userID, resubmitReq, original.Season)
 		})
 	}
 
@@ -447,7 +447,7 @@ func (s *SubscriptionService) ResubmitSubscriptionWithResult(userID, subscriptio
 }
 
 // enqueueAutoApprovedSideEffects 统一编排自动通过后的异步副作用，确保创建与重新提交走同一条通知链路。
-func (s *SubscriptionService) enqueueAutoApprovedSideEffects(
+func (s *SubscriptionService) enqueueAutoApprovedSideEffects(ctx context.Context,
 	subscription models.Subscription,
 	userName string,
 	insertResult *subscriptionInsertResult,
@@ -468,15 +468,15 @@ func (s *SubscriptionService) enqueueAutoApprovedSideEffects(
 		adminTask = "subscription.notifyAutoApproved.adminResubmit"
 	}
 
-	log.Printf("[Subscription] %s userId=%s subscriptionId=%s planGroup=%s quota=%d used=%d",
+	logging.InfoCtx(ctx, "[Subscription] %s userId=%s subscriptionId=%s planGroup=%s quota=%d used=%d",
 		actionLabel, subscription.UserID, subscription.ID, insertResult.PlanGroupKey, insertResult.DailyLimit, insertResult.AutoApprovedOrdinal)
 
-	async.SafeGo(dispatchTask, func() {
-		s.dispatchMoviePilotAsync(subscription.ID, subscription.Type, subscription.Name, subscription.TmdbID, subscription.Season)
+	async.SafeGoCtx(ctx, dispatchTask, func(ctx context.Context) {
+		s.dispatchMoviePilotAsync(ctx, subscription.ID, subscription.Type, subscription.Name, subscription.TmdbID, subscription.Season)
 	})
-	async.SafeGo(approvedTask, func() { s.notifyApproved(subscription) })
-	async.SafeGo(adminTask, func() {
-		s.notifyAutoApprovedToAdmins(
+	async.SafeGoCtx(ctx, approvedTask, func(ctx context.Context) { s.notifyApproved(ctx, subscription) })
+	async.SafeGoCtx(ctx, adminTask, func(ctx context.Context) {
+		s.notifyAutoApprovedToAdmins(ctx,
 			subscription,
 			userName,
 			insertResult.PlanGroupKey,
@@ -593,7 +593,7 @@ func (s *SubscriptionService) insertSubscriptionWithReviewPolicy(user *models.Us
 	return result, nil
 }
 
-func (s *SubscriptionService) notifyNewSubscription(subscriptionID, userID string, req CreateSubscriptionRequest, season int) {
+func (s *SubscriptionService) notifyNewSubscription(ctx context.Context, subscriptionID, userID string, req CreateSubscriptionRequest, season int) {
 	if s.notifier == nil || !s.notifier.IsConfigured() {
 		return
 	}
@@ -615,22 +615,22 @@ func (s *SubscriptionService) notifyNewSubscription(subscriptionID, userID strin
 		Note:       req.Note,
 	}
 
-	deliveries, err := s.notifier.NotifyNewSubscriptionWithDeliveries(context.TODO(), payload)
+	deliveries, err := s.notifier.NotifyNewSubscriptionWithDeliveries(ctx, payload)
 	if err != nil {
-		log.Printf("[Subscription] 管理员审批通知发送失败 subscriptionId=%s err=%v", subscriptionID, err)
+		logging.InfoCtx(ctx, "[Subscription] 管理员审批通知发送失败 subscriptionId=%s err=%v", subscriptionID, err)
 		return
 	}
-	if err := s.persistAdminNotificationDeliveries(subscriptionID, deliveries); err != nil {
-		log.Printf("[Subscription] 管理员审批通知投递记录写入失败 subscriptionId=%s count=%d err=%v", subscriptionID, len(deliveries), err)
+	if err := s.persistAdminNotificationDeliveries(ctx, subscriptionID, deliveries); err != nil {
+		logging.InfoCtx(ctx, "[Subscription] 管理员审批通知投递记录写入失败 subscriptionId=%s count=%d err=%v", subscriptionID, len(deliveries), err)
 		return
 	}
-	s.syncAdminNotificationsAfterDeliveryIfHandled(subscriptionID)
+	s.syncAdminNotificationsAfterDeliveryIfHandled(ctx, subscriptionID)
 }
 
 // persistAdminNotificationDeliveries 持久化 Bot 返回的管理员审批消息投递引用。
-func (s *SubscriptionService) persistAdminNotificationDeliveries(subscriptionID string, deliveries []notifierint.SubscriptionAdminDelivery) error {
+func (s *SubscriptionService) persistAdminNotificationDeliveries(ctx context.Context, subscriptionID string, deliveries []notifierint.SubscriptionAdminDelivery) error {
 	if len(deliveries) == 0 {
-		log.Printf("[Subscription] 管理员审批通知无投递结果 subscriptionId=%s", subscriptionID)
+		logging.InfoCtx(ctx, "[Subscription] 管理员审批通知无投递结果 subscriptionId=%s", subscriptionID)
 		return nil
 	}
 
@@ -641,7 +641,7 @@ func (s *SubscriptionService) persistAdminNotificationDeliveries(subscriptionID 
 			status = subscriptionAdminNotificationSent
 		}
 		if delivery.AdminTelegramID <= 0 || delivery.ChatID == 0 {
-			log.Printf("[Subscription] 跳过无效管理员通知投递 subscriptionId=%s adminTelegramId=%d chatId=%d status=%s",
+			logging.InfoCtx(ctx, "[Subscription] 跳过无效管理员通知投递 subscriptionId=%s adminTelegramId=%d chatId=%d status=%s",
 				subscriptionID, delivery.AdminTelegramID, delivery.ChatID, status)
 			continue
 		}
@@ -671,18 +671,18 @@ func shouldSyncAdminNotificationsAfterDelivery(status models.SubscriptionStatus)
 }
 
 // syncAdminNotificationsAfterDeliveryIfHandled 在管理员消息引用晚于审批落库时补做最终状态同步。
-func (s *SubscriptionService) syncAdminNotificationsAfterDeliveryIfHandled(subscriptionID string) {
+func (s *SubscriptionService) syncAdminNotificationsAfterDeliveryIfHandled(ctx context.Context, subscriptionID string) {
 	subscription, err := loadSubscriptionForAdminNotificationSync(subscriptionID)
 	if err != nil {
-		log.Printf("[Subscription] 管理员审批通知投递后查询订阅失败 subscriptionId=%s err=%v", subscriptionID, err)
+		logging.InfoCtx(ctx, "[Subscription] 管理员审批通知投递后查询订阅失败 subscriptionId=%s err=%v", subscriptionID, err)
 		return
 	}
 	if !shouldSyncAdminNotificationsAfterDelivery(subscription.Status) {
 		return
 	}
 
-	log.Printf("[Subscription] 管理员审批通知投递晚于审批结果，补偿同步 subscriptionId=%s status=%s", subscription.ID, subscription.Status)
-	runAdminNotificationSync(s, subscription)
+	logging.InfoCtx(ctx, "[Subscription] 管理员审批通知投递晚于审批结果，补偿同步 subscriptionId=%s status=%s", subscription.ID, subscription.Status)
+	runAdminNotificationSync(ctx, s, subscription)
 }
 
 // GetUserSubscriptions 获取用户的订阅列表
@@ -745,7 +745,7 @@ func (s *SubscriptionService) GetUserSubscriptionsPaginated(userID string, statu
 
 // DeleteSubscription 原子删除本人仍为 PENDING 的订阅，避免取消覆盖并发审批。
 // 未命中时仅查询本人记录：已审核返回状态冲突，不存在或非本人返回未找到。
-func (s *SubscriptionService) DeleteSubscription(subscriptionID, userID string) error {
+func (s *SubscriptionService) DeleteSubscription(ctx context.Context, subscriptionID, userID string) error {
 	result := db.DB.Where("id = ? AND \"user_id\" = ? AND status = ?", subscriptionID, userID, models.SubscriptionPending).
 		Delete(&models.Subscription{})
 	if result.Error != nil {
@@ -762,7 +762,7 @@ func (s *SubscriptionService) DeleteSubscription(subscriptionID, userID string) 
 		}
 		return fmt.Errorf("查询订阅状态失败: %w", err)
 	}
-	log.Printf("[Subscription] 取消状态冲突 subscriptionId=%s userId=%s currentStatus=%s", subscriptionID, userID, subscription.Status)
+	logging.InfoCtx(ctx, "[Subscription] 取消状态冲突 subscriptionId=%s userId=%s currentStatus=%s", subscriptionID, userID, subscription.Status)
 	return ErrSubscriptionStateConflict
 }
 
@@ -834,7 +834,7 @@ func (s *SubscriptionService) GetAllSubscriptions(status *models.SubscriptionSta
 // MoviePilot 调用从同步路径剥离到 commit 后异步执行：
 //   - 调用成功：清空 mpError
 //   - 调用失败：写 mpError，状态保持 APPROVED（管理员可通过 redispatch 重试）
-func (s *SubscriptionService) ApproveSubscription(subscriptionID string) error {
+func (s *SubscriptionService) ApproveSubscription(ctx context.Context, subscriptionID string) error {
 	var subscription models.Subscription
 	if err := db.DB.Where("id = ?", subscriptionID).First(&subscription).Error; err != nil {
 		return ErrSubscriptionNotFound
@@ -857,7 +857,7 @@ func (s *SubscriptionService) ApproveSubscription(subscriptionID string) error {
 		return fmt.Errorf("更新订阅状态失败: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		log.Printf("[Subscription] 审批 race 冲突 subscriptionId=%s currentStatus=%s", subscription.ID, subscription.Status)
+		logging.InfoCtx(ctx, "[Subscription] 审批 race 冲突 subscriptionId=%s currentStatus=%s", subscription.ID, subscription.Status)
 		return ErrSubscriptionStateConflict
 	}
 
@@ -868,7 +868,7 @@ func (s *SubscriptionService) ApproveSubscription(subscriptionID string) error {
 	reviewSource := models.SubscriptionReviewSourceManual
 	subscription.ReviewSource = &reviewSource
 
-	log.Printf("[Subscription] 审批通过 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d",
+	logging.InfoCtx(ctx, "[Subscription] 审批通过 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d",
 		subscription.ID, subscription.UserID, subscription.Type, subscription.TmdbID, subscription.Season)
 
 	subscriptionID = subscription.ID
@@ -876,21 +876,21 @@ func (s *SubscriptionService) ApproveSubscription(subscriptionID string) error {
 	subscriptionName := subscription.Name
 	tmdbID := subscription.TmdbID
 	season := subscription.Season
-	async.SafeGo("subscription.dispatchMoviePilot", func() {
-		s.dispatchMoviePilotAsync(subscriptionID, subscriptionType, subscriptionName, tmdbID, season)
+	async.SafeGoCtx(ctx, "subscription.dispatchMoviePilot", func(ctx context.Context) {
+		s.dispatchMoviePilotAsync(ctx, subscriptionID, subscriptionType, subscriptionName, tmdbID, season)
 	})
-	async.SafeGo("subscription.notifyApproved", func() { s.notifyApproved(subscription) })
-	async.SafeGo("subscription.syncAdminApproved", func() { s.syncAdminNotifications(subscription) })
+	async.SafeGoCtx(ctx, "subscription.notifyApproved", func(ctx context.Context) { s.notifyApproved(ctx, subscription) })
+	async.SafeGoCtx(ctx, "subscription.syncAdminApproved", func(ctx context.Context) { s.syncAdminNotifications(ctx, subscription) })
 	return nil
 }
 
 // dispatchMoviePilotAsync 在事务外异步调用 MoviePilot；失败时写 mpError，状态保持 APPROVED。
-func (s *SubscriptionService) dispatchMoviePilotAsync(subscriptionID string, mediaType models.MediaType, name, tmdbID string, season int) {
+func (s *SubscriptionService) dispatchMoviePilotAsync(ctx context.Context, subscriptionID string, mediaType models.MediaType, name, tmdbID string, season int) {
 	if !s.moviepilot.IsConfigured() {
 		errMsg := "MoviePilot 未配置"
-		log.Printf("[Subscription] 跳过 MoviePilot：未配置 subscriptionId=%s type=%s tmdbId=%s season=%d",
+		logging.InfoCtx(ctx, "[Subscription] 跳过 MoviePilot：未配置 subscriptionId=%s type=%s tmdbId=%s season=%d",
 			subscriptionID, mediaType, tmdbID, season)
-		s.persistMpError(subscriptionID, &errMsg)
+		s.persistMpError(ctx, subscriptionID, &errMsg)
 		return
 	}
 
@@ -898,31 +898,31 @@ func (s *SubscriptionService) dispatchMoviePilotAsync(subscriptionID string, med
 	if mediaType == models.MediaTV {
 		mpType = "tv"
 	}
-	if err := s.moviepilot.CreateSubscription(moviepilotint.SubscribeRequest{
+	if err := s.moviepilot.CreateSubscription(ctx, moviepilotint.SubscribeRequest{
 		Type:   mpType,
 		Name:   name,
 		TmdbID: tmdbID,
 		Season: season,
 	}); err != nil {
 		errMsg := err.Error()
-		log.Printf("[Subscription] MoviePilot 调用失败 subscriptionId=%s type=%s tmdbId=%s season=%d err=%v",
+		logging.InfoCtx(ctx, "[Subscription] MoviePilot 调用失败 subscriptionId=%s type=%s tmdbId=%s season=%d err=%v",
 			subscriptionID, mediaType, tmdbID, season, err)
-		s.persistMpError(subscriptionID, &errMsg)
+		s.persistMpError(ctx, subscriptionID, &errMsg)
 		return
 	}
 
-	s.persistMpError(subscriptionID, nil)
+	s.persistMpError(ctx, subscriptionID, nil)
 }
 
-func (s *SubscriptionService) persistMpError(subscriptionID string, mpError *string) {
+func (s *SubscriptionService) persistMpError(ctx context.Context, subscriptionID string, mpError *string) {
 	if err := persistSubscriptionMpError(subscriptionID, mpError); err != nil {
-		log.Printf("[Subscription] 写回 mpError 失败 subscriptionId=%s mpError=%v err=%v", subscriptionID, mpError, err)
+		logging.InfoCtx(ctx, "[Subscription] 写回 mpError 失败 subscriptionId=%s mpError=%v err=%v", subscriptionID, mpError, err)
 	}
 }
 
 // RejectSubscription 拒绝订阅。原子状态转移：UPDATE WHERE status='PENDING'，
 // RowsAffected=0 视为状态冲突（与 ApproveSubscription 同语义）→ ErrSubscriptionStateConflict。
-func (s *SubscriptionService) RejectSubscription(subscriptionID, reason string) error {
+func (s *SubscriptionService) RejectSubscription(ctx context.Context, subscriptionID, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return ErrSubscriptionRejectReason
@@ -949,7 +949,7 @@ func (s *SubscriptionService) RejectSubscription(subscriptionID, reason string) 
 		return fmt.Errorf("更新订阅状态失败: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		log.Printf("[Subscription] 拒绝 race 冲突 subscriptionId=%s currentStatus=%s", subscription.ID, subscription.Status)
+		logging.InfoCtx(ctx, "[Subscription] 拒绝 race 冲突 subscriptionId=%s currentStatus=%s", subscription.ID, subscription.Status)
 		return ErrSubscriptionStateConflict
 	}
 
@@ -957,16 +957,16 @@ func (s *SubscriptionService) RejectSubscription(subscriptionID, reason string) 
 	subscription.ReviewedAt = &now
 	subscription.RejectReason = &reason
 
-	log.Printf("[Subscription] 审批拒绝 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d reason=%q",
+	logging.InfoCtx(ctx, "[Subscription] 审批拒绝 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d reason=%q",
 		subscription.ID, subscription.UserID, subscription.Type, subscription.TmdbID, subscription.Season, reason)
-	async.SafeGo("subscription.notifyRejected", func() { s.notifyRejected(subscription) })
-	async.SafeGo("subscription.syncAdminRejected", func() { s.syncAdminNotifications(subscription) })
+	async.SafeGoCtx(ctx, "subscription.notifyRejected", func(ctx context.Context) { s.notifyRejected(ctx, subscription) })
+	async.SafeGoCtx(ctx, "subscription.syncAdminRejected", func(ctx context.Context) { s.syncAdminNotifications(ctx, subscription) })
 	return nil
 }
 
 // RedispatchSubscription 管理员手动重试 MoviePilot 调用：
 // 仅在 status='APPROVED' 且 mpError 非空时允许；状态保持 APPROVED；mpError 由本次结果覆盖。
-func (s *SubscriptionService) RedispatchSubscription(subscriptionID string) error {
+func (s *SubscriptionService) RedispatchSubscription(ctx context.Context, subscriptionID string) error {
 	var subscription models.Subscription
 	if err := db.DB.Where("id = ?", subscriptionID).First(&subscription).Error; err != nil {
 		return ErrSubscriptionNotFound
@@ -977,8 +977,8 @@ func (s *SubscriptionService) RedispatchSubscription(subscriptionID string) erro
 
 	if !s.moviepilot.IsConfigured() {
 		errMsg := "MoviePilot 未配置"
-		s.persistMpError(subscription.ID, &errMsg)
-		log.Printf("[Subscription] redispatch 失败：MoviePilot 未配置 subscriptionId=%s", subscription.ID)
+		s.persistMpError(ctx, subscription.ID, &errMsg)
+		logging.InfoCtx(ctx, "[Subscription] redispatch 失败：MoviePilot 未配置 subscriptionId=%s", subscription.ID)
 		return ErrSubscriptionRedispatchSafe
 	}
 
@@ -986,26 +986,26 @@ func (s *SubscriptionService) RedispatchSubscription(subscriptionID string) erro
 	if subscription.Type == models.MediaTV {
 		mpType = "tv"
 	}
-	if err := s.moviepilot.CreateSubscription(moviepilotint.SubscribeRequest{
+	if err := s.moviepilot.CreateSubscription(ctx, moviepilotint.SubscribeRequest{
 		Type:   mpType,
 		Name:   subscription.Name,
 		TmdbID: subscription.TmdbID,
 		Season: subscription.Season,
 	}); err != nil {
 		errMsg := err.Error()
-		s.persistMpError(subscription.ID, &errMsg)
-		log.Printf("[Subscription] redispatch MoviePilot 仍失败 subscriptionId=%s tmdbId=%s season=%d err=%v",
+		s.persistMpError(ctx, subscription.ID, &errMsg)
+		logging.InfoCtx(ctx, "[Subscription] redispatch MoviePilot 仍失败 subscriptionId=%s tmdbId=%s season=%d err=%v",
 			subscription.ID, subscription.TmdbID, subscription.Season, err)
 		return fmt.Errorf("MoviePilot 调用失败: %w", err)
 	}
 
-	s.persistMpError(subscription.ID, nil)
-	log.Printf("[Subscription] redispatch 成功 subscriptionId=%s tmdbId=%s season=%d", subscription.ID, subscription.TmdbID, subscription.Season)
+	s.persistMpError(ctx, subscription.ID, nil)
+	logging.InfoCtx(ctx, "[Subscription] redispatch 成功 subscriptionId=%s tmdbId=%s season=%d", subscription.ID, subscription.TmdbID, subscription.Season)
 	return nil
 }
 
 // ManualSearchSubscription 按订阅 TMDB ID 搜索 MoviePilot 手动补偿候选。
-func (s *SubscriptionService) ManualSearchSubscription(subscriptionID string, req ManualSearchRequest) (*ManualSearchResult, error) {
+func (s *SubscriptionService) ManualSearchSubscription(ctx context.Context, subscriptionID string, req ManualSearchRequest) (*ManualSearchResult, error) {
 	subscription, season, err := s.prepareManualSubscription(subscriptionID, req.Season, true)
 	if err != nil {
 		return nil, err
@@ -1022,14 +1022,14 @@ func (s *SubscriptionService) ManualSearchSubscription(subscriptionID string, re
 		Season:    season,
 	})
 	if err != nil {
-		log.Printf("[Subscription] 手动补下载搜索失败 subscriptionId=%s tmdbId=%s season=%d err=%v", subscription.ID, subscription.TmdbID, season, err)
+		logging.InfoCtx(ctx, "[Subscription] 手动补下载搜索失败 subscriptionId=%s tmdbId=%s season=%d err=%v", subscription.ID, subscription.TmdbID, season, err)
 		return nil, fmt.Errorf("MoviePilot 手动搜索失败: %w", upstream.SafeUpstreamError(err, "moviepilot"))
 	}
 	if searchResp == nil {
 		searchResp = &moviepilotint.SearchMediaResponse{Candidates: []moviepilotint.SearchCandidate{}}
 	}
 
-	log.Printf("[Subscription] 手动补下载搜索完成 subscriptionId=%s tmdbId=%s season=%d candidates=%d",
+	logging.InfoCtx(ctx, "[Subscription] 手动补下载搜索完成 subscriptionId=%s tmdbId=%s season=%d candidates=%d",
 		subscription.ID, subscription.TmdbID, season, len(searchResp.Candidates))
 	return &ManualSearchResult{
 		Subscription: subscription,
@@ -1041,7 +1041,7 @@ func (s *SubscriptionService) ManualSearchSubscription(subscriptionID string, re
 }
 
 // ManualDispatchSubscription 将管理员选定的候选资源直接下发给 MoviePilot 下载。
-func (s *SubscriptionService) ManualDispatchSubscription(subscriptionID string, req ManualDispatchRequest) (*ManualDispatchResult, error) {
+func (s *SubscriptionService) ManualDispatchSubscription(ctx context.Context, subscriptionID string, req ManualDispatchRequest) (*ManualDispatchResult, error) {
 	subscription, season, err := s.prepareManualSubscription(subscriptionID, req.Season, true)
 	if err != nil {
 		return nil, err
@@ -1055,7 +1055,7 @@ func (s *SubscriptionService) ManualDispatchSubscription(subscriptionID string, 
 		return nil, ErrSubscriptionManualCandidate
 	}
 
-	dispatchResp, err := s.moviepilot.DispatchDownloadCandidate(moviepilotint.DownloadCandidateRequest{
+	dispatchResp, err := s.moviepilot.DispatchDownloadCandidate(ctx, moviepilotint.DownloadCandidateRequest{
 		CandidatePayload: payload,
 		TmdbID:           subscription.TmdbID,
 		Season:           season,
@@ -1073,18 +1073,18 @@ func (s *SubscriptionService) ManualDispatchSubscription(subscriptionID string, 
 		if errors.Is(err, moviepilotint.ErrMoviePilotBusinessRejected) {
 			wrappedErr = err
 		}
-		log.Printf("[Subscription] 手动补下载下发失败 subscriptionId=%s tmdbId=%s payloadKeys=%d businessRejected=%t err=%v",
+		logging.InfoCtx(ctx, "[Subscription] 手动补下载下发失败 subscriptionId=%s tmdbId=%s payloadKeys=%d businessRejected=%t err=%v",
 			subscription.ID, subscription.TmdbID, len(payload), errors.Is(err, moviepilotint.ErrMoviePilotBusinessRejected), wrappedErr)
 		return nil, fmt.Errorf("MoviePilot 手动下发失败: %w", wrappedErr)
 	}
 
-	s.persistMpError(subscription.ID, nil)
+	s.persistMpError(ctx, subscription.ID, nil)
 	subscription.MpError = nil
 	message := ""
 	if dispatchResp != nil {
 		message = strings.TrimSpace(dispatchResp.Message)
 	}
-	log.Printf("[Subscription] 手动补下载下发完成 subscriptionId=%s tmdbId=%s payloadKeys=%d message=%q",
+	logging.InfoCtx(ctx, "[Subscription] 手动补下载下发完成 subscriptionId=%s tmdbId=%s payloadKeys=%d message=%q",
 		subscription.ID, subscription.TmdbID, len(payload), message)
 	return &ManualDispatchResult{
 		Subscription: subscription,
@@ -1126,7 +1126,7 @@ func (s *SubscriptionService) prepareManualSubscription(subscriptionID string, r
 }
 
 // MarkSubscriptionIngestedAsAdmin 允许管理员在校验 Emby 已存在资源后手动收口为已入库。
-func (s *SubscriptionService) MarkSubscriptionIngestedAsAdmin(subscriptionID string) error {
+func (s *SubscriptionService) MarkSubscriptionIngestedAsAdmin(ctx context.Context, subscriptionID string) error {
 	subscription, err := fetchSubscriptionByID(subscriptionID)
 	if err != nil {
 		// 区分"记录不存在（404）"与"DB 故障 / 超时（500）"，避免基础设施故障被误判成 NotFound。
@@ -1153,7 +1153,7 @@ func (s *SubscriptionService) MarkSubscriptionIngestedAsAdmin(subscriptionID str
 		return fmt.Errorf("校验 Emby 入库状态失败: %w", err)
 	}
 	if existing == nil || !existing.ExistsInLibrary {
-		log.Printf("[Subscription] 管理员校验入库未命中 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d", subscription.ID, subscription.UserID, subscription.Type, subscription.TmdbID, subscription.Season)
+		logging.InfoCtx(ctx, "[Subscription] 管理员校验入库未命中 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d", subscription.ID, subscription.UserID, subscription.Type, subscription.TmdbID, subscription.Season)
 		return ErrSubscriptionNotInLibrary
 	}
 
@@ -1174,8 +1174,8 @@ func (s *SubscriptionService) MarkSubscriptionIngestedAsAdmin(subscriptionID str
 	subscription.Status = models.SubscriptionIngested
 	subscription.IngestedAt = &now
 
-	log.Printf("[Subscription] 管理员校验后标记已入库 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d", subscription.ID, subscription.UserID, subscription.Type, subscription.TmdbID, subscription.Season)
-	async.SafeGo("subscription.notifyIngested", func() { s.notifyIngested(subscription) })
+	logging.InfoCtx(ctx, "[Subscription] 管理员校验后标记已入库 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d", subscription.ID, subscription.UserID, subscription.Type, subscription.TmdbID, subscription.Season)
+	async.SafeGoCtx(ctx, "subscription.notifyIngested", func(ctx context.Context) { s.notifyIngested(ctx, subscription) })
 	return nil
 }
 
@@ -1188,9 +1188,9 @@ func (s *SubscriptionService) MarkSubscriptionIngestedAsAdmin(subscriptionID str
 // 让用户和管理员误以为整剧入库完成，掩盖大量缺集。
 func (s *SubscriptionService) MarkSubscriptionsIngestedByWebhook(ctx context.Context, payload SubscriptionIngestWebhookPayload) (int64, error) {
 	itemType := strings.ToLower(strings.TrimSpace(payload.ItemType))
-	matchTMDBIDs := s.resolveWebhookMatchTMDBIDs(itemType, payload)
+	matchTMDBIDs := s.resolveWebhookMatchTMDBIDs(ctx, itemType, payload)
 	if len(matchTMDBIDs) == 0 {
-		log.Printf("[Subscription] Webhook 跳过入库回写：缺少可匹配的 tmdbId itemType=%s itemName=%q seriesId=%s", itemType, strings.TrimSpace(payload.ItemName), strings.TrimSpace(payload.SeriesID))
+		logging.InfoCtx(ctx, "[Subscription] Webhook 跳过入库回写：缺少可匹配的 tmdbId itemType=%s itemName=%q seriesId=%s", itemType, strings.TrimSpace(payload.ItemName), strings.TrimSpace(payload.SeriesID))
 		return 0, nil
 	}
 
@@ -1199,7 +1199,7 @@ func (s *SubscriptionService) MarkSubscriptionsIngestedByWebhook(ctx context.Con
 		return s.markMovieSubscriptionsIngested(ctx, matchTMDBIDs, payload)
 	case "episode":
 		if payload.Season <= 0 || payload.Episode <= 0 {
-			log.Printf("[Subscription] Webhook 跳过入库回写：季集号无效 tmdbIds=%v season=%d episode=%d", matchTMDBIDs, payload.Season, payload.Episode)
+			logging.InfoCtx(ctx, "[Subscription] Webhook 跳过入库回写：季集号无效 tmdbIds=%v season=%d episode=%d", matchTMDBIDs, payload.Season, payload.Episode)
 			return 0, nil
 		}
 		return s.markEpisodeSubscriptionsIngested(ctx, matchTMDBIDs, payload)
@@ -1245,7 +1245,7 @@ func (s *SubscriptionService) markEpisodeSubscriptionsIngested(ctx context.Conte
 	for _, sub := range wholeShowSubs {
 		stats, statsErr := s.computeWholeShowProgress(ctx, sub.TmdbID, payload.SeriesID, now)
 		if statsErr != nil {
-			log.Printf("[Subscription] 整剧进度统计失败 subscriptionId=%s tmdbId=%s err=%v", sub.ID, sub.TmdbID, statsErr)
+			logging.InfoCtx(ctx, "[Subscription] 整剧进度统计失败 subscriptionId=%s tmdbId=%s err=%v", sub.ID, sub.TmdbID, statsErr)
 		}
 
 		if stats != nil && stats.Total > 0 && stats.Done >= stats.Total {
@@ -1258,7 +1258,7 @@ func (s *SubscriptionService) markEpisodeSubscriptionsIngested(ctx context.Conte
 					"ingest_progress": progress,
 				})
 			if result.Error != nil {
-				log.Printf("[Subscription] 整剧自动收口失败 subscriptionId=%s tmdbId=%s err=%v", sub.ID, sub.TmdbID, result.Error)
+				logging.InfoCtx(ctx, "[Subscription] 整剧自动收口失败 subscriptionId=%s tmdbId=%s err=%v", sub.ID, sub.TmdbID, result.Error)
 				continue
 			}
 			if result.RowsAffected == 0 {
@@ -1268,10 +1268,10 @@ func (s *SubscriptionService) markEpisodeSubscriptionsIngested(ctx context.Conte
 			sub.IngestedAt = &now
 			sub.IngestProgress = &progress
 			updated += result.RowsAffected
-			log.Printf("[Subscription] 整剧已播出集全部入库，自动收口为 INGESTED subscriptionId=%s userId=%s tmdbId=%s progress=%s",
+			logging.InfoCtx(ctx, "[Subscription] 整剧已播出集全部入库，自动收口为 INGESTED subscriptionId=%s userId=%s tmdbId=%s progress=%s",
 				sub.ID, sub.UserID, sub.TmdbID, progress)
 			subSnapshot := sub
-			async.SafeGo("subscription.notifyIngested", func() { s.notifyIngested(subSnapshot) })
+			async.SafeGoCtx(ctx, "subscription.notifyIngested", func(ctx context.Context) { s.notifyIngested(ctx, subSnapshot) })
 			continue
 		}
 
@@ -1286,10 +1286,10 @@ func (s *SubscriptionService) markEpisodeSubscriptionsIngested(ctx context.Conte
 		if err := db.DB.WithContext(ctx).Model(&models.Subscription{}).
 			Where("id = ? AND status = ?", sub.ID, models.SubscriptionApproved).
 			Update("ingest_progress", progress).Error; err != nil {
-			log.Printf("[Subscription] 整剧 ingestProgress 更新失败 subscriptionId=%s tmdbId=%s err=%v", sub.ID, sub.TmdbID, err)
+			logging.InfoCtx(ctx, "[Subscription] 整剧 ingestProgress 更新失败 subscriptionId=%s tmdbId=%s err=%v", sub.ID, sub.TmdbID, err)
 			continue
 		}
-		log.Printf("[Subscription] 整剧 webhook 进度更新 subscriptionId=%s userId=%s tmdbId=%s progress=%s",
+		logging.InfoCtx(ctx, "[Subscription] 整剧 webhook 进度更新 subscriptionId=%s userId=%s tmdbId=%s progress=%s",
 			sub.ID, sub.UserID, sub.TmdbID, progress)
 	}
 
@@ -1655,14 +1655,14 @@ func (s *SubscriptionService) collectIngestUpdates(ctx context.Context, subscrip
 		subscription.Status = models.SubscriptionIngested
 		subscription.IngestedAt = &now
 		updatedCount += result.RowsAffected
-		log.Printf("[Subscription] Webhook 已回写入库 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d embyItemId=%s",
+		logging.InfoCtx(ctx, "[Subscription] Webhook 已回写入库 subscriptionId=%s userId=%s type=%s tmdbId=%s season=%d embyItemId=%s",
 			subscription.ID, subscription.UserID, subscription.Type, subscription.TmdbID, subscription.Season, strings.TrimSpace(payload.EmbyItemID))
-		async.SafeGo("subscription.notifyIngested", func() { s.notifyIngested(subscription) })
+		async.SafeGoCtx(ctx, "subscription.notifyIngested", func(ctx context.Context) { s.notifyIngested(ctx, subscription) })
 	}
 	return updatedCount, nil
 }
 
-func (s *SubscriptionService) resolveWebhookMatchTMDBIDs(itemType string, payload SubscriptionIngestWebhookPayload) []string {
+func (s *SubscriptionService) resolveWebhookMatchTMDBIDs(ctx context.Context, itemType string, payload SubscriptionIngestWebhookPayload) []string {
 	matchTMDBIDs := make([]string, 0, 2)
 	appendTMDBID := func(value string) {
 		trimmed := strings.TrimSpace(value)
@@ -1690,11 +1690,11 @@ func (s *SubscriptionService) resolveWebhookMatchTMDBIDs(itemType string, payloa
 
 	seriesTMDBID, err := resolveSeriesTMDBIDBySeriesID(seriesID)
 	if err != nil {
-		log.Printf("[Subscription] Webhook 解析剧集主 TMDB ID 失败 seriesId=%s tmdbId=%s err=%v", seriesID, strings.TrimSpace(payload.TmdbID), err)
+		logging.InfoCtx(ctx, "[Subscription] Webhook 解析剧集主 TMDB ID 失败 seriesId=%s tmdbId=%s err=%v", seriesID, strings.TrimSpace(payload.TmdbID), err)
 		return matchTMDBIDs
 	}
 	if seriesTMDBID != "" && strings.TrimSpace(payload.TmdbID) != seriesTMDBID {
-		log.Printf("[Subscription] Webhook 剧集匹配追加主条目 tmdbId=%s seriesTmdbId=%s seriesId=%s", strings.TrimSpace(payload.TmdbID), seriesTMDBID, seriesID)
+		logging.InfoCtx(ctx, "[Subscription] Webhook 剧集匹配追加主条目 tmdbId=%s seriesTmdbId=%s seriesId=%s", strings.TrimSpace(payload.TmdbID), seriesTMDBID, seriesID)
 	}
 	appendTMDBID(seriesTMDBID)
 
@@ -1799,7 +1799,7 @@ func cacheSeriesTMDBID(seriesID, tmdbID string) {
 	subscriptionSeriesTMDBLookupCache.mu.Unlock()
 }
 
-func (s *SubscriptionService) notifyApproved(subscription models.Subscription) {
+func (s *SubscriptionService) notifyApproved(ctx context.Context, subscription models.Subscription) {
 	if s.notifier == nil || !s.notifier.IsConfigured() {
 		return
 	}
@@ -1807,7 +1807,7 @@ func (s *SubscriptionService) notifyApproved(subscription models.Subscription) {
 	if !ok || user.TelegramID == nil {
 		return
 	}
-	s.notifier.NotifySubscriptionApproved(context.TODO(), notifierint.SubscriptionResultNotification{
+	s.notifier.NotifySubscriptionApproved(ctx, notifierint.SubscriptionResultNotification{
 		TelegramID:     *user.TelegramID,
 		SubscriptionID: subscription.ID,
 		UserName:       user.Username,
@@ -1821,7 +1821,7 @@ func (s *SubscriptionService) notifyApproved(subscription models.Subscription) {
 	})
 }
 
-func (s *SubscriptionService) notifyAutoApprovedToAdmins(
+func (s *SubscriptionService) notifyAutoApprovedToAdmins(ctx context.Context,
 	subscription models.Subscription,
 	userName string,
 	planGroupKey string,
@@ -1833,7 +1833,7 @@ func (s *SubscriptionService) notifyAutoApprovedToAdmins(
 		return
 	}
 
-	s.notifier.NotifySubscriptionAutoApproved(context.TODO(), notifierint.SubscriptionAutoApprovedNotification{
+	s.notifier.NotifySubscriptionAutoApproved(ctx, notifierint.SubscriptionAutoApprovedNotification{
 		ID:                  subscription.ID,
 		UserName:            userName,
 		Type:                string(subscription.Type),
@@ -1850,7 +1850,7 @@ func (s *SubscriptionService) notifyAutoApprovedToAdmins(
 	})
 }
 
-func (s *SubscriptionService) notifyRejected(subscription models.Subscription) {
+func (s *SubscriptionService) notifyRejected(ctx context.Context, subscription models.Subscription) {
 	if s.notifier == nil || !s.notifier.IsConfigured() {
 		return
 	}
@@ -1858,7 +1858,7 @@ func (s *SubscriptionService) notifyRejected(subscription models.Subscription) {
 	if !ok || user.TelegramID == nil {
 		return
 	}
-	s.notifier.NotifySubscriptionRejected(context.TODO(), notifierint.SubscriptionResultNotification{
+	s.notifier.NotifySubscriptionRejected(ctx, notifierint.SubscriptionResultNotification{
 		TelegramID:     *user.TelegramID,
 		SubscriptionID: subscription.ID,
 		UserName:       user.Username,
@@ -1874,7 +1874,7 @@ func (s *SubscriptionService) notifyRejected(subscription models.Subscription) {
 }
 
 // syncAdminNotifications 将订阅审批最终状态同步到所有已持久化的管理员 Telegram 消息。
-func (s *SubscriptionService) syncAdminNotifications(subscription models.Subscription) {
+func (s *SubscriptionService) syncAdminNotifications(ctx context.Context, subscription models.Subscription) {
 	if s.notifier == nil || !s.notifier.IsConfigured() {
 		return
 	}
@@ -1890,11 +1890,11 @@ func (s *SubscriptionService) syncAdminNotifications(subscription models.Subscri
 		).
 		Order("created_at ASC").
 		Find(&notifications).Error; err != nil {
-		log.Printf("[Subscription] 查询管理员审批消息失败 subscriptionId=%s err=%v", subscription.ID, err)
+		logging.InfoCtx(ctx, "[Subscription] 查询管理员审批消息失败 subscriptionId=%s err=%v", subscription.ID, err)
 		return
 	}
 	if len(notifications) == 0 {
-		log.Printf("[Subscription] 无可同步管理员审批消息 subscriptionId=%s status=%s", subscription.ID, subscription.Status)
+		logging.InfoCtx(ctx, "[Subscription] 无可同步管理员审批消息 subscriptionId=%s status=%s", subscription.ID, subscription.Status)
 		return
 	}
 
@@ -1921,7 +1921,7 @@ func (s *SubscriptionService) syncAdminNotifications(subscription models.Subscri
 		return
 	}
 
-	results, err := s.notifier.SyncSubscriptionAdminMessages(context.TODO(), notifierint.SubscriptionAdminSyncRequest{
+	results, err := s.notifier.SyncSubscriptionAdminMessages(ctx, notifierint.SubscriptionAdminSyncRequest{
 		SubscriptionID: subscription.ID,
 		UserName:       userName,
 		Type:           string(subscription.Type),
@@ -1936,15 +1936,15 @@ func (s *SubscriptionService) syncAdminNotifications(subscription models.Subscri
 		Notifications:  refs,
 	})
 	if err != nil {
-		log.Printf("[Subscription] 同步管理员审批消息失败 subscriptionId=%s status=%s count=%d err=%v",
+		logging.InfoCtx(ctx, "[Subscription] 同步管理员审批消息失败 subscriptionId=%s status=%s count=%d err=%v",
 			subscription.ID, subscription.Status, len(refs), err)
 		return
 	}
-	s.persistAdminNotificationSyncResults(subscription.ID, results)
+	s.persistAdminNotificationSyncResults(ctx, subscription.ID, results)
 }
 
 // persistAdminNotificationSyncResults 写回 Bot 对管理员审批消息的编辑结果。
-func (s *SubscriptionService) persistAdminNotificationSyncResults(subscriptionID string, results []notifierint.SubscriptionAdminSyncResult) {
+func (s *SubscriptionService) persistAdminNotificationSyncResults(ctx context.Context, subscriptionID string, results []notifierint.SubscriptionAdminSyncResult) {
 	for _, result := range results {
 		id := strings.TrimSpace(result.ID)
 		if id == "" {
@@ -1961,13 +1961,13 @@ func (s *SubscriptionService) persistAdminNotificationSyncResults(subscriptionID
 		if err := db.DB.Model(&models.SubscriptionAdminNotification{}).
 			Where("id = ? AND subscription_id = ?", id, subscriptionID).
 			Updates(updates).Error; err != nil {
-			log.Printf("[Subscription] 写回管理员审批消息同步结果失败 subscriptionId=%s notificationId=%s status=%s err=%v",
+			logging.InfoCtx(ctx, "[Subscription] 写回管理员审批消息同步结果失败 subscriptionId=%s notificationId=%s status=%s err=%v",
 				subscriptionID, id, status, err)
 		}
 	}
 }
 
-func (s *SubscriptionService) notifyIngested(subscription models.Subscription) {
+func (s *SubscriptionService) notifyIngested(ctx context.Context, subscription models.Subscription) {
 	if s.notifier == nil || !s.notifier.IsConfigured() {
 		return
 	}
@@ -1975,7 +1975,7 @@ func (s *SubscriptionService) notifyIngested(subscription models.Subscription) {
 	if !ok || user.TelegramID == nil {
 		return
 	}
-	s.notifier.NotifySubscriptionIngested(context.TODO(), notifierint.SubscriptionResultNotification{
+	s.notifier.NotifySubscriptionIngested(ctx, notifierint.SubscriptionResultNotification{
 		TelegramID:     *user.TelegramID,
 		SubscriptionID: subscription.ID,
 		UserName:       user.Username,

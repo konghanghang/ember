@@ -3,10 +3,10 @@ package policy
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -97,7 +97,7 @@ func (s *Service) ProcessPendingUserPolicySync(ctx context.Context, userID strin
 		return errors.New("用户 Emby Policy 同步失败，已保留失败任务")
 	}
 	if result.Claimed == 0 {
-		log.Printf("[PolicyWorker] 本次未领取用户任务 userId=%s reason=no_pending_task", userID)
+		logging.InfoCtx(ctx, "[PolicyWorker] 本次未领取用户任务 userId=%s reason=no_pending_task", userID)
 	}
 	return nil
 }
@@ -145,7 +145,7 @@ func (s *Service) processPendingEmbyPolicySyncTasks(ctx context.Context, limit i
 		}
 		workerService := *s
 		workerService.db = s.db.WithContext(ctx)
-		if err := workerService.ApplyEffectiveUserPolicy(task.UserID, task.Reason); err != nil {
+		if err := workerService.ApplyEffectiveUserPolicy(ctx, task.UserID, task.Reason); err != nil {
 			result.Failed++
 			finishCtx, cancel := policySyncTaskFinishContext(ctx)
 			if cancel != nil {
@@ -176,7 +176,7 @@ func policySyncTaskFinishContext(ctx context.Context) (context.Context, context.
 	if ctx == nil || ctx.Err() == nil {
 		return ctx, nil
 	}
-	return context.WithTimeout(context.Background(), 5*time.Second)
+	return context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 }
 
 // claimPendingPolicySyncTasks 在事务中锁定到期 pending 任务并标记为 processing。
@@ -230,14 +230,14 @@ func (s *Service) finishPolicySyncTask(ctx context.Context, task models.EmbyPoli
 			"updated_at":    time.Now().UTC(),
 		})
 	if result.Error != nil {
-		log.Printf("[PolicyWorker] 同步终态保存失败 batchId=%s taskId=%s userId=%s reason=%s targetStatus=%s errorType=%T", stringValue(task.BatchID), task.ID, task.UserID, task.Reason, status, result.Error)
+		logging.InfoCtx(ctx, "[PolicyWorker] 同步终态保存失败 batchId=%s taskId=%s userId=%s reason=%s targetStatus=%s errorType=%T", stringValue(task.BatchID), task.ID, task.UserID, task.Reason, status, result.Error)
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		log.Printf("[PolicyWorker] 忽略过期任务结果 batchId=%s taskId=%s userId=%s reason=%s targetStatus=%s", stringValue(task.BatchID), task.ID, task.UserID, task.Reason, status)
+		logging.InfoCtx(ctx, "[PolicyWorker] 忽略过期任务结果 batchId=%s taskId=%s userId=%s reason=%s targetStatus=%s", stringValue(task.BatchID), task.ID, task.UserID, task.Reason, status)
 		return nil
 	}
-	log.Printf("[PolicyWorker] 同步任务已结束 batchId=%s taskId=%s userId=%s reason=%s status=%s errorType=%T", stringValue(task.BatchID), task.ID, task.UserID, task.Reason, status, err)
+	logging.InfoCtx(ctx, "[PolicyWorker] 同步任务已结束 batchId=%s taskId=%s userId=%s reason=%s status=%s errorType=%T", stringValue(task.BatchID), task.ID, task.UserID, task.Reason, status, err)
 	return nil
 }
 
@@ -273,7 +273,7 @@ func (s *Service) recoverStalePolicySyncTasks(ctx context.Context, timeout time.
 		}).Error; err != nil {
 		return 0, nil, err
 	}
-	log.Printf("[PolicyWorker] 已回收超时 processing 任务: count=%d timeout=%s", len(tasks), timeout)
+	logging.InfoCtx(ctx, "[PolicyWorker] 已回收超时 processing 任务: count=%d timeout=%s", len(tasks), timeout)
 	return len(tasks), batchIDs, nil
 }
 

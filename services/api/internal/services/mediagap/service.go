@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -20,6 +19,7 @@ import (
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	moviepilotint "github.com/konghang/ember/backend/internal/integrations/moviepilot"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	"gorm.io/gorm"
@@ -106,7 +106,7 @@ type seasonSet map[int]struct{}
 
 type gapMoviePilotClient interface {
 	SearchGapCandidates(moviepilotint.GapSearchRequest) (*moviepilotint.GapSearchResponse, error)
-	DispatchGapCandidate(moviepilotint.GapDispatchRequest) (*moviepilotint.GapDispatchResponse, error)
+	DispatchGapCandidate(context.Context, moviepilotint.GapDispatchRequest) (*moviepilotint.GapDispatchResponse, error)
 }
 
 var newMediaGapMoviePilotClient = func() gapMoviePilotClient {
@@ -238,7 +238,7 @@ func (s *Service) List(ctx context.Context, req ListRequest) (*ListResponse, err
 		return nil, fmt.Errorf("查询缺集列表失败: %w", err)
 	}
 
-	log.Printf("[MediaGap] 列表查询完成 keyword=%q status=%q page=%d pageSize=%d total=%d returned=%d", keyword, status, page, pageSize, total, len(items))
+	logging.InfoCtx(ctx, "[MediaGap] 列表查询完成 keyword=%q status=%q page=%d pageSize=%d total=%d returned=%d", keyword, status, page, pageSize, total, len(items))
 	return &ListResponse{
 		Data:  items,
 		Total: total,
@@ -319,7 +319,7 @@ func (s *Service) ListGrouped(ctx context.Context, req GroupedListRequest) (*Gro
 	limit := min(groupTotal, offset+pageSize)
 	pagedData := grouped[offset:limit]
 
-	log.Printf("[MediaGap] 聚合列表查询完成 keyword=%q status=%q sort=%q page=%d pageSize=%d groupTotal=%d itemTotal=%d returned=%d",
+	logging.InfoCtx(ctx, "[MediaGap] 聚合列表查询完成 keyword=%q status=%q sort=%q page=%d pageSize=%d groupTotal=%d itemTotal=%d returned=%d",
 		keyword, status, normalizeGroupedSortMode(req.Sort), page, pageSize, groupTotal, itemTotal, len(pagedData))
 
 	return &GroupedListResponse{
@@ -365,7 +365,7 @@ func (s *Service) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error
 	scannedAt := time.Now().UTC()
 	today := currentCalendarDateInLocation(scannedAt, configpkg.LoadConfiguredTimezone())
 
-	seriesItems, err := s.loadSeriesForScan(req.TMDBID)
+	seriesItems, err := s.loadSeriesForScan(ctx, req.TMDBID)
 	if err != nil {
 		return nil, err
 	}
@@ -374,7 +374,7 @@ func (s *Service) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error
 		ScannedAt: scannedAt,
 	}
 	if len(seriesItems) == 0 {
-		log.Printf("[MediaGap] 扫描结束：没有待扫描剧集 tmdbId=%s", strings.TrimSpace(req.TMDBID))
+		logging.InfoCtx(ctx, "[MediaGap] 扫描结束：没有待扫描剧集 tmdbId=%s", strings.TrimSpace(req.TMDBID))
 		return result, nil
 	}
 
@@ -383,7 +383,7 @@ func (s *Service) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error
 	})
 	result.ScannedAt = scannedAt
 
-	log.Printf("[MediaGap] 扫描完成 tmdbId=%s scannedSeries=%d skippedSeries=%d examined=%d created=%d updated=%d ingested=%d",
+	logging.InfoCtx(ctx, "[MediaGap] 扫描完成 tmdbId=%s scannedSeries=%d skippedSeries=%d examined=%d created=%d updated=%d ingested=%d",
 		strings.TrimSpace(req.TMDBID), result.ScannedSeries, result.SkippedSeries, result.ExaminedEpisodes, result.Created, result.Updated, result.Ingested)
 	if result.Created > 0 {
 		s.notifyNewGapSummary(ctx, result)
@@ -427,7 +427,7 @@ func (s *Service) notifyNewGapSummary(ctx context.Context, result *ScanResult) {
 		s.notifySummaryFn(payload)
 		return
 	}
-	async.SafeGo("media_gap.notifySummary", func() {
+	async.SafeGoCtx(ctx, "media_gap.notifySummary", func(ctx context.Context) {
 		notifierint.GetSharedBotNotifier().NotifyMediaGapSummary(ctx, payload)
 	})
 }
@@ -470,7 +470,7 @@ func (s *Service) Ignore(ctx context.Context, id, reason string) (*models.MediaG
 		return nil, fmt.Errorf("忽略缺集工单失败: %w", err)
 	}
 
-	log.Printf("[MediaGap] 工单已忽略 id=%s tmdbId=%s seriesId=%s season=%d episode=%d reason=%q",
+	logging.InfoCtx(ctx, "[MediaGap] 工单已忽略 id=%s tmdbId=%s seriesId=%s season=%d episode=%d reason=%q",
 		gap.ID, gap.TmdbID, gap.EmbySeriesID, gap.Season, gap.Episode, gap.IgnoreReason)
 	return &gap, nil
 }
@@ -522,7 +522,7 @@ func (s *Service) SearchGap(ctx context.Context, id string) (*MediaGapDTO, error
 		return nil, fmt.Errorf("更新搜索快照失败: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		log.Printf("[MediaGap] 搜索回写状态冲突 id=%s expectedStatus=%s", gap.ID, originalStatus)
+		logging.InfoCtx(ctx, "[MediaGap] 搜索回写状态冲突 id=%s expectedStatus=%s", gap.ID, originalStatus)
 		return nil, ErrMediaGapStateConflict
 	}
 	gap, err = s.loadGapByID(ctx, gap.ID)
@@ -531,7 +531,7 @@ func (s *Service) SearchGap(ctx context.Context, id string) (*MediaGapDTO, error
 	}
 
 	dto := toDTO(gap)
-	log.Printf("[MediaGap] 搜索候选完成 id=%s tmdbId=%s season=%d episode=%d query=%q fallbackQuery=%q matchMode=%q candidates=%d",
+	logging.InfoCtx(ctx, "[MediaGap] 搜索候选完成 id=%s tmdbId=%s season=%d episode=%d query=%q fallbackQuery=%q matchMode=%q candidates=%d",
 		gap.ID, gap.TmdbID, gap.Season, gap.Episode, snapshot.Query, snapshot.FallbackQuery, snapshot.MatchMode, len(snapshot.Candidates))
 	return dto, nil
 }
@@ -574,11 +574,11 @@ func (s *Service) DispatchGap(ctx context.Context, id string, req DispatchReques
 		return nil, fmt.Errorf("记录下发意图失败: %w", claim.Error)
 	}
 	if claim.RowsAffected == 0 {
-		log.Printf("[MediaGap] 下发前状态冲突 id=%s expectedStatus=%s", gap.ID, gap.Status)
+		logging.InfoCtx(ctx, "[MediaGap] 下发前状态冲突 id=%s expectedStatus=%s", gap.ID, gap.Status)
 		return nil, ErrMediaGapStateConflict
 	}
-	log.Printf("[MediaGap] 开始下发 id=%s tmdbId=%s season=%d episode=%d retry=%t", gap.ID, gap.TmdbID, gap.Season, gap.Episode, req.Retry)
-	_, dispatchErr := s.moviepilot.DispatchGapCandidate(moviepilotint.GapDispatchRequest{CandidatePayload: req.Candidate.Payload, TmdbID: gap.TmdbID})
+	logging.InfoCtx(ctx, "[MediaGap] 开始下发 id=%s tmdbId=%s season=%d episode=%d retry=%t", gap.ID, gap.TmdbID, gap.Season, gap.Episode, req.Retry)
+	_, dispatchErr := s.moviepilot.DispatchGapCandidate(ctx, moviepilotint.GapDispatchRequest{CandidatePayload: req.Candidate.Payload, TmdbID: gap.TmdbID})
 	status := models.MediaGapStatusRequested
 	var lastError *string
 	var publicErr error
@@ -592,20 +592,20 @@ func (s *Service) DispatchGap(ctx context.Context, id string, req DispatchReques
 			message := string(runes[:min(500, len(runes))])
 			lastError = &message
 		}
-		log.Printf("[MediaGap] 下发未成功 id=%s status=%s err=%v", gap.ID, status, publicErr)
+		logging.InfoCtx(ctx, "[MediaGap] 下发未成功 id=%s status=%s err=%v", gap.ID, status, publicErr)
 	}
 	// 请求 context 可能已取消；已发送外部请求的审计回写必须独立完成。
-	finalizeCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	defer cancel()
 	result := db.DB.WithContext(finalizeCtx).Model(&models.MediaGap{}).
 		Where("id = ? AND status = ? AND dispatch_snapshot = ?", gap.ID, models.MediaGapStatusRequested, string(snapshot)).
 		Updates(map[string]interface{}{"status": status, "last_dispatch_error": lastError})
 	if result.Error != nil {
-		log.Printf("[MediaGap] 下发结果回写失败 id=%s status=%s", gap.ID, status)
+		logging.InfoCtx(ctx, "[MediaGap] 下发结果回写失败 id=%s status=%s", gap.ID, status)
 		return nil, fmt.Errorf("更新下发结果失败: %w", result.Error)
 	}
 	if result.RowsAffected == 0 {
-		log.Printf("[MediaGap] 下发结果状态冲突 id=%s status=%s", gap.ID, status)
+		logging.InfoCtx(ctx, "[MediaGap] 下发结果状态冲突 id=%s status=%s", gap.ID, status)
 		return nil, ErrMediaGapStateConflict
 	}
 	if publicErr != nil {
@@ -615,7 +615,7 @@ func (s *Service) DispatchGap(ctx context.Context, id string, req DispatchReques
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[MediaGap] 下发已受理 id=%s", gap.ID)
+	logging.InfoCtx(ctx, "[MediaGap] 下发已受理 id=%s", gap.ID)
 	return toDTO(gap), nil
 }
 
@@ -625,7 +625,7 @@ func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptio
 		return 0, nil
 	}
 	if payload.Season <= 0 || payload.Episode <= 0 {
-		log.Printf("[MediaGap] Webhook 跳过核销：季集号无效 tmdbId=%s seriesId=%s season=%d episode=%d itemName=%q",
+		logging.InfoCtx(ctx, "[MediaGap] Webhook 跳过核销：季集号无效 tmdbId=%s seriesId=%s season=%d episode=%d itemName=%q",
 			strings.TrimSpace(payload.TmdbID), strings.TrimSpace(payload.SeriesID), payload.Season, payload.Episode, strings.TrimSpace(payload.ItemName))
 		return 0, nil
 	}
@@ -658,7 +658,7 @@ func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptio
 	}
 
 	if len(matches) == 0 {
-		log.Printf("[MediaGap] Webhook 未命中缺集工单 tmdbId=%s seriesId=%s season=%d episode=%d itemName=%q",
+		logging.InfoCtx(ctx, "[MediaGap] Webhook 未命中缺集工单 tmdbId=%s seriesId=%s season=%d episode=%d itemName=%q",
 			trimmedTMDBID, trimmedSeriesID, payload.Season, payload.Episode, strings.TrimSpace(payload.ItemName))
 		return 0, nil
 	}
@@ -668,7 +668,7 @@ func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptio
 	for _, gap := range matches {
 		updatedGap, changed := applyWebhookIngestTransition(&gap, trimmedSeriesID, now)
 		if !changed && gap.Status == models.MediaGapStatusIgnored {
-			log.Printf("[MediaGap] Webhook 命中 IGNORED 工单，按管理员决定保留 gapId=%s tmdbId=%s season=%d episode=%d ignoreReason=%q",
+			logging.InfoCtx(ctx, "[MediaGap] Webhook 命中 IGNORED 工单，按管理员决定保留 gapId=%s tmdbId=%s season=%d episode=%d ignoreReason=%q",
 				gap.ID, gap.TmdbID, gap.Season, gap.Episode, gap.IgnoreReason)
 			continue
 		}
@@ -688,7 +688,7 @@ func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptio
 		updatedCount += result.RowsAffected
 	}
 
-	log.Printf("[MediaGap] Webhook 核销完成 matchBy=%s tmdbId=%s seriesId=%s season=%d episode=%d updated=%d itemName=%q",
+	logging.InfoCtx(ctx, "[MediaGap] Webhook 核销完成 matchBy=%s tmdbId=%s seriesId=%s season=%d episode=%d updated=%d itemName=%q",
 		matchBy, trimmedTMDBID, trimmedSeriesID, payload.Season, payload.Episode, updatedCount, strings.TrimSpace(payload.ItemName))
 	return updatedCount, nil
 }
@@ -722,10 +722,10 @@ func (s *Service) loadGapByID(ctx context.Context, id string) (models.MediaGap, 
 	return loadGapByIDFunc(ctx, id)
 }
 
-func (s *Service) loadSeriesForScan(tmdbID string) ([]embySeriesItem, error) {
+func (s *Service) loadSeriesForScan(ctx context.Context, tmdbID string) ([]embySeriesItem, error) {
 	trimmedTMDBID := strings.TrimSpace(tmdbID)
 	if trimmedTMDBID != "" {
-		return s.findSeriesByTMDBID(trimmedTMDBID)
+		return s.findSeriesByTMDBID(ctx, trimmedTMDBID)
 	}
 
 	startIndex := 0
@@ -770,7 +770,7 @@ func (s *Service) loadSeriesForScan(tmdbID string) ([]embySeriesItem, error) {
 	return items, nil
 }
 
-func (s *Service) findSeriesByTMDBID(tmdbID string) ([]embySeriesItem, error) {
+func (s *Service) findSeriesByTMDBID(ctx context.Context, tmdbID string) ([]embySeriesItem, error) {
 	body, err := s.embyService.GetWithAPIKey("/emby/Items", map[string]string{
 		"Recursive":           "true",
 		"IncludeItemTypes":    "Series",
@@ -799,7 +799,7 @@ func (s *Service) findSeriesByTMDBID(tmdbID string) ([]embySeriesItem, error) {
 	}
 
 	if len(items) == 0 {
-		log.Printf("[MediaGap] 指定剧集未命中 Emby tmdbId=%s", tmdbID)
+		logging.InfoCtx(ctx, "[MediaGap] 指定剧集未命中 Emby tmdbId=%s", tmdbID)
 	}
 	return items, nil
 }
@@ -839,7 +839,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 			return nil, err
 		}
 		stats.Updated += cleaned
-		log.Printf("[MediaGap] 跳过整剧缺集生成：未发现已激活季 seriesId=%s tmdbId=%s seriesName=%q cleaned=%d", seriesID, tmdbID, seriesName, cleaned)
+		logging.InfoCtx(ctx, "[MediaGap] 跳过整剧缺集生成：未发现已激活季 seriesId=%s tmdbId=%s seriesName=%q cleaned=%d", seriesID, tmdbID, seriesName, cleaned)
 		return stats, nil
 	}
 
@@ -855,7 +855,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 
 		seasonDetail, err := s.fetchSeasonDetail(ctx, tmdbID, seasonNumber, force)
 		if err != nil {
-			log.Printf("[MediaGap] 季扫描失败 tmdbId=%s seriesId=%s season=%d err=%v", tmdbID, seriesID, seasonNumber, upstream.SafeUpstreamError(err, "tmdb"))
+			logging.InfoCtx(ctx, "[MediaGap] 季扫描失败 tmdbId=%s seriesId=%s season=%d err=%v", tmdbID, seriesID, seasonNumber, upstream.SafeUpstreamError(err, "tmdb"))
 			return nil, &ScanFailure{TmdbID: tmdbID, SeriesName: seriesName, Season: seasonNumber, Reason: "季元数据获取失败"}
 		}
 
@@ -950,7 +950,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 			continue
 		}
 		if existing.Status == models.MediaGapStatusIgnored {
-			log.Printf("[MediaGap] 扫描命中人工/系统忽略工单，保持 IGNORED 不自动回写 seriesId=%s tmdbId=%s season=%d episode=%d reason=%q",
+			logging.InfoCtx(ctx, "[MediaGap] 扫描命中人工/系统忽略工单，保持 IGNORED 不自动回写 seriesId=%s tmdbId=%s season=%d episode=%d reason=%q",
 				seriesID, tmdbID, existing.Season, existing.Episode, existing.IgnoreReason)
 			continue
 		}
@@ -990,7 +990,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 		stats.Ingested += int(result.RowsAffected)
 	}
 
-	log.Printf("[MediaGap] 单剧扫描完成 seriesId=%s tmdbId=%s seriesName=%q examined=%d created=%d updated=%d ingested=%d",
+	logging.InfoCtx(ctx, "[MediaGap] 单剧扫描完成 seriesId=%s tmdbId=%s seriesName=%q examined=%d created=%d updated=%d ingested=%d",
 		seriesID, tmdbID, seriesName, stats.Examined, stats.Created, stats.Updated, stats.Ingested)
 	return stats, nil
 }
@@ -1084,7 +1084,7 @@ func (s *Service) cleanupInactiveSeasonGaps(ctx context.Context, seriesID, serie
 		cleaned += int(result.RowsAffected)
 	}
 	if cleaned > 0 {
-		log.Printf("[MediaGap] 已收口未激活季缺集工单 seriesId=%s seriesName=%q cleaned=%d", seriesID, seriesName, cleaned)
+		logging.InfoCtx(ctx, "[MediaGap] 已收口未激活季缺集工单 seriesId=%s seriesName=%q cleaned=%d", seriesID, seriesName, cleaned)
 	}
 	return cleaned, nil
 }

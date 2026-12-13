@@ -3,11 +3,11 @@ package p115account
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -46,11 +46,11 @@ func (s *Service) ResolvePlaybackRoute(ctx context.Context, ownerUserID string, 
 		if policy.PlaybackMode == models.P115PlaybackModePersonal && errors.Is(err, ErrAccountNotFound) {
 			return route, ErrPersonalAccountMissing
 		}
-		logSystemRouteUnavailable(ownerUserID, policy, err)
+		logSystemRouteUnavailable(ctx, ownerUserID, policy, err)
 		return route, err
 	}
 	if err := validatePlaybackRouteAccount(account, policy, ownerUserID, now); err != nil {
-		logSystemRouteUnavailable(ownerUserID, policy, err)
+		logSystemRouteUnavailable(ctx, ownerUserID, policy, err)
 		return route, err
 	}
 
@@ -101,7 +101,7 @@ func (s *Service) AcquirePlaybackRoute(ctx context.Context, route PlaybackRoute)
 }
 
 // logSystemRouteUnavailable 记录 system 分组无法使用绑定账号的原因，便于区分未绑定与账号不可用。
-func logSystemRouteUnavailable(ownerUserID string, policy PersonalPlanPolicy, err error) {
+func logSystemRouteUnavailable(ctx context.Context, ownerUserID string, policy PersonalPlanPolicy, err error) {
 	if policy.PlaybackMode != models.P115PlaybackModeSystem {
 		return
 	}
@@ -116,7 +116,7 @@ func logSystemRouteUnavailable(ownerUserID string, policy PersonalPlanPolicy, er
 	default:
 		reason = "account_unavailable"
 	}
-	log.Printf("[P115Account] system 路由不可用 userId=%s planGroup=%s accountId=%s reason=%s",
+	logging.InfoCtx(ctx, "[P115Account] system 路由不可用 userId=%s planGroup=%s accountId=%s reason=%s",
 		ownerUserID, policy.PlanGroupKey, policy.PlaybackAccountID, reason)
 }
 

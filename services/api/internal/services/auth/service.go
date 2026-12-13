@@ -21,8 +21,8 @@ import (
 
 type authEmailVerifier interface {
 	IsEnabled() bool
-	CheckCode(email, code, codeType string) error
-	ConsumeCodeTx(tx *gorm.DB, email, code, codeType string) error
+	CheckCode(ctx context.Context, email, code, codeType string) error
+	ConsumeCodeTx(ctx context.Context, tx *gorm.DB, email, code, codeType string) error
 }
 
 type authRegistrationNotifier interface {
@@ -33,8 +33,8 @@ type authRegistrationNotifier interface {
 type authEmbyClient interface {
 	AuthenticateUser(username, password string) (*embyint.EmbyUser, error)
 	UpdateUserPassword(embyUserID, newPassword string) error
-	CreateEmbyUser(username, password string) (*embyint.EmbyUser, error)
-	CreateEmbyUserWithInitialDisabled(username, password string, initialDisabled bool) (*embyint.EmbyUser, error)
+	CreateEmbyUser(ctx context.Context, username, password string) (*embyint.EmbyUser, error)
+	CreateEmbyUserWithInitialDisabled(ctx context.Context, username, password string, initialDisabled bool) (*embyint.EmbyUser, error)
 	DeleteUser(embyUserID string) error
 	GetUsers() ([]embyint.EmbyUser, error)
 	GetUserByID(embyUserID string) (*embyint.EmbyUser, error)
@@ -61,14 +61,14 @@ type AuthServiceDeps struct {
 	GetDefaultTrialDays        func() int
 	GetDefaultPlanGroup        func() (*models.PlanGroup, error)
 	IsRegistrationEmailAllowed func(email string) error
-	ValidateRegistrationCode   func(code string) (*models.RedemptionCode, error)
-	FindLoginUser              func(username string) (*models.User, error)
+	ValidateRegistrationCode   func(ctx context.Context, code string) (*models.RedemptionCode, error)
+	FindLoginUser              func(ctx context.Context, username string) (*models.User, error)
 	FindUserByTelegramID       func(telegramID int64) (*models.User, error)
 	Now                        func() time.Time
 	Compensation               *accountpkg.EmbyCompensation
 	NewCompensation            func() *accountpkg.EmbyCompensation
 	RevokeUserTokens           func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
-	ApplyDefaultViewOrder      func(user *models.User)
+	ApplyDefaultViewOrder      func(ctx context.Context, user *models.User)
 }
 
 // AuthService 认证服务
@@ -83,14 +83,14 @@ type AuthService struct {
 	getDefaultTrialDays        func() int
 	getDefaultPlanGroup        func() (*models.PlanGroup, error)
 	isRegistrationEmailAllowed func(email string) error
-	validateRegistrationCode   func(code string) (*models.RedemptionCode, error)
-	findLoginUserFn            func(username string) (*models.User, error)
+	validateRegistrationCode   func(ctx context.Context, code string) (*models.RedemptionCode, error)
+	findLoginUserFn            func(ctx context.Context, username string) (*models.User, error)
 	findUserByTelegramIDFn     func(telegramID int64) (*models.User, error)
 	nowFn                      func() time.Time
 	compensation               *accountpkg.EmbyCompensation
 	newCompensation            func() *accountpkg.EmbyCompensation
 	revokeUserTokensFn         func(context.Context, string, embytokenpkg.RevokeReason, string) (int64, error)
-	applyDefaultViewOrderFn    func(user *models.User)
+	applyDefaultViewOrderFn    func(ctx context.Context, user *models.User)
 
 	// Emby 绑定 hook：默认走 db.DB，测试时由 newAuthServiceForBinding 注入。
 	findUserByIDForBindingFn func(userID string) (*models.User, error)
@@ -186,9 +186,7 @@ func NewAuthServiceWithDeps(deps AuthServiceDeps) *AuthService {
 		}
 	}
 	if service.validateRegistrationCode == nil {
-		service.validateRegistrationCode = func(code string) (*models.RedemptionCode, error) {
-			return redemptionCodeService.ValidateRegistrationCode(code)
-		}
+		service.validateRegistrationCode = redemptionCodeService.ValidateRegistrationCode
 	}
 	if service.findLoginUserFn == nil {
 		service.findLoginUserFn = service.findLoginUserFromDB
@@ -229,8 +227,8 @@ func (s *AuthService) currentDefaultTrialDays() int {
 	return s.getDefaultTrialDays()
 }
 
-func (s *AuthService) validateInviteRegistrationCode(code string) (*models.RedemptionCode, error) {
-	return s.validateRegistrationCode(code)
+func (s *AuthService) validateInviteRegistrationCode(ctx context.Context, code string) (*models.RedemptionCode, error) {
+	return s.validateRegistrationCode(ctx, code)
 }
 
 // RegisterUserRequest 用户注册请求

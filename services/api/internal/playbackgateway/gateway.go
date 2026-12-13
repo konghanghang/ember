@@ -180,7 +180,7 @@ func New(config Config) (*Gateway, error) {
 	}
 	applyLogLevel := config.ApplyLogLevel
 	if applyLogLevel == nil {
-		applyLogLevel = logpkg.ApplyLevel
+		applyLogLevel = func(level string) error { return logpkg.ApplyLevel(context.Background(), level) }
 	}
 	debugEnabled := config.DebugEnabled
 	if debugEnabled == nil {

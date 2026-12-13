@@ -1,6 +1,7 @@
 package p115account
 
 import (
+	"context"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/models"
@@ -19,7 +20,7 @@ type AccountAlertEvent struct {
 
 // AccountAlertSink 接收账号进入问题状态的事件；实现方必须立即返回，不得阻塞播放请求。
 type AccountAlertSink interface {
-	AccountStatusChanged(AccountAlertEvent)
+	AccountStatusChanged(context.Context, AccountAlertEvent)
 }
 
 var alertingStatuses = map[models.P115AccountStatus]bool{
@@ -34,12 +35,12 @@ func (s *Service) SetAlertSink(sink AccountAlertSink) {
 }
 
 // emitStatusAlert 仅在本次回写成功且状态从其他状态进入问题状态时发出一次告警。
-func (s *Service) emitStatusAlert(account ActiveAccountCredential, mutation runtimeHealthMutation) {
+func (s *Service) emitStatusAlert(ctx context.Context, account ActiveAccountCredential, mutation runtimeHealthMutation) {
 	ref := account.runtimeRef
 	if s.alertSink == nil || !alertingStatuses[mutation.Status] || ref.previousStatus == mutation.Status {
 		return
 	}
-	s.alertSink.AccountStatusChanged(AccountAlertEvent{
+	s.alertSink.AccountStatusChanged(ctx, AccountAlertEvent{
 		AccountID:   ref.accountID,
 		Alias:       ref.alias,
 		Role:        account.Role,

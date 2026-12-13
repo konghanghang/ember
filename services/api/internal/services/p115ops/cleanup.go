@@ -3,10 +3,10 @@ package p115ops
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"gorm.io/gorm"
 
 	"github.com/konghang/ember/backend/internal/db"
@@ -76,13 +76,13 @@ var errStopRun = errors.New("p115 cleanup stopped")
 func (s *CleanupService) Run(ctx context.Context) {
 	refs, err := s.store.ListCleanupAccounts(ctx)
 	if err != nil {
-		log.Printf("[P115Cleanup] 读取清理账号失败 errorType=%T", err)
+		logging.InfoCtx(ctx, "[P115Cleanup] 读取清理账号失败 errorType=%T", err)
 		return
 	}
-	log.Printf("[P115Cleanup] 开始清理 accounts=%d", len(refs))
+	logging.InfoCtx(ctx, "[P115Cleanup] 开始清理 accounts=%d", len(refs))
 	for _, ref := range refs {
 		if err := s.cleanAccount(ctx, ref); errors.Is(err, errStopRun) {
-			log.Printf("[P115Cleanup] 本轮提前结束 accountId=%s", ref.AccountID)
+			logging.InfoCtx(ctx, "[P115Cleanup] 本轮提前结束 accountId=%s", ref.AccountID)
 			return
 		}
 	}
@@ -92,7 +92,7 @@ func (s *CleanupService) Run(ctx context.Context) {
 func (s *CleanupService) cleanAccount(ctx context.Context, ref CleanupAccountRef) error {
 	account, err := s.accounts.LoadCleanupCredential(ctx, ref.AccountID)
 	if err != nil {
-		log.Printf("[P115Cleanup] 跳过不可用账号 accountId=%s errorType=%T", ref.AccountID, err)
+		logging.InfoCtx(ctx, "[P115Cleanup] 跳过不可用账号 accountId=%s errorType=%T", ref.AccountID, err)
 		return nil
 	}
 	parentID := strings.TrimSpace(account.TargetParentID)
@@ -105,14 +105,14 @@ func (s *CleanupService) cleanAccount(ctx context.Context, ref CleanupAccountRef
 
 	usage, err := s.store.TransferUsage(ctx, ref.AccountID, parentID)
 	if err != nil {
-		log.Printf("[P115Cleanup] 读取转存占用失败 accountId=%s errorType=%T", ref.AccountID, err)
+		logging.InfoCtx(ctx, "[P115Cleanup] 读取转存占用失败 accountId=%s errorType=%T", ref.AccountID, err)
 		return nil
 	}
 	capacity := int64(ref.CapacityGB) * bytesPerGB
 	deleted := 0
 	defer func() {
 		if err := s.store.RecordResult(ctx, ref.AccountID, s.now().UTC(), deleted); err != nil {
-			log.Printf("[P115Cleanup] 记录清理结果失败 accountId=%s errorType=%T", ref.AccountID, err)
+			logging.InfoCtx(ctx, "[P115Cleanup] 记录清理结果失败 accountId=%s errorType=%T", ref.AccountID, err)
 		}
 	}()
 	if usage <= capacity {
@@ -121,10 +121,10 @@ func (s *CleanupService) cleanAccount(ctx context.Context, ref CleanupAccountRef
 
 	candidates, err := s.store.Candidates(ctx, ref.AccountID, parentID, s.now().UTC().Add(-cleanupRecentAccessGuard), cleanupCandidateLimit)
 	if err != nil {
-		log.Printf("[P115Cleanup] 读取清理候选失败 accountId=%s errorType=%T", ref.AccountID, err)
+		logging.InfoCtx(ctx, "[P115Cleanup] 读取清理候选失败 accountId=%s errorType=%T", ref.AccountID, err)
 		return nil
 	}
-	log.Printf("[P115Cleanup] 超出上限 accountId=%s usageBytes=%d capacityBytes=%d candidates=%d", ref.AccountID, usage, capacity, len(candidates))
+	logging.InfoCtx(ctx, "[P115Cleanup] 超出上限 accountId=%s usageBytes=%d capacityBytes=%d candidates=%d", ref.AccountID, usage, capacity, len(candidates))
 
 	for _, candidate := range candidates {
 		if usage <= capacity {
@@ -132,7 +132,7 @@ func (s *CleanupService) cleanAccount(ctx context.Context, ref CleanupAccountRef
 		}
 		freed, removed, err := s.cleanCandidate(ctx, account, parentID, candidate)
 		if errors.Is(err, errStopAccount) {
-			log.Printf("[P115Cleanup] 结束当前账号 accountId=%s deleted=%d", ref.AccountID, deleted)
+			logging.InfoCtx(ctx, "[P115Cleanup] 结束当前账号 accountId=%s deleted=%d", ref.AccountID, deleted)
 			return nil
 		}
 		if err != nil {
@@ -144,9 +144,9 @@ func (s *CleanupService) cleanAccount(ctx context.Context, ref CleanupAccountRef
 		}
 	}
 	if usage > capacity {
-		log.Printf("[P115Cleanup] 清理后仍超出上限 accountId=%s usageBytes=%d capacityBytes=%d", ref.AccountID, usage, capacity)
+		logging.InfoCtx(ctx, "[P115Cleanup] 清理后仍超出上限 accountId=%s usageBytes=%d capacityBytes=%d", ref.AccountID, usage, capacity)
 	}
-	log.Printf("[P115Cleanup] 账号清理完成 accountId=%s deleted=%d", ref.AccountID, deleted)
+	logging.InfoCtx(ctx, "[P115Cleanup] 账号清理完成 accountId=%s deleted=%d", ref.AccountID, deleted)
 	return nil
 }
 
@@ -158,7 +158,7 @@ func (s *CleanupService) cleanCandidate(
 	candidate CleanupCandidate,
 ) (int64, bool, error) {
 	if candidate.TargetParentID != parentID || candidate.TargetFileID == "" {
-		log.Printf("[P115Cleanup] 跳过目录不一致的记录 taskId=%s", candidate.TaskID)
+		logging.InfoCtx(ctx, "[P115Cleanup] 跳过目录不一致的记录 taskId=%s", candidate.TaskID)
 		return 0, false, nil
 	}
 	files, err := s.provider.SearchBySHA1(ctx, account.Credential, p115integration.FileQuery{
@@ -173,7 +173,7 @@ func (s *CleanupService) cleanCandidate(
 	}
 	if !containsFileID(files, candidate.TargetFileID) {
 		// 目标目录按 SHA1+size 最多唯一匹配；ID 不同说明记录里的文件已不在，只收口记录、不删除现存文件
-		log.Printf("[P115Cleanup] 记录文件已被替换，标记已清理 taskId=%s", candidate.TaskID)
+		logging.InfoCtx(ctx, "[P115Cleanup] 记录文件已被替换，标记已清理 taskId=%s", candidate.TaskID)
 		return s.markCleaned(ctx, candidate, false)
 	}
 	if stop, err := s.accountBusy(ctx, account); err != nil || stop {
@@ -193,10 +193,10 @@ var errStopAccount = errors.New("p115 cleanup account busy")
 
 func (s *CleanupService) markCleaned(ctx context.Context, candidate CleanupCandidate, deleted bool) (int64, bool, error) {
 	if err := s.store.MarkCleaned(ctx, candidate.TaskID, s.now().UTC()); err != nil {
-		log.Printf("[P115Cleanup] 标记已清理失败 taskId=%s deleted=%t errorType=%T", candidate.TaskID, deleted, err)
+		logging.InfoCtx(ctx, "[P115Cleanup] 标记已清理失败 taskId=%s deleted=%t errorType=%T", candidate.TaskID, deleted, err)
 		return 0, false, nil
 	}
-	log.Printf("[P115Cleanup] 已清理 taskId=%s sizeBytes=%d deleted=%t", candidate.TaskID, candidate.Size, deleted)
+	logging.InfoCtx(ctx, "[P115Cleanup] 已清理 taskId=%s sizeBytes=%d deleted=%t", candidate.TaskID, candidate.Size, deleted)
 	return candidate.Size, deleted, nil
 }
 
@@ -204,11 +204,11 @@ func (s *CleanupService) markCleaned(ctx context.Context, candidate CleanupCandi
 func (s *CleanupService) accountBusy(ctx context.Context, account p115account.ActiveAccountCredential) (bool, error) {
 	busy, err := s.accounts.PlaybackAccountBusy(ctx, account)
 	if err != nil {
-		log.Printf("[P115Cleanup] 播放占用不可读，结束本轮 accountId=%s errorType=%T", account.Credential.AccountID, err)
+		logging.InfoCtx(ctx, "[P115Cleanup] 播放占用不可读，结束本轮 accountId=%s errorType=%T", account.Credential.AccountID, err)
 		return false, errStopRun
 	}
 	if busy {
-		log.Printf("[P115Cleanup] 账号有播放，跳过 accountId=%s", account.Credential.AccountID)
+		logging.InfoCtx(ctx, "[P115Cleanup] 账号有播放，跳过 accountId=%s", account.Credential.AccountID)
 	}
 	return busy, nil
 }
@@ -231,10 +231,10 @@ func (s *CleanupService) handleProviderError(
 	err error,
 ) error {
 	scope, outcome := classifyCleanupProviderError(err)
-	log.Printf("[P115Cleanup] 115 请求失败 stage=%s taskId=%s scope=%d errorType=%T", stage, candidate.TaskID, scope, err)
+	logging.InfoCtx(ctx, "[P115Cleanup] 115 请求失败 stage=%s taskId=%s scope=%d errorType=%T", stage, candidate.TaskID, scope, err)
 	if outcome != "" {
 		if reportErr := s.accounts.ReportRuntimeHealth(ctx, account, outcome); reportErr != nil {
-			log.Printf("[P115Cleanup] 回写运行期健康失败 accountId=%s outcome=%s errorType=%T", account.Credential.AccountID, outcome, reportErr)
+			logging.InfoCtx(ctx, "[P115Cleanup] 回写运行期健康失败 accountId=%s outcome=%s errorType=%T", account.Credential.AccountID, outcome, reportErr)
 		}
 	}
 	switch scope {

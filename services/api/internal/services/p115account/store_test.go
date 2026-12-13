@@ -2,6 +2,7 @@ package p115account
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"strings"
@@ -55,7 +56,7 @@ func TestSafeP115AccountStoreErrorDoesNotLogDatabaseDetail(t *testing.T) {
 		ConstraintName: "ck_p115_accounts_required_values",
 		Detail:         "failing row contains encrypted-cookie-secret",
 	}
-	got := safeP115AccountStoreError("create", err)
+	got := safeP115AccountStoreError(context.Background(), "create", err)
 	if !errors.Is(got, errStoreOperation) {
 		t.Fatalf("safeP115AccountStoreError() = %v, want errStoreOperation", got)
 	}

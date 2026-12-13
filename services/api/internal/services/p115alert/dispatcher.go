@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/p115account"
 )
@@ -57,9 +57,12 @@ func NewDispatcherFromURL(redisURL string) (*Dispatcher, io.Closer) {
 }
 
 // AccountStatusChanged 立即返回，在后台完成接收人解析、去重与发送。
-func (d *Dispatcher) AccountStatusChanged(event p115account.AccountAlertEvent) {
+func (d *Dispatcher) AccountStatusChanged(ctx context.Context, event p115account.AccountAlertEvent) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), dispatchTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), dispatchTimeout)
 		defer cancel()
 		d.dispatch(ctx, event)
 	}()
@@ -82,7 +85,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, event p115account.AccountAler
 		if event.OwnerUserID != "" {
 			telegramID, ok, err := d.ownerTelegramID(ctx, event.OwnerUserID)
 			if err != nil || !ok {
-				log.Printf("[P115Alert] 跳过所有者告警 accountId=%s ownerUserId=%s reason=%s",
+				logging.InfoCtx(ctx, "[P115Alert] 跳过所有者告警 accountId=%s ownerUserId=%s reason=%s",
 					event.AccountID, event.OwnerUserID, ownerSkipReason(err))
 				return
 			}
@@ -95,7 +98,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, event p115account.AccountAler
 		notification.Event = "cooling_down"
 		claimed, err := d.claim(ctx, dedupeKeyPrefix+event.AccountID+":"+event.ReasonCode, coolingDownDedupeTTL)
 		if err != nil {
-			log.Printf("[P115Alert] 冷却告警去重不可用，跳过 accountId=%s reasonCode=%s", event.AccountID, event.ReasonCode)
+			logging.InfoCtx(ctx, "[P115Alert] 冷却告警去重不可用，跳过 accountId=%s reasonCode=%s", event.AccountID, event.ReasonCode)
 			return
 		}
 		if !claimed {
@@ -105,7 +108,7 @@ func (d *Dispatcher) dispatch(ctx context.Context, event p115account.AccountAler
 		return
 	}
 
-	log.Printf("[P115Alert] 发送账号告警 accountId=%s event=%s recipient=%s reasonCode=%s",
+	logging.InfoCtx(ctx, "[P115Alert] 发送账号告警 accountId=%s event=%s recipient=%s reasonCode=%s",
 		event.AccountID, notification.Event, notification.Recipient, event.ReasonCode)
 	d.send(ctx, notification)
 }

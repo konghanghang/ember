@@ -125,14 +125,14 @@ func TestLockWaiterReturnsConnectionBetweenAttempts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Release()
+	defer holder.Release(t.Context())
 	waitCtx, cancelWait := context.WithCancel(context.Background())
 	defer cancelWait()
 	done := make(chan error, 1)
 	go func() {
 		lock, err := waiterLocker.Acquire(waitCtx, "account", directPlaySourceSHA1, 1024)
 		if lock != nil {
-			_ = lock.Release()
+			_ = lock.Release(t.Context())
 		}
 		done <- err
 	}()
@@ -174,7 +174,7 @@ func TestMultipleLockersCancelWaitersWithoutStarvingSQL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Release()
+	defer holder.Release(t.Context())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 2)
@@ -182,7 +182,7 @@ func TestMultipleLockersCancelWaitersWithoutStarvingSQL(t *testing.T) {
 		go func(locker *postgresTaskLocker) {
 			lock, err := locker.Acquire(ctx, "account", directPlaySourceSHA1, 1024)
 			if lock != nil {
-				_ = lock.Release()
+				_ = lock.Release(t.Context())
 			}
 			done <- err
 		}(locker)
@@ -227,14 +227,14 @@ func TestContentLockAdmissionReservesTaskConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer holder.Release()
+	defer holder.Release(t.Context())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
 		lock, err := locker.Acquire(ctx, "second", directPlaySourceSHA1, 1024)
 		if lock != nil {
-			_ = lock.Release()
+			_ = lock.Release(t.Context())
 		}
 		done <- err
 	}()
@@ -262,7 +262,7 @@ func TestContentLockAdmissionReservesTaskConnection(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatalf("waiter=%v", err)
 	}
-	if err := holder.Release(); err != nil {
+	if err := holder.Release(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	locker.gate.mu.Lock()
@@ -294,7 +294,7 @@ func TestFailedLockResponseDiscardsUncertainSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lock.Release(); err != nil {
+	if err := lock.Release(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 }

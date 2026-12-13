@@ -7,6 +7,7 @@ import (
 	"time"
 
 	p115 "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/p115account"
 )
@@ -102,7 +103,7 @@ func (fixture *warmFixture) await(t *testing.T) sourceWarmOutcome {
 func TestWarmSourceFillsPreIDCacheWithoutPlaybackSideEffects(t *testing.T) {
 	fixture := newWarmFixture(t)
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected a mapped path")
 	}
 	outcome := fixture.await(t)
@@ -141,16 +142,16 @@ func TestWarmSourceFillsPreIDCacheWithoutPlaybackSideEffects(t *testing.T) {
 // TestWarmSourceDeduplicatesRecentPath 锁定成功后的去重窗口：窗口内同一路径不再访问 115，窗口过后才重新受理。
 func TestWarmSourceDeduplicatesRecentPath(t *testing.T) {
 	fixture := newWarmFixture(t)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("first WarmSource() rejected")
 	}
 	fixture.await(t)
 
-	if fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() accepted a path inside the success window")
 	}
 	fixture.advance(sourceWarmSuccessWindow + time.Second)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected a path after the success window")
 	}
 	if outcome := fixture.await(t); outcome.result != "warmed" {
@@ -168,7 +169,7 @@ func TestWarmSourceReportsCachedPreIDWithoutRead(t *testing.T) {
 		t.Fatalf("ResolveMediaPath() error = %v", err)
 	}
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	if outcome := fixture.await(t); outcome.result != "cached" {
@@ -193,23 +194,23 @@ func TestWarmSourceDropsWhenBusyOrInFlight(t *testing.T) {
 		return preIDHash(request), nil
 	}
 	paths := []string{warmFixturePath, "/mnt/cloudNAS/115lifetime/Media/second.mkv"}
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: paths[0]}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: paths[0]}) {
 		t.Fatal("first WarmSource() rejected")
 	}
 	awaitPreIDSignal(t, entered)
-	if fixture.service.WarmSource(SourceWarmRequest{Path: paths[0]}) {
+	if fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: paths[0]}) {
 		t.Fatal("WarmSource() accepted an in-flight path")
 	}
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: paths[1]}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: paths[1]}) {
 		t.Fatal("second distinct WarmSource() rejected below the limit")
 	}
-	if fixture.service.WarmSource(SourceWarmRequest{Path: "/mnt/cloudNAS/115lifetime/Media/third.mkv"}) {
+	if fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: "/mnt/cloudNAS/115lifetime/Media/third.mkv"}) {
 		t.Fatal("WarmSource() accepted beyond the concurrency limit")
 	}
 	close(release)
 	fixture.await(t)
 	fixture.await(t)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: "/mnt/cloudNAS/115lifetime/Media/third.mkv"}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: "/mnt/cloudNAS/115lifetime/Media/third.mkv"}) {
 		t.Fatal("WarmSource() still busy after both warms finished")
 	}
 	fixture.await(t)
@@ -221,7 +222,7 @@ func TestWarmSourceSkipsInactiveSourceAndRetriesAfterShortWindow(t *testing.T) {
 	fixture := newWarmFixture(t)
 	fixture.accounts.peekErr = p115account.ErrAccountUnavailable
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	if outcome := fixture.await(t); outcome.result != "skipped" || outcome.reason != "account_not_active" {
@@ -233,11 +234,11 @@ func TestWarmSourceSkipsInactiveSourceAndRetriesAfterShortWindow(t *testing.T) {
 	if _, acquires := fixture.accounts.counts(); acquires != 0 {
 		t.Fatalf("inactive warm used probe-leasing loader %d times", acquires)
 	}
-	if fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() accepted inside the failure window")
 	}
 	fixture.advance(sourceWarmFailureWindow + time.Second)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected after the failure window")
 	}
 	fixture.await(t)
@@ -247,7 +248,7 @@ func TestWarmSourceSkipsInactiveSourceAndRetriesAfterShortWindow(t *testing.T) {
 func TestWarmSourceSkipsUnmappedPathWithoutAccountRead(t *testing.T) {
 	fixture := newWarmFixture(t)
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: "/mnt/local/Media/fixture.mkv"}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: "/mnt/local/Media/fixture.mkv"}) {
 		t.Fatal("WarmSource() rejected a valid absolute path")
 	}
 	if outcome := fixture.await(t); outcome.result != "skipped" || outcome.reason != "path_not_mapped" {
@@ -256,7 +257,7 @@ func TestWarmSourceSkipsUnmappedPathWithoutAccountRead(t *testing.T) {
 	if peeks, _ := fixture.accounts.counts(); peeks != 0 {
 		t.Fatalf("unmapped path loaded source credential %d times", peeks)
 	}
-	if fixture.service.WarmSource(SourceWarmRequest{Path: "relative/path.mkv"}) {
+	if fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: "relative/path.mkv"}) {
 		t.Fatal("WarmSource() accepted a relative path")
 	}
 }
@@ -272,7 +273,7 @@ func TestWarmSourceFailureLeavesHealthAndCacheUntouched(t *testing.T) {
 		return preIDHash(request), nil
 	}
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	if outcome := fixture.await(t); outcome.result != "failed" || outcome.reason != "preid_failed" {
@@ -301,7 +302,7 @@ func TestWarmSourceSkipsChangedSourceSnapshot(t *testing.T) {
 	changed.Credential.AccountID = "another-source"
 	fixture.accounts.peekSource = &changed
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	if outcome := fixture.await(t); outcome.result != "skipped" || outcome.reason != "source_changed" {
@@ -315,7 +316,7 @@ func TestWarmSourceSkipsChangedSourceSnapshot(t *testing.T) {
 // TestWarmSourceRequiresReadOnlyAccountPeek 锁定账号依赖不支持只读 Peek 时直接不受理，避免退回探测加载。
 func TestWarmSourceRequiresReadOnlyAccountPeek(t *testing.T) {
 	fixture := newPreIDFixture(t)
-	if fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() accepted without a read-only account peek")
 	}
 	if counts := fixture.provider.snapshot(); counts.resolves != 0 {
@@ -358,7 +359,7 @@ func TestWarmSourceYieldsWhenSourceDataPlaneBusy(t *testing.T) {
 	provider := &busyDataPlaneProvider{preIDProvider: fixture.provider}
 	fixture.service.provider = provider
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	if outcome := fixture.await(t); outcome.result != "skipped" || outcome.reason != "data_plane_busy" {
@@ -370,7 +371,7 @@ func TestWarmSourceYieldsWhenSourceDataPlaneBusy(t *testing.T) {
 
 	provider.idle = true
 	fixture.advance(sourceWarmFailureWindow + time.Second)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected after the failure window")
 	}
 	if outcome := fixture.await(t); outcome.result != "warmed" {
@@ -384,15 +385,21 @@ var _ sourceWarmDataPlane = (*p115.CookieProvider)(nil)
 // backgroundRecordingProvider 记录预热请求是否带后台数据面优先级，并可模拟后台让路。
 type backgroundRecordingProvider struct {
 	*preIDProvider
-	mu         sync.Mutex
-	background []bool
-	yield      bool
+	mu          sync.Mutex
+	background  []bool
+	warmTraceID string
+	warmErr     error
+	yield       bool
 }
 
 // ResolveFileByPath 记录调用方优先级；yield 时按后台让路返回 ErrDataPlaneBusy。
 func (provider *backgroundRecordingProvider) ResolveFileByPath(ctx context.Context, credential p115.Credential, query p115.FilePathQuery) (*p115.File, error) {
 	provider.mu.Lock()
 	provider.background = append(provider.background, p115.BackgroundDataPlane(ctx))
+	if p115.BackgroundDataPlane(ctx) {
+		provider.warmTraceID = logging.TraceID(ctx)
+		provider.warmErr = ctx.Err()
+	}
 	yield := provider.yield
 	provider.mu.Unlock()
 	if yield && p115.BackgroundDataPlane(ctx) {
@@ -408,11 +415,16 @@ func TestWarmSourceUsesBackgroundDataPlaneAndYields(t *testing.T) {
 	provider := &backgroundRecordingProvider{preIDProvider: fixture.provider, yield: true}
 	fixture.service.provider = provider
 
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	ctx, cancel := context.WithCancel(logging.WithTraceID(t.Context(), "warm-test"))
+	cancel()
+	if !fixture.service.WarmSource(ctx, SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	if outcome := fixture.await(t); outcome.result != "skipped" || outcome.reason != "data_plane_busy" {
 		t.Fatalf("outcome = %+v", outcome)
+	}
+	if provider.warmTraceID != "warm-test" || provider.warmErr != nil {
+		t.Fatalf("warm traceId=%q err=%v", provider.warmTraceID, provider.warmErr)
 	}
 	if _, err := fixture.service.ResolveMediaPath(context.Background(), preIDRequest("user-1")); err != nil {
 		t.Fatalf("ResolveMediaPath() error = %v", err)
@@ -424,7 +436,7 @@ func TestWarmSourceUsesBackgroundDataPlaneAndYields(t *testing.T) {
 		t.Fatalf("background priorities = %v, want warm=true playback=false", background)
 	}
 	fixture.advance(sourceWarmFailureWindow + time.Second)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected after the failure window")
 	}
 	fixture.await(t)
@@ -438,14 +450,14 @@ func TestWarmSourceDedupDoesNotOutliveCachedPreID(t *testing.T) {
 		t.Fatalf("ResolveMediaPath() error = %v", err)
 	}
 	fixture.advance(9 * time.Minute)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	if outcome := fixture.await(t); outcome.result != "cached" {
 		t.Fatalf("outcome = %+v", outcome)
 	}
 	fixture.advance(preIDCacheTTL - 9*time.Minute)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() still deduplicated after the cached preID expired")
 	}
 	if outcome := fixture.await(t); outcome.result != "warmed" {

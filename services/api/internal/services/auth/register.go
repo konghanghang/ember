@@ -3,13 +3,13 @@ package auth
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 
 	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/common"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	emailpkg "github.com/konghang/ember/backend/internal/services/email"
@@ -26,20 +26,20 @@ type registerPreparation struct {
 	redemptionCode        *models.RedemptionCode
 }
 
-func (s *AuthService) RegisterUser(req *RegisterUserRequest) (*RegisterUserResponse, error) {
+func (s *AuthService) RegisterUser(ctx context.Context, req *RegisterUserRequest) (*RegisterUserResponse, error) {
 	if err := s.validateRegisterRequest(req); err != nil {
 		return nil, err
 	}
 
-	if err := s.enforceRegisterEmailDomain(req); err != nil {
+	if err := s.enforceRegisterEmailDomain(ctx, req); err != nil {
 		return nil, err
 	}
 
-	if err := s.verifyRegisterEmailCode(req); err != nil {
+	if err := s.verifyRegisterEmailCode(ctx, req); err != nil {
 		return nil, err
 	}
 
-	prepared, err := s.prepareRegister(req)
+	prepared, err := s.prepareRegister(ctx, req)
 	if err != nil {
 		return nil, err
 	}
@@ -49,19 +49,19 @@ func (s *AuthService) RegisterUser(req *RegisterUserRequest) (*RegisterUserRespo
 	}
 
 	embyService := s.newEmbyClient()
-	embyUser, err := s.createEmbyUserForRegistration(embyService, req, prepared)
+	embyUser, err := s.createEmbyUserForRegistration(ctx, embyService, req, prepared)
 	if err != nil {
 		return nil, errors.New("创建 Emby 用户失败：" + err.Error())
 	}
 
-	user, policySyncStatus, err := s.persistRegisteredUser(req, prepared, embyUser)
+	user, policySyncStatus, err := s.persistRegisteredUser(ctx, req, prepared, embyUser)
 	if err != nil {
-		s.rollbackEmbyRegistration(embyService, embyUser.ID, req.Username)
+		s.rollbackEmbyRegistration(ctx, embyService, embyUser.ID, req.Username)
 		return nil, err
 	}
 
-	s.applyRegisteredUserDefaultViewOrder(user)
-	s.notifyNewRegistration(*user, prepared.mode)
+	s.applyRegisteredUserDefaultViewOrder(ctx, user)
+	s.notifyNewRegistration(ctx, *user, prepared.mode)
 
 	token, err := common.GenerateToken(user.ID, user.Username, "user", common.ComputePasswordSignature(user.Password))
 	if err != nil {
@@ -76,33 +76,34 @@ func (s *AuthService) RegisterUser(req *RegisterUserRequest) (*RegisterUserRespo
 }
 
 // applyRegisteredUserDefaultViewOrder 在注册落库与 Policy 同步之后触发默认媒体库顺序写入；钩子不返回错误，不影响注册结果。
-func (s *AuthService) applyRegisteredUserDefaultViewOrder(user *models.User) {
+func (s *AuthService) applyRegisteredUserDefaultViewOrder(ctx context.Context, user *models.User) {
 	if s.applyDefaultViewOrderFn == nil || user == nil {
 		return
 	}
-	s.applyDefaultViewOrderFn(user)
+	s.applyDefaultViewOrderFn(ctx, user)
 }
 
 // scheduleRegisteredUserDefaultViewOrder 异步为注册用户写入全局默认媒体库顺序，失败只记日志。
-func scheduleRegisteredUserDefaultViewOrder(user *models.User) {
+func scheduleRegisteredUserDefaultViewOrder(ctx context.Context, user *models.User) {
 	target := policypkg.ViewOrderTargetUser{ID: user.ID, Username: user.Username, EmbyID: user.EmbyID, PlanGroup: user.PlanGroup}
-	async.SafeGo("auth.applyDefaultViewOrder", func() {
-		policypkg.GetSharedDefaultViewOrderService().ApplyToNewUser(target)
+	async.SafeGoCtx(ctx, "auth.applyDefaultViewOrder", func(ctx context.Context) {
+		policypkg.GetSharedDefaultViewOrderService().ApplyToNewUser(ctx, target)
 	})
 }
 
 // createEmbyUserForRegistration 创建注册用户对应的 Emby 账号。
 // 非永久权益且 defaultDays <= 0 时要求 Emby 账号在设置密码前先写入禁用策略，避免 0 天试用用户获得短暂可用窗口。
 func (s *AuthService) createEmbyUserForRegistration(
+	ctx context.Context,
 	embyService authEmbyClient,
 	req *RegisterUserRequest,
 	prepared *registerPreparation,
 ) (*embyint.EmbyUser, error) {
 	initialDisabled := prepared != nil && prepared.validityType != "permanent" && prepared.defaultDays <= 0
-	embyUser, err := embyService.CreateEmbyUserWithInitialDisabled(req.Username, req.Password, initialDisabled)
+	embyUser, err := embyService.CreateEmbyUserWithInitialDisabled(ctx, req.Username, req.Password, initialDisabled)
 	if err != nil {
 		// 建号中途失败且 Emby 端删除未成功时，残留账号交给回滚与补偿队列清理。
-		s.rollbackEmbyRegistration(embyService, embyint.OrphanedUserID(err), req.Username)
+		s.rollbackEmbyRegistration(ctx, embyService, embyint.OrphanedUserID(err), req.Username)
 		return nil, err
 	}
 	return embyUser, nil
@@ -122,14 +123,14 @@ func (s *AuthService) validateRegisterRequest(req *RegisterUserRequest) error {
 	return nil
 }
 
-func (s *AuthService) verifyRegisterEmailCode(req *RegisterUserRequest) error {
+func (s *AuthService) verifyRegisterEmailCode(ctx context.Context, req *RegisterUserRequest) error {
 	if !s.emailService.IsEnabled() {
 		return nil
 	}
 	if req.EmailCode == "" {
 		return ErrRegisterEmailCodeRequired
 	}
-	return s.emailService.CheckCode(req.Email, req.EmailCode, models.VerificationTypeRegister)
+	return s.emailService.CheckCode(ctx, req.Email, req.EmailCode, models.VerificationTypeRegister)
 }
 
 // enforceRegisterEmailDomain 在用户名整理完成后、邮件码校验之前做注册邮箱域名白名单门控。
@@ -139,12 +140,12 @@ func (s *AuthService) verifyRegisterEmailCode(req *RegisterUserRequest) error {
 //
 // 当 isRegistrationEmailAllowed 未注入时（理论上不会发生，构造期已默认填充），
 // 视作白名单关闭，保持当前开放注册行为，不会误把所有人挡在外面。
-func (s *AuthService) enforceRegisterEmailDomain(req *RegisterUserRequest) error {
+func (s *AuthService) enforceRegisterEmailDomain(ctx context.Context, req *RegisterUserRequest) error {
 	if s.isRegistrationEmailAllowed == nil {
 		return nil
 	}
 	if err := s.isRegistrationEmailAllowed(req.Email); err != nil {
-		log.Printf("[Auth] 注册因邮箱域名白名单拦截 username=%s domain=%s reason=%v",
+		logging.InfoCtx(ctx, "[Auth] 注册因邮箱域名白名单拦截 username=%s domain=%s reason=%v",
 			req.Username, registrationEmailDomain(req.Email), err)
 		return err
 	}
@@ -163,7 +164,7 @@ func registrationEmailDomain(email string) string {
 }
 
 // prepareRegister resolves invite grants through the same validity rules as existing-user redemption.
-func (s *AuthService) prepareRegister(req *RegisterUserRequest) (*registerPreparation, error) {
+func (s *AuthService) prepareRegister(ctx context.Context, req *RegisterUserRequest) (*registerPreparation, error) {
 	mode := s.currentRegistrationMode()
 
 	prepared := &registerPreparation{
@@ -179,7 +180,7 @@ func (s *AuthService) prepareRegister(req *RegisterUserRequest) (*registerPrepar
 		return nil, ErrRegisterInviteCodeRequired
 	}
 
-	redemptionCode, err := s.validateInviteRegistrationCode(req.Code)
+	redemptionCode, err := s.validateInviteRegistrationCode(ctx, req.Code)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +193,7 @@ func (s *AuthService) prepareRegister(req *RegisterUserRequest) (*registerPrepar
 	prepared.defaultDays = redemptionCode.DefaultDays
 	registrationPlanGroup := redemptionCode.RegistrationPlanGroup
 	prepared.registrationPlanGroup = &registrationPlanGroup
-	log.Printf("[Auth] 邀请注册使用显式套餐分组: codeID=%s planGroup=%s", redemptionCode.ID, registrationPlanGroup)
+	logging.InfoCtx(ctx, "[Auth] 邀请注册使用显式套餐分组: codeID=%s planGroup=%s", redemptionCode.ID, registrationPlanGroup)
 	return prepared, nil
 }
 
@@ -216,7 +217,7 @@ func (s *AuthService) ensureRegisterUserUnique(req *RegisterUserRequest) error {
 // 入补偿队列，由 cron @every 10m 重试，避免 Emby 端孤儿账号永久阻塞同名注册。
 //
 // embyClient 接口要求带 DeleteUser 方法（Emby 端 404 已视作幂等成功，无需特殊处理）。
-func (s *AuthService) rollbackEmbyRegistration(embyService authEmbyClient, embyUserID, username string) {
+func (s *AuthService) rollbackEmbyRegistration(ctx context.Context, embyService authEmbyClient, embyUserID, username string) {
 	embyUserID = strings.TrimSpace(embyUserID)
 	if embyUserID == "" {
 		return
@@ -224,16 +225,16 @@ func (s *AuthService) rollbackEmbyRegistration(embyService authEmbyClient, embyU
 	if err := embyService.DeleteUser(embyUserID); err == nil {
 		return
 	} else {
-		log.Printf("[Auth] Emby 注册回滚失败 embyUserId=%s err=%v；尝试入补偿队列", embyUserID, err)
+		logging.InfoCtx(ctx, "[Auth] Emby 注册回滚失败 embyUserId=%s err=%v；尝试入补偿队列", embyUserID, err)
 	}
 
 	compensation := s.compensationQueue()
 	if compensation == nil {
-		log.Printf("[Auth] 补偿队列未配置，Emby 账号残留 embyUserId=%s", embyUserID)
+		logging.InfoCtx(ctx, "[Auth] 补偿队列未配置，Emby 账号残留 embyUserId=%s", embyUserID)
 		return
 	}
-	if err := compensation.EnqueueRegisterCleanup(context.Background(), embyUserID, username); err != nil {
-		log.Printf("[Auth] 补偿队列入队失败 embyUserId=%s err=%v", embyUserID, err)
+	if err := compensation.EnqueueRegisterCleanup(context.WithoutCancel(ctx), embyUserID, username); err != nil {
+		logging.InfoCtx(ctx, "[Auth] 补偿队列入队失败 embyUserId=%s err=%v", embyUserID, err)
 	}
 }
 

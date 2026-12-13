@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -11,17 +12,17 @@ import (
 // DefaultViewOrderManager 是默认媒体库顺序与批量应用的服务边界。
 type DefaultViewOrderManager interface {
 	GetDefaultViewOrder() (*policypkg.DefaultViewOrder, error)
-	SaveDefaultViewOrder(libraryIDs []string, updatedByUserID string) (*policypkg.DefaultViewOrder, error)
+	SaveDefaultViewOrder(ctx context.Context, libraryIDs []string, updatedByUserID string) (*policypkg.DefaultViewOrder, error)
 	PreviewApply() (*policypkg.DefaultViewOrderApplyPreview, error)
-	StartApply() (*policypkg.DefaultViewOrderApplyStatus, error)
+	StartApply(ctx context.Context) (*policypkg.DefaultViewOrderApplyStatus, error)
 	ApplyStatus() *policypkg.DefaultViewOrderApplyStatus
-	RetryFailed() (*policypkg.DefaultViewOrderApplyStatus, error)
+	RetryFailed(ctx context.Context) (*policypkg.DefaultViewOrderApplyStatus, error)
 }
 
 // TelegramViewOrderService 是 Bot 按 telegramId 读写媒体库顺序的服务边界。
 type TelegramViewOrderService interface {
-	GetTelegramUserViewOrder(telegramID int64) (*policypkg.UserViewOrder, error)
-	SaveTelegramUserViewOrder(telegramID int64, libraryIDs []string) (*policypkg.UserViewOrder, error)
+	GetTelegramUserViewOrder(ctx context.Context, telegramID int64) (*policypkg.UserViewOrder, error)
+	SaveTelegramUserViewOrder(ctx context.Context, telegramID int64, libraryIDs []string) (*policypkg.UserViewOrder, error)
 }
 
 type updateDefaultViewOrderRequest struct {
@@ -80,7 +81,7 @@ func (h *MediaLibraryOrderHandler) UpdateDefaultOrder(c *gin.Context) {
 	if current := currentUserIDPtr(c); current != nil {
 		operatorID = *current
 	}
-	resp, err := h.defaultOrder.SaveDefaultViewOrder(req.LibraryIDs, operatorID)
+	resp, err := h.defaultOrder.SaveDefaultViewOrder(c.Request.Context(), req.LibraryIDs, operatorID)
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -102,7 +103,7 @@ func (h *MediaLibraryOrderHandler) PreviewApplyDefaultOrder(c *gin.Context) {
 // ApplyDefaultOrder 启动默认顺序批量应用。
 // POST /api/v1/admin/media-libraries/default-order/apply
 func (h *MediaLibraryOrderHandler) ApplyDefaultOrder(c *gin.Context) {
-	resp, err := h.defaultOrder.StartApply()
+	resp, err := h.defaultOrder.StartApply(c.Request.Context())
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -119,7 +120,7 @@ func (h *MediaLibraryOrderHandler) GetApplyDefaultOrderStatus(c *gin.Context) {
 // RetryFailedDefaultOrder 仅对最近一次批量的失败用户重新应用。
 // POST /api/v1/admin/media-libraries/default-order/apply-retry-failed
 func (h *MediaLibraryOrderHandler) RetryFailedDefaultOrder(c *gin.Context) {
-	resp, err := h.defaultOrder.RetryFailed()
+	resp, err := h.defaultOrder.RetryFailed(c.Request.Context())
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -135,7 +136,7 @@ func (h *MediaLibraryOrderHandler) GetTelegramOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := h.newTelegramOrder().GetTelegramUserViewOrder(req.TelegramID)
+	resp, err := h.newTelegramOrder().GetTelegramUserViewOrder(c.Request.Context(), req.TelegramID)
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -151,7 +152,7 @@ func (h *MediaLibraryOrderHandler) UpdateTelegramOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := h.newTelegramOrder().SaveTelegramUserViewOrder(req.TelegramID, req.LibraryIDs)
+	resp, err := h.newTelegramOrder().SaveTelegramUserViewOrder(c.Request.Context(), req.TelegramID, req.LibraryIDs)
 	if err != nil {
 		handlePolicyError(c, err)
 		return

@@ -4,12 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -54,7 +54,7 @@ func (store *gormTaskStore) BeginAttempt(ctx context.Context, input beginAttempt
 		return tx.Create(&task).Error
 	})
 	if err != nil {
-		return nil, safeTaskStoreError("begin_attempt", err)
+		return nil, safeTaskStoreError(ctx, "begin_attempt", err)
 	}
 	return &task, nil
 }
@@ -65,7 +65,7 @@ func (store *gormTaskStore) MarkStatus(ctx context.Context, taskID string, statu
 		Where("id = ? AND status IN ?", taskID, activeTransferStatuses).
 		Updates(map[string]interface{}{"status": status, "updated_at": at})
 	if result.Error != nil {
-		return safeTaskStoreError("mark_status", result.Error)
+		return safeTaskStoreError(ctx, "mark_status", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return ErrStoreUnavailable
@@ -83,7 +83,7 @@ func (store *gormTaskStore) IncrementAttempt(ctx context.Context, taskID string,
 			"updated_at":    at,
 		})
 	if result.Error != nil {
-		return safeTaskStoreError("increment_attempt", result.Error)
+		return safeTaskStoreError(ctx, "increment_attempt", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return ErrStoreUnavailable
@@ -107,7 +107,7 @@ func (store *gormTaskStore) MarkSucceeded(ctx context.Context, taskID string, ta
 			"updated_at":         at,
 		})
 	if result.Error != nil {
-		return safeTaskStoreError("mark_succeeded", result.Error)
+		return safeTaskStoreError(ctx, "mark_succeeded", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return ErrStoreUnavailable
@@ -138,7 +138,7 @@ func (store *gormTaskStore) MarkFailed(ctx context.Context, taskID, code, messag
 			"updated_at":         at,
 		})
 	if result.Error != nil {
-		return safeTaskStoreError("mark_failed", result.Error)
+		return safeTaskStoreError(ctx, "mark_failed", result.Error)
 	}
 	if result.RowsAffected != 1 {
 		return ErrStoreUnavailable
@@ -167,7 +167,7 @@ AND (last_accessed_at IS NULL OR last_accessed_at <= ?)`,
 		at, at, playbackAccountID, sha1Value, size, models.PlaybackTransferTaskStatusSucceeded,
 		models.PlaybackTransferTaskStatusSucceeded, at.Add(-taskAccessWriteInterval))
 	if result.Error != nil {
-		return safeTaskStoreError("touch_succeeded", result.Error)
+		return safeTaskStoreError(ctx, "touch_succeeded", result.Error)
 	}
 	return nil
 }
@@ -184,16 +184,16 @@ func nullableMessage(message string) interface{} {
 	return message
 }
 
-func safeTaskStoreError(operation string, err error) error {
+func safeTaskStoreError(ctx context.Context, operation string, err error) error {
 	if err == nil || errors.Is(err, ErrStoreUnavailable) {
 		return err
 	}
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		log.Printf("[DirectPlayStore] 数据库操作失败 operation=%s code=%s constraint=%s",
+		logging.InfoCtx(ctx, "[DirectPlayStore] 数据库操作失败 operation=%s code=%s constraint=%s",
 			operation, pgErr.Code, pgErr.ConstraintName)
 	} else {
-		log.Printf("[DirectPlayStore] 存储操作失败 operation=%s errorType=%T", operation, err)
+		logging.InfoCtx(ctx, "[DirectPlayStore] 存储操作失败 operation=%s errorType=%T", operation, err)
 	}
 	return fmt.Errorf("%w: %s", ErrStoreUnavailable, operation)
 }

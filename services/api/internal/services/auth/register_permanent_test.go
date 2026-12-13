@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -57,7 +58,7 @@ func TestPermanentRegistrationTransaction(t *testing.T) {
 			}
 			group := "BASE"
 			service := &AuthService{emailService: &stubAuthEmailVerifier{}}
-			user, _, err := service.persistRegisteredUser(&RegisterUserRequest{Username: "fixture", Password: "fixture-password", Code: "fixture-code"}, &registerPreparation{mode: "invite", validityType: "permanent", registrationPlanGroup: &group, redemptionCode: &models.RedemptionCode{ID: "fixture-code"}}, &embyint.EmbyUser{ID: "fixture-emby"})
+			user, _, err := service.persistRegisteredUser(context.Background(), &RegisterUserRequest{Username: "fixture", Password: "fixture-password", Code: "fixture-code"}, &registerPreparation{mode: "invite", validityType: "permanent", registrationPlanGroup: &group, redemptionCode: &models.RedemptionCode{ID: "fixture-code"}}, &embyint.EmbyUser{ID: "fixture-emby"})
 			if err == nil || user != nil {
 				t.Fatalf("failed transaction returned user=%+v err=%v", user, err)
 			}

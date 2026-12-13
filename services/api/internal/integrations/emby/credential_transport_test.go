@@ -1,6 +1,8 @@
 package emby
 
 import (
+	"context"
+
 	"errors"
 	"net/http"
 	"strings"
@@ -29,7 +31,7 @@ func TestAPIKeyNeverTravelsInURL(t *testing.T) {
 		{"GetUserByID", func(s *EmbyService) error { _, err := s.GetUserByID("emby_1"); return err }},
 		{"TestConnection", func(s *EmbyService) error { return s.TestConnection() }},
 		{"createEmbyUserConfigured", func(s *EmbyService) error {
-			_, err := s.createEmbyUserConfigured("alice", "password", false)
+			_, err := s.createEmbyUserConfigured(context.Background(), "alice", "password", false)
 			return err
 		}},
 		{"GetUsers", func(s *EmbyService) error { _, err := s.GetUsers(); return err }},

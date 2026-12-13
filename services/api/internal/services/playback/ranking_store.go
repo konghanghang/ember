@@ -1,10 +1,11 @@
 package playback
 
 import (
+	"context"
 	"fmt"
-	"log"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -12,7 +13,7 @@ import (
 
 // persistRankingBatch 以周期唯一的批次领取发布权，并在同一事务中完整写入明细。
 // 返回 false 表示该周期已经存在；空榜仍写入批次，任何明细错误都回滚本期。
-func persistRankingBatch(result *RankingComputeResult) (bool, error) {
+func persistRankingBatch(ctx context.Context, result *RankingComputeResult) (bool, error) {
 	if result == nil || result.BatchID == "" {
 		return false, fmt.Errorf("排行榜批次未初始化")
 	}
@@ -56,9 +57,9 @@ func persistRankingBatch(result *RankingComputeResult) (bool, error) {
 		return nil
 	})
 	if err != nil {
-		log.Printf("[PlaybackRanking] persist failed batchId=%s period=%s items=%d err=%v", batch.ID, batch.Period, len(rankings), err)
+		logging.InfoCtx(ctx, "[PlaybackRanking] persist failed batchId=%s period=%s items=%d err=%v", batch.ID, batch.Period, len(rankings), err)
 		return false, err
 	}
-	log.Printf("[PlaybackRanking] persist done batchId=%s period=%s items=%d created=%v", batch.ID, batch.Period, len(rankings), created)
+	logging.InfoCtx(ctx, "[PlaybackRanking] persist done batchId=%s period=%s items=%d created=%v", batch.ID, batch.Period, len(rankings), created)
 	return created, nil
 }

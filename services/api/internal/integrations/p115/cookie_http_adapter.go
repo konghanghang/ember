@@ -578,7 +578,7 @@ func (a *CookieHTTPAdapter) initRapidUploadOnce(ctx context.Context, credential 
 	// Upload-info owns its own trace; only the actual upload request and
 	// response belong to this observation, avoiding nested HTTP timings.
 	ctx, observation := observeOperation(ctx, "rapid_upload")
-	defer func() { resultErr = observation.finish(resultErr) }()
+	defer func() { resultErr = observation.finish(ctx, resultErr) }()
 	timestamp := a.now().UTC().Unix()
 	encrypted, err := p115cipher.BuildUploadRequest(p115cipher.UploadPayload{
 		UserKey:    uploadInfo.UserKey,
@@ -661,7 +661,7 @@ func (a *CookieHTTPAdapter) GetDownloadURL(ctx context.Context, credential Crede
 		if resultErr == nil && ctx.Err() != nil {
 			result, resultErr = DownloadURLResult{}, ctx.Err()
 		}
-		resultErr = observation.finish(resultErr)
+		resultErr = observation.finish(ctx, resultErr)
 	}()
 	if err := ctx.Err(); err != nil {
 		return DownloadURLResult{}, err
@@ -779,7 +779,7 @@ func (a *CookieHTTPAdapter) HashFileRange(
 	var downloadDuration, rangeDuration time.Duration
 	sourceDownloadCacheHit := false
 	defer func() {
-		logging.Debugf("[P115] code=source_range_completed sourceDownloadMs=%d rangeReadMs=%d durationMs=%d success=%t sourceDownloadCacheHit=%t",
+		logging.DebugCtx(ctx, "[P115] code=source_range_completed sourceDownloadMs=%d rangeReadMs=%d durationMs=%d success=%t sourceDownloadCacheHit=%t",
 			downloadDuration.Milliseconds(), rangeDuration.Milliseconds(), time.Since(started).Milliseconds(), resultErr == nil, sourceDownloadCacheHit)
 	}()
 
@@ -876,7 +876,7 @@ func isSourceDownloadRetryStatus(statusCode int) bool {
 // encoding, range and length before hashing, including cancellation during body reads.
 func (a *CookieHTTPAdapter) readFileRange(ctx context.Context, credential Credential, request FileRangeRequest, download DownloadURLResult, userAgent string, expectedBytes int64) (result FileRangeHash, statusCode int, resultErr error) {
 	ctx, observation := observeOperation(ctx, "source_range")
-	defer func() { resultErr = observation.finish(resultErr) }()
+	defer func() { resultErr = observation.finish(ctx, resultErr) }()
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodGet, download.URL, nil)
 	if err != nil {
 		return FileRangeHash{}, 0, protocolError("range request build failed")
@@ -1000,7 +1000,7 @@ func (a *CookieHTTPAdapter) getJSON(
 	target any,
 ) (resultErr error) {
 	ctx, observation := observeOperation(ctx, cookieGETStage(endpoint.Path))
-	defer func() { resultErr = observation.finish(resultErr) }()
+	defer func() { resultErr = observation.finish(ctx, resultErr) }()
 	if err := a.waitDataPlane(ctx, credential); err != nil {
 		return err
 	}

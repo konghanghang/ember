@@ -14,7 +14,7 @@ import (
 func (s *gormAccountStore) GetPersonalPlanPolicy(ctx context.Context, ownerUserID string) (PersonalPlanPolicy, error) {
 	policy, err := s.loadPersonalPlanPolicy(s.database(ctx), ownerUserID, false)
 	if err != nil {
-		return PersonalPlanPolicy{}, safeP115AccountStoreError("get_personal_plan_policy", err)
+		return PersonalPlanPolicy{}, safeP115AccountStoreError(ctx, "get_personal_plan_policy", err)
 	}
 	return policy, nil
 }
@@ -37,7 +37,7 @@ func (s *gormAccountStore) UpdatePersonalDirectory(
 			"config_version":     gorm.Expr("config_version + 1"),
 		})
 	if result.Error != nil {
-		return nil, safeP115AccountStoreError("update_personal_directory", result.Error)
+		return nil, safeP115AccountStoreError(ctx, "update_personal_directory", result.Error)
 	}
 	if result.RowsAffected == 0 {
 		if _, err := s.GetByOwner(ctx, ownerUserID); err != nil {
@@ -80,7 +80,7 @@ func (s *gormAccountStore) UpdatePersonalConcurrency(ctx context.Context, ownerU
 		return nil, PersonalPlanPolicy{}, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, PersonalPlanPolicy{}, safeP115AccountStoreError("update_personal_concurrency", err)
+		return nil, PersonalPlanPolicy{}, safeP115AccountStoreError(ctx, "update_personal_concurrency", err)
 	}
 	return &account, policy, nil
 }
@@ -130,7 +130,7 @@ func (s *gormAccountStore) SetPersonalEnabled(ctx context.Context, ownerUserID s
 		return nil, PersonalPlanPolicy{}, ErrAccountNotFound
 	}
 	if err != nil {
-		return nil, PersonalPlanPolicy{}, safeP115AccountStoreError("set_personal_enabled", err)
+		return nil, PersonalPlanPolicy{}, safeP115AccountStoreError(ctx, "set_personal_enabled", err)
 	}
 	return &account, policy, nil
 }

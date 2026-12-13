@@ -1,17 +1,18 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"log"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/common"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -75,45 +76,45 @@ func VerifyTelegramLoginHash(req *TelegramLoginRequest, botToken string) bool {
 
 // LoginWithTelegram 校验 Telegram Login Widget 授权数据并为已绑定账号签发 JWT。
 // 不自动注册新账号；签名或时效异常、未绑定、账号已禁用均返回 401 语义错误。
-func (s *AuthService) LoginWithTelegram(req *TelegramLoginRequest) (*LoginResponse, error) {
+func (s *AuthService) LoginWithTelegram(ctx context.Context, req *TelegramLoginRequest) (*LoginResponse, error) {
 	if s.configReader.GetString("TELEGRAM_LOGIN_ENABLED") != "true" {
-		log.Printf("[TelegramLogin] outcome=rejected reason=disabled")
+		logging.InfoCtx(ctx, "[TelegramLogin] outcome=rejected reason=disabled")
 		return nil, ErrTelegramLoginDisabled
 	}
 
 	botToken := strings.TrimSpace(s.configReader.GetString("TELEGRAM_BOT_TOKEN"))
 	if botToken == "" {
-		log.Printf("[TelegramLogin] outcome=rejected reason=bot_token_missing")
+		logging.InfoCtx(ctx, "[TelegramLogin] outcome=rejected reason=bot_token_missing")
 		return nil, ErrTelegramLoginDisabled
 	}
 
 	if req == nil || req.ID <= 0 || req.AuthDate <= 0 || strings.TrimSpace(req.Hash) == "" {
-		log.Printf("[TelegramLogin] outcome=rejected reason=invalid_params")
+		logging.InfoCtx(ctx, "[TelegramLogin] outcome=rejected reason=invalid_params")
 		return nil, ErrTelegramAuthInvalid
 	}
 
 	now := s.nowFn()
 	authTime := time.Unix(req.AuthDate, 0)
 	if now.Sub(authTime) > telegramAuthMaxAge || authTime.Sub(now) > telegramAuthMaxFutureSkew {
-		log.Printf("[TelegramLogin] outcome=rejected reason=expired_auth_date telegramId=%d authDate=%d", req.ID, req.AuthDate)
+		logging.InfoCtx(ctx, "[TelegramLogin] outcome=rejected reason=expired_auth_date telegramId=%d authDate=%d", req.ID, req.AuthDate)
 		return nil, ErrTelegramAuthInvalid
 	}
 
 	if !VerifyTelegramLoginHash(req, botToken) {
-		log.Printf("[TelegramLogin] outcome=rejected reason=invalid_signature telegramId=%d", req.ID)
+		logging.InfoCtx(ctx, "[TelegramLogin] outcome=rejected reason=invalid_signature telegramId=%d", req.ID)
 		return nil, ErrTelegramAuthInvalid
 	}
 
 	user, err := s.findUserByTelegramID(req.ID)
 	if err != nil {
 		if errors.Is(err, ErrTelegramAccountNotBound) {
-			log.Printf("[TelegramLogin] outcome=rejected reason=not_bound telegramId=%d", req.ID)
+			logging.InfoCtx(ctx, "[TelegramLogin] outcome=rejected reason=not_bound telegramId=%d", req.ID)
 		}
 		return nil, err
 	}
 
 	if !user.IsActive {
-		log.Printf("[TelegramLogin] outcome=rejected reason=inactive_user telegramId=%d userId=%s", req.ID, user.ID)
+		logging.InfoCtx(ctx, "[TelegramLogin] outcome=rejected reason=inactive_user telegramId=%d userId=%s", req.ID, user.ID)
 		return nil, ErrAuthInvalidCredentials
 	}
 
@@ -122,7 +123,7 @@ func (s *AuthService) LoginWithTelegram(req *TelegramLoginRequest) (*LoginRespon
 		return nil, errors.New("生成 Token 失败")
 	}
 
-	log.Printf("[TelegramLogin] outcome=ok telegramId=%d userId=%s role=%s", req.ID, user.ID, user.Role)
+	logging.InfoCtx(ctx, "[TelegramLogin] outcome=ok telegramId=%d userId=%s role=%s", req.ID, user.ID, user.Role)
 	return &LoginResponse{
 		Token:                 token,
 		User:                  user,

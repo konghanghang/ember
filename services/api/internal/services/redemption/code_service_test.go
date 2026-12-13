@@ -1,6 +1,7 @@
 package redemption
 
 import (
+	"context"
 	"errors"
 	"regexp"
 	"strings"
@@ -39,7 +40,7 @@ func TestValidateRegistrationCodeRejectsMissingBoundPlanGroup(t *testing.T) {
 	}
 
 	service := &RedemptionCodeService{}
-	_, err := service.ValidateRegistrationCode("invite-code")
+	_, err := service.ValidateRegistrationCode(context.Background(), "invite-code")
 	if !errors.Is(err, ErrRegistrationPlanGroupNotFound) {
 		t.Fatalf("expected ErrRegistrationPlanGroupNotFound, got %v", err)
 	}
@@ -237,10 +238,10 @@ func TestEnsureRegistrationPlanGroupAvailableMapsMissingAndPropagatesLookupError
 	}()
 
 	service := &RedemptionCodeService{}
-	if err := service.ensureRegistrationPlanGroupAvailable(nil); !errors.Is(err, ErrRegistrationPlanGroupRequired) {
+	if err := service.ensureRegistrationPlanGroupAvailable(context.Background(), nil); !errors.Is(err, ErrRegistrationPlanGroupRequired) {
 		t.Fatalf("expected ErrRegistrationPlanGroupRequired for nil code, got %v", err)
 	}
-	if err := service.ensureRegistrationPlanGroupAvailable(&models.RedemptionCode{}); !errors.Is(err, ErrRegistrationPlanGroupRequired) {
+	if err := service.ensureRegistrationPlanGroupAvailable(context.Background(), &models.RedemptionCode{}); !errors.Is(err, ErrRegistrationPlanGroupRequired) {
 		t.Fatalf("expected ErrRegistrationPlanGroupRequired for blank plan group, got %v", err)
 	}
 
@@ -250,14 +251,14 @@ func TestEnsureRegistrationPlanGroupAvailableMapsMissingAndPropagatesLookupError
 		}
 		return &models.PlanGroup{Key: key, Name: "VIP A"}, nil
 	}
-	if err := service.ensureRegistrationPlanGroupAvailable(&models.RedemptionCode{RegistrationPlanGroup: "VIP_A"}); err != nil {
+	if err := service.ensureRegistrationPlanGroupAvailable(context.Background(), &models.RedemptionCode{RegistrationPlanGroup: "VIP_A"}); err != nil {
 		t.Fatalf("expected success, got %v", err)
 	}
 
 	redemptionGetPlanGroupByKey = func(tx *gorm.DB, key string) (*models.PlanGroup, error) {
 		return nil, paymentpkg.ErrPlanGroupNotFound
 	}
-	if err := service.ensureRegistrationPlanGroupAvailable(&models.RedemptionCode{ID: "rcode_1", RegistrationPlanGroup: "VIP_A"}); !errors.Is(err, ErrRegistrationPlanGroupNotFound) {
+	if err := service.ensureRegistrationPlanGroupAvailable(context.Background(), &models.RedemptionCode{ID: "rcode_1", RegistrationPlanGroup: "VIP_A"}); !errors.Is(err, ErrRegistrationPlanGroupNotFound) {
 		t.Fatalf("expected ErrRegistrationPlanGroupNotFound, got %v", err)
 	}
 
@@ -265,7 +266,7 @@ func TestEnsureRegistrationPlanGroupAvailableMapsMissingAndPropagatesLookupError
 	redemptionGetPlanGroupByKey = func(tx *gorm.DB, key string) (*models.PlanGroup, error) {
 		return nil, lookupErr
 	}
-	if err := service.ensureRegistrationPlanGroupAvailable(&models.RedemptionCode{RegistrationPlanGroup: "VIP_A"}); !errors.Is(err, lookupErr) {
+	if err := service.ensureRegistrationPlanGroupAvailable(context.Background(), &models.RedemptionCode{RegistrationPlanGroup: "VIP_A"}); !errors.Is(err, lookupErr) {
 		t.Fatalf("expected original lookup error, got %v", err)
 	}
 }

@@ -24,7 +24,7 @@ func TestIntegrationRedemptionPermanentValidity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := (&redemptionpkg.RedemptionService{}).RedeemCode(user.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code})
+	result, err := (&redemptionpkg.RedemptionService{}).RedeemCode(t.Context(), user.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestIntegrationRedemptionPermanentValidity(t *testing.T) {
 	if holding.ValidityType != "permanent" || holding.ExpiresAt != nil {
 		t.Fatalf("bad holding %+v", holding)
 	}
-	if _, err := (&redemptionpkg.RedemptionService{}).RedeemCode(user.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code}); !errors.Is(err, redemptionpkg.ErrRedemptionDuplicate) {
+	if _, err := (&redemptionpkg.RedemptionService{}).RedeemCode(t.Context(), user.ID, &redemptionpkg.RedeemCodeRequest{Code: code.Code}); !errors.Is(err, redemptionpkg.ErrRedemptionDuplicate) {
 		t.Fatalf("duplicate: %v", err)
 	}
 	// Editing the remaining uses must not rewrite the redeemed validity snapshot.

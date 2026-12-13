@@ -1,6 +1,8 @@
 package media
 
 import (
+	"context"
+
 	"testing"
 
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
@@ -13,7 +15,7 @@ func TestDedupeLatestItemsRemovesDuplicateIDs(t *testing.T) {
 		{ID: "movie_2", Name: "Interstellar", Type: "Movie", ProductionYear: 2014},
 	}
 
-	got := dedupeLatestItems(items)
+	got := dedupeLatestItems(context.Background(), items)
 	if len(got) != 2 {
 		t.Fatalf("expected 2 unique items, got %d", len(got))
 	}
@@ -29,7 +31,7 @@ func TestDedupeLatestItemsFallsBackToTypeNameYear(t *testing.T) {
 		{ID: "", Name: "Dark", Type: "Series", ProductionYear: 2020, DateCreated: "2026-04-02T00:00:00Z"},
 	}
 
-	got := dedupeLatestItems(items)
+	got := dedupeLatestItems(context.Background(), items)
 	if len(got) != 2 {
 		t.Fatalf("expected 2 unique items, got %d", len(got))
 	}
@@ -53,7 +55,7 @@ func TestDedupeLatestItemsKeepsDistinctFallbackItems(t *testing.T) {
 		},
 	}
 
-	got := dedupeLatestItems(items)
+	got := dedupeLatestItems(context.Background(), items)
 	if len(got) != 2 {
 		t.Fatalf("expected distinct fallback items to be kept, got %d", len(got))
 	}

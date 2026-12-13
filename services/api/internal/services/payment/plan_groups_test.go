@@ -1,6 +1,7 @@
 package payment
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -71,7 +72,7 @@ func TestUpdatePlanGroupSwitchesDefaultWithoutExpiringSnapshotOrders(t *testing.
 	service := &PaymentService{}
 	name := "升级组"
 	isDefault := true
-	updated, err := service.UpdatePlanGroup("vip_b", &UpdatePlanGroupRequest{
+	updated, err := service.UpdatePlanGroup(context.Background(), "vip_b", &UpdatePlanGroupRequest{
 		Name:      &name,
 		IsDefault: &isDefault,
 	})
@@ -304,7 +305,7 @@ func TestBuildPlanGroupViewKeepsPersistentFields(t *testing.T) {
 
 func TestCreatePlanGroupRejectsNegativeAutoApproveLimit(t *testing.T) {
 	service := &PaymentService{}
-	_, err := service.CreatePlanGroup(&CreatePlanGroupRequest{
+	_, err := service.CreatePlanGroup(context.Background(), &CreatePlanGroupRequest{
 		Key:                               "VIP_A",
 		Name:                              "VIP A",
 		SubscriptionAutoApproveDailyLimit: -1,
@@ -329,7 +330,7 @@ func TestCreatePlanGroupRejectsInvalidP115Policy(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			service := &PaymentService{}
-			_, err := service.CreatePlanGroup(&tt.req)
+			_, err := service.CreatePlanGroup(context.Background(), &tt.req)
 			if !errors.Is(err, tt.err) {
 				t.Fatalf("CreatePlanGroup() error = %v, want %v", err, tt.err)
 			}
@@ -350,7 +351,7 @@ func TestUpdatePlanGroupRejectsInvalidP115PolicyBeforeOpeningTransaction(t *test
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := service.UpdatePlanGroup("VIP_A", &tt.req)
+			_, err := service.UpdatePlanGroup(context.Background(), "VIP_A", &tt.req)
 			if !errors.Is(err, tt.err) {
 				t.Fatalf("UpdatePlanGroup() error = %v, want %v", err, tt.err)
 			}
@@ -398,7 +399,7 @@ func TestUpdatePlanGroupRejectsNegativeAutoApproveLimit(t *testing.T) {
 
 	service := &PaymentService{}
 	limit := -1
-	_, err := service.UpdatePlanGroup("VIP_A", &UpdatePlanGroupRequest{
+	_, err := service.UpdatePlanGroup(context.Background(), "VIP_A", &UpdatePlanGroupRequest{
 		SubscriptionAutoApproveDailyLimit: &limit,
 	})
 	if !errors.Is(err, ErrPlanGroupSubscriptionAutoApproveDailyLimitInvalid) {
@@ -518,7 +519,7 @@ func TestUpdatePlanGroupKeepsOrClearsP115Binding(t *testing.T) {
 	service := &PaymentService{}
 
 	name, system := "改名", "system"
-	view, err := service.UpdatePlanGroup("VIP_A", &UpdatePlanGroupRequest{Name: &name, P115PlaybackMode: &system, P115PlaybackAccountID: &bound})
+	view, err := service.UpdatePlanGroup(context.Background(), "VIP_A", &UpdatePlanGroupRequest{Name: &name, P115PlaybackMode: &system, P115PlaybackAccountID: &bound})
 	if err != nil {
 		t.Fatalf("update with unchanged disabled binding: %v", err)
 	}
@@ -528,7 +529,7 @@ func TestUpdatePlanGroupKeepsOrClearsP115Binding(t *testing.T) {
 	}
 
 	onlyName := "只改名"
-	if _, err := service.UpdatePlanGroup("VIP_A", &UpdatePlanGroupRequest{Name: &onlyName}); err != nil {
+	if _, err := service.UpdatePlanGroup(context.Background(), "VIP_A", &UpdatePlanGroupRequest{Name: &onlyName}); err != nil {
 		t.Fatalf("update without p115 fields: %v", err)
 	}
 	if *calls != 0 || saved.P115PlaybackAccountID == nil || *saved.P115PlaybackAccountID != "acc-off" {
@@ -536,7 +537,7 @@ func TestUpdatePlanGroupKeepsOrClearsP115Binding(t *testing.T) {
 	}
 
 	personal := "personal"
-	view, err = service.UpdatePlanGroup("VIP_A", &UpdatePlanGroupRequest{P115PlaybackMode: &personal, P115PlaybackAccountID: &bound})
+	view, err = service.UpdatePlanGroup(context.Background(), "VIP_A", &UpdatePlanGroupRequest{P115PlaybackMode: &personal, P115PlaybackAccountID: &bound})
 	if err != nil {
 		t.Fatalf("switch to personal: %v", err)
 	}

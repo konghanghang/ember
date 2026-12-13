@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -143,11 +143,11 @@ func (s *MediaQualityService) ScanLibraryQuality(ctx context.Context, libraryID 
 	}
 	defer func() {
 		if clearErr := s.clearScanInflight(ctx, cacheKey); clearErr != nil {
-			log.Printf("[MediaQuality] clear inflight failed cacheKey=%s err=%v", cacheKey, clearErr)
+			logging.InfoCtx(ctx, "[MediaQuality] clear inflight failed cacheKey=%s err=%v", cacheKey, clearErr)
 		}
 	}()
 
-	items, failedLibraries, err := s.loadQualityItems(libraryID)
+	items, failedLibraries, err := s.loadQualityItems(ctx, libraryID)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrMediaQualityScanFailed, err)
 	}
@@ -272,7 +272,7 @@ func (s *MediaQualityService) GetGroupLowQualityDetails(
 	return details, nil
 }
 
-func (s *MediaQualityService) loadQualityItems(libraryID string) ([]embyint.EmbyLibraryItem, []FailedLibrary, error) {
+func (s *MediaQualityService) loadQualityItems(ctx context.Context, libraryID string) ([]embyint.EmbyLibraryItem, []FailedLibrary, error) {
 	if !isAllLibrariesID(libraryID) {
 		items, err := s.listLibraryItems(libraryID, 0)
 		return items, nil, err
@@ -293,7 +293,7 @@ func (s *MediaQualityService) loadQualityItems(libraryID string) ([]embyint.Emby
 		items, err := s.listLibraryItems(id, 0)
 		if err != nil {
 			libraryName := strings.TrimSpace(library.Name)
-			log.Printf("[MediaQuality] aggregate scan skipped libraryId=%s libraryName=%q: %v", id, libraryName, err)
+			logging.InfoCtx(ctx, "[MediaQuality] aggregate scan skipped libraryId=%s libraryName=%q: %v", id, libraryName, err)
 			failedLibraries = append(failedLibraries, FailedLibrary{
 				LibraryID:   id,
 				LibraryName: libraryName,

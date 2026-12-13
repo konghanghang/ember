@@ -1,16 +1,17 @@
 package redemption
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
-	"log"
 	"math"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	"gorm.io/gorm"
@@ -237,12 +238,12 @@ func (s *RedemptionCodeService) UpdateRedemptionCode(id string, req *UpdateRedem
 	return &redemptionCode, nil
 }
 
-func (s *RedemptionCodeService) ValidateRegistrationCode(code string) (*models.RedemptionCode, error) {
+func (s *RedemptionCodeService) ValidateRegistrationCode(ctx context.Context, code string) (*models.RedemptionCode, error) {
 	redemptionCode, err := s.validateUsableCode(code)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureRegistrationPlanGroupAvailable(redemptionCode); err != nil {
+	if err := s.ensureRegistrationPlanGroupAvailable(ctx, redemptionCode); err != nil {
 		return nil, err
 	}
 	if err := s.enrichCode(redemptionCode); err != nil {
@@ -379,14 +380,14 @@ func (s *RedemptionCodeService) validateUsableCode(code string) (*models.Redempt
 	return redemptionCode, nil
 }
 
-func (s *RedemptionCodeService) ensureRegistrationPlanGroupAvailable(redemptionCode *models.RedemptionCode) error {
+func (s *RedemptionCodeService) ensureRegistrationPlanGroupAvailable(ctx context.Context, redemptionCode *models.RedemptionCode) error {
 	if redemptionCode == nil || redemptionCode.RegistrationPlanGroup == "" {
 		return ErrRegistrationPlanGroupRequired
 	}
 
 	if _, err := redemptionGetPlanGroupByKey(nil, redemptionCode.RegistrationPlanGroup); err != nil {
 		if errors.Is(err, paymentpkg.ErrPlanGroupNotFound) {
-			log.Printf("[RedemptionCode] 注册兑换码绑定的套餐分组已失效: codeID=%s planGroup=%s", redemptionCode.ID, redemptionCode.RegistrationPlanGroup)
+			logging.InfoCtx(ctx, "[RedemptionCode] 注册兑换码绑定的套餐分组已失效: codeID=%s planGroup=%s", redemptionCode.ID, redemptionCode.RegistrationPlanGroup)
 			return ErrRegistrationPlanGroupNotFound
 		}
 		return err

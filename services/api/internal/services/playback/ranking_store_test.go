@@ -1,6 +1,8 @@
 package playback
 
 import (
+	"context"
+
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -74,7 +76,7 @@ func TestPersistRankingBatchIsAtomic(t *testing.T) {
 					mock.ExpectCommit()
 				}
 			}
-			created, err := persistRankingBatch(fixture)
+			created, err := persistRankingBatch(context.Background(), fixture)
 			wantError := scenario == "batch_failure" || scenario == "item_failure" || scenario == "short_write"
 			if (err != nil) != wantError {
 				t.Fatalf("created=%v err=%v, want error=%v", created, err, wantError)
@@ -114,13 +116,13 @@ func TestGenerateRankingPublishesOnlyCreatedBatch(t *testing.T) {
 			service := &PlaybackRankingService{
 				embyService: embyint.NewEmbyService(), notifier: notifier,
 				loadLibraryAllowlist: func() ([]string, error) { return nil, nil },
-				asyncGo: func(_ string, work func()) {
+				asyncGo: func(ctx context.Context, _ string, work func(context.Context)) {
 					if !stored {
 						t.Fatal("notification must be scheduled after persistence")
 					}
-					notification = work
+					notification = func() { work(context.WithoutCancel(ctx)) }
 				},
-				persistBatch: func(result *RankingComputeResult) (bool, error) {
+				persistBatch: func(_ context.Context, result *RankingComputeResult) (bool, error) {
 					stored = true
 					batchID = result.BatchID
 					if result.BatchID == "" || len(result.Movies)+len(result.Episodes) != 0 {
@@ -132,7 +134,7 @@ func TestGenerateRankingPublishesOnlyCreatedBatch(t *testing.T) {
 					return scenario == "created", nil
 				},
 			}
-			err := service.GenerateRanking(models.RankingDaily, nil, nil)
+			err := service.GenerateRanking(context.Background(), models.RankingDaily, nil, nil)
 			if !stored || (err != nil) != (scenario == "failed") {
 				t.Fatalf("stored=%v err=%v", stored, err)
 			}
@@ -198,7 +200,7 @@ func TestGetLatestRankingReadsOpenPeriodBatch(t *testing.T) {
 			}
 			mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "playback_rankings" WHERE period = $1 AND batch_id = $2 ORDER BY category ASC,rank ASC`)).
 				WithArgs(models.RankingDaily, "batch_live").WillReturnRows(rows)
-			result, err := (&PlaybackRankingService{}).GetLatestRanking(models.RankingDaily)
+			result, err := (&PlaybackRankingService{}).GetLatestRanking(context.Background(), models.RankingDaily)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -232,7 +234,7 @@ func TestGetLatestRankingReadFailures(t *testing.T) {
 				selection.WillReturnRows(sqlmock.NewRows([]string{"id", "period"}).AddRow("batch_read", "daily"))
 				mock.ExpectQuery(`SELECT .*"playback_rankings"`).WillReturnError(failure)
 			}
-			result, err := (&PlaybackRankingService{}).GetLatestRanking(models.RankingDaily)
+			result, err := (&PlaybackRankingService{}).GetLatestRanking(context.Background(), models.RankingDaily)
 			if result != nil || (scenario == "missing" && err != nil) || (scenario != "missing" && !errors.Is(err, failure)) {
 				t.Fatalf("scenario=%s result=%+v err=%v", scenario, result, err)
 			}

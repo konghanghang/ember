@@ -97,7 +97,7 @@ func TestP115TransferTriggerModeStoredValues(t *testing.T) {
 			if strings.Contains(err.Error(), "fixture-private-invalid-mode") {
 				t.Fatal("validation error leaked the stored value")
 			}
-			if _, err := service.Update(P115TransferTriggerModeKey, UpdateConfigRequest{Value: &test.value}, ""); !errors.Is(err, ErrConfigValidation) {
+			if _, err := service.Update(t.Context(), P115TransferTriggerModeKey, UpdateConfigRequest{Value: &test.value}, ""); !errors.Is(err, ErrConfigValidation) {
 				t.Fatalf("invalid save error=%v, want validation before database access", err)
 			}
 		})
@@ -229,7 +229,7 @@ func TestP115TransferTriggerModeUpdateNormalizesAndInvalidatesCache(t *testing.T
 				WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectQuery(`SELECT .* FROM "settings" WHERE key IN`).WithArgs(P115TransferTriggerModeKey).
 				WillReturnRows(sqlmock.NewRows([]string{"key", "value"}).AddRow(P115TransferTriggerModeKey, test.want))
-			item, err := service.Update(P115TransferTriggerModeKey, UpdateConfigRequest{Value: &test.input}, "fixture-admin")
+			item, err := service.Update(t.Context(), P115TransferTriggerModeKey, UpdateConfigRequest{Value: &test.input}, "fixture-admin")
 			if err != nil || item.Value == nil || *item.Value != test.want || item.Source != ConfigSourceDatabase {
 				t.Fatalf("updated item=%+v error=%v", item, err)
 			}

@@ -24,7 +24,7 @@ func TestSourceRangeTraceDoesNotIncludeSignedURLFetch(t *testing.T) {
 	previousDebug := logging.DebugEnabled()
 	var output bytes.Buffer
 	log.SetOutput(&output)
-	if err := logging.ApplyLevel("debug"); err != nil {
+	if err := logging.ApplyLevel(t.Context(), "debug"); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -33,7 +33,7 @@ func TestSourceRangeTraceDoesNotIncludeSignedURLFetch(t *testing.T) {
 		if previousDebug {
 			level = "debug"
 		}
-		_ = logging.ApplyLevel(level)
+		_ = logging.ApplyLevel(t.Context(), level)
 	})
 	adapter := newTestRangeAdapter(t, "1", func(request *http.Request) (*http.Response, error) {
 		httptrace.ContextClientTrace(request.Context()).WroteRequest(httptrace.WroteRequestInfo{})
@@ -50,7 +50,7 @@ func TestSourceRangeTraceDoesNotIncludeSignedURLFetch(t *testing.T) {
 		}
 		return client.Do(request)
 	})
-	_, err := adapter.HashFileRange(context.Background(), fixtureCredential(), FileRangeRequest{
+	_, err := adapter.HashFileRange(logging.WithTraceID(context.Background(), "range-test"), fixtureCredential(), FileRangeRequest{
 		File: File{ID: "789", PickCode: fixtureDownloadPickCode, Size: 1024}, Range: ByteRange{Start: 0, End: 9},
 	})
 	if !errors.Is(err, ErrProviderUnavailable) {
@@ -62,7 +62,7 @@ func TestSourceRangeTraceDoesNotIncludeSignedURLFetch(t *testing.T) {
 			sourceLog = line
 		}
 	}
-	for _, want := range []string{"networkPhase=waiting_headers", "statusCode=0", "tlsMs=0", "firstByteMs=0"} {
+	for _, want := range []string{"traceId=range-test", "networkPhase=waiting_headers", "statusCode=0", "tlsMs=0", "firstByteMs=0"} {
 		if !strings.Contains(sourceLog, want) {
 			t.Errorf("Range diagnostics include control-request timing: missing %s in %s", want, sourceLog)
 		}
@@ -98,12 +98,12 @@ func TestRangeDiagnosticIdentifiesValidationFailure(t *testing.T) {
 
 // TestOperationDiagnosticRedactsNetworkErrors never forwards URL/DNS error text.
 func TestOperationDiagnosticRedactsNetworkErrors(t *testing.T) {
-	_, o := observeOperation(context.Background(), "source_parent")
+	ctx, o := observeOperation(context.Background(), "source_parent")
 	request, _ := http.NewRequest(http.MethodGet, "https://fixture.invalid/?secret=fixture-secret", nil)
 	_, err := o.do(diagnosticHTTPFunc(func(*http.Request) (*http.Response, error) {
 		return nil, &url.Error{Op: "Get", URL: request.URL.String(), Err: &net.DNSError{Name: "fixture-secret", Err: "fixture-secret"}}
 	}), request)
-	err = o.finish(err)
+	err = o.finish(ctx, err)
 	stage, reason, _ := FailureDiagnostic(err)
 	if stage != "source_parent" || reason != "dns_error" || strings.Contains(err.Error(), "fixture-secret") {
 		t.Fatalf("unsafe diagnostic: %s %s %v", stage, reason, err)
@@ -118,9 +118,9 @@ func (f diagnosticHTTPFunc) Do(r *http.Request) (*http.Response, error) { return
 // TestNestedOperationFailureKeepsDownloadStage distinguishes decrypt/JSON
 // failures from failures in the subsequent source Range request.
 func TestNestedOperationFailureKeepsDownloadStage(t *testing.T) {
-	_, download := observeOperation(context.Background(), "download_url")
-	_, source := observeOperation(context.Background(), "source_range")
-	err := source.finish(download.finish(protocolError("download response decrypt failed")))
+	downloadCtx, download := observeOperation(context.Background(), "download_url")
+	sourceCtx, source := observeOperation(context.Background(), "source_range")
+	err := source.finish(sourceCtx, download.finish(downloadCtx, protocolError("download response decrypt failed")))
 	stage, reason, _ := FailureDiagnostic(err)
 	if stage != "download_url" || reason != "download_response_decrypt_failed" {
 		t.Fatalf("lost deepest stage: %s %s", stage, reason)
@@ -150,7 +150,7 @@ func TestOperationTraceRecordsOnlyTiming(t *testing.T) {
 	if o.firstByte <= 0 || o.dns <= 0 || o.connect <= 0 || o.tls <= 0 || !o.reused || o.phase != "response" {
 		t.Fatalf("missing trace timing: dns=%s connect=%s tls=%s firstByte=%s reused=%t phase=%s", o.dns, o.connect, o.tls, o.firstByte, o.reused, o.phase)
 	}
-	if err := o.finish(nil); err != nil {
+	if err := o.finish(ctx, nil); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -172,8 +172,8 @@ func TestDownloadPolicyDiagnosticDoesNotLeakTarget(t *testing.T) {
 		{ErrSourceRangeTimeout, "source_range_timeout"},
 		{ErrProviderUnavailable, "provider_unavailable"},
 	} {
-		_, o := observeOperation(context.Background(), "download_url")
-		err := o.finish(test.err)
+		ctx, o := observeOperation(context.Background(), "download_url")
+		err := o.finish(ctx, test.err)
 		_, reason, _ := FailureDiagnostic(err)
 		if reason != test.want || strings.Contains(err.Error(), "fixture-secret") {
 			t.Fatalf("unsafe/missing reason: %s %v", reason, err)
@@ -184,10 +184,10 @@ func TestDownloadPolicyDiagnosticDoesNotLeakTarget(t *testing.T) {
 // TestFailureDetailRetainsRejectedHostSnapshot 验证嵌套失败保留主机名快照，公开错误不回显该字段。
 func TestFailureDetailRetainsRejectedHostSnapshot(t *testing.T) {
 	policy := &DownloadURLPolicyError{Reason: DownloadURLPolicyHostNotAllowed, Scheme: "https", Host: "UNTRUSTED.EXAMPLE"}
-	_, download := observeOperation(context.Background(), "download_url")
+	downloadCtx, download := observeOperation(context.Background(), "download_url")
 	download.status = http.StatusOK
-	_, source := observeOperation(context.Background(), "source_range")
-	err := source.finish(download.finish(policy))
+	sourceCtx, source := observeOperation(context.Background(), "source_range")
+	err := source.finish(sourceCtx, download.finish(downloadCtx, policy))
 	detail := InspectFailureDetail(err)
 	policy.Host = "changed.example"
 	stage, reason, status := detail.Fields()

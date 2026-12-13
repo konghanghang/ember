@@ -12,35 +12,6 @@ import (
 	"github.com/konghang/ember/backend/internal/logging"
 )
 
-func TestSafeGoRunsFunction(t *testing.T) {
-	done := make(chan struct{})
-
-	SafeGo("test.run", func() {
-		close(done)
-	})
-
-	select {
-	case <-done:
-	case <-time.After(time.Second):
-		t.Fatalf("SafeGo did not run function before timeout")
-	}
-}
-
-func TestSafeGoRecoversPanic(t *testing.T) {
-	originalOutput, originalFlags := log.Writer(), log.Flags()
-	t.Cleanup(func() {
-		log.SetOutput(originalOutput)
-		log.SetFlags(originalFlags)
-	})
-	output := &lockedBuffer{}
-	log.SetOutput(output)
-	log.SetFlags(0)
-
-	SafeGo("test.panic", func() { panic("boom") })
-
-	waitForLog(t, output, "name=test.panic")
-}
-
 func TestSafeGoCtxInheritsTraceIDWithoutCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(logging.WithTraceID(context.Background(), "abc123"))
 	cancel()
@@ -80,7 +51,7 @@ func TestSafeGoCtxRecoversPanicAndLogsTraceIDOnFirstLine(t *testing.T) {
 
 	waitForLog(t, output, "name=test.ctxPanic")
 	firstLine, _, _ := strings.Cut(output.String(), "\n")
-	if !strings.HasPrefix(firstLine, "[async.SafeGoCtx] panic name=test.ctxPanic ") ||
+	if !strings.HasPrefix(firstLine, "[async.SafeGo] panic name=test.ctxPanic ") ||
 		!strings.Contains(firstLine, "recovered=boom") || !strings.HasSuffix(firstLine, " traceId=abc123") {
 		t.Fatalf("panic first line=%q", firstLine)
 	}

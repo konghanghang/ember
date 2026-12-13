@@ -12,7 +12,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 	"time"
 
@@ -20,6 +19,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	"gorm.io/gorm"
@@ -52,7 +52,7 @@ type EmbyCompensation struct {
 	updateOpFailure func(context.Context, string, map[string]interface{}) error
 	executeOp       func(context.Context, models.FailedEmbyAsyncOp) error
 	deleteOp        func(context.Context, string) error
-	notifyExhausted func(notifierint.EmbyCompensationAlertNotification)
+	notifyExhausted func(context.Context, notifierint.EmbyCompensationAlertNotification)
 	location        func() *time.Location
 }
 
@@ -67,8 +67,8 @@ func NewEmbyCompensation(embyService *embyint.EmbyService) *EmbyCompensation {
 		createOp:        createFailedEmbyAsyncOp,
 		updateOpFailure: updateFailedEmbyAsyncOpFailure,
 		deleteOp:        deleteFailedEmbyAsyncOp,
-		notifyExhausted: func(data notifierint.EmbyCompensationAlertNotification) {
-			notifierint.GetSharedBotNotifier().NotifyEmbyCompensationExhausted(context.TODO(), data)
+		notifyExhausted: func(ctx context.Context, data notifierint.EmbyCompensationAlertNotification) {
+			notifierint.GetSharedBotNotifier().NotifyEmbyCompensationExhausted(ctx, data)
 		},
 		location: configpkg.LoadConfiguredTimezone,
 	}
@@ -90,12 +90,12 @@ func (c *EmbyCompensation) EnsureUnbanned(ctx context.Context, op models.FailedE
 	if op.OriginRefID == "" {
 		op.OriginRefID = op.EmbyUserID
 	}
-	if err := c.applyEffectivePolicyByEmbyID(op.EmbyUserID, "compensation_unban"); err == nil {
-		log.Printf("[Compensation] 同步重算 Emby Policy 成功 origin=%s originRefId=%s embyUserId=%s",
+	if err := c.applyEffectivePolicyByEmbyID(ctx, op.EmbyUserID, "compensation_unban"); err == nil {
+		logging.InfoCtx(ctx, "[Compensation] 同步重算 Emby Policy 成功 origin=%s originRefId=%s embyUserId=%s",
 			op.Origin, op.OriginRefID, op.EmbyUserID)
 		return nil
 	} else {
-		log.Printf("[Compensation] 同步重算 Emby Policy 失败，入补偿队列 origin=%s originRefId=%s embyUserId=%s err=%v",
+		logging.InfoCtx(ctx, "[Compensation] 同步重算 Emby Policy 失败，入补偿队列 origin=%s originRefId=%s embyUserId=%s err=%v",
 			op.Origin, op.OriginRefID, op.EmbyUserID, err)
 	}
 	return c.Enqueue(ctx, op)
@@ -109,11 +109,11 @@ func (c *EmbyCompensation) EnsureDeleted(ctx context.Context, op models.FailedEm
 		op.OriginRefID = op.EmbyUserID
 	}
 	if err := c.embyService.DeleteUser(op.EmbyUserID); err == nil {
-		log.Printf("[Compensation] 同步删除 Emby 成功 origin=%s originRefId=%s embyUserId=%s",
+		logging.InfoCtx(ctx, "[Compensation] 同步删除 Emby 成功 origin=%s originRefId=%s embyUserId=%s",
 			op.Origin, op.OriginRefID, op.EmbyUserID)
 		return nil
 	} else {
-		log.Printf("[Compensation] 同步删除 Emby 失败，入补偿队列 origin=%s originRefId=%s embyUserId=%s err=%v",
+		logging.InfoCtx(ctx, "[Compensation] 同步删除 Emby 失败，入补偿队列 origin=%s originRefId=%s embyUserId=%s err=%v",
 			op.Origin, op.OriginRefID, op.EmbyUserID, err)
 	}
 	return c.Enqueue(ctx, op)
@@ -145,7 +145,7 @@ func (c *EmbyCompensation) Enqueue(ctx context.Context, op models.FailedEmbyAsyn
 	if err := c.createOp(ctx, op); err != nil {
 		return fmt.Errorf("compensation: 入队失败 origin=%s embyUserId=%s err=%w", op.Origin, op.EmbyUserID, err)
 	}
-	log.Printf("[Compensation] 入队 origin=%s action=%s originRefId=%s embyUserId=%s nextAttemptAt=%s",
+	logging.InfoCtx(ctx, "[Compensation] 入队 origin=%s action=%s originRefId=%s embyUserId=%s nextAttemptAt=%s",
 		op.Origin, op.Action, op.OriginRefID, op.EmbyUserID, op.NextAttemptAt.Format(time.RFC3339))
 	return nil
 }
@@ -267,11 +267,11 @@ func (c *EmbyCompensation) processOps(ctx context.Context, ops []models.FailedEm
 		delErr := c.deleteOp(writeCtx, op.ID)
 		cancel()
 		if delErr != nil {
-			log.Printf("[Compensation] 成功执行后删除队列失败 id=%s err=%v", op.ID, delErr)
+			logging.InfoCtx(ctx, "[Compensation] 成功执行后删除队列失败 id=%s err=%v", op.ID, delErr)
 			result.Failed++
 			continue
 		}
-		log.Printf("[Compensation] 成功 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d",
+		logging.InfoCtx(ctx, "[Compensation] 成功 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d",
 			op.Origin, op.Action, op.OriginRefID, op.EmbyUserID, op.Retries)
 		result.Processed++
 	}
@@ -279,10 +279,10 @@ func (c *EmbyCompensation) processOps(ctx context.Context, ops []models.FailedEm
 }
 
 // execute 执行单条补偿操作；按 origin + action 路由到 emby service。
-func (c *EmbyCompensation) execute(_ context.Context, op models.FailedEmbyAsyncOp) error {
+func (c *EmbyCompensation) execute(ctx context.Context, op models.FailedEmbyAsyncOp) error {
 	switch op.Action {
 	case models.FailedEmbyActionUnban:
-		return c.applyEffectivePolicyByEmbyID(op.EmbyUserID, "compensation_retry_unban")
+		return c.applyEffectivePolicyByEmbyID(ctx, op.EmbyUserID, "compensation_retry_unban")
 	case models.FailedEmbyActionDelete:
 		return c.embyService.DeleteUser(op.EmbyUserID)
 	default:
@@ -290,7 +290,7 @@ func (c *EmbyCompensation) execute(_ context.Context, op models.FailedEmbyAsyncO
 	}
 }
 
-func (c *EmbyCompensation) applyEffectivePolicyByEmbyID(embyUserID, reason string) error {
+func (c *EmbyCompensation) applyEffectivePolicyByEmbyID(ctx context.Context, embyUserID, reason string) error {
 	var user models.User
 	if err := db.DB.Where("emby_id = ?", strings.TrimSpace(embyUserID)).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -298,7 +298,7 @@ func (c *EmbyCompensation) applyEffectivePolicyByEmbyID(embyUserID, reason strin
 		}
 		return err
 	}
-	return policypkg.NewService(c.embyService).ApplyEffectiveUserPolicy(user.ID, reason)
+	return policypkg.NewService(c.embyService).ApplyEffectiveUserPolicy(ctx, user.ID, reason)
 }
 
 // markFailure 把失败记录写回，更新退避时间与错误信息；超过 maxRetries 写 ERROR 日志，越过上限的那一次通知管理员。
@@ -318,16 +318,16 @@ func (c *EmbyCompensation) markFailure(ctx context.Context, op models.FailedEmby
 		"updated_at":      c.now(),
 	}
 	if err := c.updateOpFailure(ctx, op.ID, updates); err != nil {
-		log.Printf("[Compensation] 写回失败状态错误 id=%s err=%v", op.ID, err)
+		logging.InfoCtx(ctx, "[Compensation] 写回失败状态错误 id=%s err=%v", op.ID, err)
 		return
 	}
 
 	if retries > maxRetries {
-		log.Printf("[Compensation] 重试超限 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d lastError=%s",
+		logging.InfoCtx(ctx, "[Compensation] 重试超限 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d lastError=%s",
 			op.Origin, op.Action, op.OriginRefID, op.EmbyUserID, retries, errMsg)
 		// 只在越过上限的这一次通知管理员；此后仍每日重试，但不再重复打扰。
 		if retries == maxRetries+1 && c.notifyExhausted != nil {
-			c.notifyExhausted(notifierint.EmbyCompensationAlertNotification{
+			c.notifyExhausted(context.WithoutCancel(ctx), notifierint.EmbyCompensationAlertNotification{
 				Action:     string(op.Action),
 				EmbyUserID: op.EmbyUserID,
 				Username:   payloadUsername(op.Payload),
@@ -337,7 +337,7 @@ func (c *EmbyCompensation) markFailure(ctx context.Context, op models.FailedEmby
 		}
 		return
 	}
-	log.Printf("[Compensation] 失败退避 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d nextAttemptAt=%s err=%s",
+	logging.InfoCtx(ctx, "[Compensation] 失败退避 origin=%s action=%s originRefId=%s embyUserId=%s retries=%d nextAttemptAt=%s err=%s",
 		op.Origin, op.Action, op.OriginRefID, op.EmbyUserID, retries, nextAt.Format(time.RFC3339), errMsg)
 }
 

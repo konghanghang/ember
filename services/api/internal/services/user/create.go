@@ -3,13 +3,13 @@ package user
 import (
 	"context"
 	"errors"
-	"log"
 	"net/mail"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
@@ -25,7 +25,7 @@ type AdminCreateUserRequest struct {
 	NeverExpire bool    `json:"neverExpire"`
 }
 
-func (s *UserService) CreateUserByAdmin(req *AdminCreateUserRequest) (*UserView, error) {
+func (s *UserService) CreateUserByAdmin(ctx context.Context, req *AdminCreateUserRequest) (*UserView, error) {
 	if req == nil {
 		return nil, ErrRequestInvalid
 	}
@@ -60,18 +60,18 @@ func (s *UserService) CreateUserByAdmin(req *AdminCreateUserRequest) (*UserView,
 		return nil, err
 	}
 
-	log.Printf("[User] 后台创建用户开始: username=%s email=%s planGroup=%s neverExpire=%t expiresAt=%s",
+	logging.InfoCtx(ctx, "[User] 后台创建用户开始: username=%s email=%s planGroup=%s neverExpire=%t expiresAt=%s",
 		username, email, planGroup.Key, req.NeverExpire, formatAdminCreateExpiryForLog(expiresAt))
 
 	embyService := s.newEmbyClient()
-	embyUser, err := embyService.CreateEmbyUser(username, req.Password)
+	embyUser, err := embyService.CreateEmbyUser(ctx, username, req.Password)
 	if err != nil {
 		// 建号中途失败且 Emby 端删除未成功时，残留账号交给回滚与补偿队列清理。
-		s.cleanupAdminCreatedEmbyUser(embyService, embyint.OrphanedUserID(err), username)
+		s.cleanupAdminCreatedEmbyUser(ctx, embyService, embyint.OrphanedUserID(err), username)
 		return nil, errors.New("创建 Emby 用户失败：" + err.Error())
 	}
 
-	log.Printf("[User] 后台创建 Emby 用户成功: username=%s embyId=%s", username, embyUser.ID)
+	logging.InfoCtx(ctx, "[User] 后台创建 Emby 用户成功: username=%s embyId=%s", username, embyUser.ID)
 
 	user := &models.User{
 		Username:     username,
@@ -84,24 +84,24 @@ func (s *UserService) CreateUserByAdmin(req *AdminCreateUserRequest) (*UserView,
 		IsActive:     true,
 	}
 	if err := user.SetPassword(req.Password); err != nil {
-		s.cleanupAdminCreatedEmbyUser(embyService, embyUser.ID, username)
+		s.cleanupAdminCreatedEmbyUser(ctx, embyService, embyUser.ID, username)
 		return nil, ErrUserCreateFailed
 	}
 
-	if err := s.createUser(user); err != nil {
-		s.cleanupAdminCreatedEmbyUser(embyService, embyUser.ID, username)
+	if err := s.createUser(ctx, user); err != nil {
+		s.cleanupAdminCreatedEmbyUser(ctx, embyService, embyUser.ID, username)
 		return nil, mapAdminCreatePersistenceError(err)
 	}
-	if err := s.syncEmbyPolicy(user, "admin_user_created"); err != nil {
-		s.cleanupAdminCreatedEmbyUser(embyService, embyUser.ID, username)
-		s.cleanupAdminCreatedLocalUser(user.ID, username)
+	if err := s.syncEmbyPolicy(ctx, user, "admin_user_created"); err != nil {
+		s.cleanupAdminCreatedEmbyUser(ctx, embyService, embyUser.ID, username)
+		s.cleanupAdminCreatedLocalUser(ctx, user.ID, username)
 		return nil, err
 	}
 	if s.applyDefaultViewOrder != nil {
-		s.applyDefaultViewOrder(user)
+		s.applyDefaultViewOrder(ctx, user)
 	}
 
-	log.Printf("[User] 后台创建用户成功: userID=%s username=%s embyId=%s planGroup=%s neverExpire=%t expiresAt=%s",
+	logging.InfoCtx(ctx, "[User] 后台创建用户成功: userID=%s username=%s embyId=%s planGroup=%s neverExpire=%t expiresAt=%s",
 		user.ID, user.Username, user.EmbyID, planGroup.Key, req.NeverExpire, formatAdminCreateExpiryForLog(user.ExpiresAt))
 
 	planGroupName := planGroup.Name
@@ -175,33 +175,33 @@ func (s *UserService) ensureAdminCreatedUserUnique(username, email string) error
 	return nil
 }
 
-func (s *UserService) cleanupAdminCreatedEmbyUser(client embyClient, embyUserID, username string) {
+func (s *UserService) cleanupAdminCreatedEmbyUser(ctx context.Context, client embyClient, embyUserID, username string) {
 	if client == nil || embyUserID == "" {
 		return
 	}
 	if err := client.DeleteUser(embyUserID); err == nil {
-		log.Printf("[User] 后台创建用户回滚完成: username=%s embyId=%s", username, embyUserID)
+		logging.InfoCtx(ctx, "[User] 后台创建用户回滚完成: username=%s embyId=%s", username, embyUserID)
 		return
 	} else {
-		log.Printf("[User] 后台创建用户回滚失败: username=%s embyId=%s error=%v；尝试入补偿队列", username, embyUserID, err)
+		logging.InfoCtx(ctx, "[User] 后台创建用户回滚失败: username=%s embyId=%s error=%v；尝试入补偿队列", username, embyUserID, err)
 	}
 
 	compensation := s.compensationQueue()
 	if compensation == nil {
-		log.Printf("[User] 补偿队列未配置，Emby 账号残留: username=%s embyId=%s", username, embyUserID)
+		logging.InfoCtx(ctx, "[User] 补偿队列未配置，Emby 账号残留: username=%s embyId=%s", username, embyUserID)
 		return
 	}
-	if err := compensation.EnqueueRegisterCleanup(context.Background(), embyUserID, username); err != nil {
-		log.Printf("[User] 补偿队列入队失败 username=%s embyId=%s err=%v", username, embyUserID, err)
+	if err := compensation.EnqueueRegisterCleanup(context.WithoutCancel(ctx), embyUserID, username); err != nil {
+		logging.InfoCtx(ctx, "[User] 补偿队列入队失败 username=%s embyId=%s err=%v", username, embyUserID, err)
 	}
 }
 
-func (s *UserService) cleanupAdminCreatedLocalUser(userID, username string) {
+func (s *UserService) cleanupAdminCreatedLocalUser(ctx context.Context, userID, username string) {
 	if userID == "" {
 		return
 	}
 	if err := db.DB.Where("id = ?", userID).Delete(&models.User{}).Error; err != nil {
-		log.Printf("[User] 后台创建用户策略同步失败，本地用户清理失败: userID=%s username=%s err=%v", userID, username, err)
+		logging.InfoCtx(ctx, "[User] 后台创建用户策略同步失败，本地用户清理失败: userID=%s username=%s err=%v", userID, username, err)
 	}
 }
 

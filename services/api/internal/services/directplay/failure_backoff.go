@@ -120,7 +120,7 @@ func (service *Service) cachedSourceFailure(ctx context.Context, key string, sou
 			return nil
 		}
 	}
-	logging.Debugf("[DirectPlay] code=source_failure_backoff outcome=hit reasonCode=download_host_not_allowed sourceAccountId=%q sourceFileId=%q", source.Credential.AccountID, file.ID)
+	logging.DebugCtx(ctx, "[DirectPlay] code=source_failure_backoff outcome=hit reasonCode=download_host_not_allowed sourceAccountId=%q sourceFileId=%q", source.Credential.AccountID, file.ID)
 	cause := mapProviderFailure(failureOperationHashSourcePreID, &p115.DownloadURLPolicyError{Reason: entry.reason})
 	return withFailureContext(cause, FailureContext{ProviderOperation: failureOperationHashSourcePreID, ProviderDetail: entry.detail})
 }
@@ -132,6 +132,6 @@ func (service *Service) rememberSourceFailure(ctx context.Context, key string, p
 		return
 	}
 	if service.sourceFailures.put(ctx, key, providerErr, service.now()) {
-		logging.Debugf("[DirectPlay] code=source_failure_backoff outcome=stored reasonCode=download_host_not_allowed sourceAccountId=%q sourceFileId=%q", source.Credential.AccountID, file.ID)
+		logging.DebugCtx(ctx, "[DirectPlay] code=source_failure_backoff outcome=stored reasonCode=download_host_not_allowed sourceAccountId=%q sourceFileId=%q", source.Credential.AccountID, file.ID)
 	}
 }

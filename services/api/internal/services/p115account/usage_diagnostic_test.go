@@ -25,7 +25,7 @@ func TestPersonalUsageDiagnosticsShowReadSnapshotOnlyAtDebug(t *testing.T) {
 	log.SetOutput(&output)
 	t.Cleanup(func() {
 		log.SetOutput(originalWriter)
-		_ = logging.ApplyLevel(originalLevel)
+		_ = logging.ApplyLevel(t.Context(), originalLevel)
 	})
 	location, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
@@ -39,7 +39,7 @@ func TestPersonalUsageDiagnosticsShowReadSnapshotOnlyAtDebug(t *testing.T) {
 	service.leases = quotas
 	service.businessTimezone = location
 	service.now = func() time.Time { return now }
-	if err := logging.ApplyLevel("info"); err != nil {
+	if err := logging.ApplyLevel(t.Context(), "info"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.GetPersonalUsage(context.Background(), "user-1"); err != nil {
@@ -48,7 +48,7 @@ func TestPersonalUsageDiagnosticsShowReadSnapshotOnlyAtDebug(t *testing.T) {
 	if strings.Contains(output.String(), "code=p115_user_usage_read") {
 		t.Fatal("successful usage reads must stay hidden at info")
 	}
-	if err := logging.ApplyLevel("debug"); err != nil {
+	if err := logging.ApplyLevel(t.Context(), "debug"); err != nil {
 		t.Fatal(err)
 	}
 	summary, err := service.GetPersonalUsage(context.Background(), "user-1")

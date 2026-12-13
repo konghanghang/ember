@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/konghang/ember/backend/internal/apiroutes"
 	"github.com/konghang/ember/backend/internal/common"
 	apihandlers "github.com/konghang/ember/backend/internal/handlers"
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 )
 
@@ -240,15 +242,20 @@ func TestP115CleanupCapacityRoutesRequireLogin(t *testing.T) {
 	}
 }
 
-type routeTestTelegramViewOrder struct{ calls int }
+type routeTestTelegramViewOrder struct {
+	calls   int
+	traceID string
+}
 
-func (f *routeTestTelegramViewOrder) GetTelegramUserViewOrder(int64) (*policypkg.UserViewOrder, error) {
+func (f *routeTestTelegramViewOrder) GetTelegramUserViewOrder(ctx context.Context, _ int64) (*policypkg.UserViewOrder, error) {
 	f.calls++
+	f.traceID = logpkg.TraceID(ctx)
 	return &policypkg.UserViewOrder{Libraries: []policypkg.UserViewOrderItem{}}, nil
 }
 
-func (f *routeTestTelegramViewOrder) SaveTelegramUserViewOrder(int64, []string) (*policypkg.UserViewOrder, error) {
+func (f *routeTestTelegramViewOrder) SaveTelegramUserViewOrder(ctx context.Context, _ int64, _ []string) (*policypkg.UserViewOrder, error) {
 	f.calls++
+	f.traceID = logpkg.TraceID(ctx)
 	return &policypkg.UserViewOrder{Libraries: []policypkg.UserViewOrderItem{}}, nil
 }
 
@@ -261,6 +268,7 @@ func TestMediaLibraryOrderRoutesAreRegisteredAndDispatched(t *testing.T) {
 
 	telegramOrder := &routeTestTelegramViewOrder{}
 	router := gin.New()
+	useBaseMiddleware(router)
 	registerRoutes(router, &appHandlers{
 		mediaLibraryOrder: apihandlers.NewMediaLibraryOrderHandlerWithDeps(policypkg.NewDefaultViewOrderService(policypkg.DefaultViewOrderDeps{}), telegramOrder),
 	})
@@ -290,8 +298,13 @@ func TestMediaLibraryOrderRoutesAreRegisteredAndDispatched(t *testing.T) {
 		req := httptest.NewRequest(method, "/api/v1/internal/telegram/media-libraries/order", strings.NewReader(`{"telegramId":1,"libraryIds":[]}`))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("X-Internal-Secret", "0123456789abcdef0123456789abcdef")
+		traceID := "libraries-" + method
+		req.Header.Set("X-Request-Id", traceID)
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, req)
+		if telegramOrder.traceID != traceID || recorder.Header().Get("X-Request-Id") != traceID {
+			t.Fatalf("%s order route lost traceId: service=%q header=%q", method, telegramOrder.traceID, recorder.Header().Get("X-Request-Id"))
+		}
 		if recorder.Code != http.StatusOK {
 			t.Fatalf("%s order route must reach order handler: status=%d body=%s", method, recorder.Code, recorder.Body.String())
 		}

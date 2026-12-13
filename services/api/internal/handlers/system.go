@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -56,7 +57,7 @@ func (h *SystemHandler) TestEmbyConnection(c *gin.Context) {
 // CheckExpiredUsers 检查并禁用过期用户
 // POST /api/v1/cron/check-expired
 func (h *SystemHandler) CheckExpiredUsers(c *gin.Context) {
-	result, err := h.service.CheckExpiredUsers()
+	result, err := h.service.CheckExpiredUsersWithContext(context.WithoutCancel(c.Request.Context()))
 	if err != nil {
 		httpx.InternalError(c, err)
 		return

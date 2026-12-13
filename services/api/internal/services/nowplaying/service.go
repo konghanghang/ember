@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 	"gorm.io/gorm"
@@ -91,7 +91,7 @@ func NewServiceWithDeps(
 
 // ActiveSessions 返回全服会话，按稳定键排序避免轮询时列表跳动，播放中会话带已解析来源；供管理端使用。
 func (s *Service) ActiveSessions(ctx context.Context) ([]Session, error) {
-	sessions, err := s.loadSessions()
+	sessions, err := s.loadSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +111,7 @@ func (s *Service) UserSessions(ctx context.Context, userID string) ([]UserSessio
 		return out, nil
 	}
 
-	all, err := s.loadSessions()
+	all, err := s.loadSessions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (s *Service) UserSessions(ctx context.Context, userID string) ([]UserSessio
 }
 
 // loadSessions 在 TTL 内复用上次成功结果；失败不缓存，持锁期间的并发请求共享同一次上游调用。
-func (s *Service) loadSessions() ([]embyint.EmbySession, error) {
+func (s *Service) loadSessions(ctx context.Context) ([]embyint.EmbySession, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -141,7 +141,7 @@ func (s *Service) loadSessions() ([]embyint.EmbySession, error) {
 	}
 	sessions, err := s.fetch()
 	if err != nil {
-		log.Printf("[NowPlaying] fetch Emby sessions failed: err=%v", err)
+		logging.InfoCtx(ctx, "[NowPlaying] fetch Emby sessions failed: err=%v", err)
 		return nil, fmt.Errorf("%w: %v", ErrSessionsUnavailable, err)
 	}
 	if sessions == nil {
@@ -165,7 +165,7 @@ func (s *Service) resolveSources(ctx context.Context, sessions []embyint.EmbySes
 	if len(keys) > 0 {
 		loaded, err := s.sources.BatchGet(ctx, keys)
 		if err != nil {
-			log.Printf("[NowPlaying] BatchGet playback sources failed, falling back to Emby path: sessions=%d err=%v", len(keys), err)
+			logging.InfoCtx(ctx, "[NowPlaying] BatchGet playback sources failed, falling back to Emby path: sessions=%d err=%v", len(keys), err)
 		} else {
 			records = loaded
 		}

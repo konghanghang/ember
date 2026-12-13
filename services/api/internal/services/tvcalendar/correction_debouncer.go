@@ -2,12 +2,12 @@ package tvcalendar
 
 import (
 	"context"
-	"log"
 	"sync"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
@@ -28,9 +28,7 @@ func newCorrectionDebouncer(interval time.Duration) *correctionDebouncer {
 		pending:  make(map[string]readyCorrection),
 		interval: interval,
 	}
-	async.SafeGo("tv_calendar.correction.flush", func() {
-		d.run(context.Background())
-	})
+	async.SafeGoCtx(logging.WithNewTraceID(context.Background()), "tv_calendar.correction.flush", d.run)
 	return d
 }
 
@@ -63,7 +61,7 @@ func (d *correctionDebouncer) run(ctx context.Context) {
 	}
 }
 
-func (d *correctionDebouncer) flush(ctx context.Context) {
+func (d *correctionDebouncer) flush(workerCtx context.Context) {
 	d.mu.Lock()
 	corrections := make([]readyCorrection, 0, len(d.pending))
 	seriesIDs := make(map[string]struct{}, len(d.pending))
@@ -80,6 +78,15 @@ func (d *correctionDebouncer) flush(ctx context.Context) {
 		return
 	}
 
+	// 多个请求合并为一批校正，按非空批次独立追踪。
+	ctx := logging.WithNewTraceID(workerCtx)
+	// 批次异常关联常驻任务的堆栈，继续由外层 SafeGoCtx 捕获。
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			logging.InfoCtx(ctx, "[TVCalendar] correctionDebouncer flush panic workerTraceId=%s", logging.TraceID(workerCtx))
+			panic(recovered)
+		}
+	}()
 	now := time.Now().UTC()
 	updatedItems := int64(0)
 	for _, correction := range corrections {
@@ -98,7 +105,7 @@ func (d *correctionDebouncer) flush(ctx context.Context) {
 			Where(`"tmdb_id" = ? AND season = ? AND episode = ?`, correction.TmdbID, correction.Season, correction.Episode).
 			Updates(updates)
 		if result.Error != nil {
-			log.Printf("[TVCalendar] correctionDebouncer item flush 失败 tmdbId=%s season=%d episode=%d err=%v",
+			logging.InfoCtx(ctx, "[TVCalendar] correctionDebouncer item flush 失败 tmdbId=%s season=%d episode=%d err=%v",
 				correction.TmdbID, correction.Season, correction.Episode, result.Error)
 			continue
 		}
@@ -106,7 +113,7 @@ func (d *correctionDebouncer) flush(ctx context.Context) {
 	}
 
 	if len(seriesIDs) == 0 {
-		log.Printf("[TVCalendar] correctionDebouncer flush：更新 %d 条 tv_calendar_items，无需回写 source marker", updatedItems)
+		logging.InfoCtx(ctx, "[TVCalendar] correctionDebouncer flush：更新 %d 条 tv_calendar_items，无需回写 source marker", updatedItems)
 		return
 	}
 
@@ -118,8 +125,8 @@ func (d *correctionDebouncer) flush(ctx context.Context) {
 	result := db.DB.WithContext(ctx).Exec(
 		`UPDATE tv_calendar_sources SET "last_correction_at" = now() WHERE "series_id" = ANY(?)`, ids)
 	if result.Error != nil {
-		log.Printf("[TVCalendar] correctionDebouncer source flush 失败（%d 个 seriesId）：%v", len(ids), result.Error)
+		logging.InfoCtx(ctx, "[TVCalendar] correctionDebouncer source flush 失败（%d 个 seriesId）：%v", len(ids), result.Error)
 	} else {
-		log.Printf("[TVCalendar] correctionDebouncer flush：更新 %d 条 tv_calendar_items，回写 %d 个 seriesId 的 lastCorrectionAt", updatedItems, result.RowsAffected)
+		logging.InfoCtx(ctx, "[TVCalendar] correctionDebouncer flush：更新 %d 条 tv_calendar_items，回写 %d 个 seriesId 的 lastCorrectionAt", updatedItems, result.RowsAffected)
 	}
 }

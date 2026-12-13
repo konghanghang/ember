@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -14,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 const (
@@ -130,7 +131,7 @@ func IsGetItemsByIDsPartialFailure(err error) bool {
 
 // GetItemsByIDs 按条目 ID 批量读取媒体详情。
 // 目前主要给 PlaybackActivity 二阶段聚合使用：先拿 ItemId，再回查 SeriesId / SeriesName。
-func (s *EmbyService) GetItemsByIDs(itemIDs []string) ([]EmbyLibraryItem, error) {
+func (s *EmbyService) GetItemsByIDs(ctx context.Context, itemIDs []string) ([]EmbyLibraryItem, error) {
 	if err := s.ensureConfigured(); err != nil {
 		return nil, err
 	}
@@ -163,11 +164,11 @@ func (s *EmbyService) GetItemsByIDs(itemIDs []string) ([]EmbyLibraryItem, error)
 		}
 		totalBatches++
 
-		batchItems, err := s.getItemsByIDsBatch(normalized[start:end])
+		batchItems, err := s.getItemsByIDsBatch(ctx, normalized[start:end])
 		if err != nil {
 			failedBatches++
 			lastErr = err
-			log.Printf(
+			logging.InfoCtx(ctx,
 				"[Emby] GetItemsByIDs batch failed batch=%d/%d size=%d err=%v",
 				totalBatches,
 				(len(normalized)+maxItemIDsPerBatch-1)/maxItemIDsPerBatch,
@@ -190,7 +191,7 @@ func (s *EmbyService) GetItemsByIDs(itemIDs []string) ([]EmbyLibraryItem, error)
 	return items, nil
 }
 
-func (s *EmbyService) getItemsByIDsBatch(batchIDs []string) ([]EmbyLibraryItem, error) {
+func (s *EmbyService) getItemsByIDsBatch(ctx context.Context, batchIDs []string) ([]EmbyLibraryItem, error) {
 	params := map[string]string{
 		"Ids":    strings.Join(batchIDs, ","),
 		"Fields": "ParentId,SeriesName,SeriesId,ParentIndexNumber,IndexNumber",
@@ -199,7 +200,7 @@ func (s *EmbyService) getItemsByIDsBatch(batchIDs []string) ([]EmbyLibraryItem, 
 
 	var lastErr error
 	for attempt := 1; attempt <= getItemsByIDsMaxAttempts; attempt++ {
-		ctx, cancel := context.WithTimeout(context.Background(), getItemsByIDsBatchTimeout)
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), getItemsByIDsBatchTimeout)
 		body, err := s.getWithAPIKeyAndContext(ctx, "/emby/Items", params)
 		cancel()
 		if err == nil {
@@ -216,7 +217,7 @@ func (s *EmbyService) getItemsByIDsBatch(batchIDs []string) ([]EmbyLibraryItem, 
 		}
 
 		backoff := time.Duration(attempt) * getItemsByIDsRetryBackoff
-		log.Printf(
+		logging.InfoCtx(ctx,
 			"[Emby] GetItemsByIDs retry attempt=%d/%d size=%d backoff=%s err=%v",
 			attempt+1,
 			getItemsByIDsMaxAttempts,

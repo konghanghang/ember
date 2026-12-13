@@ -32,7 +32,7 @@ func TestIntegrationEntitlementMigrationAndFallback(t *testing.T) {
 			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", user.ID).First(&locked).Error; err != nil {
 				return err
 			}
-			return entitlementpkg.GrantLocked(tx, &locked, benefits, key, "test:fixture", now, time.UTC)
+			return entitlementpkg.GrantLocked(t.Context(), tx, &locked, benefits, key, "test:fixture", now, time.UTC)
 		}); err != nil {
 			t.Fatal(err)
 		}

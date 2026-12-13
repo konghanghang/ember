@@ -9,6 +9,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	dbpkg "github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -23,8 +24,11 @@ func TestPendingRejectCompleteCommitsAndRetainsContext(t *testing.T) {
 
 	notifications := 0
 	originalNotify := runSubscriptionRejectedNotifications
-	runSubscriptionRejectedNotifications = func(_ *SubscriptionService, subscription models.Subscription) {
+	runSubscriptionRejectedNotifications = func(ctx context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		notifications++
+		if got := logging.TraceID(ctx); got != "reject-request" {
+			t.Fatalf("rejection notification traceId = %q", got)
+		}
 		if subscription.ID != "sub_1" || subscription.Status != models.SubscriptionRejected ||
 			subscription.RejectReason == nil || *subscription.RejectReason != "资源不合适" {
 			t.Fatalf("unexpected notification subscription: %+v", subscription)
@@ -39,7 +43,7 @@ func TestPendingRejectCompleteCommitsAndRetainsContext(t *testing.T) {
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
-	result, err := (&SubscriptionService{}).CompletePendingReject(context.Background(), "pending_1", 2002, "admin_1", "资源不合适")
+	result, err := (&SubscriptionService{}).CompletePendingReject(logging.WithTraceID(context.Background(), "reject-request"), "pending_1", 2002, "admin_1", "资源不合适")
 	if err != nil {
 		t.Fatalf("CompletePendingReject() error = %v", err)
 	}
@@ -62,7 +66,7 @@ func TestPendingRejectCompleteRollsBackOnUpdateFailure(t *testing.T) {
 	defer restoreClock()
 
 	originalNotify := runSubscriptionRejectedNotifications
-	runSubscriptionRejectedNotifications = func(_ *SubscriptionService, subscription models.Subscription) {
+	runSubscriptionRejectedNotifications = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		t.Fatalf("notification must not run after rollback: %+v", subscription)
 	}
 	t.Cleanup(func() { runSubscriptionRejectedNotifications = originalNotify })
@@ -91,7 +95,7 @@ func TestPendingRejectCompleteDoesNotNotifyOnCommitFailure(t *testing.T) {
 	defer restoreClock()
 
 	originalNotify := runSubscriptionRejectedNotifications
-	runSubscriptionRejectedNotifications = func(_ *SubscriptionService, subscription models.Subscription) {
+	runSubscriptionRejectedNotifications = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		t.Fatalf("notification must not run when commit fails: %+v", subscription)
 	}
 	t.Cleanup(func() { runSubscriptionRejectedNotifications = originalNotify })
@@ -120,7 +124,7 @@ func TestPendingRejectCompleteReplaysRejectedWithoutUpdateOrNotify(t *testing.T)
 	defer restoreClock()
 
 	originalNotify := runSubscriptionRejectedNotifications
-	runSubscriptionRejectedNotifications = func(_ *SubscriptionService, subscription models.Subscription) {
+	runSubscriptionRejectedNotifications = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		t.Fatalf("notification must not repeat for already rejected subscription: %+v", subscription)
 	}
 	t.Cleanup(func() { runSubscriptionRejectedNotifications = originalNotify })
@@ -151,7 +155,7 @@ func TestPendingRejectCompleteReturnsFinalApprovedWithoutRejecting(t *testing.T)
 	defer restoreClock()
 
 	originalNotify := runSubscriptionRejectedNotifications
-	runSubscriptionRejectedNotifications = func(_ *SubscriptionService, subscription models.Subscription) {
+	runSubscriptionRejectedNotifications = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		t.Fatalf("notification must not run for approved final state: %+v", subscription)
 	}
 	t.Cleanup(func() { runSubscriptionRejectedNotifications = originalNotify })
@@ -182,7 +186,7 @@ func TestPendingRejectCompleteRollsBackWhenRequestExpiresAfterLocks(t *testing.T
 	defer restoreClock()
 
 	originalNotify := runSubscriptionRejectedNotifications
-	runSubscriptionRejectedNotifications = func(_ *SubscriptionService, subscription models.Subscription) {
+	runSubscriptionRejectedNotifications = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		t.Fatalf("notification must not run after pending request expires: %+v", subscription)
 	}
 	t.Cleanup(func() { runSubscriptionRejectedNotifications = originalNotify })
@@ -210,7 +214,7 @@ func TestPendingRejectCompleteReturnsNotFoundForExpiredFinalState(t *testing.T) 
 	defer restoreClock()
 
 	originalNotify := runSubscriptionRejectedNotifications
-	runSubscriptionRejectedNotifications = func(_ *SubscriptionService, subscription models.Subscription) {
+	runSubscriptionRejectedNotifications = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		t.Fatalf("notification must not repeat for expired final state: %+v", subscription)
 	}
 	t.Cleanup(func() { runSubscriptionRejectedNotifications = originalNotify })

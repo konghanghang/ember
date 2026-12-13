@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"testing"
 	"time"
@@ -43,11 +44,11 @@ func (s *stubAuthEmbyClient) UpdateUserPassword(embyUserID, newPassword string) 
 	return s.updatePasswordErr
 }
 
-func (s *stubAuthEmbyClient) CreateEmbyUser(username, password string) (*embyint.EmbyUser, error) {
+func (s *stubAuthEmbyClient) CreateEmbyUser(_ context.Context, username, password string) (*embyint.EmbyUser, error) {
 	return nil, errors.New("unexpected CreateEmbyUser call")
 }
 
-func (s *stubAuthEmbyClient) CreateEmbyUserWithInitialDisabled(username, password string, initialDisabled bool) (*embyint.EmbyUser, error) {
+func (s *stubAuthEmbyClient) CreateEmbyUserWithInitialDisabled(_ context.Context, username, password string, initialDisabled bool) (*embyint.EmbyUser, error) {
 	s.lastCreateUser = username
 	s.lastCreatePwd = password
 	s.lastInitialDisabled = initialDisabled
@@ -103,11 +104,11 @@ func TestAuthenticateLoginUserAdmin(t *testing.T) {
 		t.Fatalf("failed to set password: %v", err)
 	}
 
-	if err := service.authenticateLoginUser(admin, "secret123"); err != nil {
+	if err := service.authenticateLoginUser(context.Background(), admin, "secret123"); err != nil {
 		t.Fatalf("expected admin login to succeed, got %v", err)
 	}
 
-	if err := service.authenticateLoginUser(admin, "wrong"); err == nil || err.Error() != "用户名或密码错误" {
+	if err := service.authenticateLoginUser(context.Background(), admin, "wrong"); err == nil || err.Error() != "用户名或密码错误" {
 		t.Fatalf("expected invalid credential error, got %v", err)
 	}
 }
@@ -133,7 +134,7 @@ func TestAuthenticateLoginUserEmbySuccessSyncsLocalHash(t *testing.T) {
 		IsActive: true,
 	}
 
-	if err := service.authenticateLoginUser(user, "pass1234"); err != nil {
+	if err := service.authenticateLoginUser(context.Background(), user, "pass1234"); err != nil {
 		t.Fatalf("expected emby login success, got %v", err)
 	}
 	if embyClient.lastAuthUsername != "ember" || embyClient.lastAuthPassword != "pass1234" {
@@ -170,14 +171,14 @@ func TestAuthenticateLoginUserFallsBackToLocalPassword(t *testing.T) {
 		t.Fatalf("failed to set password: %v", err)
 	}
 
-	if err := service.authenticateLoginUser(user, "pass1234"); err != nil {
+	if err := service.authenticateLoginUser(context.Background(), user, "pass1234"); err != nil {
 		t.Fatalf("expected local fallback login to succeed, got %v", err)
 	}
 	if embyClient.lastUpdateUserID != "" || embyClient.lastUpdatePwd != "" {
 		t.Fatalf("expected no UpdateUserPassword call on fallback path, got user=%q pwd=%q", embyClient.lastUpdateUserID, embyClient.lastUpdatePwd)
 	}
 
-	if err := service.authenticateLoginUser(user, "wrong"); err == nil || err.Error() != "用户名或密码错误" {
+	if err := service.authenticateLoginUser(context.Background(), user, "wrong"); err == nil || err.Error() != "用户名或密码错误" {
 		t.Fatalf("expected invalid credential error on wrong fallback password, got %v", err)
 	}
 }
@@ -205,7 +206,7 @@ func TestAuthenticateLoginUserRejectsEmbyIDMismatch(t *testing.T) {
 		t.Fatalf("failed to set password: %v", err)
 	}
 
-	err := service.authenticateLoginUser(user, "pass1234")
+	err := service.authenticateLoginUser(context.Background(), user, "pass1234")
 	if err == nil || err.Error() != "用户名或密码错误" {
 		t.Fatalf("expected EmbyID mismatch to be rejected, got %v", err)
 	}
@@ -223,7 +224,7 @@ func TestAuthenticateLoginUserRejectsInactiveUser(t *testing.T) {
 		IsActive: false,
 	}
 
-	err := service.authenticateLoginUser(user, "pass1234")
+	err := service.authenticateLoginUser(context.Background(), user, "pass1234")
 	if err == nil || err.Error() != "用户名或密码错误" {
 		t.Fatalf("expected inactive user to be rejected, got %v", err)
 	}
@@ -244,7 +245,7 @@ func TestLoginReturnsUserStateFlags(t *testing.T) {
 	}
 
 	service := &AuthService{
-		findLoginUserFn: func(username string) (*models.User, error) {
+		findLoginUserFn: func(_ context.Context, username string) (*models.User, error) {
 			if username != "ADMIN" {
 				t.Fatalf("expected raw login username to be passed through, got %q", username)
 			}
@@ -252,7 +253,7 @@ func TestLoginReturnsUserStateFlags(t *testing.T) {
 		},
 	}
 
-	resp, err := service.Login(&LoginRequest{
+	resp, err := service.Login(context.Background(), &LoginRequest{
 		Username: "ADMIN",
 		Password: "secret123",
 	})
@@ -276,7 +277,7 @@ func TestLoginReturnsUserStateFlags(t *testing.T) {
 
 func TestLoginStopsWhenUserLookupFails(t *testing.T) {
 	service := &AuthService{
-		findLoginUserFn: func(username string) (*models.User, error) {
+		findLoginUserFn: func(_ context.Context, username string) (*models.User, error) {
 			return nil, ErrAuthInvalidCredentials
 		},
 		newEmbyClient: func() authEmbyClient {
@@ -285,7 +286,7 @@ func TestLoginStopsWhenUserLookupFails(t *testing.T) {
 		},
 	}
 
-	resp, err := service.Login(&LoginRequest{
+	resp, err := service.Login(context.Background(), &LoginRequest{
 		Username: "missing",
 		Password: "secret123",
 	})

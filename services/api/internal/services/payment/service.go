@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -25,6 +24,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	accountpkg "github.com/konghang/ember/backend/internal/services/account"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
@@ -559,7 +559,7 @@ func failedPaymentMarkSkipReason(payment models.Payment, eventCreated time.Time)
 	return paymentWebhookSkipNone
 }
 
-func (s *PaymentService) expirePendingPayments(userID, planID string, now time.Time) error {
+func (s *PaymentService) expirePendingPayments(ctx context.Context, userID, planID string, now time.Time) error {
 	query := db.DB.Model(&models.Payment{}).
 		Where("status = ?", models.PaymentPending).
 		Where("\"expires_at\" IS NOT NULL AND \"expires_at\" <= ?", now.UTC())
@@ -579,19 +579,19 @@ func (s *PaymentService) expirePendingPayments(userID, planID string, now time.T
 		return errors.New("更新支付记录失败")
 	}
 	if result.RowsAffected > 0 {
-		log.Printf("[Payment] 已标记过期订单: userID=%s planID=%s count=%d", strings.TrimSpace(userID), strings.TrimSpace(planID), result.RowsAffected)
-		s.expireStripeCheckoutSessions(sessionIDs)
+		logging.InfoCtx(ctx, "[Payment] 已标记过期订单: userID=%s planID=%s count=%d", strings.TrimSpace(userID), strings.TrimSpace(planID), result.RowsAffected)
+		s.expireStripeCheckoutSessions(ctx, sessionIDs)
 	}
 	return nil
 }
 
-func (s *PaymentService) expireStripeCheckoutSessions(sessionIDs []string) {
+func (s *PaymentService) expireStripeCheckoutSessions(ctx context.Context, sessionIDs []string) {
 	if len(sessionIDs) == 0 {
 		return
 	}
 	secret := strings.TrimSpace(s.stripeSecret())
 	if secret == "" {
-		log.Printf("[Payment] Stripe Secret 未配置，跳过失效旧 checkout sessions: count=%d", len(sessionIDs))
+		logging.InfoCtx(ctx, "[Payment] Stripe Secret 未配置，跳过失效旧 checkout sessions: count=%d", len(sessionIDs))
 		return
 	}
 
@@ -606,15 +606,15 @@ func (s *PaymentService) expireStripeCheckoutSessions(sessionIDs []string) {
 		}
 		seen[sessionID] = struct{}{}
 		if err := s.expireCheckoutSession(secret, sessionID); err != nil {
-			log.Printf("[Payment] 失效旧 checkout session 失败: sessionID=%s err=%v", sessionID, err)
+			logging.InfoCtx(ctx, "[Payment] 失效旧 checkout session 失败: sessionID=%s err=%v", sessionID, err)
 			continue
 		}
-		log.Printf("[Payment] 已失效旧 checkout session: sessionID=%s", sessionID)
+		logging.InfoCtx(ctx, "[Payment] 已失效旧 checkout session: sessionID=%s", sessionID)
 	}
 }
 
-func ExpireStripeCheckoutSessions(sessionIDs []string) {
-	NewPaymentService().expireStripeCheckoutSessions(sessionIDs)
+func ExpireStripeCheckoutSessions(ctx context.Context, sessionIDs []string) {
+	NewPaymentService().expireStripeCheckoutSessions(ctx, sessionIDs)
 }
 
 // stripeSecret reads the Stripe secret through the configured source.
@@ -670,12 +670,12 @@ func (s *PaymentService) expireStripeCheckoutSession(secret, sessionID string) e
 }
 
 // CreateCheckoutSession reserves an order and charges its stored snapshot, reusing a pending checkout on retries.
-func (s *PaymentService) CreateCheckoutSession(userID string, req *CreateCheckoutRequest) (*CreateCheckoutResponse, error) {
-	log.Printf("[Payment] 开始创建支付会话: userID=%s planID=%s", userID, strings.TrimSpace(req.PlanID))
+func (s *PaymentService) CreateCheckoutSession(ctx context.Context, userID string, req *CreateCheckoutRequest) (*CreateCheckoutResponse, error) {
+	logging.InfoCtx(ctx, "[Payment] 开始创建支付会话: userID=%s planID=%s", userID, strings.TrimSpace(req.PlanID))
 
 	checkoutConfig, err := s.checkoutConfig()
 	if err != nil {
-		log.Printf("[Payment] Stripe 配置缺失，无法创建支付会话: userID=%s planID=%s hasSecret=%t hasSuccessURL=%t hasCancelURL=%t",
+		logging.InfoCtx(ctx, "[Payment] Stripe 配置缺失，无法创建支付会话: userID=%s planID=%s hasSecret=%t hasSuccessURL=%t hasCancelURL=%t",
 			userID, strings.TrimSpace(req.PlanID), checkoutConfig != nil && checkoutConfig.StripeSecret != "", checkoutConfig != nil && checkoutConfig.SuccessURL != "", checkoutConfig != nil && checkoutConfig.CancelURL != "")
 		if errors.Is(err, ErrStripeNotConfigured) {
 			return nil, ErrStripeNotConfigured
@@ -686,14 +686,14 @@ func (s *PaymentService) CreateCheckoutSession(userID string, req *CreateCheckou
 	successURL := strings.TrimSpace(checkoutConfig.SuccessURL)
 	cancelURL := strings.TrimSpace(checkoutConfig.CancelURL)
 	if stripeSecret == "" || successURL == "" || cancelURL == "" {
-		log.Printf("[Payment] Stripe 配置缺失，无法创建支付会话: userID=%s planID=%s hasSecret=%t hasSuccessURL=%t hasCancelURL=%t",
+		logging.InfoCtx(ctx, "[Payment] Stripe 配置缺失，无法创建支付会话: userID=%s planID=%s hasSecret=%t hasSuccessURL=%t hasCancelURL=%t",
 			userID, strings.TrimSpace(req.PlanID), stripeSecret != "", successURL != "", cancelURL != "")
 		return nil, ErrStripeNotConfigured
 	}
 
 	user, err := s.checkoutUser(userID)
 	if err != nil {
-		log.Printf("[Payment] 查询用户套餐分组失败: userID=%s planID=%s err=%v", userID, strings.TrimSpace(req.PlanID), err)
+		logging.InfoCtx(ctx, "[Payment] 查询用户套餐分组失败: userID=%s planID=%s err=%v", userID, strings.TrimSpace(req.PlanID), err)
 		return nil, errors.New("获取用户信息失败")
 	}
 	_ = user
@@ -702,29 +702,29 @@ func (s *PaymentService) CreateCheckoutSession(userID string, req *CreateCheckou
 	plan, err := s.checkoutPlan(strings.TrimSpace(req.PlanID), planGroup)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("[Payment] 方案不存在、未启用或不属于用户分组: userID=%s planID=%s planGroup=%s", userID, strings.TrimSpace(req.PlanID), planGroup)
+			logging.InfoCtx(ctx, "[Payment] 方案不存在、未启用或不属于用户分组: userID=%s planID=%s planGroup=%s", userID, strings.TrimSpace(req.PlanID), planGroup)
 			return nil, ErrPlanNotFound
 		}
-		log.Printf("[Payment] 查询方案失败: userID=%s planID=%s planGroup=%s err=%v", userID, strings.TrimSpace(req.PlanID), planGroup, err)
+		logging.InfoCtx(ctx, "[Payment] 查询方案失败: userID=%s planID=%s planGroup=%s err=%v", userID, strings.TrimSpace(req.PlanID), planGroup, err)
 		return nil, errors.New("获取方案失败")
 	}
 
 	paymentMethods := checkoutConfig.PaymentMethods
 
 	now := time.Now().UTC()
-	if err := s.expirePendingCheckoutPayments(userID, plan.ID, now); err != nil {
+	if err := s.expirePendingCheckoutPayments(ctx, userID, plan.ID, now); err != nil {
 		return nil, err
 	}
 
 	payment, err := s.reserveCheckoutPayment(userID, plan, now)
 	if err != nil {
-		log.Printf("[Payment] 占位 pending 订单失败: userID=%s planID=%s err=%v", userID, plan.ID, err)
+		logging.InfoCtx(ctx, "[Payment] 占位 pending 订单失败: userID=%s planID=%s err=%v", userID, plan.ID, err)
 		return nil, err
 	}
 
 	// 已经回填了 checkoutUrl 的 pending：第二个 tab 直接复用，不再调 Stripe。
 	if strings.TrimSpace(payment.CheckoutURL) != "" {
-		log.Printf("[Payment] 复用待支付订单: userID=%s planID=%s paymentID=%s sessionID=%s",
+		logging.InfoCtx(ctx, "[Payment] 复用待支付订单: userID=%s planID=%s paymentID=%s sessionID=%s",
 			userID, plan.ID, payment.ID, payment.StripeSessionID)
 		return &CreateCheckoutResponse{URL: payment.CheckoutURL}, nil
 	}
@@ -735,14 +735,14 @@ func (s *PaymentService) CreateCheckoutSession(userID string, req *CreateCheckou
 	checkoutPlan.Price = payment.Amount
 	checkoutPlan.Currency = payment.Currency
 	checkoutPlan.Days = payment.Days
-	sess, err := s.createCheckoutSession(stripeSecret, successURL, cancelURL, userID, &checkoutPlan, paymentMethods, payment.ID)
+	sess, err := s.createCheckoutSession(ctx, stripeSecret, successURL, cancelURL, userID, &checkoutPlan, paymentMethods, payment.ID)
 	if err != nil {
-		log.Printf("[Payment] Stripe 会话创建失败: userID=%s planID=%s paymentID=%s err=%v", userID, plan.ID, payment.ID, err)
+		logging.InfoCtx(ctx, "[Payment] Stripe 会话创建失败: userID=%s planID=%s paymentID=%s err=%v", userID, plan.ID, payment.ID, err)
 		return nil, err
 	}
 
 	if err := s.backfillCheckout(payment.ID, sess.ID, strings.TrimSpace(sess.URL)); err != nil {
-		log.Printf("[Payment] 回填 Stripe sessionId 失败: userID=%s planID=%s paymentID=%s sessionID=%s err=%v",
+		logging.InfoCtx(ctx, "[Payment] 回填 Stripe sessionId 失败: userID=%s planID=%s paymentID=%s sessionID=%s err=%v",
 			userID, plan.ID, payment.ID, sess.ID, err)
 		return nil, errors.New("创建支付记录失败")
 	}
@@ -751,7 +751,7 @@ func (s *PaymentService) CreateCheckoutSession(userID string, req *CreateCheckou
 	if payment.ExpiresAt != nil {
 		expiresAtStr = payment.ExpiresAt.UTC().Format(time.RFC3339)
 	}
-	log.Printf("[Payment] 创建支付会话成功: userID=%s planID=%s paymentID=%s sessionID=%s amount=%d currency=%s days=%d expiresAt=%s methods=%v",
+	logging.InfoCtx(ctx, "[Payment] 创建支付会话成功: userID=%s planID=%s paymentID=%s sessionID=%s amount=%d currency=%s days=%d expiresAt=%s methods=%v",
 		userID, plan.ID, payment.ID, sess.ID, payment.Amount, payment.Currency, payment.Days, expiresAtStr, paymentMethods)
 
 	return &CreateCheckoutResponse{URL: sess.URL}, nil
@@ -804,11 +804,11 @@ func (s *PaymentService) checkoutPlan(planID, planGroup string) (*models.Plan, e
 }
 
 // expirePendingCheckoutPayments closes expired pending payments before creating a checkout session.
-func (s *PaymentService) expirePendingCheckoutPayments(userID, planID string, now time.Time) error {
+func (s *PaymentService) expirePendingCheckoutPayments(ctx context.Context, userID, planID string, now time.Time) error {
 	if s.expirePendingPaymentsFn != nil {
 		return s.expirePendingPaymentsFn(userID, planID, now)
 	}
-	return s.expirePendingPayments(userID, planID, now)
+	return s.expirePendingPayments(ctx, userID, planID, now)
 }
 
 // reserveCheckoutPayment reserves or reuses the single pending payment for this user and plan.
@@ -820,11 +820,11 @@ func (s *PaymentService) reserveCheckoutPayment(userID string, plan *models.Plan
 }
 
 // createCheckoutSession creates the Stripe checkout session through the configured adapter.
-func (s *PaymentService) createCheckoutSession(secret, successURL, cancelURL, userID string, plan *models.Plan, paymentMethods []string, paymentID string) (*stripeCheckoutSessionResponse, error) {
+func (s *PaymentService) createCheckoutSession(ctx context.Context, secret, successURL, cancelURL, userID string, plan *models.Plan, paymentMethods []string, paymentID string) (*stripeCheckoutSessionResponse, error) {
 	if s.createStripeCheckoutSessionFn != nil {
 		return s.createStripeCheckoutSessionFn(secret, successURL, cancelURL, userID, plan, paymentMethods, paymentID)
 	}
-	return s.createStripeCheckoutSession(secret, successURL, cancelURL, userID, plan, paymentMethods, paymentID)
+	return s.createStripeCheckoutSession(ctx, secret, successURL, cancelURL, userID, plan, paymentMethods, paymentID)
 }
 
 // backfillCheckout writes the Stripe session id and checkout URL back to the payment row.
@@ -937,7 +937,7 @@ func (s *PaymentService) reservePendingPayment(userID string, plan *models.Plan,
 	return &payment, nil
 }
 
-func (s *PaymentService) createStripeCheckoutSession(secret, successURL, cancelURL, userID string, plan *models.Plan, paymentMethods []string, paymentID string) (*stripeCheckoutSessionResponse, error) {
+func (s *PaymentService) createStripeCheckoutSession(ctx context.Context, secret, successURL, cancelURL, userID string, plan *models.Plan, paymentMethods []string, paymentID string) (*stripeCheckoutSessionResponse, error) {
 	form := url.Values{}
 	form.Set("mode", "payment")
 	form.Set("success_url", successURL)
@@ -992,7 +992,7 @@ func (s *PaymentService) createStripeCheckoutSession(secret, successURL, cancelU
 		return nil, errors.New("创建支付会话失败")
 	}
 
-	log.Printf("[Payment] Stripe 返回 checkout session: userID=%s planID=%s sessionID=%s", userID, plan.ID, result.ID)
+	logging.InfoCtx(ctx, "[Payment] Stripe 返回 checkout session: userID=%s planID=%s sessionID=%s", userID, plan.ID, result.ID)
 
 	return &result, nil
 }
@@ -1001,7 +1001,7 @@ func (s *PaymentService) createStripeCheckoutSession(secret, successURL, cancelU
 const stripeWebhookMaxBodyBytes = 1 << 20
 
 // HandleWebhook 校验并分发 Stripe 事件；请求体超限时在验签和落库前拒绝。
-func (s *PaymentService) HandleWebhook(r *http.Request) error {
+func (s *PaymentService) HandleWebhook(ctx context.Context, r *http.Request) error {
 	webhookSecret := strings.TrimSpace(os.Getenv("STRIPE_WEBHOOK_SECRET"))
 	if webhookSecret == "" {
 		return ErrStripeNotConfigured
@@ -1011,14 +1011,14 @@ func (s *PaymentService) HandleWebhook(r *http.Request) error {
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			log.Printf("[Payment] Webhook 请求体超限: limitBytes=%d contentLength=%d", tooLarge.Limit, r.ContentLength)
+			logging.InfoCtx(ctx, "[Payment] Webhook 请求体超限: limitBytes=%d contentLength=%d", tooLarge.Limit, r.ContentLength)
 			return ErrStripeWebhookTooLarge
 		}
 		return errors.New("读取 webhook 请求失败")
 	}
 
 	if err := verifyStripeSignature(r.Header.Get("Stripe-Signature"), payload, webhookSecret); err != nil {
-		log.Printf("[Payment] Webhook 签名验证失败: err=%v", err)
+		logging.InfoCtx(ctx, "[Payment] Webhook 签名验证失败: err=%v", err)
 		return fmt.Errorf("%w: %v", ErrStripeWebhookInvalid, err)
 	}
 
@@ -1029,11 +1029,11 @@ func (s *PaymentService) HandleWebhook(r *http.Request) error {
 
 	eventID := strings.TrimSpace(event.ID)
 	if eventID == "" {
-		log.Printf("[Payment] Stripe webhook 缺少 event.id，忽略: type=%s", event.Type)
+		logging.InfoCtx(ctx, "[Payment] Stripe webhook 缺少 event.id，忽略: type=%s", event.Type)
 		return nil
 	}
 
-	log.Printf("[Payment] 收到 Stripe webhook: eventId=%s type=%s sessionID=%s paymentStatus=%s paymentIntent=%s",
+	logging.InfoCtx(ctx, "[Payment] 收到 Stripe webhook: eventId=%s type=%s sessionID=%s paymentStatus=%s paymentIntent=%s",
 		eventID, event.Type,
 		strings.TrimSpace(event.Data.Object.ID),
 		strings.TrimSpace(event.Data.Object.PaymentStatus),
@@ -1059,21 +1059,21 @@ func (s *PaymentService) HandleWebhook(r *http.Request) error {
 		DoNothing: true,
 	}).Create(&dedup)
 	if insertResult.Error != nil {
-		log.Printf("[Payment] webhook 去重落库失败: eventId=%s err=%v", eventID, insertResult.Error)
+		logging.InfoCtx(ctx, "[Payment] webhook 去重落库失败: eventId=%s err=%v", eventID, insertResult.Error)
 		return ErrPaymentFailed
 	}
 	if insertResult.RowsAffected == 0 {
 		var existing models.StripeWebhookEvent
 		if err := db.DB.Where(`"event_id" = ?`, eventID).First(&existing).Error; err != nil {
-			log.Printf("[Payment] webhook 回查去重记录失败: eventId=%s err=%v", eventID, err)
+			logging.InfoCtx(ctx, "[Payment] webhook 回查去重记录失败: eventId=%s err=%v", eventID, err)
 			return ErrPaymentFailed
 		}
 		if !shouldRedispatchWebhook(existing.Status) {
-			log.Printf("[Payment] webhook 已处理过的事件，幂等返回: eventId=%s status=%s", eventID, existing.Status)
+			logging.InfoCtx(ctx, "[Payment] webhook 已处理过的事件，幂等返回: eventId=%s status=%s", eventID, existing.Status)
 			return nil
 		}
 		// received / failed：允许重新分发，对应 Stripe 自动重试 / 进程崩溃恢复 / 上次失败的幂等重放。
-		log.Printf("[Payment] webhook 命中未完成事件，允许重新分发: eventId=%s status=%s", eventID, existing.Status)
+		logging.InfoCtx(ctx, "[Payment] webhook 命中未完成事件，允许重新分发: eventId=%s status=%s", eventID, existing.Status)
 		// 把 receivedAt 刷新为本次重投时间，errorMessage 等终态由分发完成后的 UPDATE 覆盖。
 		if err := db.DB.Model(&models.StripeWebhookEvent{}).
 			Where(`"event_id" = ?`, eventID).
@@ -1081,7 +1081,7 @@ func (s *PaymentService) HandleWebhook(r *http.Request) error {
 				"status":      models.StripeWebhookEventReceived,
 				"received_at": time.Now().UTC(),
 			}).Error; err != nil {
-			log.Printf("[Payment] webhook 重置 received 状态失败: eventId=%s err=%v", eventID, err)
+			logging.InfoCtx(ctx, "[Payment] webhook 重置 received 状态失败: eventId=%s err=%v", eventID, err)
 		}
 	}
 
@@ -1090,7 +1090,7 @@ func (s *PaymentService) HandleWebhook(r *http.Request) error {
 		eventCreated = time.Unix(event.Created, 0).UTC()
 	}
 
-	dispatchErr := s.dispatchWebhook(&event, eventCreated)
+	dispatchErr := s.dispatchWebhook(ctx, &event, eventCreated)
 
 	finalStatus := models.StripeWebhookEventProcessed
 	var errMessage *string
@@ -1117,55 +1117,55 @@ func (s *PaymentService) HandleWebhook(r *http.Request) error {
 			"status":        finalStatus,
 			"error_message": errMessage,
 		}).Error; err != nil {
-		log.Printf("[Payment] webhook 状态回写失败: eventId=%s status=%s err=%v", eventID, finalStatus, err)
+		logging.InfoCtx(ctx, "[Payment] webhook 状态回写失败: eventId=%s status=%s err=%v", eventID, finalStatus, err)
 	}
 
 	return dispatchErr
 }
 
-func (s *PaymentService) dispatchWebhook(event *stripeWebhookEvent, eventCreated time.Time) error {
+func (s *PaymentService) dispatchWebhook(ctx context.Context, event *stripeWebhookEvent, eventCreated time.Time) error {
 	switch event.Type {
 	case "checkout.session.completed":
 		// 异步支付方式下 completed 可能先于真实到账，必须确认 paid 才履约。
 		if event.Data.Object.PaymentStatus != "paid" {
-			log.Printf("[Payment] 忽略未支付完成事件: type=%s sessionID=%s paymentStatus=%s",
+			logging.InfoCtx(ctx, "[Payment] 忽略未支付完成事件: type=%s sessionID=%s paymentStatus=%s",
 				event.Type, strings.TrimSpace(event.Data.Object.ID), strings.TrimSpace(event.Data.Object.PaymentStatus))
 			return nil
 		}
-		return s.dispatchFulfillPayment(event.Data.Object.ID, event.Data.Object.PaymentIntent, eventCreated, event.Data.Object.Metadata)
+		return s.dispatchFulfillPayment(ctx, event.Data.Object.ID, event.Data.Object.PaymentIntent, eventCreated, event.Data.Object.Metadata)
 	case "checkout.session.async_payment_succeeded":
-		return s.dispatchFulfillPayment(event.Data.Object.ID, event.Data.Object.PaymentIntent, eventCreated, event.Data.Object.Metadata)
+		return s.dispatchFulfillPayment(ctx, event.Data.Object.ID, event.Data.Object.PaymentIntent, eventCreated, event.Data.Object.Metadata)
 	case "checkout.session.async_payment_failed":
-		return s.dispatchMarkPaymentFailed(event.Data.Object.ID, eventCreated)
+		return s.dispatchMarkPaymentFailed(ctx, event.Data.Object.ID, eventCreated)
 	case "checkout.session.expired":
-		return s.dispatchMarkPaymentExpired(event.Data.Object.ID)
+		return s.dispatchMarkPaymentExpired(ctx, event.Data.Object.ID)
 	default:
 		return nil
 	}
 }
 
 // dispatchFulfillPayment routes a successful Stripe checkout event to the payment fulfillment handler.
-func (s *PaymentService) dispatchFulfillPayment(sessionID, paymentIntentID string, eventCreated time.Time, metadata map[string]string) error {
+func (s *PaymentService) dispatchFulfillPayment(ctx context.Context, sessionID, paymentIntentID string, eventCreated time.Time, metadata map[string]string) error {
 	if s.fulfillPaymentFn != nil {
 		return s.fulfillPaymentFn(sessionID, paymentIntentID, eventCreated, metadata)
 	}
-	return s.fulfillPayment(sessionID, paymentIntentID, eventCreated, metadata)
+	return s.fulfillPayment(ctx, sessionID, paymentIntentID, eventCreated, metadata)
 }
 
 // dispatchMarkPaymentFailed routes a failed async Stripe checkout event to the local failure handler.
-func (s *PaymentService) dispatchMarkPaymentFailed(sessionID string, eventCreated time.Time) error {
+func (s *PaymentService) dispatchMarkPaymentFailed(ctx context.Context, sessionID string, eventCreated time.Time) error {
 	if s.markPaymentFailedFn != nil {
 		return s.markPaymentFailedFn(sessionID, eventCreated)
 	}
-	return s.markPaymentFailed(sessionID, eventCreated)
+	return s.markPaymentFailed(ctx, sessionID, eventCreated)
 }
 
 // dispatchMarkPaymentExpired routes an expired Stripe checkout event to the local expiry handler.
-func (s *PaymentService) dispatchMarkPaymentExpired(sessionID string) error {
+func (s *PaymentService) dispatchMarkPaymentExpired(ctx context.Context, sessionID string) error {
 	if s.markPaymentExpiredFn != nil {
 		return s.markPaymentExpiredFn(sessionID)
 	}
-	return s.MarkPaymentExpired(sessionID)
+	return s.MarkPaymentExpired(ctx, sessionID)
 }
 
 func truncateString(s string, n int) string {
@@ -1265,37 +1265,37 @@ func formatNotifyTime(t *time.Time) *string {
 }
 
 // fulfillPayment serializes payment delivery with all other grants, preserving paid facts for manual review.
-func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, eventCreated time.Time, metadata map[string]string) error {
+func (s *PaymentService) fulfillPayment(ctx context.Context, sessionID, paymentIntentID string, eventCreated time.Time, metadata map[string]string) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		log.Printf("[Payment] 支付履约失败：缺少 sessionID")
+		logging.InfoCtx(ctx, "[Payment] 支付履约失败：缺少 sessionID")
 		return ErrPaymentFailed
 	}
-	log.Printf("[Payment] 开始履约支付")
+	logging.InfoCtx(ctx, "[Payment] 开始履约支付")
 	location := s.businessTimezone()
 
 	tx := db.DB.Begin()
 	if tx.Error != nil {
-		log.Printf("[Payment] 开启支付履约事务失败: sessionID=%s err=%v", sid, tx.Error)
+		logging.InfoCtx(ctx, "[Payment] 开启支付履约事务失败: sessionID=%s err=%v", sid, tx.Error)
 		return ErrPaymentFailed
 	}
 
 	ref, err := lookupPaymentFulfillmentRef(tx, sid)
 	if err != nil {
 		tx.Rollback()
-		log.Printf("[Payment] 支付履约定位订单失败: sessionID=%s err=%v", sid, err)
+		logging.InfoCtx(ctx, "[Payment] 支付履约定位订单失败: sessionID=%s err=%v", sid, err)
 		return ErrPaymentFailed
 	}
 	if ref.Status == models.PaymentCompleted || ref.Status == models.PaymentManualReview || ref.Status == models.PaymentResolved {
 		tx.Rollback()
-		log.Printf("[Payment] 支付已履约，忽略重复 webhook: paymentID=%s sessionID=%s", ref.ID, sid)
+		logging.InfoCtx(ctx, "[Payment] 支付已履约，忽略重复 webhook: paymentID=%s sessionID=%s", ref.ID, sid)
 		return nil
 	}
 
 	var user models.User
 	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", ref.UserID).First(&user).Error; err != nil {
 		tx.Rollback()
-		log.Printf("[Payment] 支付履约查询用户失败: paymentID=%s userID=%s err=%v", ref.ID, ref.UserID, err)
+		logging.InfoCtx(ctx, "[Payment] 支付履约查询用户失败: paymentID=%s userID=%s err=%v", ref.ID, ref.UserID, err)
 		return fmt.Errorf("%w: reasonCode=payment_user_lookup_failed paymentId=%s", ErrPaymentFailed, ref.ID)
 	}
 
@@ -1304,7 +1304,7 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 		Where("\"stripe_session_id\" = ? AND \"user_id\" = ?", sid, ref.UserID).
 		First(&payment).Error; err != nil {
 		tx.Rollback()
-		log.Printf("[Payment] 支付履约复验订单失败: paymentID=%s sessionID=%s userID=%s err=%v", ref.ID, sid, ref.UserID, err)
+		logging.InfoCtx(ctx, "[Payment] 支付履约复验订单失败: paymentID=%s sessionID=%s userID=%s err=%v", ref.ID, sid, ref.UserID, err)
 		return fmt.Errorf("%w: reasonCode=payment_recheck_failed paymentId=%s", ErrPaymentFailed, ref.ID)
 	}
 
@@ -1312,7 +1312,7 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 	case paymentWebhookSkipNone:
 	case paymentWebhookSkipCompleted:
 		tx.Rollback()
-		log.Printf("[Payment] 支付已履约，忽略重复 webhook: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
+		logging.InfoCtx(ctx, "[Payment] 支付已履约，忽略重复 webhook: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
 		return nil
 	}
 
@@ -1334,7 +1334,7 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 	if len(payment.Benefits) == 0 {
 		reason = "legacy_snapshot_missing"
 	} else {
-		err := entitlementpkg.GrantLocked(tx, &user, payment.Benefits, "payment:"+payment.ID, "system:payment", now, location)
+		err := entitlementpkg.GrantLocked(ctx, tx, &user, payment.Benefits, "payment:"+payment.ID, "system:payment", now, location)
 		if errors.Is(err, entitlementpkg.ErrAlreadyOwned) {
 			reason = "already_owned"
 		} else if errors.Is(err, entitlementpkg.ErrGroupsNotReady) {
@@ -1352,7 +1352,7 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 		if err := tx.Commit().Error; err != nil {
 			return err
 		}
-		log.Printf("[Payment] 已付款订单待人工处理 paymentId=%s userId=%s reason=%s", payment.ID, user.ID, reason)
+		logging.InfoCtx(ctx, "[Payment] 已付款订单待人工处理 paymentId=%s userId=%s reason=%s", payment.ID, user.ID, reason)
 		return nil
 	}
 	needsPolicySync := strings.TrimSpace(user.EmbyID) != ""
@@ -1369,31 +1369,31 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 			"stripe_payment_intent_id": payment.StripePaymentIntentID,
 		}).Error; err != nil {
 		tx.Rollback()
-		log.Printf("[Payment] 支付履约保存订单失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
+		logging.InfoCtx(ctx, "[Payment] 支付履约保存订单失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
 		return ErrPaymentFailed
 	}
 	// 同步意图随履约事务落库，进程中断后由 Policy worker 接手。
 	if needsPolicySync {
-		if err := policypkg.EnqueueUserPolicySyncTx(tx, &user, "payment_fulfillment"); err != nil {
+		if err := policypkg.EnqueueUserPolicySyncTx(ctx, tx, &user, "payment_fulfillment"); err != nil {
 			tx.Rollback()
-			log.Printf("[Payment] 支付履约写入 Policy 同步任务失败: paymentID=%s userID=%s err=%v", payment.ID, user.ID, err)
+			logging.InfoCtx(ctx, "[Payment] 支付履约写入 Policy 同步任务失败: paymentID=%s userID=%s err=%v", payment.ID, user.ID, err)
 			return ErrPaymentFailed
 		}
 	}
 
 	if err := tx.Commit().Error; err != nil {
-		log.Printf("[Payment] 支付履约提交事务失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
+		logging.InfoCtx(ctx, "[Payment] 支付履约提交事务失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
 		return ErrPaymentFailed
 	}
-	log.Printf("[Payment] 支付履约成功: paymentID=%s userID=%s planID=%s sessionID=%s oldExpiresAt=%v newExpiresAt=%s days=%d",
+	logging.InfoCtx(ctx, "[Payment] 支付履约成功: paymentID=%s userID=%s planID=%s sessionID=%s oldExpiresAt=%v newExpiresAt=%s days=%d",
 		payment.ID, payment.UserID, payment.PlanID, payment.StripeSessionID, oldExpiry, entitlementExpiryText(user.ExpiresAt), payment.Days)
 
 	if needsPolicySync {
 		paymentID := payment.ID
 		userIDCopy := user.ID
-		async.SafeGo("payment.applyEffectivePolicy", func() {
-			if err := policypkg.NewService(s.embyService).ProcessPendingUserPolicySync(context.Background(), userIDCopy); err != nil {
-				log.Printf("[Payment] 支付履约后同步 Emby Policy 失败: paymentID=%s userID=%s err=%v",
+		async.SafeGoCtx(ctx, "payment.applyEffectivePolicy", func(ctx context.Context) {
+			if err := policypkg.NewService(s.embyService).ProcessPendingUserPolicySync(ctx, userIDCopy); err != nil {
+				logging.InfoCtx(ctx, "[Payment] 支付履约后同步 Emby Policy 失败: paymentID=%s userID=%s err=%v",
 					paymentID, userIDCopy, err)
 			}
 		})
@@ -1412,11 +1412,11 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 		OldExpiresAt: formatNotifyTime(oldExpiry),
 		NewExpiresAt: entitlementExpiryText(user.ExpiresAt),
 	}
-	async.SafeGo("payment.notifySuccess", func() {
+	async.SafeGoCtx(ctx, "payment.notifySuccess", func(ctx context.Context) {
 		if s.notifier == nil || !s.notifier.IsConfigured() {
 			return
 		}
-		s.notifier.NotifyPaymentSuccess(context.TODO(), paymentPayload)
+		s.notifier.NotifyPaymentSuccess(ctx, paymentPayload)
 	})
 
 	return nil
@@ -1448,28 +1448,28 @@ func calculateFulfilledPaymentExpiry(now time.Time, currentExpiry *time.Time, da
 	return currentExpiry.AddDate(0, 0, days)
 }
 
-func (s *PaymentService) markPaymentFailed(sessionID string, eventCreated time.Time) error {
+func (s *PaymentService) markPaymentFailed(ctx context.Context, sessionID string, eventCreated time.Time) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		log.Printf("[Payment] 标记支付失败时缺少 sessionID")
+		logging.InfoCtx(ctx, "[Payment] 标记支付失败时缺少 sessionID")
 		return ErrPaymentFailed
 	}
 
-	if err := s.markFailedSession(sid, eventCreated); err != nil {
+	if err := s.markFailedSession(ctx, sid, eventCreated); err != nil {
 		return ErrPaymentFailed
 	}
 	return nil
 }
 
 // markFailedSession marks a local payment as failed through the configured store.
-func (s *PaymentService) markFailedSession(sessionID string, eventCreated time.Time) error {
+func (s *PaymentService) markFailedSession(ctx context.Context, sessionID string, eventCreated time.Time) error {
 	if s.markPaymentFailedSession != nil {
 		return s.markPaymentFailedSession(sessionID, eventCreated)
 	}
-	return s.markPaymentFailedWithDB(sessionID, eventCreated)
+	return s.markPaymentFailedWithDB(ctx, sessionID, eventCreated)
 }
 
-func (s *PaymentService) markPaymentFailedWithDB(sessionID string, eventCreated time.Time) error {
+func (s *PaymentService) markPaymentFailedWithDB(ctx context.Context, sessionID string, eventCreated time.Time) error {
 	tx := db.DB.Begin()
 	if tx.Error != nil {
 		return ErrPaymentFailed
@@ -1480,7 +1480,7 @@ func (s *PaymentService) markPaymentFailedWithDB(sessionID string, eventCreated 
 		Where("\"stripe_session_id\" = ?", sessionID).
 		First(&payment).Error; err != nil {
 		tx.Rollback()
-		log.Printf("[Payment] 标记支付失败查询订单失败: sessionID=%s err=%v", strings.TrimSpace(sessionID), err)
+		logging.InfoCtx(ctx, "[Payment] 标记支付失败查询订单失败: sessionID=%s err=%v", strings.TrimSpace(sessionID), err)
 		return ErrPaymentFailed
 	}
 
@@ -1488,19 +1488,19 @@ func (s *PaymentService) markPaymentFailedWithDB(sessionID string, eventCreated 
 	case paymentWebhookSkipNone:
 	case paymentWebhookSkipCompleted:
 		tx.Rollback()
-		log.Printf("[Payment] 支付已完成，忽略失败回调: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
+		logging.InfoCtx(ctx, "[Payment] 支付已完成，忽略失败回调: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
 		return nil
 	case paymentWebhookSkipExpired:
 		tx.Rollback()
-		log.Printf("[Payment] 支付已过期，忽略失败回调: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
+		logging.InfoCtx(ctx, "[Payment] 支付已过期，忽略失败回调: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
 		return nil
 	case paymentWebhookSkipFailed:
 		tx.Rollback()
-		log.Printf("[Payment] 支付已失败，忽略重复失败回调: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
+		logging.InfoCtx(ctx, "[Payment] 支付已失败，忽略重复失败回调: paymentID=%s sessionID=%s", payment.ID, payment.StripeSessionID)
 		return nil
 	case paymentWebhookSkipOutOfOrder:
 		tx.Rollback()
-		log.Printf("[Payment] 忽略乱序支付失败事件: paymentID=%s sessionID=%s eventCreated=%s paymentUpdatedAt=%s",
+		logging.InfoCtx(ctx, "[Payment] 忽略乱序支付失败事件: paymentID=%s sessionID=%s eventCreated=%s paymentUpdatedAt=%s",
 			payment.ID, payment.StripeSessionID, eventCreated.Format(time.RFC3339), payment.UpdatedAt.Format(time.RFC3339))
 		return nil
 	}
@@ -1510,22 +1510,22 @@ func (s *PaymentService) markPaymentFailedWithDB(sessionID string, eventCreated 
 		Where("id = ?", payment.ID).
 		Update("status", payment.Status).Error; err != nil {
 		tx.Rollback()
-		log.Printf("[Payment] 标记支付失败保存订单失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
+		logging.InfoCtx(ctx, "[Payment] 标记支付失败保存订单失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
 		return ErrPaymentFailed
 	}
 
 	if err := tx.Commit().Error; err != nil {
-		log.Printf("[Payment] 标记支付失败提交事务失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
+		logging.InfoCtx(ctx, "[Payment] 标记支付失败提交事务失败: paymentID=%s sessionID=%s err=%v", payment.ID, payment.StripeSessionID, err)
 		return ErrPaymentFailed
 	}
-	log.Printf("[Payment] 已标记支付失败: paymentID=%s userID=%s planID=%s sessionID=%s", payment.ID, payment.UserID, payment.PlanID, payment.StripeSessionID)
+	logging.InfoCtx(ctx, "[Payment] 已标记支付失败: paymentID=%s userID=%s planID=%s sessionID=%s", payment.ID, payment.UserID, payment.PlanID, payment.StripeSessionID)
 	return nil
 }
 
 // MarkPaymentExpired 处理 checkout.session.expired：把本地仍在 pending 的订单收口为 expired。
 //
 // RowsAffected=0 视为已收口（noop），可能是被 expirePendingPayments 提前收口或被并发 webhook 抢先处理。
-func (s *PaymentService) MarkPaymentExpired(sessionID string) error {
+func (s *PaymentService) MarkPaymentExpired(ctx context.Context, sessionID string) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return ErrPaymentFailed
@@ -1533,14 +1533,14 @@ func (s *PaymentService) MarkPaymentExpired(sessionID string) error {
 
 	rowsAffected, err := s.markExpiredSession(sid)
 	if err != nil {
-		log.Printf("[Payment] 标记 checkout 过期失败: sessionID=%s err=%v", sid, err)
+		logging.InfoCtx(ctx, "[Payment] 标记 checkout 过期失败: sessionID=%s err=%v", sid, err)
 		return ErrPaymentFailed
 	}
 	if rowsAffected == 0 {
-		log.Printf("[Payment] 收到 checkout.session.expired 但本地无 pending 订单可收口: sessionID=%s", sid)
+		logging.InfoCtx(ctx, "[Payment] 收到 checkout.session.expired 但本地无 pending 订单可收口: sessionID=%s", sid)
 		return nil
 	}
-	log.Printf("[Payment] 已按 webhook 标记支付过期: sessionID=%s rowsAffected=%d", sid, rowsAffected)
+	logging.InfoCtx(ctx, "[Payment] 已按 webhook 标记支付过期: sessionID=%s rowsAffected=%d", sid, rowsAffected)
 	return nil
 }
 
@@ -1564,21 +1564,21 @@ func hideReviewFields(payment *models.Payment) {
 	payment.CheckoutURL = ""
 }
 
-func (s *PaymentService) GetUserPayments(userID string, req *GetPaymentsRequest) (*GetPaymentsResponse, error) {
-	return s.getPayments(userID, req, false)
+func (s *PaymentService) GetUserPayments(ctx context.Context, userID string, req *GetPaymentsRequest) (*GetPaymentsResponse, error) {
+	return s.getPayments(ctx, userID, req, false)
 }
 
-func (s *PaymentService) GetAllPayments(req *GetPaymentsRequest) (*GetPaymentsResponse, error) {
-	return s.getPayments("", req, true)
+func (s *PaymentService) GetAllPayments(ctx context.Context, req *GetPaymentsRequest) (*GetPaymentsResponse, error) {
+	return s.getPayments(ctx, "", req, true)
 }
 
-func (s *PaymentService) getPayments(userID string, req *GetPaymentsRequest, isAdmin bool) (*GetPaymentsResponse, error) {
+func (s *PaymentService) getPayments(ctx context.Context, userID string, req *GetPaymentsRequest, isAdmin bool) (*GetPaymentsResponse, error) {
 	if !isAdmin {
-		if err := s.expirePendingPayments(userID, "", time.Now().UTC()); err != nil {
+		if err := s.expirePendingPayments(ctx, userID, "", time.Now().UTC()); err != nil {
 			return nil, err
 		}
 	} else {
-		if err := s.expirePendingPayments(strings.TrimSpace(req.UserID), strings.TrimSpace(req.PlanID), time.Now().UTC()); err != nil {
+		if err := s.expirePendingPayments(ctx, strings.TrimSpace(req.UserID), strings.TrimSpace(req.PlanID), time.Now().UTC()); err != nil {
 			return nil, err
 		}
 	}

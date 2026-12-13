@@ -2,7 +2,6 @@ package p115account
 
 import (
 	"context"
-	"log"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/security/secretbox"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
@@ -268,7 +268,7 @@ func (s *Service) Create(ctx context.Context, input CreateAccountInput) (*Accoun
 
 	ciphertext, err := s.cipher.Encrypt(input.Cookie)
 	if err != nil {
-		log.Printf("[P115Account] Cookie 加密失败 role=%s errorType=%T", input.Role, err)
+		logging.InfoCtx(ctx, "[P115Account] Cookie 加密失败 role=%s errorType=%T", input.Role, err)
 		return nil, err
 	}
 
@@ -295,10 +295,10 @@ func (s *Service) Create(ctx context.Context, input CreateAccountInput) (*Accoun
 	}
 
 	if err := s.store.Create(ctx, account); err != nil {
-		log.Printf("[P115Account] 创建账号失败 role=%s errorType=%T", input.Role, err)
+		logging.InfoCtx(ctx, "[P115Account] 创建账号失败 role=%s errorType=%T", input.Role, err)
 		return nil, err
 	}
-	log.Printf("[P115Account] 创建账号成功 accountId=%s role=%s status=%s enabled=%t",
+	logging.InfoCtx(ctx, "[P115Account] 创建账号成功 accountId=%s role=%s status=%s enabled=%t",
 		account.ID, account.Role, account.Status, account.Enabled)
 	return accountSummary(account), nil
 }
@@ -313,7 +313,7 @@ func (s *Service) LoadCredentialForValidation(ctx context.Context, accountID str
 	if err != nil {
 		return p115integration.Credential{}, err
 	}
-	return s.credentialFromAccount(account, false)
+	return s.credentialFromAccount(ctx, account, false)
 }
 
 // LoadActiveCredential decrypts a credential only when the account is enabled and active.
@@ -354,7 +354,7 @@ func (s *Service) LoadActiveCredentialByRole(ctx context.Context, role models.P1
 	if err != nil {
 		return ActiveAccountCredential{}, err
 	}
-	return s.activeCredentialFromAccount(role, account)
+	return s.activeCredentialFromAccount(ctx, role, account)
 }
 
 // PeekActiveCredentialByRole 仅普通读取当前 active 的系统账号，供只读预热使用；
@@ -367,11 +367,11 @@ func (s *Service) PeekActiveCredentialByRole(ctx context.Context, role models.P1
 	if err != nil {
 		return ActiveAccountCredential{}, err
 	}
-	return s.activeCredentialFromAccount(role, account)
+	return s.activeCredentialFromAccount(ctx, role, account)
 }
 
 // activeCredentialFromAccount 校验角色专属配置并解密 Cookie，生成直链运行期所需的账号快照。
-func (s *Service) activeCredentialFromAccount(role models.P115AccountRole, account *models.P115Account) (ActiveAccountCredential, error) {
+func (s *Service) activeCredentialFromAccount(ctx context.Context, role models.P115AccountRole, account *models.P115Account) (ActiveAccountCredential, error) {
 	if account.ProviderUserID == nil || strings.TrimSpace(*account.ProviderUserID) == "" {
 		return ActiveAccountCredential{}, ErrAccountUnavailable
 	}
@@ -401,7 +401,7 @@ func (s *Service) activeCredentialFromAccount(role models.P115AccountRole, accou
 	}
 	cookie, err := s.cipher.Decrypt(ciphertext)
 	if err != nil {
-		log.Printf("[P115Account] 运行期 Cookie 解密失败 accountId=%s role=%s errorType=%T", account.ID, role, err)
+		logging.InfoCtx(ctx, "[P115Account] 运行期 Cookie 解密失败 accountId=%s role=%s errorType=%T", account.ID, role, err)
 		return ActiveAccountCredential{}, err
 	}
 	return ActiveAccountCredential{
@@ -438,7 +438,7 @@ func (s *Service) UpdateSourceLocation(ctx context.Context, accountID string, in
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[P115Account] 源目录配置更新 accountId=%s sourceRootId=%s", account.ID, sourceRootID)
+	logging.InfoCtx(ctx, "[P115Account] 源目录配置更新 accountId=%s sourceRootId=%s", account.ID, sourceRootID)
 	return accountSummary(account), nil
 }
 
@@ -451,12 +451,12 @@ func (s *Service) loadCredential(ctx context.Context, accountID string, requireA
 	if err != nil {
 		return p115integration.Credential{}, err
 	}
-	return s.credentialFromAccount(account, requireActive)
+	return s.credentialFromAccount(ctx, account, requireActive)
 }
 
-func (s *Service) credentialFromAccount(account *models.P115Account, requireActive bool) (p115integration.Credential, error) {
+func (s *Service) credentialFromAccount(ctx context.Context, account *models.P115Account, requireActive bool) (p115integration.Credential, error) {
 	if requireActive && (!account.Enabled || account.Status != models.P115AccountStatusActive) {
-		log.Printf("[P115Account] 拒绝读取非活动凭据 accountId=%s status=%s enabled=%t",
+		logging.InfoCtx(ctx, "[P115Account] 拒绝读取非活动凭据 accountId=%s status=%s enabled=%t",
 			account.ID, account.Status, account.Enabled)
 		return p115integration.Credential{}, ErrAccountUnavailable
 	}
@@ -466,7 +466,7 @@ func (s *Service) credentialFromAccount(account *models.P115Account, requireActi
 	}
 	cookie, err := s.cipher.Decrypt(ciphertext)
 	if err != nil {
-		log.Printf("[P115Account] Cookie 解密失败 accountId=%s errorType=%T", account.ID, err)
+		logging.InfoCtx(ctx, "[P115Account] Cookie 解密失败 accountId=%s errorType=%T", account.ID, err)
 		return p115integration.Credential{}, err
 	}
 	return p115integration.Credential{
@@ -498,7 +498,7 @@ func (s *Service) ReplaceCookie(ctx context.Context, accountID string, input Rep
 
 	ciphertext, err := s.cipher.Encrypt(input.Cookie)
 	if err != nil {
-		log.Printf("[P115Account] 替换 Cookie 加密失败 accountId=%s errorType=%T", accountID, err)
+		logging.InfoCtx(ctx, "[P115Account] 替换 Cookie 加密失败 accountId=%s errorType=%T", accountID, err)
 		return nil, err
 	}
 	account, err := s.store.ReplaceCredential(ctx, accountID, credentialReplacement{
@@ -508,10 +508,10 @@ func (s *Service) ReplaceCookie(ctx context.Context, accountID string, input Rep
 		Enabled:          false,
 	})
 	if err != nil {
-		log.Printf("[P115Account] 替换 Cookie 失败 accountId=%s errorType=%T", accountID, err)
+		logging.InfoCtx(ctx, "[P115Account] 替换 Cookie 失败 accountId=%s errorType=%T", accountID, err)
 		return nil, err
 	}
-	log.Printf("[P115Account] 替换 Cookie 成功 accountId=%s status=%s enabled=%t",
+	logging.InfoCtx(ctx, "[P115Account] 替换 Cookie 成功 accountId=%s status=%s enabled=%t",
 		account.ID, account.Status, account.Enabled)
 	return accountSummary(account), nil
 }

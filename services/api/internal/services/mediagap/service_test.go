@@ -230,7 +230,7 @@ func (s *stubGapMoviePilotClient) SearchGapCandidates(req moviepilotint.GapSearc
 	return s.searchFn(req)
 }
 
-func (s *stubGapMoviePilotClient) DispatchGapCandidate(req moviepilotint.GapDispatchRequest) (*moviepilotint.GapDispatchResponse, error) {
+func (s *stubGapMoviePilotClient) DispatchGapCandidate(_ context.Context, req moviepilotint.GapDispatchRequest) (*moviepilotint.GapDispatchResponse, error) {
 	if s.dispatchFn == nil {
 		return nil, nil
 	}

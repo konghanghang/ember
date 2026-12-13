@@ -1,6 +1,8 @@
 package subscription
 
 import (
+	"context"
+
 	"errors"
 	"regexp"
 	"testing"
@@ -37,7 +39,7 @@ func TestDeleteSubscriptionAtomicEligibility(t *testing.T) {
 				}
 				mock.ExpectQuery(`SELECT \* FROM "subscriptions" WHERE id = \$1 AND "user_id" = \$2`).WithArgs("sub_1", "user_1", 1).WillReturnRows(rows)
 			}
-			err := (&SubscriptionService{}).DeleteSubscription("sub_1", "user_1")
+			err := (&SubscriptionService{}).DeleteSubscription(context.Background(), "sub_1", "user_1")
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("got %v, want %v", err, tc.want)
 			}
@@ -63,7 +65,7 @@ func TestCancellationWinsAfterReviewRead(t *testing.T) {
 			mock.ExpectCommit()
 			service := &SubscriptionService{}
 			if err := database.Callback().Update().Before("gorm:begin_transaction").Register("test:cancel_before_review", func(tx *gorm.DB) {
-				if err := service.DeleteSubscription("sub_1", "user_1"); err != nil {
+				if err := service.DeleteSubscription(context.Background(), "sub_1", "user_1"); err != nil {
 					t.Errorf("cancellation failed: %v", err)
 				}
 			}); err != nil {
@@ -71,9 +73,9 @@ func TestCancellationWinsAfterReviewRead(t *testing.T) {
 			}
 			var err error
 			if review == "approve" {
-				err = service.ApproveSubscription("sub_1")
+				err = service.ApproveSubscription(context.Background(), "sub_1")
 			} else {
-				err = service.RejectSubscription("sub_1", "reason")
+				err = service.RejectSubscription(context.Background(), "sub_1", "reason")
 			}
 			if !errors.Is(err, ErrSubscriptionStateConflict) {
 				t.Fatalf("got %v", err)
@@ -108,7 +110,7 @@ func TestDeleteSubscriptionDatabaseErrors(t *testing.T) {
 				expectPendingCancellation(mock, 0)
 				mock.ExpectQuery(`SELECT \* FROM "subscriptions"`).WithArgs("sub_1", "user_1", 1).WillReturnError(failure)
 			}
-			err := (&SubscriptionService{}).DeleteSubscription("sub_1", "user_1")
+			err := (&SubscriptionService{}).DeleteSubscription(context.Background(), "sub_1", "user_1")
 			if !errors.Is(err, failure) {
 				t.Fatalf("got %v, want wrapped storage failure", err)
 			}

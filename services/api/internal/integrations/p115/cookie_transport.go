@@ -44,7 +44,7 @@ type dynamicCookieProxy struct {
 	initialized bool
 	lastRaw     string
 	transport   idleConnectionCloser
-	logf        func(format string, args ...interface{})
+	logf        func(ctx context.Context, format string, args ...interface{})
 }
 
 // SetCookieProxyProvider 绑定或替换 115 专用连接池的运行期代理提供者，
@@ -126,9 +126,9 @@ func (p *dynamicCookieProxy) proxyForRequest(req *http.Request) (*url.URL, error
 	}
 	if changed {
 		if logf == nil {
-			logf = logging.Infof
+			logf = logging.InfoCtx
 		}
-		logf("[P115] level=info code=proxy_config_updated enabled=%t target=%q", parsed != nil, redactProxyURL(parsed))
+		logf(ctx, "[P115] level=info code=proxy_config_updated enabled=%t target=%q", parsed != nil, redactProxyURL(parsed))
 	}
 	return parsed, nil
 }

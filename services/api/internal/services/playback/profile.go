@@ -3,13 +3,13 @@ package playback
 import (
 	"context"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -124,16 +124,16 @@ func (s *UserPlaybackProfileService) GetUserProfile(ctx context.Context, userID 
 		return nil, err
 	}
 
-	log.Printf("[PlaybackProfile] start userID=%s embyUserID=%s range=%s", target.user.ID, target.playbackUserID, normalizedRange)
+	logging.InfoCtx(ctx, "[PlaybackProfile] start userID=%s embyUserID=%s range=%s", target.user.ID, target.playbackUserID, normalizedRange)
 
-	rows, err := s.loadPlaybackProfileRows(target.playbackUserID, startAt, endAt)
+	rows, err := s.loadPlaybackProfileRows(ctx, target.playbackUserID, startAt, endAt)
 	if err != nil {
-		log.Printf("[PlaybackProfile] query failed userID=%s embyUserID=%s range=%s err=%v", target.user.ID, target.playbackUserID, normalizedRange, err)
+		logging.InfoCtx(ctx, "[PlaybackProfile] query failed userID=%s embyUserID=%s range=%s err=%v", target.user.ID, target.playbackUserID, normalizedRange, err)
 		return nil, fmt.Errorf("%w: %v", ErrPlaybackHistoryQueryFailed, err)
 	}
 
 	aggregate := buildPlaybackProfileAggregate(target.user, rows)
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackProfile] done userID=%s embyUserID=%s range=%s rows=%d totalPlayCount=%d totalPlayDuration=%d activeDays=%d badges=%d cost=%s",
 		target.user.ID,
 		target.playbackUserID,
@@ -272,7 +272,7 @@ func (s *UserPlaybackProfileService) loadPlaybackProfileTarget(ctx context.Conte
 	if playbackUserID == "" {
 		playbackUserID = user.ID
 	}
-	log.Printf("[PlaybackProfile] resolved target userID=%s username=%s playbackUserID=%s hasEmbyID=%t", user.ID, user.Username, playbackUserID, strings.TrimSpace(user.EmbyID) != "")
+	logging.InfoCtx(ctx, "[PlaybackProfile] resolved target userID=%s username=%s playbackUserID=%s hasEmbyID=%t", user.ID, user.Username, playbackUserID, strings.TrimSpace(user.EmbyID) != "")
 
 	return &playbackProfileTarget{
 		user:           user,
@@ -280,7 +280,7 @@ func (s *UserPlaybackProfileService) loadPlaybackProfileTarget(ctx context.Conte
 	}, nil
 }
 
-func (s *UserPlaybackProfileService) loadPlaybackProfileRows(playbackUserID string, startAt *time.Time, endAt *time.Time) ([]playbackActivityRow, error) {
+func (s *UserPlaybackProfileService) loadPlaybackProfileRows(ctx context.Context, playbackUserID string, startAt *time.Time, endAt *time.Time) ([]playbackActivityRow, error) {
 	whereClause := buildPlaybackProfileWhereClause(playbackUserID, startAt, endAt)
 
 	queryWithOrder := fmt.Sprintf(`
@@ -307,7 +307,7 @@ WHERE %s
 	if err != nil {
 		return nil, fmt.Errorf("解析用户画像播放记录失败: %w", err)
 	}
-	log.Printf("[PlaybackProfile] rows loaded playbackUserID=%s rangeStart=%s rangeEnd=%s rows=%d", playbackUserID, formatOptionalTime(startAt), formatOptionalTime(endAt), len(rows))
+	logging.InfoCtx(ctx, "[PlaybackProfile] rows loaded playbackUserID=%s rangeStart=%s rangeEnd=%s rows=%d", playbackUserID, formatOptionalTime(startAt), formatOptionalTime(endAt), len(rows))
 
 	sort.Slice(rows, func(i, j int) bool {
 		ti := parsePlaybackTime(rows[i].playedAtRaw)

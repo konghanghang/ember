@@ -1,6 +1,8 @@
 package subscription
 
 import (
+	"context"
+
 	"errors"
 	"fmt"
 	"slices"
@@ -313,7 +315,7 @@ func TestResolveWebhookMatchTMDBIDsUsesPayloadAndSeriesLookup(t *testing.T) {
 		return lookup
 	}
 
-	got := service.resolveWebhookMatchTMDBIDs("episode", SubscriptionIngestWebhookPayload{
+	got := service.resolveWebhookMatchTMDBIDs(context.Background(), "episode", SubscriptionIngestWebhookPayload{
 		TmdbID:   " 27205 ",
 		SeriesID: " series_81812 ",
 	})
@@ -324,7 +326,7 @@ func TestResolveWebhookMatchTMDBIDsUsesPayloadAndSeriesLookup(t *testing.T) {
 		t.Fatalf("expected one series lookup, got %d", lookup.callCount)
 	}
 
-	got = service.resolveWebhookMatchTMDBIDs("episode", SubscriptionIngestWebhookPayload{
+	got = service.resolveWebhookMatchTMDBIDs(context.Background(), "episode", SubscriptionIngestWebhookPayload{
 		TmdbID:   "1399",
 		SeriesID: "series_81812",
 	})
@@ -335,7 +337,7 @@ func TestResolveWebhookMatchTMDBIDsUsesPayloadAndSeriesLookup(t *testing.T) {
 		t.Fatalf("expected second call to use cache, got %d lookups", lookup.callCount)
 	}
 
-	got = service.resolveWebhookMatchTMDBIDs("movie", SubscriptionIngestWebhookPayload{
+	got = service.resolveWebhookMatchTMDBIDs(context.Background(), "movie", SubscriptionIngestWebhookPayload{
 		TmdbID:   " 27205 ",
 		SeriesID: "series_ignored",
 	})
@@ -357,7 +359,7 @@ func TestResolveWebhookMatchTMDBIDsKeepsPayloadWhenSeriesLookupUnavailable(t *te
 	}
 
 	service := &SubscriptionService{}
-	got := service.resolveWebhookMatchTMDBIDs("episode", SubscriptionIngestWebhookPayload{
+	got := service.resolveWebhookMatchTMDBIDs(context.Background(), "episode", SubscriptionIngestWebhookPayload{
 		TmdbID:   "27205",
 		SeriesID: "series_unconfigured",
 	})
@@ -522,12 +524,12 @@ func TestSyncAdminNotificationsAfterDeliveryIfHandledTriggersForHandledSubscript
 	}
 
 	var synced []models.Subscription
-	runAdminNotificationSync = func(_ *SubscriptionService, subscription models.Subscription) {
+	runAdminNotificationSync = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		synced = append(synced, subscription)
 	}
 
 	service := &SubscriptionService{}
-	service.syncAdminNotificationsAfterDeliveryIfHandled("sub_approved")
+	service.syncAdminNotificationsAfterDeliveryIfHandled(context.Background(), "sub_approved")
 
 	if loadedID != "sub_approved" {
 		t.Fatalf("expected loader to receive subscription id, got %s", loadedID)
@@ -549,7 +551,7 @@ func TestSyncAdminNotificationsAfterDeliveryIfHandledSkipsPendingAndLoadError(t 
 	})
 
 	syncCount := 0
-	runAdminNotificationSync = func(_ *SubscriptionService, subscription models.Subscription) {
+	runAdminNotificationSync = func(_ context.Context, _ *SubscriptionService, subscription models.Subscription) {
 		syncCount++
 	}
 
@@ -561,7 +563,7 @@ func TestSyncAdminNotificationsAfterDeliveryIfHandledSkipsPendingAndLoadError(t 
 	}
 
 	service := &SubscriptionService{}
-	service.syncAdminNotificationsAfterDeliveryIfHandled("sub_pending")
+	service.syncAdminNotificationsAfterDeliveryIfHandled(context.Background(), "sub_pending")
 	if syncCount != 0 {
 		t.Fatalf("expected pending subscription to skip sync, got %d", syncCount)
 	}
@@ -569,7 +571,7 @@ func TestSyncAdminNotificationsAfterDeliveryIfHandledSkipsPendingAndLoadError(t 
 	loadSubscriptionForAdminNotificationSync = func(subscriptionID string) (models.Subscription, error) {
 		return models.Subscription{}, errors.New("load failed")
 	}
-	service.syncAdminNotificationsAfterDeliveryIfHandled("sub_missing")
+	service.syncAdminNotificationsAfterDeliveryIfHandled(context.Background(), "sub_missing")
 	if syncCount != 0 {
 		t.Fatalf("expected load error to skip sync, got %d", syncCount)
 	}
@@ -677,7 +679,7 @@ func (s *stubSubscriptionMoviePilotClient) IsConfigured() bool {
 	return true
 }
 
-func (s *stubSubscriptionMoviePilotClient) CreateSubscription(moviepilotint.SubscribeRequest) error {
+func (s *stubSubscriptionMoviePilotClient) CreateSubscription(context.Context, moviepilotint.SubscribeRequest) error {
 	return nil
 }
 
@@ -685,7 +687,7 @@ func (s *stubSubscriptionMoviePilotClient) SearchMediaCandidates(moviepilotint.S
 	return nil, nil
 }
 
-func (s *stubSubscriptionMoviePilotClient) DispatchDownloadCandidate(req moviepilotint.DownloadCandidateRequest) (*moviepilotint.DownloadCandidateResponse, error) {
+func (s *stubSubscriptionMoviePilotClient) DispatchDownloadCandidate(_ context.Context, req moviepilotint.DownloadCandidateRequest) (*moviepilotint.DownloadCandidateResponse, error) {
 	if s.dispatchFn == nil {
 		return &moviepilotint.DownloadCandidateResponse{Accepted: true}, nil
 	}
@@ -910,7 +912,7 @@ func TestManualDispatchSubscriptionRequiresSeasonForWholeShow(t *testing.T) {
 	defer restore()
 
 	service := &SubscriptionService{moviepilot: &stubSubscriptionMoviePilotClient{}}
-	_, err := service.ManualDispatchSubscription("sub_dispatch", ManualDispatchRequest{
+	_, err := service.ManualDispatchSubscription(context.Background(), "sub_dispatch", ManualDispatchRequest{
 		CandidatePayload: map[string]interface{}{"title": "Show S02"},
 	})
 	if !errors.Is(err, ErrSubscriptionManualSeason) {
@@ -938,7 +940,7 @@ func TestManualDispatchSubscriptionPassesSeasonToMoviePilotAndClearsMpError(t *t
 		},
 	}}
 
-	result, err := service.ManualDispatchSubscription("sub_dispatch", ManualDispatchRequest{
+	result, err := service.ManualDispatchSubscription(context.Background(), "sub_dispatch", ManualDispatchRequest{
 		Season:           &requestedSeason,
 		CandidatePayload: map[string]interface{}{"title": "Show S02"},
 	})
@@ -976,7 +978,7 @@ func TestManualDispatchSubscriptionFailureDoesNotWriteMpError(t *testing.T) {
 		},
 	}}
 
-	_, err := service.ManualDispatchSubscription("sub_movie", ManualDispatchRequest{
+	_, err := service.ManualDispatchSubscription(context.Background(), "sub_movie", ManualDispatchRequest{
 		CandidatePayload: map[string]interface{}{"title": "Inception"},
 	})
 	if !errors.Is(err, moviepilotint.ErrMoviePilotBusinessRejected) {

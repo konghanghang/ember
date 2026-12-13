@@ -1,12 +1,13 @@
 package user
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"log"
 	"strings"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	emailpkg "github.com/konghang/ember/backend/internal/services/email"
 	"gorm.io/gorm"
@@ -32,7 +33,7 @@ func (s *UserService) GetProfile(userID string) (*UserView, error) {
 }
 
 // UpdateEmail 通过验证码确认后才落库邮箱变更，并返回变更前的旧邮箱用于通知。
-func (s *UserService) UpdateEmail(userID string, req *UpdateEmailRequest) (*UpdateEmailResult, error) {
+func (s *UserService) UpdateEmail(ctx context.Context, userID string, req *UpdateEmailRequest) (*UpdateEmailResult, error) {
 	user, err := s.findUserByID(userID)
 	if err != nil {
 		return nil, ErrUserNotFound
@@ -49,18 +50,18 @@ func (s *UserService) UpdateEmail(userID string, req *UpdateEmailRequest) (*Upda
 	// 与 SendEmailChangeCode 共用同一份注册邮箱域名白名单门控；防御 send-code 通过后
 	// 管理员收紧白名单时仍能在 commit 前拦下，避免出现"换邮箱接口尚未对齐当前策略"的窗口。
 	if err := s.getEmailVerifier().IsRegistrationEmailAllowed(newEmail); err != nil {
-		log.Printf("[UserEmailChange] 因域名白名单拦截 userId=%s newHash=%s reason=%v",
+		logging.InfoCtx(ctx, "[UserEmailChange] 因域名白名单拦截 userId=%s newHash=%s reason=%v",
 			userID, hashEmail(newEmail), err)
 		return nil, err
 	}
 
-	if err := s.updateEmailWithCode(user.ID, newEmail, req.Code); err != nil {
+	if err := s.updateEmailWithCode(ctx, user.ID, newEmail, req.Code); err != nil {
 		return nil, err
 	}
 
 	user.Email = newEmail
 
-	log.Printf("[UserEmailChange] userId=%s oldHash=%s newHash=%s step=committed",
+	logging.InfoCtx(ctx, "[UserEmailChange] userId=%s oldHash=%s newHash=%s step=committed",
 		userID, hashEmail(oldEmail), hashEmail(newEmail))
 
 	return &UpdateEmailResult{
@@ -70,13 +71,13 @@ func (s *UserService) UpdateEmail(userID string, req *UpdateEmailRequest) (*Upda
 }
 
 // updateEmailWithCodeTx 校验新邮箱验证码并落库；失败计数独立提交，消费与更新在同一事务。
-func (s *UserService) updateEmailWithCodeTx(userID, newEmail, code string) error {
-	if err := s.getEmailVerifier().CheckCode(newEmail, code, models.VerificationTypeChangeEmail); err != nil {
+func (s *UserService) updateEmailWithCodeTx(ctx context.Context, userID, newEmail, code string) error {
+	if err := s.getEmailVerifier().CheckCode(ctx, newEmail, code, models.VerificationTypeChangeEmail); err != nil {
 		return err
 	}
 	return db.DB.Transaction(func(tx *gorm.DB) error {
 		// 校验即消费验证码（同事务内删除，不可重放）。
-		if err := s.getEmailVerifier().ConsumeCodeTx(tx, newEmail, code, models.VerificationTypeChangeEmail); err != nil {
+		if err := s.getEmailVerifier().ConsumeCodeTx(ctx, tx, newEmail, code, models.VerificationTypeChangeEmail); err != nil {
 			return err
 		}
 

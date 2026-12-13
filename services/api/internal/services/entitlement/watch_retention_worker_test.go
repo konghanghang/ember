@@ -3,11 +3,12 @@ package entitlement
 import (
 	"context"
 	"errors"
-	"github.com/DATA-DOG/go-sqlmock"
-	"github.com/konghang/ember/backend/internal/models"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/konghang/ember/backend/internal/models"
 )
 
 // expectRetentionSnapshot supplies current server-side state without any external calls.
@@ -87,7 +88,7 @@ func TestRetentionQueryFailureNeverInvalidates(t *testing.T) {
 	worker := WatchRetentionWorker{DB: db, Location: time.UTC, Query: func(context.Context, string, time.Time, time.Time, *time.Location) (int64, error) {
 		calls++
 		return 0, errors.New("missing data")
-	}, Sync: func(string) error { t.Fatal("must not sync"); return nil }}
+	}, Sync: func(context.Context, string) error { t.Fatal("must not sync"); return nil }}
 	if err := worker.Run(context.Background(), start.AddDate(0, 0, 31)); err == nil || calls != 1 {
 		t.Fatalf("err=%v calls=%d", err, calls)
 	}

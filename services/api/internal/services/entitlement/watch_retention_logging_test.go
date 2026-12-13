@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // captureRetentionLogs restores the process logger after each non-parallel logging test.
@@ -31,9 +32,9 @@ func TestRetentionRunSummary(t *testing.T) {
 			location, _ := time.LoadLocation("Asia/Shanghai")
 			start := time.Date(2026, 9, 1, 2, 0, 0, 0, location)
 			at := start.AddDate(0, 0, 31)
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithCancel(logging.WithTraceID(context.Background(), "retention-run"))
 			defer cancel()
-			want := []string{"本轮结束", "checkedAt=" + at.Format(time.RFC3339Nano), "duration=", "status=completed"}
+			want := []string{"本轮结束", "checkedAt=" + at.Format(time.RFC3339Nano), "duration=", "status=completed", "traceId=retention-run"}
 			rows := sqlmock.NewRows([]string{"id"})
 			if scenario != "empty" && scenario != "read_failure" {
 				rows.AddRow("u1")
@@ -119,7 +120,10 @@ func TestRetentionRunSummary(t *testing.T) {
 					t.Fatalf("unexpected playback query in %s", scenario)
 				}
 				return 3600, nil
-			}, Sync: func(id string) error {
+			}, Sync: func(syncCtx context.Context, id string) error {
+				if logging.TraceID(syncCtx) != "retention-run" || syncCtx.Done() != nil {
+					t.Fatal("sync must retain traceId without inheriting cancellation")
+				}
 				if id != "u1" || !strings.Contains(output.String(), "committed=true") {
 					t.Fatal("sync dispatched before committed result was logged")
 				}

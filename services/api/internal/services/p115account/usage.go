@@ -2,7 +2,6 @@ package p115account
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 
@@ -28,7 +27,7 @@ func (s *Service) accountSummary(ctx context.Context, account *models.P115Accoun
 	}
 	usage, err := s.leases.AccountUsage(ctx, accountKey, s.now().UTC())
 	if err != nil {
-		log.Printf("[P115Quota] playback 用量读取失败 scope=admin accountId=%s errorType=%T", account.ID, err)
+		logging.InfoCtx(ctx, "[P115Quota] playback 用量读取失败 scope=admin accountId=%s errorType=%T", account.ID, err)
 		return summary
 	}
 	available := true
@@ -78,7 +77,7 @@ func (s *Service) personalUsage(ctx context.Context, ownerUserID string, policy 
 	now := s.now().UTC()
 	userUsage, err := s.leases.UserUsage(ctx, ownerUserID, now)
 	if err != nil {
-		log.Printf("[P115Quota] 用户播放用量读取失败 scope=personal_usage userId=%s errorType=%T", ownerUserID, err)
+		logging.InfoCtx(ctx, "[P115Quota] 用户播放用量读取失败 scope=personal_usage userId=%s errorType=%T", ownerUserID, err)
 		return summary
 	}
 	transferStore, ok := s.leases.(interface {
@@ -92,7 +91,7 @@ func (s *Service) personalUsage(ctx context.Context, ownerUserID string, policy 
 		UserID: ownerUserID, DayStart: dayStart, DayEnd: dayEnd,
 	}, now)
 	if err != nil {
-		log.Printf("[P115Quota] 用户转存用量读取失败 scope=personal_usage userId=%s errorType=%T", ownerUserID, err)
+		logging.InfoCtx(ctx, "[P115Quota] 用户转存用量读取失败 scope=personal_usage userId=%s errorType=%T", ownerUserID, err)
 		return summary
 	}
 	summary.UsageAvailable = true
@@ -102,7 +101,7 @@ func (s *Service) personalUsage(ctx context.Context, ownerUserID string, policy 
 	summary.TransferPending = intPointer(transferUsage.Pending)
 	summary.TransferHourlyUsed = intPointer(transferUsage.HourlyUsed)
 	summary.TransferDailyUsed = intPointer(transferUsage.DailyUsed)
-	logging.Debugf("[P115Quota] level=debug code=p115_user_usage_read userId=%q playbackMode=%s usageAvailable=true userReservedStreams=%d userActiveStreams=%d userOccupiedStreams=%d transferPending=%d transferHourlyUsed=%d transferHourlyLimit=%d transferDailyUsed=%d transferDailyLimit=%d businessTimezone=%q sampledAtUnixMs=%d dayStartUnixMs=%d dayEndUnixMs=%d",
+	logging.DebugCtx(ctx, "[P115Quota] level=debug code=p115_user_usage_read userId=%q playbackMode=%s usageAvailable=true userReservedStreams=%d userActiveStreams=%d userOccupiedStreams=%d transferPending=%d transferHourlyUsed=%d transferHourlyLimit=%d transferDailyUsed=%d transferDailyLimit=%d businessTimezone=%q sampledAtUnixMs=%d dayStartUnixMs=%d dayEndUnixMs=%d",
 		ownerUserID, policy.PlaybackMode, userUsage.ReservedStreams, userUsage.ActiveStreams, userUsage.OccupiedStreams,
 		transferUsage.Pending, transferUsage.HourlyUsed, policy.TransferHourlyLimit, transferUsage.DailyUsed, policy.TransferDailyLimit,
 		s.businessTimezone.String(), now.UnixMilli(), dayStart.UnixMilli(), dayEnd.UnixMilli())
@@ -124,7 +123,7 @@ func (s *Service) applyPersonalUsage(ctx context.Context, summary *PersonalAccou
 	now := s.now().UTC()
 	accountUsage, err := s.leases.AccountUsage(ctx, accountKey, now)
 	if err != nil {
-		log.Printf("[P115Quota] playback 用量读取失败 scope=personal accountId=%s errorType=%T", account.ID, err)
+		logging.InfoCtx(ctx, "[P115Quota] playback 用量读取失败 scope=personal accountId=%s errorType=%T", account.ID, err)
 		return
 	}
 	personalUsage := s.personalUsage(ctx, *account.OwnerUserID, policy)

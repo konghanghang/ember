@@ -1,12 +1,12 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/url"
 	"slices"
 	"strconv"
@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/konghang/ember/backend/internal/common"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // TelegramWebAppLoginRequest 是 Telegram Mini App 提交的 initData 鉴权请求。
@@ -100,34 +101,34 @@ func VerifyTelegramWebAppInitData(initData, botToken string, now time.Time) (*Te
 
 // LoginWithTelegramWebApp 校验 Telegram Mini App initData 并为已绑定账号签发统一 JWT。
 // 不自动注册新账号；未绑定时返回 ErrTelegramAccountNotBound，便于前端平滑回落登录页提示绑定。
-func (s *AuthService) LoginWithTelegramWebApp(initData string) (*LoginResponse, error) {
+func (s *AuthService) LoginWithTelegramWebApp(ctx context.Context, initData string) (*LoginResponse, error) {
 	if s.configReader.GetString("TELEGRAM_MINI_APP_ENABLED") != "true" {
-		log.Printf("[TelegramWebAppLogin] outcome=rejected reason=disabled")
+		logging.InfoCtx(ctx, "[TelegramWebAppLogin] outcome=rejected reason=disabled")
 		return nil, ErrTelegramMiniAppDisabled
 	}
 
 	botToken := strings.TrimSpace(s.configReader.GetString("TELEGRAM_BOT_TOKEN"))
 	if botToken == "" {
-		log.Printf("[TelegramWebAppLogin] outcome=rejected reason=bot_token_missing")
+		logging.InfoCtx(ctx, "[TelegramWebAppLogin] outcome=rejected reason=bot_token_missing")
 		return nil, ErrTelegramMiniAppDisabled
 	}
 
 	tgUser, err := VerifyTelegramWebAppInitData(initData, botToken, s.nowFn())
 	if err != nil {
-		log.Printf("[TelegramWebAppLogin] outcome=rejected reason=invalid_init_data")
+		logging.InfoCtx(ctx, "[TelegramWebAppLogin] outcome=rejected reason=invalid_init_data")
 		return nil, ErrTelegramAuthInvalid
 	}
 
 	user, err := s.findUserByTelegramID(tgUser.ID)
 	if err != nil {
 		if errors.Is(err, ErrTelegramAccountNotBound) {
-			log.Printf("[TelegramWebAppLogin] outcome=rejected reason=not_bound telegramId=%d", tgUser.ID)
+			logging.InfoCtx(ctx, "[TelegramWebAppLogin] outcome=rejected reason=not_bound telegramId=%d", tgUser.ID)
 		}
 		return nil, err
 	}
 
 	if !user.IsActive {
-		log.Printf("[TelegramWebAppLogin] outcome=rejected reason=inactive_user telegramId=%d userId=%s", tgUser.ID, user.ID)
+		logging.InfoCtx(ctx, "[TelegramWebAppLogin] outcome=rejected reason=inactive_user telegramId=%d userId=%s", tgUser.ID, user.ID)
 		return nil, ErrAuthInvalidCredentials
 	}
 
@@ -136,7 +137,7 @@ func (s *AuthService) LoginWithTelegramWebApp(initData string) (*LoginResponse, 
 		return nil, errors.New("生成 Token 失败")
 	}
 
-	log.Printf("[TelegramWebAppLogin] outcome=ok telegramId=%d userId=%s role=%s", tgUser.ID, user.ID, user.Role)
+	logging.InfoCtx(ctx, "[TelegramWebAppLogin] outcome=ok telegramId=%d userId=%s role=%s", tgUser.ID, user.ID, user.Role)
 	return &LoginResponse{
 		Token:                 token,
 		User:                  user,

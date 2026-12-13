@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -17,7 +18,7 @@ type redemptionCodeService interface {
 	GetRedemptionCodes(req *redemptionpkg.GetRedemptionCodesRequest) (*redemptionpkg.GetRedemptionCodesResponse, error)
 	DeleteRedemptionCode(id string) error
 	UpdateRedemptionCode(id string, req *redemptionpkg.UpdateRedemptionCodeRequest) (*models.RedemptionCode, error)
-	ValidateRegistrationCode(code string) (*models.RedemptionCode, error)
+	ValidateRegistrationCode(ctx context.Context, code string) (*models.RedemptionCode, error)
 	ValidateRenewalCode(code string) (*models.RedemptionCode, error)
 }
 
@@ -135,7 +136,7 @@ func (h *RedemptionCodeHandler) UpdateRedemptionCode(c *gin.Context) {
 
 func (h *RedemptionCodeHandler) ValidateRegistrationCode(c *gin.Context) {
 	code := c.Param("code")
-	resp, err := h.service.ValidateRegistrationCode(code)
+	resp, err := h.service.ValidateRegistrationCode(c.Request.Context(), code)
 	if err != nil {
 		switch {
 		case errors.Is(err, redemptionpkg.ErrRedemptionCodeNotFound),

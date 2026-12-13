@@ -1,6 +1,7 @@
 package email
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -58,7 +59,7 @@ func TestSendVerificationCodeRejectsRegistrationDomainBeforeAnyDBWork(t *testing
 	reader := newConfiguredStubReader(errors.New("domain blocked"))
 	service := NewEmailServiceWithConfig(reader)
 
-	err := service.SendVerificationCode("user@yahoo.com", "127.0.0.1", models.VerificationTypeRegister)
+	err := service.SendVerificationCode(context.Background(), "user@yahoo.com", "127.0.0.1", models.VerificationTypeRegister)
 	if !errors.Is(err, ErrEmailDomainNotAllowed) {
 		t.Fatalf("expected ErrEmailDomainNotAllowed, got %v", err)
 	}
@@ -85,7 +86,7 @@ func TestSendVerificationCodeRegisterPassesAllowlistDomain(t *testing.T) {
 		}
 	}()
 
-	err := service.SendVerificationCode("user@gmail.com", "127.0.0.1", models.VerificationTypeRegister)
+	err := service.SendVerificationCode(context.Background(), "user@gmail.com", "127.0.0.1", models.VerificationTypeRegister)
 	if errors.Is(err, ErrEmailDomainNotAllowed) {
 		t.Fatalf("expected allowlist allow path not to return ErrEmailDomainNotAllowed, got %v", err)
 	}
@@ -104,5 +105,5 @@ func TestSendVerificationCodeResetSkipsAllowlistHook(t *testing.T) {
 		}
 	}()
 
-	_ = service.SendVerificationCode("user@yahoo.com", "127.0.0.1", models.VerificationTypeReset)
+	_ = service.SendVerificationCode(context.Background(), "user@yahoo.com", "127.0.0.1", models.VerificationTypeReset)
 }

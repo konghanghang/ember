@@ -1,11 +1,15 @@
 package telegram
 
 import (
+	"bytes"
+	"context"
 	"errors"
+	"log"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -17,7 +21,7 @@ type stubTelegramRedeemer struct {
 	err        error
 }
 
-func (s *stubTelegramRedeemer) Redeem(userID, code string) (*TelegramRedeemResponse, error) {
+func (s *stubTelegramRedeemer) Redeem(_ context.Context, userID, code string) (*TelegramRedeemResponse, error) {
 	s.lastUserID = userID
 	s.lastCode = code
 	return s.resp, s.err
@@ -29,7 +33,7 @@ type stubTelegramSubscriber struct {
 	err        error
 }
 
-func (s *stubTelegramSubscriber) Create(userID string, req TelegramSubscriptionCommand) error {
+func (s *stubTelegramSubscriber) Create(_ context.Context, userID string, req TelegramSubscriptionCommand) error {
 	s.lastUserID = userID
 	s.lastReq = req
 	return s.err
@@ -40,7 +44,7 @@ func TestTelegramServiceRedeemForUserDelegatesToRedeemer(t *testing.T) {
 	redeemer := &stubTelegramRedeemer{resp: expected}
 	service := NewTelegramService(redeemer, &stubTelegramSubscriber{}, nil)
 
-	resp, err := service.redeemForUser("user_1", "CODE123")
+	resp, err := service.redeemForUser(context.Background(), "user_1", "CODE123")
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -57,7 +61,7 @@ func TestTelegramServiceRedeemForUserReturnsRedeemerError(t *testing.T) {
 	redeemer := &stubTelegramRedeemer{err: expectedErr}
 	service := NewTelegramService(redeemer, &stubTelegramSubscriber{}, nil)
 
-	resp, err := service.redeemForUser("user_1", "CODE123")
+	resp, err := service.redeemForUser(context.Background(), "user_1", "CODE123")
 	if !errors.Is(err, expectedErr) {
 		t.Fatalf("expected delegated error, got %v", err)
 	}
@@ -74,7 +78,7 @@ func TestTelegramServiceSubscribeForUserDelegatesToSubscriber(t *testing.T) {
 	service := NewTelegramService(&stubTelegramRedeemer{}, subscriber, nil)
 	poster := "/poster.jpg"
 
-	err := service.subscribeForUser("user_2", TelegramSubscribeRequest{
+	err := service.subscribeForUser(context.Background(), "user_2", TelegramSubscribeRequest{
 		Type:   "TV",
 		Name:   "Show",
 		TmdbID: "123",
@@ -101,7 +105,7 @@ func TestTelegramServiceSubscribeForUserAllowsBlankPosterPath(t *testing.T) {
 	subscriber := &stubTelegramSubscriber{}
 	service := NewTelegramService(&stubTelegramRedeemer{}, subscriber, nil)
 
-	err := service.subscribeForUser("user_2", TelegramSubscribeRequest{
+	err := service.subscribeForUser(context.Background(), "user_2", TelegramSubscribeRequest{
 		Type:   "MOVIE",
 		Name:   "Movie",
 		TmdbID: "456",
@@ -127,7 +131,7 @@ func TestTelegramServiceSubscribeForUserReturnsSubscriberError(t *testing.T) {
 	expectedErr := errors.New("boom")
 	service := NewTelegramService(&stubTelegramRedeemer{}, &stubTelegramSubscriber{err: expectedErr}, nil)
 
-	err := service.subscribeForUser("user_3", TelegramSubscribeRequest{
+	err := service.subscribeForUser(context.Background(), "user_3", TelegramSubscribeRequest{
 		Type:   "MOVIE",
 		Name:   "Movie",
 		TmdbID: "456",
@@ -210,7 +214,7 @@ func TestTelegramServiceRedeemByTelegramUsesInjectedLookup(t *testing.T) {
 		return &models.User{ID: "user_1"}, nil
 	}
 
-	resp, err := service.RedeemByTelegram(42, "RENEW30")
+	resp, err := service.RedeemByTelegram(context.Background(), 42, "RENEW30")
 	if err != nil {
 		t.Fatalf("expected redeem success, got %v", err)
 	}
@@ -240,7 +244,7 @@ func TestTelegramServiceRedeemByTelegramMapsLookupErrors(t *testing.T) {
 				return nil, tc.err
 			}
 
-			resp, err := service.RedeemByTelegram(42, "RENEW30")
+			resp, err := service.RedeemByTelegram(context.Background(), 42, "RENEW30")
 			if resp != nil {
 				t.Fatalf("expected nil response, got %+v", resp)
 			}
@@ -270,7 +274,7 @@ func TestTelegramServiceSubscribeByTelegramUsesInjectedLookup(t *testing.T) {
 		return &models.User{ID: "user_1"}, nil
 	}
 
-	err := service.SubscribeByTelegram(TelegramSubscribeRequest{
+	err := service.SubscribeByTelegram(context.Background(), TelegramSubscribeRequest{
 		TelegramID: 42,
 		Type:       "TV",
 		Name:       "Show",
@@ -311,7 +315,7 @@ func TestTelegramServiceSubscribeByTelegramMapsLookupErrors(t *testing.T) {
 				return nil, tc.err
 			}
 
-			err := service.SubscribeByTelegram(TelegramSubscribeRequest{
+			err := service.SubscribeByTelegram(context.Background(), TelegramSubscribeRequest{
 				TelegramID: 42,
 				Type:       "MOVIE",
 				Name:       "Movie",
@@ -417,7 +421,7 @@ func TestTelegramServiceVerifyBindUsesInjectedBindingStore(t *testing.T) {
 		return &models.User{ID: userID, Username: "ember"}, nil
 	}
 
-	result, err := service.VerifyBind(42, "123456")
+	result, err := service.VerifyBind(context.Background(), 42, "123456")
 	if err != nil {
 		t.Fatalf("expected bind success, got %v", err)
 	}
@@ -443,7 +447,15 @@ func TestTelegramServiceVerifyBindRejectsAmbiguousBindCodeBeforeMutating(t *test
 		return nil, nil
 	}
 
-	result, err := service.VerifyBind(42, "123456")
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&output)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	ctx := logging.WithTraceID(context.Background(), "duplicate-bind")
+	result, err := service.VerifyBind(ctx, 42, "fixture-bind-code")
+	if strings.Contains(output.String(), "fixture-bind-code") || !strings.Contains(output.String(), "code=[REDACTED] count=2 traceId=duplicate-bind") {
+		t.Fatal("ambiguous bind log must redact the code and preserve the request trace")
+	}
 	if !errors.Is(err, ErrTelegramBindCodeInvalid) {
 		t.Fatalf("expected ErrTelegramBindCodeInvalid, got %v", err)
 	}
@@ -465,7 +477,7 @@ func TestTelegramServiceVerifyBindRejectsOccupiedTelegramBeforeMutating(t *testi
 		return nil, nil
 	}
 
-	result, err := service.VerifyBind(42, "123456")
+	result, err := service.VerifyBind(context.Background(), 42, "123456")
 	if !errors.Is(err, ErrTelegramAlreadyBound) {
 		t.Fatalf("expected ErrTelegramAlreadyBound, got %v", err)
 	}

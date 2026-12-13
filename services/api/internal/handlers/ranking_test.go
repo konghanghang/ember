@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,19 +20,19 @@ type stubRankingService struct {
 	updateAllowlistFn func([]string, *string) (*playbackpkg.RankingLibraryAllowlistSettings, error)
 }
 
-func (s *stubRankingService) GetLatestRanking(period models.RankingPeriod) (*playbackpkg.RankingResult, error) {
+func (s *stubRankingService) GetLatestRanking(ctx context.Context, period models.RankingPeriod) (*playbackpkg.RankingResult, error) {
 	return nil, nil
 }
 
 // GenerateRanking 捕获手动入口传给业务层的周期边界，不执行持久化或通知。
-func (s *stubRankingService) GenerateRanking(period models.RankingPeriod, start, end *time.Time) error {
+func (s *stubRankingService) GenerateRanking(ctx context.Context, period models.RankingPeriod, start, end *time.Time) error {
 	if s.generateFn != nil {
 		return s.generateFn(period, start, end)
 	}
 	return nil
 }
 
-func (s *stubRankingService) PreviewRanking(period models.RankingPeriod) (*playbackpkg.RankingResult, error) {
+func (s *stubRankingService) PreviewRanking(ctx context.Context, period models.RankingPeriod) (*playbackpkg.RankingResult, error) {
 	return nil, nil
 }
 
@@ -39,14 +40,14 @@ func (s *stubRankingService) GetHistoryRanking(period models.RankingPeriod, rang
 	return nil, nil
 }
 
-func (s *stubRankingService) GetRankingLibraryAllowlist() (*playbackpkg.RankingLibraryAllowlistSettings, error) {
+func (s *stubRankingService) GetRankingLibraryAllowlist(ctx context.Context) (*playbackpkg.RankingLibraryAllowlistSettings, error) {
 	if s.getAllowlistFn == nil {
 		return nil, nil
 	}
 	return s.getAllowlistFn()
 }
 
-func (s *stubRankingService) UpdateRankingLibraryAllowlist(libraryIDs []string, updatedByUserID *string) (*playbackpkg.RankingLibraryAllowlistSettings, error) {
+func (s *stubRankingService) UpdateRankingLibraryAllowlist(ctx context.Context, libraryIDs []string, updatedByUserID *string) (*playbackpkg.RankingLibraryAllowlistSettings, error) {
 	if s.updateAllowlistFn == nil {
 		return nil, nil
 	}

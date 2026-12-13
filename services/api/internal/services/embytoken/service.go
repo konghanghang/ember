@@ -2,11 +2,11 @@ package embytoken
 
 import (
 	"context"
-	"log"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/security/tokenhash"
 	"gorm.io/gorm"
@@ -170,7 +170,7 @@ func (service *Service) RecordAuthenticationResult(ctx context.Context, input Au
 	if err != nil {
 		return AuthenticationMapping{}, err
 	}
-	log.Printf("[EmbyToken] 认证映射记录 mappingId=%s userId=%s serverId=%s", mapping.ID, user.ID, mapping.ServerID)
+	logging.InfoCtx(ctx, "[EmbyToken] 认证映射记录 mappingId=%s userId=%s serverId=%s", mapping.ID, user.ID, mapping.ServerID)
 	return mappingView(mapping), nil
 }
 

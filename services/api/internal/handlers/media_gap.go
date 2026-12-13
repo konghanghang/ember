@@ -200,7 +200,7 @@ func (h *MediaGapHandler) ScanMediaGaps(c *gin.Context) {
 		return
 	}
 
-	status, started := h.scanManager.Start(scanReq)
+	status, started := h.scanManager.Start(c.Request.Context(), scanReq)
 	httpStatus := http.StatusAccepted
 	if !started {
 		if status.Running {

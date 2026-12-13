@@ -1,6 +1,7 @@
 package policy
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 type fakeDefaultViewOrderStore struct {
@@ -98,13 +100,15 @@ func newDefaultViewOrderHarness() *defaultViewOrderHarness {
 			}, nil
 		},
 		NewClient: func() viewOrderConfigurationClient { return h.client },
-		ResolveEnabled: func(userID string, _ *string) ([]string, error) {
+		ResolveEnabled: func(_ context.Context, userID string, _ *string) ([]string, error) {
 			return h.enabled[userID], nil
 		},
 		ListTargetUsers:  func() ([]ViewOrderTargetUser, error) { return h.targets, nil },
 		CountTargetUsers: func() (int, error) { return len(h.targets), nil },
-		Run:              func(_ string, fn func()) { h.pending = append(h.pending, fn) },
-		Now:              func() time.Time { return now },
+		Run: func(ctx context.Context, _ string, fn func(context.Context)) {
+			h.pending = append(h.pending, func() { fn(context.WithoutCancel(ctx)) })
+		},
+		Now: func() time.Time { return now },
 	})
 	return h
 }
@@ -169,7 +173,7 @@ func TestSaveDefaultViewOrderRequiresExactPermutation(t *testing.T) {
 	for name, ids := range cases {
 		t.Run(name, func(t *testing.T) {
 			h := newDefaultViewOrderHarness()
-			if _, err := h.service.SaveDefaultViewOrder(ids, "admin_1"); !errors.Is(err, ErrViewOrderMismatch) {
+			if _, err := h.service.SaveDefaultViewOrder(context.Background(), ids, "admin_1"); !errors.Is(err, ErrViewOrderMismatch) {
 				t.Fatalf("expected ErrViewOrderMismatch, got %v", err)
 			}
 			if h.store.saveCalls != 0 {
@@ -179,7 +183,7 @@ func TestSaveDefaultViewOrderRequiresExactPermutation(t *testing.T) {
 	}
 
 	h := newDefaultViewOrderHarness()
-	got, err := h.service.SaveDefaultViewOrder([]string{" lib_b ", "lib_c", "lib_a"}, "admin_1")
+	got, err := h.service.SaveDefaultViewOrder(context.Background(), []string{" lib_b ", "lib_c", "lib_a"}, "admin_1")
 	if err != nil {
 		t.Fatalf("SaveDefaultViewOrder error: %v", err)
 	}
@@ -202,7 +206,7 @@ func TestPreviewApplyCountsTargetUsers(t *testing.T) {
 
 func TestStartApplyRejectsWhenNotConfigured(t *testing.T) {
 	h := newDefaultViewOrderHarness()
-	if _, err := h.service.StartApply(); !errors.Is(err, ErrDefaultViewOrderNotConfigured) {
+	if _, err := h.service.StartApply(context.Background()); !errors.Is(err, ErrDefaultViewOrderNotConfigured) {
 		t.Fatalf("expected ErrDefaultViewOrderNotConfigured, got %v", err)
 	}
 	if status := h.service.ApplyStatus(); status.Status != DefaultViewOrderStatusIdle || len(h.pending) != 0 {
@@ -215,21 +219,42 @@ func TestStartApplyRejectsWhileRunning(t *testing.T) {
 	h.store.order = []string{"lib_a"}
 	h.targets = []ViewOrderTargetUser{{ID: "u1", EmbyID: "e1"}}
 
-	status, err := h.service.StartApply()
+	status, err := h.service.StartApply(context.Background())
 	if err != nil {
 		t.Fatalf("StartApply error: %v", err)
 	}
 	if status.Status != DefaultViewOrderStatusRunning || status.Total != 1 || status.StartedAt == nil {
 		t.Fatalf("unexpected start status: %+v", status)
 	}
-	if _, err := h.service.StartApply(); !errors.Is(err, ErrDefaultViewOrderBatchRunning) {
+	if _, err := h.service.StartApply(context.Background()); !errors.Is(err, ErrDefaultViewOrderBatchRunning) {
 		t.Fatalf("expected ErrDefaultViewOrderBatchRunning, got %v", err)
 	}
-	if _, err := h.service.RetryFailed(); !errors.Is(err, ErrDefaultViewOrderBatchRunning) {
+	if _, err := h.service.RetryFailed(context.Background()); !errors.Is(err, ErrDefaultViewOrderBatchRunning) {
 		t.Fatalf("expected retry to be rejected while running, got %v", err)
 	}
 	if len(h.pending) != 1 {
 		t.Fatalf("only one batch must be scheduled, got %d", len(h.pending))
+	}
+}
+
+func TestDefaultOrderBatchKeepsTraceAfterRequestCancellation(t *testing.T) {
+	h := newDefaultViewOrderHarness()
+	h.store.order = []string{"lib_a"}
+	h.targets = []ViewOrderTargetUser{{ID: "u1", EmbyID: "e1"}}
+	var observed context.Context
+	h.service.deps.ResolveEnabled = func(ctx context.Context, _ string, _ *string) ([]string, error) {
+		observed = ctx
+		return nil, nil
+	}
+	request, cancel := context.WithCancel(logging.WithTraceID(context.Background(), "trace-apply"))
+	_, err := h.service.StartApply(request)
+	cancel()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.runPending()
+	if logging.TraceID(observed) != "trace-apply" || observed.Err() != nil {
+		t.Fatal("expected batch to retain trace without request cancellation")
 	}
 }
 
@@ -250,7 +275,7 @@ func TestApplyBatchCountsSuccessAndFailures(t *testing.T) {
 	h.client.configs["e_write"] = map[string]any{}
 	h.client.writeErrs["e_write"] = errors.New("emby 500: " + strings.Repeat("x", 1000))
 
-	if _, err := h.service.StartApply(); err != nil {
+	if _, err := h.service.StartApply(context.Background()); err != nil {
 		t.Fatalf("StartApply error: %v", err)
 	}
 	h.runPending()
@@ -289,10 +314,10 @@ func TestRetryFailedOnlyReprocessesFailedUsersWithCurrentOrder(t *testing.T) {
 	h.client.configs["e_fail"] = map[string]any{}
 	h.client.readErrs["e_fail"] = errors.New("connection refused")
 
-	if _, err := h.service.RetryFailed(); !errors.Is(err, ErrDefaultViewOrderNoFailures) {
+	if _, err := h.service.RetryFailed(context.Background()); !errors.Is(err, ErrDefaultViewOrderNoFailures) {
 		t.Fatalf("expected ErrDefaultViewOrderNoFailures before any batch, got %v", err)
 	}
-	if _, err := h.service.StartApply(); err != nil {
+	if _, err := h.service.StartApply(context.Background()); err != nil {
 		t.Fatalf("StartApply error: %v", err)
 	}
 	h.runPending()
@@ -300,7 +325,7 @@ func TestRetryFailedOnlyReprocessesFailedUsersWithCurrentOrder(t *testing.T) {
 	delete(h.client.readErrs, "e_fail")
 	delete(h.client.written, "e_ok")
 	h.store.order = []string{"lib_b", "lib_a"}
-	status, err := h.service.RetryFailed()
+	status, err := h.service.RetryFailed(context.Background())
 	if err != nil {
 		t.Fatalf("RetryFailed error: %v", err)
 	}
@@ -319,7 +344,7 @@ func TestRetryFailedOnlyReprocessesFailedUsersWithCurrentOrder(t *testing.T) {
 	if final.Failed != 0 || final.Completed != 1 || len(final.Failures) != 0 {
 		t.Fatalf("unexpected final status: %+v", final)
 	}
-	if _, err := h.service.RetryFailed(); !errors.Is(err, ErrDefaultViewOrderNoFailures) {
+	if _, err := h.service.RetryFailed(context.Background()); !errors.Is(err, ErrDefaultViewOrderNoFailures) {
 		t.Fatalf("expected no failures after successful retry, got %v", err)
 	}
 }
@@ -330,13 +355,13 @@ func TestApplyToNewUserWritesDefaultOrderAndSkipsWhenUnconfigured(t *testing.T) 
 	h.client.configs["e_new"] = map[string]any{"OrderedViews": []any{}}
 	user := ViewOrderTargetUser{ID: "u_new", EmbyID: "e_new"}
 
-	h.service.ApplyToNewUser(user)
+	h.service.ApplyToNewUser(context.Background(), user)
 	if len(h.client.written) != 0 {
 		t.Fatalf("unconfigured default order must not write")
 	}
 
 	h.store.order = []string{"lib_c", "lib_b"}
-	h.service.ApplyToNewUser(user)
+	h.service.ApplyToNewUser(context.Background(), user)
 	if got := h.client.written["e_new"]["OrderedViews"]; !reflect.DeepEqual(got, []string{"lib_b", "lib_a"}) {
 		t.Fatalf("unexpected new user order: %v", got)
 	}
@@ -347,12 +372,12 @@ func TestApplyToNewUserFailureOnlyLogs(t *testing.T) {
 	h.store.order = []string{"lib_a"}
 	h.enabled["u_new"] = []string{"lib_a"}
 
-	h.service.ApplyToNewUser(ViewOrderTargetUser{ID: "u_new", EmbyID: "e_missing"})
+	h.service.ApplyToNewUser(context.Background(), ViewOrderTargetUser{ID: "u_new", EmbyID: "e_missing"})
 	if len(h.client.written) != 0 {
 		t.Fatalf("missing configuration must not be written")
 	}
 	h.store.loadErr = errors.New("db down")
-	h.service.ApplyToNewUser(ViewOrderTargetUser{ID: "u_new", EmbyID: "e_missing"})
+	h.service.ApplyToNewUser(context.Background(), ViewOrderTargetUser{ID: "u_new", EmbyID: "e_missing"})
 }
 
 func TestDecodeDefaultViewOrder(t *testing.T) {
@@ -383,17 +408,17 @@ func TestTelegramViewOrderResolvesBoundUser(t *testing.T) {
 		return "", ErrTelegramNotBound
 	}
 
-	if _, err := svc.GetTelegramUserViewOrder(7); !errors.Is(err, ErrTelegramNotBound) {
+	if _, err := svc.GetTelegramUserViewOrder(context.Background(), 7); !errors.Is(err, ErrTelegramNotBound) {
 		t.Fatalf("expected ErrTelegramNotBound, got %v", err)
 	}
-	got, err := svc.GetTelegramUserViewOrder(42)
+	got, err := svc.GetTelegramUserViewOrder(context.Background(), 42)
 	if err != nil || !reflect.DeepEqual(viewOrderIDs(got), []string{"lib_a", "lib_b", "lib_c"}) {
 		t.Fatalf("unexpected telegram order: %+v err=%v", got, err)
 	}
-	if _, err := svc.SaveTelegramUserViewOrder(42, []string{"lib_a"}); !errors.Is(err, ErrViewOrderMismatch) {
+	if _, err := svc.SaveTelegramUserViewOrder(context.Background(), 42, []string{"lib_a"}); !errors.Is(err, ErrViewOrderMismatch) {
 		t.Fatalf("expected mismatch, got %v", err)
 	}
-	if _, err := svc.SaveTelegramUserViewOrder(42, []string{"lib_c", "lib_b", "lib_a"}); err != nil {
+	if _, err := svc.SaveTelegramUserViewOrder(context.Background(), 42, []string{"lib_c", "lib_b", "lib_a"}); err != nil {
 		t.Fatalf("SaveTelegramUserViewOrder error: %v", err)
 	}
 	if got := client.written["OrderedViews"]; !reflect.DeepEqual(got, []string{"lib_c", "lib_b", "lib_a"}) {
@@ -413,9 +438,9 @@ func TestApplyBatchPanicStillFinishesBatch(t *testing.T) {
 	h := newDefaultViewOrderHarness()
 	h.store.order = []string{"lib_a"}
 	h.targets = []ViewOrderTargetUser{{ID: "u1", EmbyID: "e1"}}
-	h.service.deps.ResolveEnabled = func(string, *string) ([]string, error) { panic("boom") }
+	h.service.deps.ResolveEnabled = func(context.Context, string, *string) ([]string, error) { panic("boom") }
 
-	if _, err := h.service.StartApply(); err != nil {
+	if _, err := h.service.StartApply(context.Background()); err != nil {
 		t.Fatalf("StartApply error: %v", err)
 	}
 	func() {
@@ -425,7 +450,7 @@ func TestApplyBatchPanicStillFinishesBatch(t *testing.T) {
 	if status := h.service.ApplyStatus(); status.Status != DefaultViewOrderStatusCompleted {
 		t.Fatalf("panicking batch must not stay running: %+v", status)
 	}
-	if _, err := h.service.StartApply(); err != nil {
+	if _, err := h.service.StartApply(context.Background()); err != nil {
 		t.Fatalf("new batch must be allowed after panic, got %v", err)
 	}
 }

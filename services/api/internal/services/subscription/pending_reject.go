@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strings"
 
 	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -22,9 +22,9 @@ type PendingRejectCompleteResult struct {
 	RejectReason   string                    `json:"rejectReason"`
 }
 
-var runSubscriptionRejectedNotifications = func(s *SubscriptionService, subscription models.Subscription) {
-	async.SafeGo("subscription.notifyRejected", func() { s.notifyRejected(subscription) })
-	async.SafeGo("subscription.syncAdminRejected", func() { s.syncAdminNotifications(subscription) })
+var runSubscriptionRejectedNotifications = func(ctx context.Context, s *SubscriptionService, subscription models.Subscription) {
+	async.SafeGoCtx(ctx, "subscription.notifyRejected", func(ctx context.Context) { s.notifyRejected(ctx, subscription) })
+	async.SafeGoCtx(ctx, "subscription.syncAdminRejected", func(ctx context.Context) { s.syncAdminNotifications(ctx, subscription) })
 }
 
 // CompletePendingReject 使用持久化 pending request 完成 Bot 拒绝流程。
@@ -111,9 +111,9 @@ func (s *SubscriptionService) CompletePendingReject(ctx context.Context, pending
 		return nil, err
 	}
 	if response != nil && response.Changed {
-		log.Printf("[Subscription] Bot 拒绝完成 pendingRequestId=%s subscriptionId=%s adminUserId=%s",
+		logging.InfoCtx(ctx, "[Subscription] Bot 拒绝完成 pendingRequestId=%s subscriptionId=%s adminUserId=%s",
 			pendingRequestID, response.SubscriptionID, adminUserID)
-		runSubscriptionRejectedNotifications(s, completed)
+		runSubscriptionRejectedNotifications(ctx, s, completed)
 	}
 	return response, nil
 }

@@ -23,14 +23,14 @@ func TestRapidUploadUsesOperationObservation(t *testing.T) {
 			var output bytes.Buffer
 			previousOutput, previousDebug := log.Writer(), logging.DebugEnabled()
 			log.SetOutput(&output)
-			_ = logging.ApplyLevel("debug")
+			_ = logging.ApplyLevel(t.Context(), "debug")
 			t.Cleanup(func() {
 				log.SetOutput(previousOutput)
 				level := "info"
 				if previousDebug {
 					level = "debug"
 				}
-				_ = logging.ApplyLevel(level)
+				_ = logging.ApplyLevel(t.Context(), level)
 			})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()

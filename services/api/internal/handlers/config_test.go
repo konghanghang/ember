@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -26,7 +27,7 @@ func (s *stubConfigService) List() ([]configpkg.ConfigItem, error) {
 	return s.listFn()
 }
 
-func (s *stubConfigService) Update(key string, req configpkg.UpdateConfigRequest, updatedByUserID string) (*configpkg.ConfigItem, error) {
+func (s *stubConfigService) Update(ctx context.Context, key string, req configpkg.UpdateConfigRequest, updatedByUserID string) (*configpkg.ConfigItem, error) {
 	if s.updateFn == nil {
 		return nil, nil
 	}

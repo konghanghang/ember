@@ -3,11 +3,11 @@ package mediagap
 import (
 	"context"
 	"fmt"
-	"log"
 	"slices"
 	"strings"
 
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -56,9 +56,9 @@ func (s *Service) DeleteClosedGaps(ctx context.Context, ids []string) (int64, er
 		return nil
 	})
 	if err != nil {
-		log.Printf("[MediaGap] 删除工单未完成 count=%d firstId=%s err=%v", len(unique), unique[0], err)
+		logging.InfoCtx(ctx, "[MediaGap] 删除工单未完成 count=%d firstId=%s err=%v", len(unique), unique[0], err)
 		return 0, err
 	}
-	log.Printf("[MediaGap] 已删除收口工单 count=%d ids=%v", len(unique), unique)
+	logging.InfoCtx(ctx, "[MediaGap] 已删除收口工单 count=%d ids=%v", len(unique), unique)
 	return int64(len(unique)), nil
 }

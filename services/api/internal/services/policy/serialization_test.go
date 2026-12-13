@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	"gorm.io/driver/postgres"
@@ -33,8 +34,8 @@ func TestApplyEffectiveUserPolicySerializesAcrossServicesAndReloadsUserState(t *
 	expectEffectivePolicySync(mock, "user_1", "emby_1", "VIP_A", &renewedAt, false, false)
 
 	errs := make(chan error, 2)
-	go func() { errs <- serviceA.ApplyEffectiveUserPolicy("user_1", "renewal_race_a") }()
-	go func() { errs <- serviceB.ApplyEffectiveUserPolicy("user_1", "renewal_race_b") }()
+	go func() { errs <- serviceA.ApplyEffectiveUserPolicy(context.Background(), "user_1", "renewal_race_a") }()
+	go func() { errs <- serviceB.ApplyEffectiveUserPolicy(context.Background(), "user_1", "renewal_race_b") }()
 
 	locker.releaseNext()
 	locker.releaseNext()
@@ -69,8 +70,8 @@ func TestApplyEffectiveUserPolicySerializesRenewedFirstOrder(t *testing.T) {
 	expectEffectivePolicySync(mock, "user_1", "emby_1", "VIP_A", &renewedAt, false, false)
 
 	errs := make(chan error, 2)
-	go func() { errs <- serviceB.ApplyEffectiveUserPolicy("user_1", "renewal_race_b") }()
-	go func() { errs <- serviceA.ApplyEffectiveUserPolicy("user_1", "renewal_race_a") }()
+	go func() { errs <- serviceB.ApplyEffectiveUserPolicy(context.Background(), "user_1", "renewal_race_b") }()
+	go func() { errs <- serviceA.ApplyEffectiveUserPolicy(context.Background(), "user_1", "renewal_race_a") }()
 
 	locker.releaseNext()
 	locker.releaseNext()
@@ -285,7 +286,7 @@ func TestApplyEffectiveUserPolicyRevokesTokensInsideSerializedSync(t *testing.T)
 	expiredAt := time.Now().UTC().Add(-time.Hour)
 	expectEffectivePolicySync(mock, "user_1", "emby_1", "VIP_A", &expiredAt, true, true)
 
-	if err := service.ApplyEffectiveUserPolicy("user_1", "expired_user_check"); err != nil {
+	if err := service.ApplyEffectiveUserPolicy(context.Background(), "user_1", "expired_user_check"); err != nil {
 		t.Fatalf("ApplyEffectiveUserPolicy() error = %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -313,7 +314,7 @@ func TestApplyEffectiveUserPolicyPassesBoundedContextToTokenRevoker(t *testing.T
 	expiredAt := time.Now().UTC().Add(-time.Hour)
 	expectEffectivePolicySync(mock, "user_1", "emby_1", "VIP_A", &expiredAt, true, false)
 
-	if err := service.ApplyEffectiveUserPolicy("user_1", "expired_user_check"); err != nil {
+	if err := service.ApplyEffectiveUserPolicy(context.Background(), "user_1", "expired_user_check"); err != nil {
 		t.Fatalf("ApplyEffectiveUserPolicy() error = %v", err)
 	}
 	if _, ok := revokerCtx.Deadline(); !ok {
@@ -332,8 +333,13 @@ func TestApplyEffectiveUserPolicyPassesBoundedProductionContextToLocker(t *testi
 	service := NewServiceWithDB(database, &recordingPolicyClient{})
 	service.syncLocker = locker
 
-	if err := service.ApplyEffectiveUserPolicy("user_1", "deadline_check"); err != nil {
+	request, cancel := context.WithCancel(logging.WithTraceID(context.Background(), "trace-lock"))
+	cancel()
+	if err := service.ApplyEffectiveUserPolicy(request, "user_1", "deadline_check"); err != nil {
 		t.Fatalf("ApplyEffectiveUserPolicy() error = %v", err)
+	}
+	if logging.TraceID(locker.ctx) != "trace-lock" || locker.canceled {
+		t.Fatal("expected lock to inherit trace ID but keep the database cancellation policy")
 	}
 	deadline, ok := locker.ctx.Deadline()
 	if !ok {
@@ -511,12 +517,14 @@ func (passthroughPolicyLocker) WithUserLock(ctx context.Context, database *gorm.
 }
 
 type capturingPolicyLocker struct {
-	ctx context.Context
+	canceled bool
+	ctx      context.Context
 }
 
 // WithUserLock records the production context without executing the sync body.
 func (locker *capturingPolicyLocker) WithUserLock(ctx context.Context, _ *gorm.DB, _ string, _ string, _ func(*gorm.DB) error) error {
 	locker.ctx = ctx
+	locker.canceled = ctx.Err() != nil
 	return nil
 }
 

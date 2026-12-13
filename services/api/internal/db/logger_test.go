@@ -33,8 +33,8 @@ func TestNewGORMLoggerSuppressesBoundValues(t *testing.T) {
 
 func TestNewGORMLoggerMapsProjectLevel(t *testing.T) {
 	ctx := context.Background()
-	t.Cleanup(func() { _ = logpkg.ApplyLevel("info") })
-	if err := logpkg.ApplyLevel("info"); err != nil {
+	t.Cleanup(func() { _ = logpkg.ApplyLevel(t.Context(), "info") })
+	if err := logpkg.ApplyLevel(t.Context(), "info"); err != nil {
 		t.Fatalf("ApplyLevel(info) error=%v", err)
 	}
 	var output bytes.Buffer
@@ -45,7 +45,7 @@ func TestNewGORMLoggerMapsProjectLevel(t *testing.T) {
 		t.Fatalf("info level emitted GORM info: %q", output.String())
 	}
 
-	if err := logpkg.ApplyLevel("debug"); err != nil {
+	if err := logpkg.ApplyLevel(t.Context(), "debug"); err != nil {
 		t.Fatalf("ApplyLevel(debug) error=%v", err)
 	}
 	logger.Info(ctx, "debug SQL visible")

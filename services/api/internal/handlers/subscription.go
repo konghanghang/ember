@@ -15,20 +15,20 @@ import (
 )
 
 type subscriptionHandlerService interface {
-	CreateSubscriptionWithResult(userID string, req subscriptionpkg.CreateSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error)
-	ResubmitSubscriptionWithResult(userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error)
-	CheckExisting(req subscriptionpkg.CheckExistingRequest) (*subscriptionpkg.CheckExistingResponse, error)
+	CreateSubscriptionWithResult(ctx context.Context, userID string, req subscriptionpkg.CreateSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error)
+	ResubmitSubscriptionWithResult(ctx context.Context, userID, subscriptionID string, req subscriptionpkg.ResubmitSubscriptionRequest) (*subscriptionpkg.CreateSubscriptionResult, error)
+	CheckExisting(ctx context.Context, req subscriptionpkg.CheckExistingRequest) (*subscriptionpkg.CheckExistingResponse, error)
 	GetUserSubscriptions(userID string) ([]models.Subscription, error)
 	GetUserSubscriptionsPaginated(userID string, status *models.SubscriptionStatus, page, pageSize int) (*subscriptionpkg.GetAllSubscriptionsResponse, error)
-	DeleteSubscription(subscriptionID, userID string) error
+	DeleteSubscription(ctx context.Context, subscriptionID, userID string) error
 	GetAllSubscriptions(status *models.SubscriptionStatus, page, pageSize int) (*subscriptionpkg.GetAllSubscriptionsResponse, error)
-	ApproveSubscription(subscriptionID string) error
-	RejectSubscription(subscriptionID, reason string) error
+	ApproveSubscription(ctx context.Context, subscriptionID string) error
+	RejectSubscription(ctx context.Context, subscriptionID, reason string) error
 	CompletePendingReject(ctx context.Context, pendingRequestID string, chatID int64, adminUserID, reason string) (*subscriptionpkg.PendingRejectCompleteResult, error)
-	MarkSubscriptionIngestedAsAdmin(subscriptionID string) error
-	RedispatchSubscription(subscriptionID string) error
-	ManualSearchSubscription(subscriptionID string, req subscriptionpkg.ManualSearchRequest) (*subscriptionpkg.ManualSearchResult, error)
-	ManualDispatchSubscription(subscriptionID string, req subscriptionpkg.ManualDispatchRequest) (*subscriptionpkg.ManualDispatchResult, error)
+	MarkSubscriptionIngestedAsAdmin(ctx context.Context, subscriptionID string) error
+	RedispatchSubscription(ctx context.Context, subscriptionID string) error
+	ManualSearchSubscription(ctx context.Context, subscriptionID string, req subscriptionpkg.ManualSearchRequest) (*subscriptionpkg.ManualSearchResult, error)
+	ManualDispatchSubscription(ctx context.Context, subscriptionID string, req subscriptionpkg.ManualDispatchRequest) (*subscriptionpkg.ManualDispatchResult, error)
 	DeleteSubscriptionAsAdmin(subscriptionID string) error
 }
 
@@ -80,7 +80,7 @@ func (h *SubscriptionHandler) CreateSubscription(c *gin.Context) {
 	}
 
 	// 创建订阅
-	result, err := h.service.CreateSubscriptionWithResult(userID.(string), req)
+	result, err := h.service.CreateSubscriptionWithResult(c.Request.Context(), userID.(string), req)
 	if err != nil {
 		if errors.Is(err, subscriptionpkg.ErrSubscriptionDuplicated) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -136,7 +136,7 @@ func (h *SubscriptionHandler) ResubmitSubscription(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.ResubmitSubscriptionWithResult(userID.(string), subscriptionID, req)
+	result, err := h.service.ResubmitSubscriptionWithResult(c.Request.Context(), userID.(string), subscriptionID, req)
 	if err != nil {
 		if errors.Is(err, subscriptionpkg.ErrSubscriptionDuplicated) {
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -190,7 +190,7 @@ func (h *SubscriptionHandler) CheckExisting(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.CheckExisting(req)
+	result, err := h.service.CheckExisting(c.Request.Context(), req)
 	if err != nil {
 		if errors.Is(err, subscriptionpkg.ErrSubscriptionInvalidSeason) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -285,7 +285,7 @@ func (h *SubscriptionHandler) DeleteSubscription(c *gin.Context) {
 	}
 
 	// 删除订阅
-	if err := h.service.DeleteSubscription(subscriptionID, userID.(string)); err != nil {
+	if err := h.service.DeleteSubscription(c.Request.Context(), subscriptionID, userID.(string)); err != nil {
 		switch {
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionStateConflict):
 			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -345,7 +345,7 @@ func (h *SubscriptionHandler) ApproveSubscription(c *gin.Context) {
 	}
 
 	// 批准订阅
-	if err := h.service.ApproveSubscription(subscriptionID); err != nil {
+	if err := h.service.ApproveSubscription(c.Request.Context(), subscriptionID); err != nil {
 		switch {
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -379,7 +379,7 @@ func (h *SubscriptionHandler) RejectSubscription(c *gin.Context) {
 	}
 
 	// 拒绝订阅
-	if err := h.service.RejectSubscription(subscriptionID, req.Reason); err != nil {
+	if err := h.service.RejectSubscription(c.Request.Context(), subscriptionID, req.Reason); err != nil {
 		switch {
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -434,7 +434,7 @@ func (h *SubscriptionHandler) MarkSubscriptionIngested(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.MarkSubscriptionIngestedAsAdmin(subscriptionID); err != nil {
+	if err := h.service.MarkSubscriptionIngestedAsAdmin(c.Request.Context(), subscriptionID); err != nil {
 		if errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -463,7 +463,7 @@ func (h *SubscriptionHandler) RedispatchSubscription(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.RedispatchSubscription(subscriptionID); err != nil {
+	if err := h.service.RedispatchSubscription(c.Request.Context(), subscriptionID); err != nil {
 		switch {
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -495,7 +495,7 @@ func (h *SubscriptionHandler) ManualSearchSubscription(c *gin.Context) {
 		}
 	}
 
-	result, err := h.service.ManualSearchSubscription(subscriptionID, req)
+	result, err := h.service.ManualSearchSubscription(c.Request.Context(), subscriptionID, req)
 	if err != nil {
 		switch {
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
@@ -529,7 +529,7 @@ func (h *SubscriptionHandler) ManualDispatchSubscription(c *gin.Context) {
 		return
 	}
 
-	result, err := h.service.ManualDispatchSubscription(subscriptionID, req)
+	result, err := h.service.ManualDispatchSubscription(c.Request.Context(), subscriptionID, req)
 	if err != nil {
 		switch {
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):

@@ -1,6 +1,8 @@
 package user
 
 import (
+	"context"
+
 	"errors"
 	"strings"
 	"testing"
@@ -26,7 +28,7 @@ func TestCreateUserByAdmin(t *testing.T) {
 			getPlanGroupByKey:  getPlanGroup,
 		}
 
-		_, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+		_, err := service.CreateUserByAdmin(context.Background(), &AdminCreateUserRequest{
 			Username:    "ember",
 			Email:       "ember@example.com",
 			Password:    "secret123",
@@ -50,7 +52,7 @@ func TestCreateUserByAdmin(t *testing.T) {
 			newEmbyClient:     func() embyClient { return client },
 		}
 
-		_, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+		_, err := service.CreateUserByAdmin(context.Background(), &AdminCreateUserRequest{
 			Username:    "ember",
 			Email:       "ember@example.com",
 			Password:    "secret123",
@@ -76,14 +78,14 @@ func TestCreateUserByAdmin(t *testing.T) {
 			findUserByEmail:    notFoundUserByEmail,
 			getPlanGroupByKey:  getPlanGroup,
 			newEmbyClient:      func() embyClient { return client },
-			createUser: func(user *models.User) error {
+			createUser: func(_ context.Context, user *models.User) error {
 				createdCopy := *user
 				createdUser = &createdCopy
 				return nil
 			},
 		}
 
-		resp, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+		resp, err := service.CreateUserByAdmin(context.Background(), &AdminCreateUserRequest{
 			Username:    "ember",
 			Email:       "ember@example.com",
 			Password:    "secret123",
@@ -124,13 +126,13 @@ func TestCreateUserByAdmin(t *testing.T) {
 			findUserByEmail:    notFoundUserByEmail,
 			getPlanGroupByKey:  getPlanGroup,
 			newEmbyClient:      func() embyClient { return client },
-			createUser: func(user *models.User) error {
+			createUser: func(_ context.Context, user *models.User) error {
 				persisted = true
 				return nil
 			},
 		}
 
-		_, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+		_, err := service.CreateUserByAdmin(context.Background(), &AdminCreateUserRequest{
 			Username:    "ember",
 			Email:       "ember@example.com",
 			Password:    "secret123",
@@ -157,12 +159,12 @@ func TestCreateUserByAdmin(t *testing.T) {
 			findUserByEmail:    notFoundUserByEmail,
 			getPlanGroupByKey:  getPlanGroup,
 			newEmbyClient:      func() embyClient { return client },
-			createUser: func(user *models.User) error {
+			createUser: func(_ context.Context, user *models.User) error {
 				return errors.New("boom")
 			},
 		}
 
-		_, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+		_, err := service.CreateUserByAdmin(context.Background(), &AdminCreateUserRequest{
 			Username:    "ember",
 			Email:       "ember@example.com",
 			Password:    "secret123",
@@ -186,22 +188,22 @@ func TestCreateUserByAdmin(t *testing.T) {
 			findUserByEmail:    notFoundUserByEmail,
 			getPlanGroupByKey:  getPlanGroup,
 			newEmbyClient:      func() embyClient { return client },
-			createUser: func(user *models.User) error {
+			createUser: func(_ context.Context, user *models.User) error {
 				user.ID = "user_3"
 				return nil
 			},
 			findUserByID: func(string) (*models.User, error) { return &models.User{ID: "user_3"}, nil },
-			applyPolicy: func(string, string) error {
+			applyPolicy: func(context.Context, string, string) error {
 				steps = append(steps, "policy")
 				return nil
 			},
-			applyDefaultViewOrder: func(user *models.User) {
+			applyDefaultViewOrder: func(_ context.Context, user *models.User) {
 				steps = append(steps, "view_order")
 				hooked = user
 			},
 		}
 
-		resp, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+		resp, err := service.CreateUserByAdmin(context.Background(), &AdminCreateUserRequest{
 			Username:    "ember",
 			Email:       "ember@example.com",
 			Password:    "secret123",
@@ -230,11 +232,11 @@ func TestCreateUserByAdmin(t *testing.T) {
 			findUserByEmail:       notFoundUserByEmail,
 			getPlanGroupByKey:     getPlanGroup,
 			newEmbyClient:         func() embyClient { return client },
-			createUser:            func(*models.User) error { return errors.New("boom") },
-			applyDefaultViewOrder: func(*models.User) { hooked = true },
+			createUser:            func(context.Context, *models.User) error { return errors.New("boom") },
+			applyDefaultViewOrder: func(context.Context, *models.User) { hooked = true },
 		}
 
-		if _, err := service.CreateUserByAdmin(&AdminCreateUserRequest{
+		if _, err := service.CreateUserByAdmin(context.Background(), &AdminCreateUserRequest{
 			Username:    "ember",
 			Email:       "ember@example.com",
 			Password:    "secret123",

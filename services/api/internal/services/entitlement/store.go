@@ -1,11 +1,12 @@
 package entitlement
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -41,7 +42,7 @@ func Ranks(tx *gorm.DB) (map[string]int, error) {
 
 // GrantLocked grants an immutable bundle under a user row lock owned by the caller's transaction.
 // The event key makes replay harmless; external side effects must run only after commit.
-func GrantLocked(tx *gorm.DB, user *models.User, benefits []Benefit, sourceKey, actor string, at time.Time, loc *time.Location) error {
+func GrantLocked(ctx context.Context, tx *gorm.DB, user *models.User, benefits []Benefit, sourceKey, actor string, at time.Time, loc *time.Location) error {
 	if sourceKey == "" || actor == "" {
 		return errors.New("权益来源与操作人不能为空")
 	}
@@ -93,7 +94,7 @@ func GrantLocked(tx *gorm.DB, user *models.User, benefits []Benefit, sourceKey, 
 	if err != nil {
 		return err
 	}
-	return saveLocked(tx, user, before, after, ranks, sourceKey, actor, "grant", at)
+	return saveLocked(ctx, tx, user, before, after, ranks, sourceKey, actor, "grant", at)
 }
 
 // missingRank detects undefined ordering before evaluating a grant.
@@ -112,7 +113,7 @@ func missingRank(owned []Holding, benefits []Benefit, ranks map[string]int) bool
 }
 
 // saveLocked persists grants, their audit and the selected group atomically in the caller's transaction.
-func saveLocked(tx *gorm.DB, user *models.User, before, after []Holding, ranks map[string]int, key, actor, reason string, at time.Time) error {
+func saveLocked(ctx context.Context, tx *gorm.DB, user *models.User, before, after []Holding, ranks map[string]int, key, actor, reason string, at time.Time) error {
 	if err := tx.Where("user_id = ?", user.ID).Delete(&models.UserEntitlement{}).Error; err != nil {
 		return err
 	}
@@ -135,7 +136,7 @@ func saveLocked(tx *gorm.DB, user *models.User, before, after []Holding, ranks m
 	}
 	_, err = projectLocked(tx, user, after, ranks, at)
 	if err == nil {
-		log.Printf("[Entitlement] 权益已写入事务 userId=%s reason=%s groupCount=%d", user.ID, reason, len(after))
+		logging.InfoCtx(ctx, "[Entitlement] 权益已写入事务 userId=%s reason=%s groupCount=%d", user.ID, reason, len(after))
 	}
 	return err
 }
@@ -230,7 +231,7 @@ func sameTime(a, b *time.Time) bool {
 }
 
 // AdjustLocked persists one explicit administrator adjustment under the caller's user lock.
-func AdjustLocked(tx *gorm.DB, user *models.User, target Holding, revoke bool, key, actor string, at time.Time) error {
+func AdjustLocked(ctx context.Context, tx *gorm.DB, user *models.User, target Holding, revoke bool, key, actor string, at time.Time) error {
 	if key == "" || actor == "" {
 		return errors.New("权益来源与操作人不能为空")
 	}
@@ -273,7 +274,7 @@ func AdjustLocked(tx *gorm.DB, user *models.User, target Holding, revoke bool, k
 	if revoke {
 		reason = "admin_revoke"
 	}
-	return saveLocked(tx, user, before, after, ranks, key, actor, reason, at)
+	return saveLocked(ctx, tx, user, before, after, ranks, key, actor, reason, at)
 }
 
 // ValidateCatalog 校验所有分组均已配置互不重复的非负权益等级，未就绪时禁止新购。

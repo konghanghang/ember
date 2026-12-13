@@ -34,7 +34,7 @@ func TestAdminGroupOnlyEditDoesNotTouchEntitlements(t *testing.T) {
 				WithArgs(target, sqlmock.AnyArg(), "admin_1").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectCommit()
 			expectAdminGroupUserView(mock, target, expiry, "admin@example.com", false)
-			service := &UserService{applyPolicy: func(string, string) error {
+			service := &UserService{applyPolicy: func(context.Context, string, string) error {
 				t.Fatal("administrator group edit must not synchronize Emby Policy")
 				return nil
 			}}
@@ -71,7 +71,10 @@ func TestAdminGroupEditWithProfileChanges(t *testing.T) {
 	expectAdminGroupUserView(mock, target, expiry, email, active)
 	revoked := 0
 	service := &UserService{
-		applyPolicy: func(string, string) error { t.Fatal("administrator must not synchronize Policy"); return nil },
+		applyPolicy: func(context.Context, string, string) error {
+			t.Fatal("administrator must not synchronize Policy")
+			return nil
+		},
 		revokeUserTokens: func(_ context.Context, id string, reason embytokenpkg.RevokeReason, actor string) (int64, error) {
 			if id != "admin_1" || reason != embytokenpkg.RevokeReasonSecurityRevoke || actor != "operator_1" {
 				t.Fatalf("unexpected revoke context: %s %s %s", id, reason, actor)

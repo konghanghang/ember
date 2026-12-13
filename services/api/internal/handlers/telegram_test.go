@@ -46,7 +46,7 @@ func (s *stubTelegramService) Unbind(userID string) error {
 	return s.unbindFn(userID)
 }
 
-func (s *stubTelegramService) VerifyBind(telegramID int64, code string) (*telegrampkg.BindResult, error) {
+func (s *stubTelegramService) VerifyBind(ctx context.Context, telegramID int64, code string) (*telegrampkg.BindResult, error) {
 	if s.verifyBindFn == nil {
 		return nil, nil
 	}
@@ -57,7 +57,7 @@ func (s *stubTelegramService) GetAccountInfo(telegramID int64) (*telegrampkg.Acc
 	return nil, nil
 }
 
-func (s *stubTelegramService) RedeemByTelegram(telegramID int64, code string) (*telegrampkg.TelegramRedeemResponse, error) {
+func (s *stubTelegramService) RedeemByTelegram(ctx context.Context, telegramID int64, code string) (*telegrampkg.TelegramRedeemResponse, error) {
 	return nil, nil
 }
 
@@ -65,7 +65,7 @@ func (s *stubTelegramService) ResetPassword(telegramID int64, newPassword string
 	return nil
 }
 
-func (s *stubTelegramService) SubscribeByTelegram(req telegrampkg.TelegramSubscribeRequest) error {
+func (s *stubTelegramService) SubscribeByTelegram(ctx context.Context, req telegrampkg.TelegramSubscribeRequest) error {
 	if s.subscribeByTelegramFn == nil {
 		return nil
 	}

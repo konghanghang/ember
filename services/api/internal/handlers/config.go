@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
@@ -11,7 +12,7 @@ import (
 
 type configService interface {
 	List() ([]configpkg.ConfigItem, error)
-	Update(key string, req configpkg.UpdateConfigRequest, updatedByUserID string) (*configpkg.ConfigItem, error)
+	Update(ctx context.Context, key string, req configpkg.UpdateConfigRequest, updatedByUserID string) (*configpkg.ConfigItem, error)
 	TestGroup(group string) (*configpkg.ConfigGroupTestResult, error)
 }
 
@@ -47,7 +48,7 @@ func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 	userID, _ := c.Get("userID")
 	updatedByUserID, _ := userID.(string)
 
-	item, err := h.service.Update(key, req, updatedByUserID)
+	item, err := h.service.Update(c.Request.Context(), key, req, updatedByUserID)
 	if err != nil {
 		switch {
 		case errors.Is(err, configpkg.ErrConfigNotFound):

@@ -519,7 +519,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 
 - `CreateSubscription(userID, type, name, tmdbId, season)` — 提交前强校验用户 `embyId` 非空，且显式读取并按 `resourceAccessGranted && !EmbyAccessDisabled` 判定资源可用；新建与重新提交共用此查询，不按请求时钟重算过期，也不依赖 `embyDisabled` 缓存；随后在事务内同时串行化“同资源活跃唯一”和“用户当天自动通过额度”两类约束。命中所属 `PlanGroup.subscriptionAutoApproveDailyLimit` 时直接写 `APPROVED + reviewedAt + reviewSource='AUTO_QUOTA'` 并异步下发 MoviePilot，只向管理员发送只读通知；超额时继续写 `PENDING` 并走现有待审批通知。命中已有活跃订阅返回 `AlreadyExists=true` 幂等成功（不再 409）
 - `ResubmitSubscription(userID, rejectedSubscriptionID, note)` — 同上资格校验、幂等保护和自动通过额度判断；新记录写入 `retryFromId`，原记录保持 `REJECTED`
-- `ApproveSubscription(id)` — **批次 2 改原子状态转移**：`UPDATE WHERE status='PENDING'`，`RowsAffected=0` 返回 `ErrSubscriptionStateConflict` → handler 映射 409。MoviePilot 调用从同步路径剥离到 commit 后 `async.SafeGo("subscription.dispatchMoviePilot", ...)`，失败仅写 `mpError`，状态保持 APPROVED；状态更新成功后异步同步所有已落库的 Telegram 管理员审批消息并移除按钮
+- `ApproveSubscription(ctx, id)` — **批次 2 改原子状态转移**：`UPDATE WHERE status='PENDING'`，`RowsAffected=0` 返回 `ErrSubscriptionStateConflict` → handler 映射 409。MoviePilot 调用从同步路径剥离到 commit 后 `async.SafeGoCtx(ctx, "subscription.dispatchMoviePilot", ...)`，失败仅写 `mpError`，状态保持 APPROVED；状态更新成功后异步同步所有已落库的 Telegram 管理员审批消息并移除按钮
 - `RejectSubscription(id, reason)` — 同样原子状态转移，`RowsAffected=0` 返回 `ErrSubscriptionStateConflict`；状态更新成功后异步同步所有已落库的 Telegram 管理员审批消息并移除按钮
 - `RedispatchSubscription(id)` — **批次 2 新增**：管理员手动重试 MoviePilot 调用，仅在 `status='APPROVED'` 且 `mpError != nil` 时允许；状态保持 APPROVED；mpError 由本次结果覆盖。路由 `PUT /api/v1/admin/subscriptions/:id/redispatch`
 - `ManualSearchSubscription(id, season?)` — 管理员手动补偿搜索，仅允许 `APPROVED` 订阅；电影按 `tmdbId + movie` 搜索，单季剧按订阅季号搜索，整剧订阅 (`season=0`) 必须显式提交季号。路由 `POST /api/v1/admin/subscriptions/:id/manual-search`
@@ -692,7 +692,7 @@ Stripe 一次性支付流程管理。
 
 - 全局默认顺序存于 `settings` 表键 `emby_default_view_order`（媒体库 `Guid` 的 JSON 数组），不注册进设置中心；缺失或空数组视为未配置，无表结构变更。
 - 管理端读取时列出 Emby 当前全部媒体库：已保存顺序在前，未列入的库按现有媒体库接口的名称排序追加，已删除的库自动丢弃；保存要求提交当前全部库的完整排列，否则 `400`。
-- 新用户：后台创建在 `syncEmbyPolicy` 之后、自助注册在 `persistRegisteredUser` 之后，以 `async.SafeGo` 异步写入；可见库按数据库 `resolveEnabledLibraryIDs` 计算，顺序为默认顺序中的可见库再追加其余可见库，只替换 `OrderedViews` 后整体回写。未配置跳过，失败只记日志，不影响创建结果。
+- 新用户：后台创建在 `syncEmbyPolicy` 之后、自助注册在 `persistRegisteredUser` 之后，以 `async.SafeGoCtx` 异步写入；可见库按数据库 `resolveEnabledLibraryIDs` 计算，顺序为默认顺序中的可见库再追加其余可见库，只替换 `OrderedViews` 后整体回写。未配置跳过，失败只记日志，不影响创建结果。
 - 批量应用：目标为 `role=user` 且已绑定 `emby_id` 的用户（含禁用与过期），快照默认顺序与用户后串行写入，不并发访问 Emby；状态只保存在进程内存（`completed` 为已处理数，含失败），重启后丢失，进程内互斥只在单个 API 实例内有效。重试只处理上次失败用户并使用当前默认顺序。
 - Bot 通过 Internal API 按 `telegramId` 复用 `ViewOrderService` 读写用户自己的顺序。
 
@@ -1010,15 +1010,16 @@ Telegram 账号绑定与 Bot 自助能力服务。
 
 ### 6.3 日志链路 traceId
 
-API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，按批次迁移，进度见 [日志链路 traceId 方案](./plan/architecture/request-trace-id.md)。Playback Gateway 沿用自己的进程内 `requestId`，不接入。
+API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度见 [日志链路 traceId 方案](./plan/architecture/request-trace-id.md)。Playback Gateway 沿用自己的进程内 `requestId`，不接入。
 
 - **产生**：API 全局中间件为每个请求生成 16 位小写十六进制 traceId，写入请求上下文，并在所有响应（含错误与 panic 后的 500）的 `X-Request-Id` 头返回。请求自带的 `X-Request-Id` 一律不采用
 - **跨服务**：只有通过 `InternalAuth` 的 Internal API 请求才采用调用方传入的 `X-Request-Id`（需匹配 `^[A-Za-z0-9._-]{1,64}$`，否则沿用已生成的值）；API 回调 Bot 时由 BotNotifier 发送当前 traceId
-- **日志格式**：`logging.InfoCtx` / `DebugCtx` 在日志首行末尾追加 ` traceId=<id>`，上下文没有 traceId 时不追加；尚未迁移的 `log.Printf` 调用不带该字段
+- **日志格式**：`logging.InfoCtx` / `DebugCtx` 在日志首行末尾追加 ` traceId=<id>`，上下文没有 traceId 时不追加；进程初始化、关闭、GORM SQL 和第三方库自身的日志不要求附加该字段
 - **访问日志与 panic**：三类访问日志（失败 / 慢请求 / Debug）都带 traceId；panic 时 gin 原有记录不变，另有一行 `code=request_panic` 带 traceId，用于定位到该 panic 记录
 - **异步任务**：`async.SafeGoCtx` 派生的 goroutine 继承 traceId，不继承请求的取消与超时
-- **定时任务**：每次触发生成独立的 traceId，随 `ctx` 传给下层
-- **防回退**：`internal/logging/usage_check_test.go` 禁止待迁移名单之外的目录新增不带上下文的日志调用
+- **定时任务**：每轮执行生成独立的 traceId，业务处理与任务 panic 使用同一标识。因防重入而跳过的调度事件独立记录
+- **共享与合并**：115 合并请求沿用首个发起者的标识，账号告警继承触发方标识，日历校正按非空批次生成独立标识
+- **防回退**：`internal/logging/usage_check_test.go` 检查业务代码直接调用的无上下文日志和 `context.TODO()`，仅豁免日志包、Playback Gateway 和指定生命周期函数
 
 ---
 

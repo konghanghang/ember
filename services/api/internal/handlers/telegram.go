@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"regexp"
@@ -20,12 +21,12 @@ import (
 type telegramHandlerService interface {
 	GenerateBindCode(userID string) (string, time.Time, error)
 	Unbind(userID string) error
-	VerifyBind(telegramID int64, code string) (*telegrampkg.BindResult, error)
+	VerifyBind(ctx context.Context, telegramID int64, code string) (*telegrampkg.BindResult, error)
 	BindByWebApp(userID string, telegramID int64) (*telegrampkg.BindResult, error)
 	GetAccountInfo(telegramID int64) (*telegrampkg.AccountInfoResponse, error)
-	RedeemByTelegram(telegramID int64, code string) (*telegrampkg.TelegramRedeemResponse, error)
+	RedeemByTelegram(ctx context.Context, telegramID int64, code string) (*telegrampkg.TelegramRedeemResponse, error)
 	ResetPassword(telegramID int64, newPassword string) error
-	SubscribeByTelegram(req telegrampkg.TelegramSubscribeRequest) error
+	SubscribeByTelegram(ctx context.Context, req telegrampkg.TelegramSubscribeRequest) error
 }
 
 type TelegramHandler struct {
@@ -199,12 +200,12 @@ func (h *TelegramHandler) VerifyBind(c *gin.Context) {
 	// 绑定码只有 6 位数字：按 Telegram 账号限制试错次数，系统故障不计数，绑定成功清零。
 	failureKey := authFailureTelegramKey(req.TelegramID)
 	subject := "telegramId=" + strconv.FormatInt(req.TelegramID, 10)
-	if wait, ok := h.bindFailureLimiter.reserve(failureKey, subject); !ok {
+	if wait, ok := h.bindFailureLimiter.reserve(c.Request.Context(), failureKey, subject); !ok {
 		respondTooManyAttempts(c, wait)
 		return
 	}
 
-	result, err := h.telegramService.VerifyBind(req.TelegramID, req.Code)
+	result, err := h.telegramService.VerifyBind(c.Request.Context(), req.TelegramID, req.Code)
 	if err != nil {
 		switch {
 		case errors.Is(err, telegrampkg.ErrTelegramBindCodeInvalid),
@@ -254,7 +255,7 @@ func (h *TelegramHandler) RedeemByTelegram(c *gin.Context) {
 		return
 	}
 
-	result, err := h.telegramService.RedeemByTelegram(req.TelegramID, req.Code)
+	result, err := h.telegramService.RedeemByTelegram(c.Request.Context(), req.TelegramID, req.Code)
 	if err != nil {
 		if errors.Is(err, telegrampkg.ErrTelegramNotBound) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
@@ -324,7 +325,7 @@ func (h *TelegramHandler) SubscribeByTelegram(c *gin.Context) {
 		return
 	}
 
-	if err := h.telegramService.SubscribeByTelegram(req); err != nil {
+	if err := h.telegramService.SubscribeByTelegram(c.Request.Context(), req); err != nil {
 		if errors.Is(err, telegrampkg.ErrTelegramNotBound) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 			return

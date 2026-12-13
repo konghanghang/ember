@@ -1,6 +1,7 @@
 package email
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -73,7 +74,7 @@ func TestSendEmailChangeNotificationSkipsBlankOldEmail(t *testing.T) {
 		return nil
 	}
 
-	if err := service.SendEmailChangeNotification("  ", "new@example.com"); err != nil {
+	if err := service.SendEmailChangeNotification(context.Background(), "  ", "new@example.com"); err != nil {
 		t.Fatalf("expected blank old email to be ignored, got %v", err)
 	}
 	if called {
@@ -93,7 +94,7 @@ func TestSendEmailChangeNotificationSendsOldAddressWarning(t *testing.T) {
 		return nil
 	}
 
-	err := service.SendEmailChangeNotification(" old@example.com ", "new@example.com")
+	err := service.SendEmailChangeNotification(context.Background(), " old@example.com ", "new@example.com")
 	if err != nil {
 		t.Fatalf("expected notification to be sent, got %v", err)
 	}
@@ -115,7 +116,7 @@ func TestSendEmailChangeNotificationReturnsSendError(t *testing.T) {
 		return expectedErr
 	}
 
-	err := service.SendEmailChangeNotification("old@example.com", "new@example.com")
+	err := service.SendEmailChangeNotification(context.Background(), "old@example.com", "new@example.com")
 	if !errors.Is(err, expectedErr) {
 		t.Fatalf("expected send error, got %v", err)
 	}

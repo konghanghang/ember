@@ -58,7 +58,7 @@ func TestExecuteMappingStoreReadRetriesOnlySafeConnectionFailure(t *testing.T) {
 
 func TestSafeMappingStoreErrorPreservesRequestTermination(t *testing.T) {
 	for _, expected := range []error{context.Canceled, context.DeadlineExceeded} {
-		if err := safeMappingStoreError("find_mapping", expected, nil); !errors.Is(err, expected) {
+		if err := safeMappingStoreError(context.Background(), "find_mapping", expected, nil); !errors.Is(err, expected) {
 			t.Fatalf("safeMappingStoreError(%v)=%v", expected, err)
 		}
 	}

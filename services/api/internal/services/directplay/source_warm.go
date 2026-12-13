@@ -3,7 +3,6 @@ package directplay
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"sync"
 	"time"
@@ -130,7 +129,7 @@ func (warmer *sourceWarmer) finish(path string, until, now time.Time) {
 // WarmSource 在后台对源账号执行只读的源文件解析与 preID 读取，填充 preIDCache 并建好 115 接口与 CDN 连接。
 // 调用不阻塞；并发满额、路径重复或依赖不支持时直接丢弃并返回 false。预热不访问播放账号、
 // 不查目标、不转存、不占用配额与租约，也不回写账号运行期健康。
-func (service *Service) WarmSource(request SourceWarmRequest) bool {
+func (service *Service) WarmSource(ctx context.Context, request SourceWarmRequest) bool {
 	if service == nil || service.provider == nil || service.preIDCache == nil ||
 		!validAbsoluteMediaPath(request.Path, maxDirectPlayMediaPath) {
 		return false
@@ -140,17 +139,20 @@ func (service *Service) WarmSource(request SourceWarmRequest) bool {
 		return false
 	}
 	if reason := service.sourceWarms.admit(request.Path, service.now()); reason != "" {
-		logging.Debugf("[DirectPlay] code=source_warm_dropped reason=%s", reason)
+		logging.DebugCtx(ctx, "[DirectPlay] code=source_warm_dropped reason=%s", reason)
 		return false
 	}
-	go service.runSourceWarm(peeker, request.Path)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go service.runSourceWarm(ctx, peeker, request.Path)
 	return true
 }
 
 // runSourceWarm 以脱离客户端请求的独立预算执行一次预热，并输出唯一的结束日志。
 // 每次数据面请求都按后台优先级准入，源账号繁忙时立即让路而不排在正式起播之前。
-func (service *Service) runSourceWarm(peeker sourceWarmAccountPeeker, path string) {
-	ctx, cancel := context.WithTimeout(p115integration.WithBackgroundDataPlane(context.Background()), sourceWarmBudget)
+func (service *Service) runSourceWarm(ctx context.Context, peeker sourceWarmAccountPeeker, path string) {
+	ctx, cancel := context.WithTimeout(p115integration.WithBackgroundDataPlane(context.WithoutCancel(ctx)), sourceWarmBudget)
 	defer cancel()
 	started := time.Now()
 	outcome := service.warmSourcePath(ctx, peeker, path)
@@ -160,7 +162,7 @@ func (service *Service) runSourceWarm(peeker sourceWarmAccountPeeker, path strin
 	if len(outcome.failureFields) > 0 {
 		fields = " " + strings.Join(outcome.failureFields, " ")
 	}
-	log.Printf("[DirectPlay] code=source_warm_finished result=%s reason=%s sourceResolveMs=%d preIDMs=%d durationMs=%d%s",
+	logging.InfoCtx(ctx, "[DirectPlay] code=source_warm_finished result=%s reason=%s sourceResolveMs=%d preIDMs=%d durationMs=%d%s",
 		outcome.result, outcome.reason, outcome.sourceResolve.Milliseconds(), outcome.preID.Milliseconds(),
 		time.Since(started).Milliseconds(), fields)
 	if service.sourceWarmFinished != nil {

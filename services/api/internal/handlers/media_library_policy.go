@@ -107,7 +107,7 @@ func (h *PaymentHandler) UpdatePlanGroupMediaLibraries(c *gin.Context) {
 	if req.ApplyToExistingUsers != nil {
 		applyToExistingUsers = *req.ApplyToExistingUsers
 	}
-	resp, err := newPolicyService().UpdatePlanGroupMediaLibraries(c.Param("key"), req.LibraryIDs, applyToExistingUsers, currentUserIDPtr(c))
+	resp, err := newPolicyService().UpdatePlanGroupMediaLibraries(c.Request.Context(), c.Param("key"), req.LibraryIDs, applyToExistingUsers, currentUserIDPtr(c))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -130,7 +130,7 @@ func (h *PaymentHandler) UpdatePlanGroupEmbyPolicyTemplate(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := newPolicyService().UpdatePlanGroupEmbyPolicyTemplate(c.Param("key"), req, currentUserIDPtr(c))
+	resp, err := newPolicyService().UpdatePlanGroupEmbyPolicyTemplate(c.Request.Context(), c.Param("key"), req, currentUserIDPtr(c))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -148,7 +148,7 @@ func (h *PaymentHandler) GetEmbyPolicySyncBatch(c *gin.Context) {
 }
 
 func (h *PaymentHandler) RetryFailedEmbyPolicySyncBatch(c *gin.Context) {
-	resp, err := newPolicyService().RetryFailedEmbyPolicySyncBatch(c.Param("id"))
+	resp, err := newPolicyService().RetryFailedEmbyPolicySyncBatch(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -171,7 +171,7 @@ func (h *PaymentHandler) ApplyPlanGroupMediaLibrarySync(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := newPolicyService().ApplyPlanGroupMediaLibrarySync(c.Param("key"), req, currentUserIDPtr(c))
+	resp, err := newPolicyService().ApplyPlanGroupMediaLibrarySync(c.Request.Context(), c.Param("key"), req, currentUserIDPtr(c))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -204,7 +204,7 @@ func (h *UserHandler) UpdateUserMediaLibraries(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := newPolicyService().SaveUserMediaLibraryPreferences(userID.(string), req.EnabledLibraryIDs)
+	resp, err := newPolicyService().SaveUserMediaLibraryPreferences(c.Request.Context(), userID.(string), req.EnabledLibraryIDs)
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -220,7 +220,7 @@ func (h *UserHandler) GetUserMediaLibraryOrder(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
 		return
 	}
-	resp, err := policypkg.NewViewOrderService(embyint.GetSharedService()).GetUserViewOrder(userID.(string))
+	resp, err := policypkg.NewViewOrderService(embyint.GetSharedService()).GetUserViewOrder(c.Request.Context(), userID.(string))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -241,7 +241,7 @@ func (h *UserHandler) UpdateUserMediaLibraryOrder(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := policypkg.NewViewOrderService(embyint.GetSharedService()).SaveUserViewOrder(userID.(string), req.LibraryIDs)
+	resp, err := policypkg.NewViewOrderService(embyint.GetSharedService()).SaveUserViewOrder(c.Request.Context(), userID.(string), req.LibraryIDs)
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -255,7 +255,7 @@ func (h *UserHandler) ResetUserMediaLibraryPreferences(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
 		return
 	}
-	resp, err := newPolicyService().ResetUserMediaLibraryPreferences(userID.(string))
+	resp, err := newPolicyService().ResetUserMediaLibraryPreferences(c.Request.Context(), userID.(string))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -270,7 +270,7 @@ func (h *UserHandler) ApplyCurrentUserMediaLibraryPolicy(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "未登录"})
 		return
 	}
-	resp, err := newPolicyService().ApplyUserCurrentPolicy(userID.(string), "user_media_library_apply_current")
+	resp, err := newPolicyService().ApplyUserCurrentPolicy(c.Request.Context(), userID.(string), "user_media_library_apply_current")
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -279,7 +279,7 @@ func (h *UserHandler) ApplyCurrentUserMediaLibraryPolicy(c *gin.Context) {
 }
 
 func (h *UserHandler) ClearAdminUserMediaLibraryPreferences(c *gin.Context) {
-	resp, err := newPolicyService().ResetUserMediaLibraryPreferences(c.Param("id"))
+	resp, err := newPolicyService().ResetUserMediaLibraryPreferences(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -288,7 +288,7 @@ func (h *UserHandler) ClearAdminUserMediaLibraryPreferences(c *gin.Context) {
 }
 
 func (h *UserHandler) SyncAdminUserMediaLibraryPreferences(c *gin.Context) {
-	resp, err := newPolicyService().SyncUserMediaLibraryPreferencesFromEmby(c.Param("id"))
+	resp, err := newPolicyService().SyncUserMediaLibraryPreferencesFromEmby(c.Request.Context(), c.Param("id"))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -298,7 +298,7 @@ func (h *UserHandler) SyncAdminUserMediaLibraryPreferences(c *gin.Context) {
 
 // ApplyAdminUserCurrentPolicy 立即把目标用户当前有效的媒体库设置同步到 Emby。
 func (h *UserHandler) ApplyAdminUserCurrentPolicy(c *gin.Context) {
-	if _, err := newPolicyService().ApplyUserCurrentPolicy(c.Param("id"), "admin_user_policy_apply_current"); err != nil {
+	if _, err := newPolicyService().ApplyUserCurrentPolicy(c.Request.Context(), c.Param("id"), "admin_user_policy_apply_current"); err != nil {
 		handlePolicyError(c, err)
 		return
 	}
@@ -312,7 +312,7 @@ func (h *UserHandler) ApplyAdminUserCurrentPolicy(c *gin.Context) {
 
 // RetryAdminUserPolicySync 由管理员手动重试单个用户当前有效 Emby Policy 同步。
 func (h *UserHandler) RetryAdminUserPolicySync(c *gin.Context) {
-	if err := newPolicyService().RetryUserPolicySyncFailure(c.Param("id")); err != nil {
+	if err := newPolicyService().RetryUserPolicySyncFailure(c.Request.Context(), c.Param("id")); err != nil {
 		handlePolicyError(c, err)
 		return
 	}
@@ -366,7 +366,7 @@ func (h *TelegramHandler) ToggleMediaLibrary(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := newPolicyService().ToggleTelegramMediaLibrary(req.TelegramID, c.Param("libraryId"))
+	resp, err := newPolicyService().ToggleTelegramMediaLibrary(c.Request.Context(), req.TelegramID, c.Param("libraryId"))
 	if err != nil {
 		handlePolicyError(c, err)
 		return
@@ -380,7 +380,7 @@ func (h *TelegramHandler) ResetMediaLibraryPreferences(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := newPolicyService().ResetTelegramMediaLibraryPreferences(req.TelegramID)
+	resp, err := newPolicyService().ResetTelegramMediaLibraryPreferences(c.Request.Context(), req.TelegramID)
 	if err != nil {
 		handlePolicyError(c, err)
 		return

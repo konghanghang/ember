@@ -1,9 +1,11 @@
 package entitlement
 
 import (
-	"github.com/konghang/ember/backend/internal/models"
+	"context"
 	"testing"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/models"
 )
 
 // TestWatchRetentionInvalidationCannotRevive protects fallback, unrelated grants and explicit repurchase.
@@ -77,7 +79,7 @@ func TestRegisterRetentionScheduleSuspendsUnsupportedSettings(t *testing.T) {
 		{"@every 24h", true, false}, {"invalid", true, false},
 		{"0 2 * * *", true, true}, {"@daily", true, true}, {"0 2 * * *", false, false},
 	} {
-		RegisterRetentionSchedule(tc.expression, loc, tc.enabled)
+		RegisterRetentionSchedule(context.Background(), tc.expression, loc, tc.enabled)
 		state := RegisteredRetentionSchedule()
 		if state.Enabled != tc.want || state.Expression != tc.expression || state.Location != loc {
 			t.Fatalf("runtime schedule=%+v want enabled=%t", state, tc.want)
@@ -139,7 +141,7 @@ func TestRetentionScheduleUsesGlobalTimezone(t *testing.T) {
 	}
 	old := registeredRetentionSchedule.Load()
 	t.Cleanup(func() { registeredRetentionSchedule.Store(old) })
-	RegisterRetentionSchedule("0 3 * * *", loc, true)
+	RegisterRetentionSchedule(context.Background(), "0 3 * * *", loc, true)
 	if got := RegisteredRetentionSchedule(); got.Expression != "0 3 * * *" || got.Location != loc || !got.Enabled {
 		t.Fatalf("schedule %+v", got)
 	}

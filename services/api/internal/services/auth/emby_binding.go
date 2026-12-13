@@ -3,12 +3,12 @@ package auth
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	"gorm.io/gorm"
@@ -95,7 +95,7 @@ type BindEmbyAccountResponse struct {
 // 该方法要求调用方提供搜索关键词，并只返回有限候选，避免弹窗打开时把全量
 // Emby 用户列表暴露给浏览器。当前 Emby 封装仍通过 API Key 拉取用户列表后在
 // 服务端过滤；后续若确认 Emby 存在稳定用户查询端点，可把过滤下推到 Emby 侧。
-func (s *AuthService) ListAdminEmbyUsers(userID string, req ListAdminEmbyUsersRequest) (*ListAdminEmbyUsersResponse, error) {
+func (s *AuthService) ListAdminEmbyUsers(ctx context.Context, userID string, req ListAdminEmbyUsersRequest) (*ListAdminEmbyUsersResponse, error) {
 	query := strings.TrimSpace(req.Query)
 	if len([]rune(query)) < minAdminEmbyUserSearchQueryLen {
 		return nil, ErrEmbyUserSearchQueryRequired
@@ -106,7 +106,7 @@ func (s *AuthService) ListAdminEmbyUsers(userID string, req ListAdminEmbyUsersRe
 	embyService := s.newEmbyClient()
 	embyUsers, err := embyService.GetUsers()
 	if err != nil {
-		log.Printf("[Admin Emby Binding] op=list userID=%s result=emby_unavailable err=%v", userID, err)
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=list userID=%s result=emby_unavailable err=%v", userID, err)
 		return nil, ErrEmbyServiceUnavailable
 	}
 
@@ -129,7 +129,7 @@ func (s *AuthService) ListAdminEmbyUsers(userID string, req ListAdminEmbyUsersRe
 
 	boundUsers, err := s.findUsersByEmbyIDs(embyIDs)
 	if err != nil {
-		log.Printf("[Admin Emby Binding] op=list userID=%s result=local_lookup_failed err=%v", userID, err)
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=list userID=%s result=local_lookup_failed err=%v", userID, err)
 		return nil, err
 	}
 
@@ -162,7 +162,7 @@ func (s *AuthService) ListAdminEmbyUsers(userID string, req ListAdminEmbyUsersRe
 		options = append(options, option)
 	}
 
-	log.Printf("[Admin Emby Binding] op=list userID=%s result=success queryLen=%d total=%d limit=%d",
+	logging.InfoCtx(ctx, "[Admin Emby Binding] op=list userID=%s result=success queryLen=%d total=%d limit=%d",
 		userID, len([]rune(query)), len(options), limit)
 	return &ListAdminEmbyUsersResponse{Data: options}, nil
 }
@@ -200,16 +200,16 @@ func (s *AuthService) BindEmbyAccountWithContext(ctx context.Context, userID, ac
 	embyUser, err := embyService.GetUserByID(targetEmbyID)
 	if err != nil {
 		if errors.Is(err, embyint.ErrEmbyUserNotFound) {
-			log.Printf("[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=emby_user_not_found",
+			logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=emby_user_not_found",
 				userID, targetEmbyID)
 			return nil, ErrEmbyBindingUserNotFound
 		}
-		log.Printf("[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=emby_unavailable err=%v",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=emby_unavailable err=%v",
 			userID, targetEmbyID, err)
 		return nil, ErrEmbyServiceUnavailable
 	}
 	if embyUser == nil || strings.TrimSpace(embyUser.ID) == "" {
-		log.Printf("[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=emby_user_not_found err=empty_emby_user",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=emby_user_not_found err=empty_emby_user",
 			userID, targetEmbyID)
 		return nil, ErrEmbyBindingUserNotFound
 	}
@@ -218,12 +218,12 @@ func (s *AuthService) BindEmbyAccountWithContext(ctx context.Context, userID, ac
 	// 当前用户视角校验
 	current, err := s.findUserByIDForBinding(userID)
 	if err != nil {
-		log.Printf("[Admin Emby Binding] op=bind userID=%s result=lookup_failed err=%v", userID, err)
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s result=lookup_failed err=%v", userID, err)
 		return nil, err
 	}
 
 	if current.EmbyID == targetEmbyID {
-		log.Printf("[Admin Emby Binding] op=bind userID=%s embyId=%s result=idempotent_success",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s embyId=%s result=idempotent_success",
 			userID, targetEmbyID)
 		return &BindEmbyAccountResponse{
 			EmbyID:       targetEmbyID,
@@ -231,18 +231,18 @@ func (s *AuthService) BindEmbyAccountWithContext(ctx context.Context, userID, ac
 		}, nil
 	}
 	if current.EmbyID != "" {
-		log.Printf("[Admin Emby Binding] op=bind userID=%s currentEmbyId=%s targetEmbyId=%s result=already_bound",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s currentEmbyId=%s targetEmbyId=%s result=already_bound",
 			userID, current.EmbyID, targetEmbyID)
 		return nil, ErrEmbyAlreadyBound
 	}
 
 	// 查目标 EmbyID 是否被其他本地账号占用
 	if conflictUser, err := s.findOccupyingUser(targetEmbyID, userID); err != nil {
-		log.Printf("[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=occupy_check_failed err=%v",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=occupy_check_failed err=%v",
 			userID, targetEmbyID, err)
 		return nil, err
 	} else if conflictUser != nil {
-		log.Printf("[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=occupied_by_other conflictUsername=%s",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=occupied_by_other conflictUsername=%s",
 			userID, targetEmbyID, conflictUser.Username)
 		return nil, &ErrEmbyUserOccupied{ConflictUsername: conflictUser.Username}
 	}
@@ -250,7 +250,7 @@ func (s *AuthService) BindEmbyAccountWithContext(ctx context.Context, userID, ac
 	if err != nil {
 		return nil, ErrEmbyTokenRevocation
 	}
-	log.Printf("[Admin Emby Binding] op=bind userID=%s step=token_revoked count=%d", userID, count)
+	logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s step=token_revoked count=%d", userID, count)
 
 	// 写入。db 层唯一索引兜底并发。
 	if err := s.updateUserEmbyID(userID, targetEmbyID); err != nil {
@@ -258,7 +258,7 @@ func (s *AuthService) BindEmbyAccountWithContext(ctx context.Context, userID, ac
 			// 并发场景：在 occupy 检查与 UPDATE 之间，另一管理员抢先绑定了同一 EmbyID。
 			// 再查一次冲突方，尽量给出具体用户名；查不到也给出兜底文案。
 			conflictUser, _ := s.findOccupyingUser(targetEmbyID, userID)
-			log.Printf("[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=concurrent_conflict",
+			logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=concurrent_conflict",
 				userID, targetEmbyID)
 			occupied := &ErrEmbyUserOccupied{}
 			if conflictUser != nil {
@@ -266,12 +266,12 @@ func (s *AuthService) BindEmbyAccountWithContext(ctx context.Context, userID, ac
 			}
 			return nil, occupied
 		}
-		log.Printf("[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=update_failed err=%v",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s targetEmbyId=%s result=update_failed err=%v",
 			userID, targetEmbyID, err)
 		return nil, err
 	}
 
-	log.Printf("[Admin Emby Binding] op=bind userID=%s embyId=%s result=success", userID, targetEmbyID)
+	logging.InfoCtx(ctx, "[Admin Emby Binding] op=bind userID=%s embyId=%s result=success", userID, targetEmbyID)
 	return &BindEmbyAccountResponse{
 		EmbyID:       targetEmbyID,
 		EmbyUsername: embyUser.Name,
@@ -288,28 +288,28 @@ func (s *AuthService) UnbindEmbyAccount(userID string) error {
 func (s *AuthService) UnbindEmbyAccountWithContext(ctx context.Context, userID, actor string) error {
 	current, err := s.findUserByIDForBinding(userID)
 	if err != nil {
-		log.Printf("[Admin Emby Binding] op=unbind userID=%s result=lookup_failed err=%v", userID, err)
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=unbind userID=%s result=lookup_failed err=%v", userID, err)
 		return err
 	}
 	count, err := s.revokeUserTokensFn(ctx, current.ID, embytokenpkg.RevokeReasonEmbyUnbound, actor)
 	if err != nil {
 		return ErrEmbyTokenRevocation
 	}
-	log.Printf("[Admin Emby Binding] op=unbind userID=%s step=token_revoked count=%d", userID, count)
+	logging.InfoCtx(ctx, "[Admin Emby Binding] op=unbind userID=%s step=token_revoked count=%d", userID, count)
 
 	previousEmbyID := current.EmbyID
 	if previousEmbyID == "" {
-		log.Printf("[Admin Emby Binding] op=unbind userID=%s result=idempotent_success", userID)
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=unbind userID=%s result=idempotent_success", userID)
 		return nil
 	}
 
 	if err := s.updateUserEmbyID(userID, ""); err != nil {
-		log.Printf("[Admin Emby Binding] op=unbind userID=%s previousEmbyId=%s result=update_failed err=%v",
+		logging.InfoCtx(ctx, "[Admin Emby Binding] op=unbind userID=%s previousEmbyId=%s result=update_failed err=%v",
 			userID, previousEmbyID, err)
 		return err
 	}
 
-	log.Printf("[Admin Emby Binding] op=unbind userID=%s previousEmbyId=%s result=success",
+	logging.InfoCtx(ctx, "[Admin Emby Binding] op=unbind userID=%s previousEmbyId=%s result=success",
 		userID, previousEmbyID)
 	return nil
 }

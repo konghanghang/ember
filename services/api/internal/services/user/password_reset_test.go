@@ -1,6 +1,7 @@
 package user
 
 import (
+	"context"
 	"errors"
 	"testing"
 
@@ -18,19 +19,19 @@ type stubUserEmailVerifier struct {
 	domainErr            error
 }
 
-func (s *stubUserEmailVerifier) VerifyCode(email, code, codeType string) error {
+func (s *stubUserEmailVerifier) VerifyCode(ctx context.Context, email, code, codeType string) error {
 	s.lastEmail = email
 	s.lastCode = code
 	s.lastCodeType = codeType
 	return s.err
 }
 
-func (s *stubUserEmailVerifier) CheckCode(email, code, codeType string) error {
-	return s.VerifyCode(email, code, codeType)
+func (s *stubUserEmailVerifier) CheckCode(ctx context.Context, email, code, codeType string) error {
+	return s.VerifyCode(ctx, email, code, codeType)
 }
 
-func (s *stubUserEmailVerifier) ConsumeCodeTx(_ *gorm.DB, email, code, codeType string) error {
-	return s.VerifyCode(email, code, codeType)
+func (s *stubUserEmailVerifier) ConsumeCodeTx(ctx context.Context, _ *gorm.DB, email, code, codeType string) error {
+	return s.VerifyCode(ctx, email, code, codeType)
 }
 
 func (s *stubUserEmailVerifier) IsRegistrationEmailAllowed(email string) error {
@@ -45,7 +46,7 @@ func TestResetPasswordByCode(t *testing.T) {
 		verifier := &stubUserEmailVerifier{err: expectedErr}
 		service := NewUserServiceWithEmailVerifier(verifier)
 
-		err := service.ResetPasswordByCode(&ResetPasswordByCodeRequest{
+		err := service.ResetPasswordByCode(context.Background(), &ResetPasswordByCodeRequest{
 			Email:       "ember@example.com",
 			Code:        "123456",
 			NewPassword: "newpass123",
@@ -65,7 +66,7 @@ func TestResetPasswordByCode(t *testing.T) {
 			return nil, errors.New("not found")
 		}
 
-		err := service.ResetPasswordByCode(&ResetPasswordByCodeRequest{
+		err := service.ResetPasswordByCode(context.Background(), &ResetPasswordByCodeRequest{
 			Email:       "ember@example.com",
 			Code:        "123456",
 			NewPassword: "newpass123",
@@ -89,7 +90,7 @@ func TestResetPasswordByCode(t *testing.T) {
 			return nil
 		}
 
-		err := service.ResetPasswordByCode(&ResetPasswordByCodeRequest{
+		err := service.ResetPasswordByCode(context.Background(), &ResetPasswordByCodeRequest{
 			Email:       "ember@example.com",
 			Code:        "123456",
 			NewPassword: "newpass123",

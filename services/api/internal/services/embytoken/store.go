@@ -7,12 +7,12 @@ import (
 	"database/sql/driver"
 	"errors"
 	"io"
-	"log"
 	"net"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -34,7 +34,7 @@ func (store *gormMappingStore) FindUserByEmbyID(ctx context.Context, embyUserID 
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
-		return nil, safeMappingStoreError("find_user_by_emby_id", err, store.db)
+		return nil, safeMappingStoreError(ctx, "find_user_by_emby_id", err, store.db)
 	}
 	return &user, nil
 }
@@ -50,7 +50,7 @@ func (store *gormMappingStore) FindUserByID(ctx context.Context, userID string) 
 		return nil, ErrUserNotFound
 	}
 	if err != nil {
-		return nil, safeMappingStoreError("find_user_by_id", err, store.db)
+		return nil, safeMappingStoreError(ctx, "find_user_by_id", err, store.db)
 	}
 	return &user, nil
 }
@@ -106,7 +106,7 @@ func (store *gormMappingStore) UpsertMapping(ctx context.Context, input upsertMa
 		return tx.Where("id = ?", mappingID).First(&mapping).Error
 	})
 	if err != nil {
-		return nil, safeMappingStoreError("upsert_mapping", err, store.db)
+		return nil, safeMappingStoreError(ctx, "upsert_mapping", err, store.db)
 	}
 	return &mapping, nil
 }
@@ -123,7 +123,7 @@ func (store *gormMappingStore) FindMapping(ctx context.Context, serverID string,
 		return nil, ErrTokenNotFound
 	}
 	if err != nil {
-		return nil, safeMappingStoreError("find_mapping", err, store.db)
+		return nil, safeMappingStoreError(ctx, "find_mapping", err, store.db)
 	}
 	if !bytes.Equal(mapping.TokenHash, tokenHash) {
 		return nil, ErrTokenNotFound
@@ -138,7 +138,7 @@ func (store *gormMappingStore) TouchLastSeen(ctx context.Context, mappingID stri
 		Where("id = ? AND revoked_at IS NULL AND last_seen_at < ?", mappingID, cutoff).
 		Updates(map[string]interface{}{"last_seen_at": at, "updated_at": at})
 	if result.Error != nil {
-		return safeMappingStoreError("touch_last_seen", result.Error, store.db)
+		return safeMappingStoreError(ctx, "touch_last_seen", result.Error, store.db)
 	}
 	return nil
 }
@@ -176,13 +176,13 @@ func (store *gormMappingStore) RevokeUser(ctx context.Context, input revokeInput
 
 // revoke applies the shared soft-revocation audit fields to an already scoped
 // active-row update.
-func (store *gormMappingStore) revoke(_ context.Context, query *gorm.DB, input revokeInput) *gorm.DB {
+func (store *gormMappingStore) revoke(ctx context.Context, query *gorm.DB, input revokeInput) *gorm.DB {
 	result := query.Updates(map[string]interface{}{
 		"revoked_at": input.At, "revoked_reason": string(input.Reason),
 		"revoked_by": input.RevokedBy, "updated_at": input.At,
 	})
 	if result.Error != nil {
-		result.Error = safeMappingStoreError("revoke", result.Error, store.db)
+		result.Error = safeMappingStoreError(ctx, "revoke", result.Error, store.db)
 	}
 	return result
 }
@@ -269,7 +269,7 @@ func mappingStoreErrorReason(err error) string {
 
 // safeMappingStoreError preserves request termination and domain errors, then
 // reduces actual storage failures to bounded diagnostics without SQL values.
-func safeMappingStoreError(operation string, err error, database *gorm.DB) error {
+func safeMappingStoreError(ctx context.Context, operation string, err error, database *gorm.DB) error {
 	if err == nil || errors.Is(err, ErrUserNotFound) || errors.Is(err, ErrTokenNotFound) ||
 		errors.Is(err, ErrTokenIdentityConflict) || errors.Is(err, ErrStoreUnavailable) {
 		return err
@@ -282,11 +282,11 @@ func safeMappingStoreError(operation string, err error, database *gorm.DB) error
 	retryable := retryableMappingStoreReadError(err)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
-		log.Printf("[EmbyTokenStore] 数据库操作失败 operation=%s reasonCode=%s retryable=%t code=%s constraint=%s poolAvailable=%t poolMaxOpen=%d poolOpen=%d poolInUse=%d poolIdle=%d poolWaitCount=%d poolWaitMs=%d",
+		logging.InfoCtx(ctx, "[EmbyTokenStore] 数据库操作失败 operation=%s reasonCode=%s retryable=%t code=%s constraint=%s poolAvailable=%t poolMaxOpen=%d poolOpen=%d poolInUse=%d poolIdle=%d poolWaitCount=%d poolWaitMs=%d",
 			operation, reasonCode, retryable, pgErr.Code, pgErr.ConstraintName, statsAvailable, stats.MaxOpenConnections,
 			stats.OpenConnections, stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration.Milliseconds())
 	} else {
-		log.Printf("[EmbyTokenStore] 存储操作失败 operation=%s reasonCode=%s retryable=%t errorType=%T poolAvailable=%t poolMaxOpen=%d poolOpen=%d poolInUse=%d poolIdle=%d poolWaitCount=%d poolWaitMs=%d",
+		logging.InfoCtx(ctx, "[EmbyTokenStore] 存储操作失败 operation=%s reasonCode=%s retryable=%t errorType=%T poolAvailable=%t poolMaxOpen=%d poolOpen=%d poolInUse=%d poolIdle=%d poolWaitCount=%d poolWaitMs=%d",
 			operation, reasonCode, retryable, err, statsAvailable, stats.MaxOpenConnections, stats.OpenConnections,
 			stats.InUse, stats.Idle, stats.WaitCount, stats.WaitDuration.Milliseconds())
 	}

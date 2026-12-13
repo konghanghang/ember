@@ -3,7 +3,6 @@ package device
 import (
 	"context"
 	"errors"
-	"log"
 	"math"
 	"regexp"
 	"sort"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	"golang.org/x/text/unicode/norm"
@@ -205,7 +205,7 @@ func (s *DeviceService) GetBlacklist() ([]models.ClientBlacklist, error) {
 	return blacklists, nil
 }
 
-func (s *DeviceService) AddClientToBlacklist(clientName, reason, operatorID string) error {
+func (s *DeviceService) AddClientToBlacklist(ctx context.Context, clientName, reason, operatorID string) error {
 	clientName = strings.TrimSpace(clientName)
 	if clientName == "" {
 		return ErrDeviceClientNameRequired
@@ -235,11 +235,11 @@ func (s *DeviceService) AddClientToBlacklist(clientName, reason, operatorID stri
 		return errors.New("添加黑名单失败")
 	}
 
-	s.recordDeviceAction("", "", clientName, "blacklist", reason, operatorID)
+	s.recordDeviceAction(ctx, "", "", clientName, "blacklist", reason, operatorID)
 	return nil
 }
 
-func (s *DeviceService) RemoveClientFromBlacklist(clientName, operatorID string) error {
+func (s *DeviceService) RemoveClientFromBlacklist(ctx context.Context, clientName, operatorID string) error {
 	clientName = strings.TrimSpace(clientName)
 	if clientName == "" {
 		return ErrDeviceClientNameRequired
@@ -259,7 +259,7 @@ func (s *DeviceService) RemoveClientFromBlacklist(clientName, operatorID string)
 		return errors.New("移除黑名单失败")
 	}
 
-	s.recordDeviceAction("", "", blacklist.ClientName, "unblacklist", "", operatorID)
+	s.recordDeviceAction(ctx, "", "", blacklist.ClientName, "unblacklist", "", operatorID)
 	return nil
 }
 
@@ -291,13 +291,13 @@ func (s *DeviceService) LogoutDeviceWithContext(ctx context.Context, deviceID, o
 	if err != nil {
 		return ErrDeviceTokenRevocation
 	}
-	log.Printf("[Device] 本地设备登录已撤销 deviceId=%s userId=%s count=%d", deviceID, actionUserID, count)
+	logging.InfoCtx(ctx, "[Device] 本地设备登录已撤销 deviceId=%s userId=%s count=%d", deviceID, actionUserID, count)
 
 	if err := s.logoutDeviceFn(deviceID); err != nil {
 		return err
 	}
 
-	s.recordDeviceAction(deviceID, actionUserID, actionClientName, "logout", "manual", operatorID)
+	s.recordDeviceAction(ctx, deviceID, actionUserID, actionClientName, "logout", "manual", operatorID)
 	return nil
 }
 
@@ -377,9 +377,9 @@ func (s *DeviceService) LogoutBlacklistedDevicesWithContext(ctx context.Context,
 			})
 			continue
 		}
-		log.Printf("[Device] 黑名单设备本地登录已撤销 deviceId=%s userId=%s count=%d", deviceID, userID, count)
+		logging.InfoCtx(ctx, "[Device] 黑名单设备本地登录已撤销 deviceId=%s userId=%s count=%d", deviceID, userID, count)
 		if err := s.logoutDeviceFn(deviceID); err != nil {
-			log.Printf("[Device] 黑名单设备注销失败 deviceId=%s err=%v", deviceID, err)
+			logging.InfoCtx(ctx, "[Device] 黑名单设备注销失败 deviceId=%s err=%v", deviceID, err)
 			result.FailedDeviceIDs = append(result.FailedDeviceIDs, LogoutFailedDevice{
 				DeviceID: deviceID,
 				Error:    err.Error(),
@@ -387,7 +387,7 @@ func (s *DeviceService) LogoutBlacklistedDevicesWithContext(ctx context.Context,
 			continue
 		}
 		result.SuccessDeviceIDs = append(result.SuccessDeviceIDs, deviceID)
-		s.recordDeviceAction(deviceID, userID, item.ClientName, "logout", "blacklist", operatorID)
+		s.recordDeviceAction(ctx, deviceID, userID, item.ClientName, "logout", "blacklist", operatorID)
 	}
 
 	return result, nil
@@ -652,7 +652,7 @@ func (s *DeviceService) getEmbySessions() ([]embyint.EmbySession, error) {
 	return s.embyService.GetAllSessions()
 }
 
-func (s *DeviceService) recordDeviceAction(deviceID, userID, clientName, action, note, operatorID string) {
+func (s *DeviceService) recordDeviceAction(ctx context.Context, deviceID, userID, clientName, action, note, operatorID string) {
 	deviceAction := models.DeviceAction{
 		DeviceID:   strings.TrimSpace(deviceID),
 		UserID:     strings.TrimSpace(userID),
@@ -668,7 +668,7 @@ func (s *DeviceService) recordDeviceAction(deviceID, userID, clientName, action,
 	}
 	s.applyDefaults()
 	if err := s.recordDeviceActionFn(deviceAction); err != nil {
-		log.Printf("[Device] 记录操作日志失败 action=%s deviceId=%s err=%v", action, deviceID, err)
+		logging.InfoCtx(ctx, "[Device] 记录操作日志失败 action=%s deviceId=%s err=%v", action, deviceID, err)
 	}
 }
 

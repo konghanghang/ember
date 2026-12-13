@@ -2,11 +2,11 @@ package handlers
 
 import (
 	"errors"
-	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/services/nowplaying"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
@@ -100,7 +100,7 @@ func (h *SessionHandler) GetCurrentUserNowPlaying(c *gin.Context) {
 	sessions, err := h.service.UserSessions(c.Request.Context(), userID)
 	if err != nil {
 		if errors.Is(err, nowplaying.ErrSessionsUnavailable) {
-			log.Printf("[NowPlaying] user sessions unavailable: userId=%s", userID)
+			logging.InfoCtx(c.Request.Context(), "[NowPlaying] user sessions unavailable: userId=%s", userID)
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": nowplaying.ErrSessionsUnavailable.Error()})
 			return
 		}

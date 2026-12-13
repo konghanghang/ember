@@ -150,7 +150,7 @@ func DebugEnabled() bool {
 
 // ApplyLevel atomically switches the process-wide runtime level. Invalid
 // database values leave the last valid level untouched.
-func ApplyLevel(raw string) error {
+func ApplyLevel(ctx context.Context, raw string) error {
 	level, invalid := parseLevel(raw)
 	if invalid || strings.TrimSpace(raw) == "" {
 		return ErrInvalidLevel
@@ -161,7 +161,7 @@ func ApplyLevel(raw string) error {
 		processRole := currentRole
 		roleMu.RUnlock()
 		if processRole != "" {
-			log.Printf(
+			InfoCtx(ctx,
 				"[Logging] level=info code=log_level_changed processRole=%s previousLevel=%s logLevel=%s source=database",
 				processRole,
 				levelName(previous),
@@ -181,7 +181,7 @@ func SyncLevel(ctx context.Context, processRole string, provider LevelProvider) 
 	}
 	level, err := provider.LogLevel(ctx)
 	if err == nil {
-		err = ApplyLevel(level)
+		err = ApplyLevel(ctx, level)
 	}
 	if err != nil {
 		log.Printf("[Logging] level=info code=log_level_load_failed processRole=%s errorType=%T", processRole, err)

@@ -1,10 +1,10 @@
 package playback
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +12,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -48,7 +49,7 @@ type rankingLibraryContext struct {
 }
 
 // GetRankingLibraryAllowlist 只读返回有效选择与失效 ID，不因配置失效改写用户的统计范围。
-func (s *PlaybackRankingService) GetRankingLibraryAllowlist() (*RankingLibraryAllowlistSettings, error) {
+func (s *PlaybackRankingService) GetRankingLibraryAllowlist(ctx context.Context) (*RankingLibraryAllowlistSettings, error) {
 	libraries, err := s.getRankingLibraries()
 	if err != nil {
 		return nil, err
@@ -60,7 +61,7 @@ func (s *PlaybackRankingService) GetRankingLibraryAllowlist() (*RankingLibraryAl
 	}
 
 	validIDs, invalidIDs := partitionRankingLibraryIDs(storedIDs, libraryOptionMap(libraries))
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackRanking] allowlist read stored=%v valid=%v invalid=%v libraries=%s",
 		storedIDs,
 		validIDs,
@@ -76,7 +77,7 @@ func (s *PlaybackRankingService) GetRankingLibraryAllowlist() (*RankingLibraryAl
 }
 
 // UpdateRankingLibraryAllowlist 先验证全部 ID，再规范化显式全选，避免失效选择被误当作全库。
-func (s *PlaybackRankingService) UpdateRankingLibraryAllowlist(libraryIDs []string, updatedByUserID *string) (*RankingLibraryAllowlistSettings, error) {
+func (s *PlaybackRankingService) UpdateRankingLibraryAllowlist(ctx context.Context, libraryIDs []string, updatedByUserID *string) (*RankingLibraryAllowlistSettings, error) {
 	libraries, err := s.getRankingLibraries()
 	if err != nil {
 		return nil, err
@@ -96,7 +97,7 @@ func (s *PlaybackRankingService) UpdateRankingLibraryAllowlist(libraryIDs []stri
 	if s.saveLibraryAllowlist == nil {
 		return nil, errors.New("排行榜媒体库配置保存器未初始化")
 	}
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackRanking] allowlist update requested=%v normalized=%v libraries=%s",
 		libraryIDs,
 		normalizedIDs,
@@ -114,7 +115,7 @@ func (s *PlaybackRankingService) UpdateRankingLibraryAllowlist(libraryIDs []stri
 }
 
 // loadRankingLibraryFilter 保留显式全库与失效后的空范围两种语义，请求失败不视为媒体库失效。
-func (s *PlaybackRankingService) loadRankingLibraryFilter() (rankingLibraryFilter, error) {
+func (s *PlaybackRankingService) loadRankingLibraryFilter(ctx context.Context) (rankingLibraryFilter, error) {
 	ids, err := s.currentRankingLibraryAllowlistIDs()
 	if err != nil {
 		return rankingLibraryFilter{}, err
@@ -131,9 +132,9 @@ func (s *PlaybackRankingService) loadRankingLibraryFilter() (rankingLibraryFilte
 
 	validIDs, invalidIDs := partitionRankingLibraryIDs(ids, libraryOptionMap(libraries))
 	if len(invalidIDs) > 0 {
-		log.Printf("[PlaybackRanking] 排行榜媒体库 allowlist 包含失效库，将忽略这些库: ids=%s", strings.Join(invalidIDs, ","))
+		logging.InfoCtx(ctx, "[PlaybackRanking] 排行榜媒体库 allowlist 包含失效库，将忽略这些库: ids=%s", strings.Join(invalidIDs, ","))
 	}
-	log.Printf(
+	logging.InfoCtx(ctx,
 		"[PlaybackRanking] allowlist filter stored=%v valid=%v invalid=%v libraries=%s",
 		ids,
 		validIDs,

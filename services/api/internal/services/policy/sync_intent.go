@@ -1,10 +1,11 @@
 package policy
 
 import (
+	"context"
 	"errors"
-	"log"
 	"strings"
 
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -13,7 +14,7 @@ import (
 // EnqueueUserPolicySyncTx persists a new Policy intent in the caller's user-state transaction.
 // Replacing an active task's ID fences its old worker; its batch membership remains intact.
 // No external requests occur here. A committed pending task is recoverable after process exit.
-func EnqueueUserPolicySyncTx(tx *gorm.DB, user *models.User, reason string) error {
+func EnqueueUserPolicySyncTx(ctx context.Context, tx *gorm.DB, user *models.User, reason string) error {
 	if tx == nil || user == nil || user.ID == "" {
 		return errors.New("Policy 同步任务缺少事务或用户")
 	}
@@ -38,6 +39,6 @@ func EnqueueUserPolicySyncTx(tx *gorm.DB, user *models.User, reason string) erro
 	}).Create(&task).Error; err != nil {
 		return err
 	}
-	log.Printf("[Policy] 同步任务已写入事务 userId=%s taskId=%s group=%s reason=%s", user.ID, task.ID, group, reason)
+	logging.InfoCtx(ctx, "[Policy] 同步任务已写入事务 userId=%s taskId=%s group=%s reason=%s", user.ID, task.ID, group, reason)
 	return nil
 }

@@ -3,7 +3,8 @@ package mediagap
 import (
 	"context"
 	"errors"
-	"log"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // ScanFailure 只暴露扫描对象及安全原因，不向前端返回外部响应或连接详情。
@@ -37,7 +38,7 @@ func scanSeriesBatch(ctx context.Context, seriesItems []embySeriesItem, scan fun
 				failure.Reason = "扫描已超时或取消"
 			}
 			result.Failures = append(result.Failures, failure)
-			log.Printf("[MediaGap] 剧集扫描未完成 seriesId=%s tmdbId=%s season=%d reason=%q", series.ID, failure.TmdbID, failure.Season, failure.Reason)
+			logging.InfoCtx(ctx, "[MediaGap] 剧集扫描未完成 seriesId=%s tmdbId=%s season=%d reason=%q", series.ID, failure.TmdbID, failure.Season, failure.Reason)
 			continue
 		}
 		result.ScannedSeries++

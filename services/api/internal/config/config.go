@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
 	"net"
 	"net/http"
 	"net/mail"
@@ -245,7 +244,7 @@ type ConfigGroupTestResult struct {
 type ConfigService struct {
 	encryptionKey      string
 	loadSettingRecords func([]string) (map[string]models.Setting, error)
-	applyRuntimeConfig func(ConfigItem)
+	applyRuntimeConfig func(context.Context, ConfigItem)
 }
 
 func NewConfigService() *ConfigService {
@@ -257,12 +256,12 @@ func NewConfigService() *ConfigService {
 
 // applyGoRuntimeConfig updates only process-local Go runtime state after a
 // setting has been committed. Gateway independently refreshes the same value.
-func applyGoRuntimeConfig(item ConfigItem) {
+func applyGoRuntimeConfig(ctx context.Context, item ConfigItem) {
 	if item.Key != LogLevelKey || item.Value == nil {
 		return
 	}
-	if err := logpkg.ApplyLevel(*item.Value); err != nil {
-		log.Printf("[Logging] level=info code=log_level_apply_failed processRole=api errorType=%T", err)
+	if err := logpkg.ApplyLevel(ctx, *item.Value); err != nil {
+		logpkg.InfoCtx(ctx, "[Logging] level=info code=log_level_apply_failed processRole=api errorType=%T", err)
 	}
 }
 
@@ -520,7 +519,7 @@ func (s *ConfigService) Get(key string) (*ConfigItem, error) {
 	return &item, nil
 }
 
-func (s *ConfigService) Update(key string, req UpdateConfigRequest, updatedByUserID string) (*ConfigItem, error) {
+func (s *ConfigService) Update(ctx context.Context, key string, req UpdateConfigRequest, updatedByUserID string) (*ConfigItem, error) {
 	def, ok := getConfigDefinitionMap()[key]
 	if !ok {
 		return nil, ErrConfigNotFound
@@ -594,7 +593,7 @@ func (s *ConfigService) Update(key string, req UpdateConfigRequest, updatedByUse
 		return nil, err
 	}
 	if s.applyRuntimeConfig != nil {
-		s.applyRuntimeConfig(*item)
+		s.applyRuntimeConfig(ctx, *item)
 	}
 	return item, nil
 }

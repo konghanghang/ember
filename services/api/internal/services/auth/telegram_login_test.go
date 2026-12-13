@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -104,7 +105,7 @@ func TestLoginWithTelegramFlows(t *testing.T) {
 			},
 			Now: func() time.Time { return now },
 		})
-		_, err := svc.LoginWithTelegram(makeSignedReq(1001, now.Unix()))
+		_, err := svc.LoginWithTelegram(context.Background(), makeSignedReq(1001, now.Unix()))
 		if !errors.Is(err, ErrTelegramLoginDisabled) {
 			t.Fatalf("expected ErrTelegramLoginDisabled, got %v", err)
 		}
@@ -117,7 +118,7 @@ func TestLoginWithTelegramFlows(t *testing.T) {
 			},
 			Now: func() time.Time { return now },
 		})
-		_, err := svc.LoginWithTelegram(makeSignedReq(1001, now.Unix()))
+		_, err := svc.LoginWithTelegram(context.Background(), makeSignedReq(1001, now.Unix()))
 		if !errors.Is(err, ErrTelegramLoginDisabled) {
 			t.Fatalf("expected ErrTelegramLoginDisabled, got %v", err)
 		}
@@ -131,7 +132,7 @@ func TestLoginWithTelegramFlows(t *testing.T) {
 			},
 			Now: func() time.Time { return now },
 		})
-		_, err := svc.LoginWithTelegram(makeSignedReq(1001, now.Add(-6*time.Minute).Unix()))
+		_, err := svc.LoginWithTelegram(context.Background(), makeSignedReq(1001, now.Add(-6*time.Minute).Unix()))
 		if !errors.Is(err, ErrTelegramAuthInvalid) {
 			t.Fatalf("expected ErrTelegramAuthInvalid, got %v", err)
 		}
@@ -145,7 +146,7 @@ func TestLoginWithTelegramFlows(t *testing.T) {
 			},
 			Now: func() time.Time { return now },
 		})
-		_, err := svc.LoginWithTelegram(makeSignedReq(1001, now.Add(2*time.Minute).Unix()))
+		_, err := svc.LoginWithTelegram(context.Background(), makeSignedReq(1001, now.Add(2*time.Minute).Unix()))
 		if !errors.Is(err, ErrTelegramAuthInvalid) {
 			t.Fatalf("expected ErrTelegramAuthInvalid, got %v", err)
 		}
@@ -162,7 +163,7 @@ func TestLoginWithTelegramFlows(t *testing.T) {
 				return nil, ErrTelegramAccountNotBound
 			},
 		})
-		_, err := svc.LoginWithTelegram(makeSignedReq(1001, now.Unix()))
+		_, err := svc.LoginWithTelegram(context.Background(), makeSignedReq(1001, now.Unix()))
 		if !errors.Is(err, ErrTelegramAccountNotBound) {
 			t.Fatalf("expected ErrTelegramAccountNotBound, got %v", err)
 		}
@@ -184,7 +185,7 @@ func TestLoginWithTelegramFlows(t *testing.T) {
 				}, nil
 			},
 		})
-		_, err := svc.LoginWithTelegram(makeSignedReq(1001, now.Unix()))
+		_, err := svc.LoginWithTelegram(context.Background(), makeSignedReq(1001, now.Unix()))
 		if !errors.Is(err, ErrAuthInvalidCredentials) {
 			t.Fatalf("expected ErrAuthInvalidCredentials, got %v", err)
 		}
@@ -215,7 +216,7 @@ func TestLoginWithTelegramFlows(t *testing.T) {
 			},
 		})
 
-		resp, err := svc.LoginWithTelegram(makeSignedReq(1001, now.Unix()))
+		resp, err := svc.LoginWithTelegram(context.Background(), makeSignedReq(1001, now.Unix()))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

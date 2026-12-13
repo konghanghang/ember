@@ -113,21 +113,21 @@ func TestGatewayDiagnosticContractWarmProducer(t *testing.T) {
 	if logging.DebugEnabled() {
 		previousLevel = "debug"
 	}
-	if err := logging.ApplyLevel("debug"); err != nil {
+	if err := logging.ApplyLevel(t.Context(), "debug"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = logging.ApplyLevel(previousLevel) })
+	t.Cleanup(func() { _ = logging.ApplyLevel(t.Context(), previousLevel) })
 
 	fixture := newWarmFixture(t)
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("WarmSource() rejected")
 	}
 	fixture.await(t)
-	if fixture.service.WarmSource(SourceWarmRequest{Path: warmFixturePath}) {
+	if fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: warmFixturePath}) {
 		t.Fatal("duplicate WarmSource() accepted")
 	}
 	fixture.service.provider = &backgroundRecordingProvider{preIDProvider: fixture.provider, yield: true}
-	if !fixture.service.WarmSource(SourceWarmRequest{Path: "/mnt/cloudNAS/115lifetime/Media/busy.mkv"}) {
+	if !fixture.service.WarmSource(context.Background(), SourceWarmRequest{Path: "/mnt/cloudNAS/115lifetime/Media/busy.mkv"}) {
 		t.Fatal("busy WarmSource() rejected")
 	}
 	fixture.await(t)
@@ -138,7 +138,7 @@ func TestGatewayDiagnosticContractWarmProducer(t *testing.T) {
 			lines = append(lines, line)
 		}
 	}
-	if len(lines) != 3 || strings.Contains(output.String(), "contract-private") || strings.Contains(output.String(), warmFixturePath) {
+	if len(lines) != 3 || strings.Contains(output.String(), "traceId=") || strings.Contains(output.String(), "contract-private") || strings.Contains(output.String(), warmFixturePath) {
 		t.Fatalf("warm diagnostic lines=%d", len(lines))
 	}
 	encoded, err := json.Marshal(struct {

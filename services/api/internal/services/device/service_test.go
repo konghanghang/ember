@@ -38,7 +38,7 @@ func TestAddClientToBlacklistCreatesNormalizedEntryAndRecordsAction(t *testing.T
 		},
 	}
 
-	err := service.AddClientToBlacklist(" Infuse 7.8.1 ", "  blocked client  ", "admin_1")
+	err := service.AddClientToBlacklist(context.Background(), " Infuse 7.8.1 ", "  blocked client  ", "admin_1")
 
 	if err != nil {
 		t.Fatalf("expected blacklist create success, got %v", err)
@@ -79,7 +79,7 @@ func TestAddClientToBlacklistUpdatesExistingEntry(t *testing.T) {
 		},
 	}
 
-	err := service.AddClientToBlacklist("Infuse Pro", "new reason", "admin_1")
+	err := service.AddClientToBlacklist(context.Background(), "Infuse Pro", "new reason", "admin_1")
 
 	if err != nil {
 		t.Fatalf("expected blacklist update success, got %v", err)
@@ -98,7 +98,7 @@ func TestAddClientToBlacklistRejectsBlankClientBeforeStore(t *testing.T) {
 		},
 	}
 
-	err := service.AddClientToBlacklist("  ", "reason", "admin_1")
+	err := service.AddClientToBlacklist(context.Background(), "  ", "reason", "admin_1")
 	if !errors.Is(err, ErrDeviceClientNameRequired) {
 		t.Fatalf("expected ErrDeviceClientNameRequired, got %v", err)
 	}
@@ -111,7 +111,7 @@ func TestAddClientToBlacklistMapsStoreFailures(t *testing.T) {
 		},
 	}
 
-	err := service.AddClientToBlacklist("Infuse", "reason", "admin_1")
+	err := service.AddClientToBlacklist(context.Background(), "Infuse", "reason", "admin_1")
 	if err == nil || err.Error() != "添加黑名单失败" {
 		t.Fatalf("expected masked store failure, got %v", err)
 	}
@@ -144,7 +144,7 @@ func TestRemoveClientFromBlacklistDeletesExistingEntryAndRecordsAction(t *testin
 		},
 	}
 
-	err := service.RemoveClientFromBlacklist(" Infuse 7.8.1 ", "admin_1")
+	err := service.RemoveClientFromBlacklist(context.Background(), " Infuse 7.8.1 ", "admin_1")
 
 	if err != nil {
 		t.Fatalf("expected blacklist remove success, got %v", err)
@@ -171,7 +171,7 @@ func TestRemoveClientFromBlacklistReturnsNotFound(t *testing.T) {
 		},
 	}
 
-	err := service.RemoveClientFromBlacklist("Infuse", "admin_1")
+	err := service.RemoveClientFromBlacklist(context.Background(), "Infuse", "admin_1")
 	if !errors.Is(err, ErrClientBlacklistNotFound) {
 		t.Fatalf("expected ErrClientBlacklistNotFound, got %v", err)
 	}
@@ -189,7 +189,7 @@ func TestRemoveClientFromBlacklistRejectsBlankClientBeforeStore(t *testing.T) {
 		},
 	}
 
-	err := service.RemoveClientFromBlacklist("  ", "admin_1")
+	err := service.RemoveClientFromBlacklist(context.Background(), "  ", "admin_1")
 	if !errors.Is(err, ErrDeviceClientNameRequired) {
 		t.Fatalf("expected ErrDeviceClientNameRequired, got %v", err)
 	}
@@ -209,7 +209,7 @@ func TestRemoveClientFromBlacklistMapsDeleteFailures(t *testing.T) {
 		},
 	}
 
-	err := service.RemoveClientFromBlacklist("Infuse", "admin_1")
+	err := service.RemoveClientFromBlacklist(context.Background(), "Infuse", "admin_1")
 	if err == nil || err.Error() != "移除黑名单失败" {
 		t.Fatalf("expected masked delete failure, got %v", err)
 	}

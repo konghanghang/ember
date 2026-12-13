@@ -1,6 +1,7 @@
 package email
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -14,7 +15,7 @@ func TestSendEmailChangeCodeRejectsBlockedDomainBeforeAnyDBWork(t *testing.T) {
 	reader := newConfiguredStubReader(errors.New("domain blocked"))
 	service := NewEmailServiceWithConfig(reader)
 
-	err := service.SendEmailChangeCode("user@gmail.com", "user@yahoo.com", "127.0.0.1")
+	err := service.SendEmailChangeCode(context.Background(), "user@gmail.com", "user@yahoo.com", "127.0.0.1")
 	if !errors.Is(err, ErrEmailDomainNotAllowed) {
 		t.Fatalf("expected ErrEmailDomainNotAllowed, got %v", err)
 	}
@@ -32,7 +33,7 @@ func TestSendEmailChangeCodeUnchangedEmailSkipsAllowlist(t *testing.T) {
 	reader := newConfiguredStubReader(errors.New("domain blocked"))
 	service := NewEmailServiceWithConfig(reader)
 
-	err := service.SendEmailChangeCode("user@gmail.com", "USER@gmail.com", "127.0.0.1")
+	err := service.SendEmailChangeCode(context.Background(), "user@gmail.com", "USER@gmail.com", "127.0.0.1")
 	if !errors.Is(err, ErrEmailUnchanged) {
 		t.Fatalf("expected ErrEmailUnchanged, got %v", err)
 	}
@@ -54,7 +55,7 @@ func TestSendEmailChangeCodePassesAllowlistDomain(t *testing.T) {
 		}
 	}()
 
-	err := service.SendEmailChangeCode("user@gmail.com", "user2@outlook.com", "127.0.0.1")
+	err := service.SendEmailChangeCode(context.Background(), "user@gmail.com", "user2@outlook.com", "127.0.0.1")
 	if errors.Is(err, ErrEmailDomainNotAllowed) {
 		t.Fatalf("expected allowlist allow path not to return ErrEmailDomainNotAllowed, got %v", err)
 	}
