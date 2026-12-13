@@ -64,6 +64,16 @@ func TransferLocked(tx *gorm.DB, user *models.User, source, target, key, actor s
 	if err != nil {
 		return err
 	}
+	// 多条权益的重算要求每个分组都有等级；换组后不满足时拒绝，避免用户此后每轮过期检查都重算失败。
+	if len(after) > 1 {
+		ranks, err := Ranks(tx)
+		if err != nil {
+			return err
+		}
+		if err := validateHoldings(after, ranks); err != nil {
+			return err
+		}
+	}
 	changes := map[string]interface{}{"plan_group": target}
 	if user.PlanGroup != nil && *user.PlanGroup == source && user.ResourceAccessGranted {
 		changes["watch_retention_started_at"] = time.Now()

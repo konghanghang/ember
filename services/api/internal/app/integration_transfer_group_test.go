@@ -94,3 +94,41 @@ func TestIntegrationAdminTransferGroupSyncsTargetPolicy(t *testing.T) {
 		t.Fatalf("target policy not applied: %v", folders)
 	}
 }
+
+// TestIntegrationAdminTransferGroupRequiresRanksForMultipleHoldings：持有多条权益时，换组后的每个分组都必须有等级，否则后续重算会持续失败。
+func TestIntegrationAdminTransferGroupRequiresRanksForMultipleHoldings(t *testing.T) {
+	h := newIntegrationHarness(t)
+	h.seedPlanGroup(t, models.PlanGroup{Key: "RANK_A", Name: "Rank A", EntitlementRank: intRank(10)})
+	h.seedPlanGroup(t, models.PlanGroup{Key: "RANK_B", Name: "Rank B", EntitlementRank: intRank(20)})
+	h.seedPlanGroup(t, models.PlanGroup{Key: "RANK_C", Name: "Rank C", EntitlementRank: intRank(30)})
+	h.seedPlanGroup(t, models.PlanGroup{Key: "UNRANKED", Name: "Unranked"})
+	source := "RANK_A"
+	u := h.seedUser(t, models.User{Username: "transfer_multi", Email: "multi@example.com", PlanGroup: &source})
+	if err := h.database.Create(&models.UserEntitlement{UserID: u.ID, PlanGroup: "RANK_B", ValidityType: "permanent"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	r := h.performAdminRequest(http.MethodPut, "/api/v1/admin/users/"+u.ID, []byte(`{"planGroup":"UNRANKED","email":"changed@example.com"}`))
+	if r.Code != http.StatusBadRequest {
+		t.Fatalf("unranked target status=%d body=%s", r.Code, r.Body.String())
+	}
+	var after models.User
+	if err := h.database.First(&after, "id = ?", u.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if after.Email != u.Email || after.PlanGroup == nil || *after.PlanGroup != source {
+		t.Fatal("rejected transfer did not roll back")
+	}
+	var moved int64
+	if err := h.database.Model(&models.UserEntitlement{}).Where("user_id = ? AND plan_group = ?", u.ID, "UNRANKED").Count(&moved).Error; err != nil || moved != 0 {
+		t.Fatalf("unranked grants=%d err=%v", moved, err)
+	}
+
+	r = h.performAdminRequest(http.MethodPut, "/api/v1/admin/users/"+u.ID, []byte(`{"planGroup":"RANK_C"}`))
+	if r.Code != http.StatusOK {
+		t.Fatalf("ranked target status=%d body=%s", r.Code, r.Body.String())
+	}
+	if err := h.database.Model(&models.UserEntitlement{}).Where("user_id = ? AND plan_group = ?", u.ID, "RANK_C").Count(&moved).Error; err != nil || moved != 1 {
+		t.Fatalf("ranked grants=%d err=%v", moved, err)
+	}
+}
