@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/konghang/ember/backend/internal/models"
+	emailpkg "github.com/konghang/ember/backend/internal/services/email"
 )
 
 // seedResetCode 写入一条有效的重置验证码。
@@ -67,5 +68,34 @@ func TestIntegrationResetCodeStillWorksBelowLimit(t *testing.T) {
 	}
 	if code := resetWithCode(h, email, "123456"); code == http.StatusOK {
 		t.Fatal("consumed code must not be reusable")
+	}
+}
+
+// TestIntegrationEmailCodeCleanupKeepsRateLimitWindow 保护清理任务不删除仍在 24 小时限额窗口内的发送记录。
+func TestIntegrationEmailCodeCleanupKeepsRateLimitWindow(t *testing.T) {
+	h := newIntegrationHarness(t)
+	now := time.Now().UTC()
+	rows := []models.EmailVerification{
+		{Email: "recent-expired@example.com", Code: "111111", Type: models.VerificationTypeRegister, IP: "198.51.100.2", ExpiresAt: now.Add(-50 * time.Minute), CreatedAt: now.Add(-time.Hour)},
+		{Email: "old-expired@example.com", Code: "222222", Type: models.VerificationTypeRegister, IP: "198.51.100.2", ExpiresAt: now.Add(-24 * time.Hour), CreatedAt: now.Add(-25 * time.Hour)},
+		{Email: "still-valid@example.com", Code: "333333", Type: models.VerificationTypeRegister, IP: "198.51.100.2", ExpiresAt: now.Add(10 * time.Minute), CreatedAt: now},
+	}
+	if err := h.database.Create(&rows).Error; err != nil {
+		t.Fatalf("seed codes: %v", err)
+	}
+
+	deleted, err := emailpkg.NewEmailService().CleanupExpired()
+	if err != nil {
+		t.Fatalf("CleanupExpired(): %v", err)
+	}
+	if deleted != 1 {
+		t.Fatalf("deleted = %d, want 1", deleted)
+	}
+	var remaining []string
+	if err := h.database.Model(&models.EmailVerification{}).Order("email").Pluck("email", &remaining).Error; err != nil {
+		t.Fatalf("load remaining: %v", err)
+	}
+	if len(remaining) != 2 || remaining[0] != "recent-expired@example.com" || remaining[1] != "still-valid@example.com" {
+		t.Fatalf("remaining = %v, want recent-expired and still-valid", remaining)
 	}
 }

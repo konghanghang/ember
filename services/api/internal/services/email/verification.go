@@ -274,9 +274,11 @@ func (s *EmailService) ConsumeCodeTx(tx *gorm.DB, email, code, codeType string) 
 	return nil
 }
 
-// CleanupExpired 清理过期验证码（供 cron 调用）
+// CleanupExpired 清理过期验证码（供 cron 调用）。
+// 发送限额按最近 24 小时内的记录计数，因此只删除已过期且创建超过 24 小时的行。
 func (s *EmailService) CleanupExpired() (int64, error) {
-	result := db.DB.Where("\"expires_at\" < ?", time.Now().UTC()).
+	now := time.Now().UTC()
+	result := db.DB.Where("\"expires_at\" < ? AND \"created_at\" <= ?", now, now.Add(-24*time.Hour)).
 		Delete(&models.EmailVerification{})
 	return result.RowsAffected, result.Error
 }
