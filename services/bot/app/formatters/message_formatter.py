@@ -830,8 +830,9 @@ def format_user_subscriptions(payload: dict) -> str:
         name = escape(str(item.get("name") or "未命名"))
         media_type = str(item.get("type") or "")
         season = int(item.get("season", 0) or 0)
-        type_tag = "电视剧" if media_type == "tv" else "电影"
-        season_text = f" · 第 {season} 季" if media_type == "tv" and season > 0 else (" · 整剧" if media_type == "tv" else "")
+        is_tv = media_type.upper() == "TV"
+        type_tag = "电视剧" if is_tv else "电影"
+        season_text = f" · 第 {season} 季" if is_tv and season > 0 else (" · 整剧" if is_tv else "")
         status_raw = str(item.get("status") or "").upper()
         status_text = status_labels.get(status_raw, escape(status_raw or "未知"))
         lines.append(f"{idx}. <b>{name}</b>（{type_tag}{season_text}）— {status_text}")

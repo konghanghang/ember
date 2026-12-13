@@ -79,8 +79,8 @@ class SelfServiceHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         msg = _make_message()
         payload = {
             "data": [
-                {"id": "sub_1", "name": "Dune", "type": "movie", "status": "PENDING"},
-                {"id": "sub_2", "name": "Severance", "type": "tv", "season": 2, "status": "REJECTED", "rejectReason": "片源不足"},
+                {"id": "sub_1", "name": "Dune", "type": "MOVIE", "status": "PENDING"},
+                {"id": "sub_2", "name": "Severance", "type": "TV", "season": 2, "status": "REJECTED", "rejectReason": "片源不足"},
             ],
             "total": 2,
             "page": 1,
@@ -91,7 +91,8 @@ class SelfServiceHandlerTestCase(unittest.IsolatedAsyncioTestCase):
 
         msg.reply_text.assert_awaited_once()
         text = msg.reply_text.await_args.args[0]
-        self.assertIn("Dune", text)
+        self.assertIn("<b>Dune</b>（电影）", text)
+        self.assertIn("<b>Severance</b>（电视剧 · 第 2 季）", text)
         self.assertIn("片源不足", text)
         markup = msg.reply_text.await_args.kwargs["reply_markup"]
         callbacks = [btn.callback_data for row in markup.inline_keyboard for btn in row]
