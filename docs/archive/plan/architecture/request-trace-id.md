@@ -1,6 +1,6 @@
 # 日志链路 traceId 实现方案
 
-> 状态：批次 1 已随 `v2.7.0` 发布，批次 2–9 已实现，待部署与实机验收
+> 状态：已归档（第 1–9 批已实现并部署，四项实机验收由排障手册跟踪）
 > 负责人：Ember
 > 更新时间：2026-12-13
 
@@ -28,19 +28,19 @@
 - 不改变任何调用的取消语义，见方案设计第 2 节。
 - 不涉及数据库变更。
 
-## 当前事实
+## 归档时的实施结果
 
-- 批次 1 已部署。API 在请求入口生成 `traceId`，已鉴权的内部请求可沿用合法的上游 ID。Bot 的 HTTP 入口和 Telegram update 已接入，API 业务日志的本地迁移已完成。现行规则见[系统架构](../../system-architecture.md)和[部署排障](../../runbooks/deployment-troubleshooting.md)。
+- 批次 1 已部署。API 在请求入口生成 `traceId`，已鉴权的内部请求可沿用合法的上游 ID。Bot 的 HTTP 入口和 Telegram update 已接入，API 业务日志的本地迁移已完成。现行规则见[系统架构](../../../system-architecture.md)和[部署排障](../../../runbooks/deployment-troubleshooting.md)。
 - 部署验证已覆盖普通成功与失败请求的 API 访问日志。通过 Bot 客户端读取非敏感配置时，Internal API 响应头与访问日志均沿用调用方传入的标识。真实 Telegram update 到业务处理的完整链路仍待核对。
 
-### 批次 2–9 本地进度
+### 批次 2–9 交付结果
 
 - Handler、服务、内部接口、测试替身及共用适配器已同步签名。请求派生的异步通知和独立超时任务继承链路标识，原本接受请求取消的调用保持原有取消边界。
 - 115 合并调用采用首个发起者的标识。账号告警直接派生后台任务，沿用触发方标识。日历按非空校正批次分配标识，异常时通过 `workerTraceId` 关联常驻任务堆栈。
 - 调度器封装为每轮任务分配独立标识，panic 与本轮业务日志关联。防重入跳过事件单独记录。原有启动、关闭、进程级限流配置初始化、日志包和 Gateway 保持豁免。
 - 已清空待迁移目录和过渡用 `context.TODO()`。日志检查覆盖业务闭包，旧的无上下文 `async.SafeGo` 已移除，异步异常保留 `[async.SafeGo]` 日志前缀。
 - 各域完成定向验证，合并工作区运行 Go 全量单测、竞态检测、静态检查、构建和 Bot 回归。未对每个中间批次分别构建或提交。全量回归未启用 PostgreSQL 集成库。
-- 后续发布需重建 API 和 Gateway。完成下方手工验证后再归档。
+- 批次 1 随 `v2.7.0` 发布。批次 2–9 在 `61f19b24` 完成，已随 `pre_release` 的 `28a88fe5` 部署，API、Gateway、Web、Bot 镜像版本一致。
 
 ### 批次 1 接入前的代码盘点
 
@@ -59,7 +59,7 @@
 - Bot：日志在 `services/bot/app/server.py` 统一初始化（`logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")`）；Internal API 调用集中在 `app/clients/api_client.py` 的 `_request`；通知入口是 FastAPI，已有 `log_http_request` 中间件输出访问日志。
 - Bot Telegram 入口：`Application` 开启 `concurrent_updates(8)`；group -1 已注册 `TypeHandler(Update, handle_update_lifecycle)`。python-telegram-bot 同一 group 只执行第一个匹配的 handler。webhook 模式下 update 由 FastAPI 路由调用 `tg_app.process_update` 处理。
 
-## 方案设计
+## 实施方案（历史记录）
 
 ### 1. traceId 的产生与传递
 
@@ -85,10 +85,10 @@
 - 输出格式：在原日志首行末尾追加 ` traceId=<id>`，多行日志（如带堆栈的 panic 日志）不追加到最后一行；上下文中没有 traceId（例如 Gateway 调用共用包）时不追加，Gateway 日志保持原样。
 - 中间件把 traceId 写入 `c.Request.Context()`，handler 把 `c.Request.Context()` 向下传递。
 - 取消语义不变：新增的 `ctx` 参数只用于携带 traceId。下层原本使用 `context.Background()` / `context.TODO()` 的数据库或外部调用，改为 `context.WithoutCancel(ctx)`，不随请求取消；原本已使用请求 `ctx` 的调用保持不变。
-- 过渡写法：调用方所在批次尚未迁移、拿不到 `ctx` 时，传 `context.TODO()`；批次 9 清零。
+- 迁移期间使用的 `context.TODO()` 已在批次 9 清零。
 - `async.SafeGo` 增加带上下文的版本，新 goroutine 使用 `context.WithoutCancel(ctx)` 继承 traceId，不继承请求取消；panic 日志带 traceId。裸 `go` 按同一规则继承，随所在批次处理。
 - panic：改用 `gin.CustomRecovery`，在回调里补一行带 traceId 的日志并返回 500；gin 原有的 panic 输出与响应保持不变。
-- 定时任务与 worker 在每次运行入口生成 traceId 并向下传递；`internal/app/cron.go` 中不接收 `ctx` 的闭包（验证码清理、排行榜生成）随对应域批次迁移后再接入。
+- 定时任务与 worker 在每次运行入口生成 traceId 并向下传递；`internal/app/cron.go` 中原先不接收 `ctx` 的闭包（验证码清理、排行榜生成）已接入统一调度上下文。
 - 访问日志三类（失败 / 慢请求 / debug）都输出 traceId。
 - 外部 `X-Request-Id` 读取收口：`InternalError` 删除对 gin 上下文键 `requestId` 与请求头的读取，日志改为只带 traceId；`HandleEmbyWebhook` 的日志把原 `requestId=` 字段统一改为 `traceId=`（值为上下文 traceId，不再读取外部请求头）。
 - `BotNotifier`：`post` / `postAndDecode` 与 `Notify*` 方法补 `ctx` 首参，请求头 `X-Request-Id` 改发 traceId；上下文没有 traceId 时生成一个。日志中原有的 `requestId=bot-notify-N` 字段保留，用于区分同一 traceId 下的多次通知。
@@ -107,7 +107,7 @@
 
 ### 4. 分批交付
 
-原计划按以下批次单独测试与提交，实际验证范围见上方本地进度。
+原计划按以下批次单独测试与提交，实际验证范围见上方交付结果。
 
 | 批次 | 范围 | 说明 |
 | --- | --- | --- |
@@ -143,22 +143,12 @@
 - 配置 / 部署：无新增环境变量；批次 8 需要重建 Gateway。
 - 文档：`docs/system-architecture.md`（日志与链路）、`docs/runbooks/deployment-troubleshooting.md`（按 traceId 排查）、`docs/reference/bot-architecture-reference.md`。
 
-## 验证方式
+## 归档验证
 
-### 编译/测试
+- [x] Go 合并工作区执行 `go test ./...`、`go test -race ./...`、`go vet ./...` 和 `go build ./...`，均通过。全量回归未启用 PostgreSQL 集成库。
+- [x] Bot 在 `services/bot` 使用项目虚拟环境执行 `python -m py_compile main.py` 和 `python -m pytest tests`，均通过。
+- [x] 部署后核对四个容器的镜像版本和健康状态。采样的 API 访问日志均有 traceId，同一次日历同步的多条业务日志使用相同标识。
 
-- `go -C services/api test ./...`、`go -C services/api vet ./...`、`go -C services/api build ./...`（每批）。
-- `services/bot`：`python -m py_compile main.py`、`python -m pytest tests`（批次 1 及涉及 Bot 的批次）。
-- 新增测试：中间件生成 / 忽略公网头 / 接收合法内部头 / 响应头；上下文日志输出 traceId、无值不追加、多行日志追加在首行；panic 后响应头与 traceId 日志；`InternalError` 与 Emby webhook 不再输出外部请求头的值；`SafeGo` 上下文版本继承且不继承取消；合并请求、异步告警、去抖的 traceId 归属；cron / worker 每次运行生成新 ID；`BotNotifier` 发送当前 traceId、无值时生成、保留 `requestId` 字段；Bot 过滤器、update 与 FastAPI 入口设置 traceId、并发 update 之间 traceId 不串、`api_client` 携带请求头；禁用检查及其白名单。
+## 归档范围
 
-### 手工验证
-
-- 已核对失败响应带 `X-Request-Id`、失败访问日志带 `traceId`。仍需从浏览器对同一次失败请求逐值比对。
-- Bot `/libraries` 调整顺序：Bot 日志与 API Internal API 日志 traceId 一致，同时核对响应头、访问日志和业务日志。
-- 订阅审批通知：API 触发通知与 Bot 处理通知日志 traceId 一致。
-- 定时任务一次运行内日志 traceId 一致，不同运行不同。
-
-## 落地后文档处理
-
-- 日志与链路规则沉淀到 `docs/system-architecture.md` 与排障手册。
-- 批次 9 完成并验收后，本方案移入 `docs/archive/plan/architecture/`。
+开发和部署已完成。现行规则由[系统架构](../../../system-architecture.md#63-日志链路-traceid)、[API 开发规范](../../../reference/api-development-conventions.md#84-带上下文的日志)和 [Bot 架构参考](../../../reference/bot-architecture-reference.md#21-日志链路-traceid)维护。本文仅保留实施历史，未完成的四项实机验证统一由[部署排障手册](../../../runbooks/deployment-troubleshooting.md#traceid-实机验收)跟踪。

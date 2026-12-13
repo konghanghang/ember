@@ -255,11 +255,22 @@ API 每个响应的 `X-Request-Id` 头就是该请求的 traceId。拿到用户�
 docker compose logs ember-api ember-bot | grep -F 'traceId=<id>'
 ```
 
-- API 业务日志、请求派生的异步任务和 Bot 通知沿用同一标识。`requestId=bot-notify-N` 区分同一链路中的多次发送。版本与实机验收进度见 [日志链路 traceId 方案](../plan/architecture/request-trace-id.md)
+- API 业务日志、请求派生的异步任务和 Bot 通知沿用同一标识。`requestId=bot-notify-N` 区分同一链路中的多次发送。实施历史见[日志链路 traceId 归档](../archive/plan/architecture/request-trace-id.md)
 - 定时任务按单轮运行检索，去抖校正按非空批次检索，发生 panic 时用批次异常行的 `workerTraceId` 查常驻任务堆栈；115 合并请求查首个发起者的标识。初始化、停机和 GORM SQL 日志仍按时间定位
 - 请求 panic 时先按 traceId 找到 `code=request_panic` 一行，再看同一时刻 gin 输出的 panic 堆栈
 - Bot 日志的 `traceId=-` 表示这条日志不属于任何 update 或 HTTP 请求
 - Playback Gateway 不使用 traceId，继续按它自己的 `requestId` 排查
+
+### traceId 实机验收
+
+第 1–9 批已部署。已观察到 API 访问日志携带 traceId，同一次日历同步的业务日志沿用同一标识。以下四项仍需独立核对，缺少样本时保持未勾选。
+
+- [ ] **浏览器失败请求**　从开发者工具读取一次失败响应的 `X-Request-Id`，按请求路径、状态码和时间定位 API 访问日志，逐值比对 `traceId`。
+- [ ] **Bot 调整媒体库顺序**　对同一次 `/libraries` 保存操作，核对 Bot 更新处理日志、Internal API 响应头、API 访问日志和业务日志的标识一致。
+- [ ] **订阅审批通知**　选取一次触发通知的审批，核对 API 审批日志、BotNotifier 发送日志与 Bot 接收处理日志的 `traceId` 一致。
+- [ ] **定时任务跨轮隔离**　选取同一任务至少两轮有业务日志的执行，核对每轮内部使用同一标识，轮次之间标识不同。跳过执行的调度事件单独统计。
+
+验收通过后在本节记录版本、核对方式和脱敏结果。仅在获得相应授权后主动发起会改变数据或发送通知的操作。
 
 ## 恢复动作
 

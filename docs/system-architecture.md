@@ -1011,7 +1011,7 @@ Telegram 账号绑定与 Bot 自助能力服务。
 
 ### 6.3 日志链路 traceId
 
-API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度见 [日志链路 traceId 方案](./plan/architecture/request-trace-id.md)。Playback Gateway 沿用自己的进程内 `requestId`，不接入。
+API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度见 [部署排障手册](./runbooks/deployment-troubleshooting.md#traceid-实机验收)。Playback Gateway 沿用自己的进程内 `requestId`，不接入。
 
 - **产生**：API 全局中间件为每个请求生成 16 位小写十六进制 traceId，写入请求上下文，并在所有响应（含错误与 panic 后的 500）的 `X-Request-Id` 头返回。请求自带的 `X-Request-Id` 一律不采用
 - **跨服务**：只有通过 `InternalAuth` 的 Internal API 请求才采用调用方传入的 `X-Request-Id`（需匹配 `^[A-Za-z0-9._-]{1,64}$`，否则沿用已生成的值）；API 回调 Bot 时由 BotNotifier 发送当前 traceId

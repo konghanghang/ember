@@ -34,11 +34,10 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-13，`docs/plan/` 共 9 份现行实施稿，6 份待开发或待确认，1 份已实现待部署，2 份已部署待补验收。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
+截至 2026-12-13，`docs/plan/` 共 8 份现行实施稿，6 份待开发或待确认，2 份已部署待补验收。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 共享车位](./architecture/p115-shared-seats.md)（口径已确认，待开发；分两期：第一期私家车位，乘客路由到车主个人账号、两侧保留期；第二期公共车位，排队分配、逐日结算延长车主权益、车主账号故障换车）
-- [日志链路 traceId](./architecture/request-trace-id.md)（批次 1 已发布，批次 2–9 已实现，待部署与跨服务验收）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [Telegram 配置按职责重新归位](./console-admin/telegram-settings-regroup.md)（已部署，入群验证配置保存及读取有接口记录，待浏览器确认页面归属与刷新结果）
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
@@ -48,6 +47,7 @@
 
 最近已完成归档的实施稿包括：
 
+- [日志链路 traceId](../archive/plan/architecture/request-trace-id.md)（2026-12-13，第 1–9 批已部署，四项[实机验收](../runbooks/deployment-troubleshooting.md#traceid-实机验收)由排障手册跟踪）
 - [管理员多播放账号与套餐分组绑定](../archive/plan/architecture/p115-admin-playback-accounts.md)（2026-12-13，v2.7.0 已发布，存量回填与共享账号合计并发已有证据。双账号改绑、并发隔离与停用回退见[端到端参考 §12.1](../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)）
 - [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md)（2026-12-13，v2.6.3 已发布，任务查询、容量清理及告警分发已有运行记录。清理范围、管理端展示和消息送达见[端到端参考 §12.2](../reference/p115-playback-end-to-end-flow.md#122-直连运维验收)）
 - [运行期配置缓存演进](../archive/plan/architecture/runtime-settings-cache-evolution.md)（2026-12-13，观察结束，现有负载下未见持续的配置查询热点。保留现有缓存，重新评估条件见[配置参考](../reference/configuration-reference.md)）
