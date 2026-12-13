@@ -265,42 +265,6 @@ telegram_ext_stub.MessageHandler = getattr(telegram_ext_stub, "MessageHandler", 
 telegram_ext_stub.TypeHandler = getattr(telegram_ext_stub, "TypeHandler", _Handler)
 telegram_ext_stub.filters = getattr(telegram_ext_stub, "filters", _Filters)
 
-if "httpx" not in sys.modules:
-    httpx_stub = types.ModuleType("httpx")
-
-    class Response:
-        status_code = 200
-        request = None
-
-        def json(self):
-            return {}
-
-    class AsyncClient:
-        async def request(self, *args, **kwargs):
-            raise RuntimeError("stub")
-
-        async def aclose(self):
-            return None
-
-    class Limits:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-    class Timeout:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-    class HTTPStatusError(Exception):
-        def __init__(self, *args, **kwargs) -> None:
-            super().__init__("stub")
-
-    httpx_stub.Response = Response
-    httpx_stub.AsyncClient = AsyncClient
-    httpx_stub.Limits = Limits
-    httpx_stub.Timeout = Timeout
-    httpx_stub.HTTPStatusError = HTTPStatusError
-    sys.modules["httpx"] = httpx_stub
-
 from app import server, trace
 
 server.TELEGRAM_UPDATE_MODE = server.TELEGRAM_UPDATE_MODE_WEBHOOK
@@ -611,6 +575,13 @@ class TraceIdEntryTestCase(unittest.IsolatedAsyncioTestCase):
 
                 self.assertRegex(seen["route"], r"^[0-9a-f]{16}$")
                 self.assertEqual(seen["access_log"], seen["route"])
+
+    async def test_non_ascii_configured_secret_keeps_health_available_and_rejects_internal_requests(self) -> None:
+        with patch.object(server, "INTERNAL_API_SECRET", "界" * 32):
+            seen, _ = await self._dispatch({}, path="/health")
+            self.assertRegex(seen["route"], r"^[0-9a-f]{16}$")
+            request = self._request("/notify/ranking", {"X-Internal-Secret": "ascii"})
+            self.assertEqual(server._verify_internal_secret(request).status_code, 401)
 
     async def test_verify_internal_secret_rejects_non_ascii_header(self) -> None:
         request = types.SimpleNamespace(headers={"X-Internal-Secret": "\u00e4\u00bd\u00a0"})

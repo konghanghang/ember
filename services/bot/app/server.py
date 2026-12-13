@@ -468,10 +468,19 @@ async def sync_bot_commands() -> None:
     )
 
 
-def _verify_internal_secret(request: Request) -> JSONResponse | None:
+def _has_valid_internal_secret(request: Request) -> bool:
     secret = request.headers.get("X-Internal-Secret", "")
-    # HTTP 头里的非 ASCII 字节会按 latin-1 解码，compare_digest 对非 ASCII str 会抛 TypeError
-    if secret.isascii() and compare_digest(secret, INTERNAL_API_SECRET):
+    # compare_digest 仅接受 ASCII 字符串，任一端不符合时拒绝鉴权。
+    return (
+        bool(secret)
+        and secret.isascii()
+        and INTERNAL_API_SECRET.isascii()
+        and compare_digest(secret, INTERNAL_API_SECRET)
+    )
+
+
+def _verify_internal_secret(request: Request) -> JSONResponse | None:
+    if _has_valid_internal_secret(request):
         return None
     return JSONResponse(status_code=401, content={"error": "unauthorized"})
 
@@ -544,8 +553,7 @@ app = FastAPI(lifespan=lifespan)
 async def log_http_request(request: Request, call_next):
     """Log only a route template and bounded result metadata, never raw query."""
     started_at = time.monotonic()
-    # 每个请求开启一条链路：只有带正确内部密钥的请求才采用其 X-Request-Id，其余一律生成
-    trusted = bool(INTERNAL_API_SECRET) and _verify_internal_secret(request) is None
+    trusted = request.url.path.startswith(("/notify/", "/internal/")) and _has_valid_internal_secret(request)
     trace.start_trace(request.headers.get(trace.TRACE_HEADER) if trusted else None)
     response = await call_next(request)
     if request.url.path == "/health":

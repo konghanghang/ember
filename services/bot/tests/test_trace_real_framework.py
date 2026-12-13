@@ -109,7 +109,7 @@ class AccessLogCapture(logging.Handler):
             access_logs.append({"path": record.args[2], "traceId": record.trace_id})
 
 
-@server.app.get("/trace-probe")
+@server.app.get("/internal/trace-probe")
 async def trace_probe():
     route_seen["value"] = trace.get_trace_id()
     trace.set_trace_id("set-in-route")
@@ -139,9 +139,9 @@ async def main():
         async with server.app.router.lifespan_context(server.app):
             transport = httpx.ASGITransport(app=server.app)
             async with httpx.AsyncClient(transport=transport, base_url="http://bot") as client:
-                await client.get("/trace-probe", headers={**internal, "X-Request-Id": "probe-req-1"})
+                await client.get("/internal/trace-probe", headers={**internal, "X-Request-Id": "probe-req-1"})
                 await client.post("/telegram/webhook", json={"update_id": 7},
-                                  headers={**secret, "X-Request-Id": "tg-req-7"})
+                                  headers={**secret, **internal, "X-Request-Id": "tg-req-7"})
                 await client.post("/telegram/webhook", json={"update_id": 8},
                                   headers={**secret, "X-Request-Id": "tg-req-8"})
                 await client.post("/telegram/webhook", json={"update_id": 9}, headers=secret)
@@ -249,7 +249,7 @@ class WebhookTraceVisibilityTest(unittest.TestCase):
     def test_access_log_keeps_middleware_trace_id(self):
         webhook_logs = self.access["/telegram/webhook"]
         # 路由或 handler 内改写的值不会回到中间件，访问日志仍是请求自己的 traceId
-        self.assertEqual(self.access["/trace-probe"], ["probe-req-1"])
+        self.assertEqual(self.access["/internal/trace-probe"], ["probe-req-1"])
         self.assertEqual(webhook_logs[1], self.results["after_wait"]["8"])
         self.assertNotIn("/health", self.access)
 

@@ -1089,7 +1089,7 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，按批次迁
 
 - `polling` 模式启动前会通过 Internal API 申请 `bot_runtime_locks(name='telegram_polling')` 租约锁，避免多副本重复消费
 - `webhook` 模式注册失败达到最大重试次数后，`GET /health` 返回 `degraded`
-- Bot 全部日志行末带 `traceId=<id>`（没有时为 `-`）：每个 Telegram update 与每个 HTTP 请求各有一个 traceId，调用 Internal API 时经 `X-Request-Id` 传给 API；只有带正确内部密钥的 `/notify/*`、`/internal/*` 请求才采用 API 传入的值
+- Bot 全部日志行末带 `traceId=<id>`（没有时为 `-`）：每个 Telegram update 与每个 HTTP 请求各有一个 traceId，调用 Internal API 时经 `X-Request-Id` 传给 API；只有通过内部密钥校验的 `/notify/*`、`/internal/*` 请求才采用 API 传入的值。运行时若内部密钥含非 ASCII 字符，内部接口返回 401，健康检查与 Telegram webhook 仍独立处理
 - 详细端点、命令、群菜单策略和环境变量语义统一维护在 [docs/reference/bot-architecture-reference.md](./reference/bot-architecture-reference.md)
 
 ---
