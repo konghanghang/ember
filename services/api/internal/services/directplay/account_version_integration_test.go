@@ -48,7 +48,7 @@ func TestIntegrationAccountConfigVersionSeparatesHealthAndControls(t *testing.T)
 	if err := accounts.ReportRuntimeHealth(ctx, first, p115account.RuntimeHealthCredentialRejected); !errors.Is(err, p115account.ErrRuntimeStateChanged) {
 		t.Fatalf("old health result replaced newer success: %v", err)
 	}
-	if err := accounts.ReportRuntimeHealth(ctx, second, p115account.RuntimeHealthProviderUnavailable); err != nil {
+	if err := accounts.ReportRuntimeHealth(ctx, second, p115account.RuntimeHealthProviderRateLimited); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := accounts.AcquirePlaybackRoute(ctx, route); !errors.Is(err, p115account.ErrAccountCoolingDown) {

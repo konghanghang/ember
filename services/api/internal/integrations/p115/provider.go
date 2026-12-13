@@ -98,10 +98,11 @@ const (
 
 // RapidUploadResult maps raw Provider responses into Ember-owned status semantics.
 type RapidUploadResult struct {
-	Status       RapidUploadStatus     `json:"status"`
-	File         *File                 `json:"file,omitempty"`
-	Challenge    *RapidUploadChallenge `json:"challenge,omitempty"`
-	ProviderCode string                `json:"providerCode,omitempty"`
+	Status          RapidUploadStatus     `json:"status"`
+	File            *File                 `json:"file,omitempty"`
+	Challenge       *RapidUploadChallenge `json:"challenge,omitempty"`
+	ProviderCode    string                `json:"providerCode,omitempty"`
+	RejectionDetail FailureDetail         `json:"-"`
 }
 
 // DownloadURLRequest identifies a file and the actual playback client user agent.

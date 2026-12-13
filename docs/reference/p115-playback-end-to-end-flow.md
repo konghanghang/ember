@@ -40,7 +40,7 @@
 - 最终下载直链继续使用 Gateway 收到的真实播放器 User-Agent，不能用固定 Provider User-Agent 替代；秒传初始化继续使用协议代码内的版本绑定上传 User-Agent。
 - 最大播放路数属于具体 playback 账号。个人账号配置时读取当前有效套餐模板：`SimultaneousStreamLimit > 0` 要求 `1 <= maxConcurrentStreams <= SimultaneousStreamLimit`，值为 `0` 时按 Ember 内部合同视为没有有限套餐上限，但账号配置仍限制为 `1..100`。运行时使用 `effectiveMaxConcurrentStreams = min(configuredMaxConcurrentStreams, positive SimultaneousStreamLimit)`；套餐降低不自动改写数据库配置。管理员共享 playback 按所有 `system` 使用者合计，不与单个套餐上限比较。
 - 管理员共享 playback 在显式验证为 `active` 后，通过 `PUT /api/v1/admin/p115-accounts/:id/playback-config` 原子提交已有目录路径和正整数 `maxConcurrentStreams`；两个字段都必填，目录解析失败时 path、ID 和并发配置全部不写，解析期间 Cookie、状态或账号版本变化则返回 `409`，禁止旧凭证解析结果覆盖新状态。已启用账号允许降低上限但不终止已有播放，新 reservation 等待合计占用降到新上限以下。现有管理员列表/详情直接返回该共享账号下由 `system` 路由建立的全部现存租约合计，不按用户当前套餐重新归类；Redis 查询成功且 Key 缺失时 `usageAvailable=true` 并返回零，Redis 不可用时 `usageAvailable=false` 且计数为 `null`，不新增独立用量端点。
-- 个人与共享 playback 复用同一运行期健康状态机：先按套餐路由选择不解密 Cookie 的精确账号元数据，Redis 准入成功后再按 account ID/owner 加载凭证。冷却未到期时 fallback；到期后 PostgreSQL 行锁只发放一个 1 分钟半开探测，成功恢复 `active`，失败按类型重新冷却、进入 `expired` 或 `error`。Redis 失败不消耗半开机会，两次读取间的停用、解绑、Cookie 替换或控制面配置更新均失败关闭并只释放本次新 reservation。
+- 个人与共享 playback 复用同一运行期健康状态机：先按套餐路由选择不解密 Cookie 的精确账号元数据，Redis 准入成功后再按 account ID/owner 加载凭证。冷却未到期时 fallback；到期后 PostgreSQL 行锁只发放一个 1 分钟半开探测，成功恢复 `active`，只有再次遇到限流或风控才重新冷却，其他结算规则见 §7.2。Redis 失败不消耗半开机会，两次读取间的停用、解绑、Cookie 替换或控制面配置更新均失败关闭并只释放本次新 reservation。
 - 个人账号 Cookie 替换回到 `pending + disabled`，清空旧 Provider UID 和目标目录 path/ID，保留待下次启用重新按套餐复验的并发配置；旧目录 ID 禁止跨 Provider 账号沿用。只有 `enabled` playback 必须同时具备 `active`、Cookie、Provider UID、成对目录 path/ID 和正整数并发配置；未配置完成的 pending/disabled 记录允许目录和并发为空。
 - 个人账号解绑使用不可复活的 `revoked` tombstone：在同一事务清空 owner、Cookie、Provider、`appType/UserAgent`、source/playback 目录、并发和健康等运行期数据，但保留账号 ID、role、后端固定 alias、auth mode、revoked/disabled 状态和时间供 transfer provenance 引用；owner 外键使用 `ON DELETE RESTRICT`，确保未完成 tombstone 的活动个人账号会阻止直接删除用户，revoked 状态则保证已清空 owner 的 tombstone 不会被共享账号加载器选中。
 - Redis 同时维护账号/用户的占用与真实活跃索引：合格 GET 在 302 前只建立 `30s reservation` 并参与账号并发准入，HEAD 无既有租约时直接 fallback；成功 Playing/Progress 才晋级为 `active` 并刷新 `2m` TTL，暂停继续占用并刷新 `15m` TTL，Stopped 成功转发后释放。成功事件的租约更新使用保留请求上下文值的 `WithoutCancel + 2s timeout`，客户端在 Emby 接受后断连不取消这次更新；未成功转发仍不更新。Sorted Set 的过期 member 每次脚本按 Gateway 可注入时钟清理并不再计数，account/user `leases + active` 另使用 `16m` Key TTL 回收无后续请求的空闲索引。三类业务 TTL 首期使用代码常量，不增加环境变量或后台配置；用户索引只用于展示、归因和后续治理，不参与第二套并发门控。
@@ -239,8 +239,8 @@ stateDiagram-v2
     active --> error: 显式验证遇到网络/协议失败
     pending --> error: 显式验证遇到网络/协议失败
     error --> active: 再次验证成功
-    active --> cooling_down: 播放遇到临时 Provider 故障
-    cooling_down --> cooling_down: 半开探测失败并续租
+    active --> cooling_down: 运行期遇到限流或要求验证
+    cooling_down --> cooling_down: 再次限流或风控重设冷却，普通不可用或未知拒绝只归还探测租约
     cooling_down --> active: 显式验证 / 半开探测成功
     active --> expired: 播放确认 Cookie 失效
     cooling_down --> expired: 显式验证 / 半开探测确认 Cookie 失效
@@ -251,15 +251,15 @@ stateDiagram-v2
     cooling_down --> pending: 替换 Cookie
 ```
 
-`enabled` 是独立布尔轴：`active` 不等于已启用。显式验证或播放调用确认 Cookie 失效时会进入 `expired + disabled`；显式验证的网络/协议错误进入 `error` 并保留 enabled。播放期间临时 Provider 故障进入默认 1 分钟 `cooling_down`，限流 / 风控分别默认 15 秒 / 30 秒；未到期时不读取 Cookie；到期后 PostgreSQL 行锁只发放一个 1 分钟半开探测租约，成功恢复 `active`，失败按错误类型重新冷却。播放中的账号级协议错误回写进入 `error`；已识别文件失败按 §7.2 隔离。路由和目录保存使用独立 `config_version`，健康成功不再使其他请求的配置快照失效；Cookie、显式验证、启停、目录/并发和解绑会推进配置版本。运行期回写同时匹配加载凭证时的 Cookie 密文、`config_version` 和 `updated_at`，旧请求不能覆盖 Cookie 替换、显式验证、手工启停或更新后的结果。
+`enabled` 是独立布尔轴：`active` 不等于已启用。显式验证或播放调用确认 Cookie 失效时会进入 `expired + disabled`；显式验证的网络/协议错误进入 `error` 并保留 enabled。播放与容量清理只在明确限流或要求验证时进入 `cooling_down`，默认分别为 15 秒和 30 秒。冷却未到期时播放不解密 Cookie，到期后通过 PostgreSQL 行锁只发放一个 1 分钟半开探测租约。探测成功才恢复 `active`。播放中的账号级协议错误回写进入 `error`；已识别文件失败按 §7.2 隔离。路由和目录保存使用独立 `config_version`，健康成功不再使其他请求的配置快照失效；Cookie、显式验证、启停、目录/并发和解绑会推进配置版本。运行期回写同时匹配加载凭证时的 Cookie 密文、`config_version` 和 `updated_at`，旧请求不能覆盖 Cookie 替换、显式验证、手工启停或更新后的结果。
 
-source 的路径解析及媒体身份校验成功，即构成真实源健康观察。后续目标查询、起播许可、配额或存储拒绝不应让 source 继续停在半开冷却；源健康在本次源调用结束后独立结算，若后续源 preID/challenge 明确凭证失效或 Provider 临时不可用则不报告成功；业务拒绝、Range 协议不匹配和无效 hash 按文件请求隔离，不把整个源账号置为 error，任务失败落库异常也不能掩盖源失败。继续使用原凭证快照 CAS，较新的故障、停用和 Cookie 替换不能被旧成功覆盖。playback 仍以真实下载接口成功作为恢复证据。
+source 的路径解析及媒体身份校验成功可单独作为恢复证据。DirectPlay 等待本次源调用结束后结算，若后续源 preID/challenge 出现凭证失效、限流、风控、普通不可用或业务拒绝，则不报告 source 成功，任务失败落库异常也不能掩盖源失败。若仅 playback 失败，已完成的 source 成功仍独立结算。playback 以实际取链成功作为恢复证据。
 
 DirectPlay 对源路径查询设置 30 秒只读预算，与 Adapter 目录 flight / 分页上限对齐；每次 preID/challenge 的源取链（含本地数据面排队）和实际 Range 各有独立 5 秒窗口；名义预算之和为 10 秒，Service 和 Adapter 不再叠加会抢先覆盖阶段信息的 10 秒总定时器。Range 的窗口覆盖 DNS、TCP/TLS、响应头与完整有界 body 读取；取链阶段不再消耗它的窗口。各阶段仍受调用方更早 deadline 与整次加速 2 分钟总 deadline 约束。超预算主动取消并以 `source_read_timeout` 回退，Adapter 的局部超时保留可用的 `download_url/source_range` 失败阶段，大目录/范围读取超时不写账号故障，未开始的秒传不再执行；已开始的 retained 写入不受这一只读预算中断。客户端取消本身不写账号故障；没有有效源身份时也不伪造恢复成功，既有半开探测租约保留原到期规则。该预算不限制 Emby 回退耗时，客户端实际起播仍需线上验证。
 
 持续健康账号复用凭证读取快照，对 1 分钟内的干净成功跳过健康 SQL；错误、恢复和配置修改后的首次成功仍立即尝试条件写入。采样观察不会推进健康版本或清除新错误。保留文件复用的访问时间使用单条条件 UPDATE，先确定最近 succeeded 任务，再按 1 分钟窗口更新；旧请求不回退时间，窗口内及外部预存文件均允许零行更新。这两个时间是观察采样，不是逐次播放审计或活跃会话真相。
 
-源路径解析按请求范围处理：`/files/get_path_id` 或最终目录列表的业务拒绝、协议异常，以及返回的无效源文件身份，均不能单独证明源账号故障，因此不触发上述 `error` 状态。DirectPlay 停在源解析阶段，释放本次新建的播放 reservation；Gateway 保留 `providerOperation=resolve_source_path` 并回退 Emby。明确的凭证失效/临时不可用仍遵循原健康状态机；失败请求不会清除已有冷却状态或冒充成功探测。
+源路径解析按请求范围处理：`/files/get_path_id` 或最终目录列表的业务拒绝、协议异常，以及返回的无效源文件身份，均不能单独证明源账号故障，因此不触发上述 `error` 状态。DirectPlay 停在源解析阶段，释放本次新建的播放 reservation；Gateway 保留 `providerOperation=resolve_source_path` 并回退 Emby。明确的凭证失效、限流和风控按 §7.2 处理。
 
 ### 3.4 个人账号控制面与解绑
 
@@ -539,7 +539,7 @@ sequenceDiagram
     end
 ```
 
-任一 Provider 调用返回账号级类型化错误时，DirectPlay 只把实际调用账号和固定 `credential_rejected/provider_unavailable/provider_rate_limited/provider_risk_control/provider_protocol` 失败结果交给 `P115AccountService`；请求取消、目标文件不可见、下载 Header 不兼容和其他文件级失败不污染账号健康。健康回写使用独立 2 秒上限，失败或旧结果被拒绝都不替换原始 DirectPlay 错误、302 或 Gateway fallback。
+任一 Provider 调用返回账号级类型化错误时，DirectPlay 只把实际调用账号和固定 `credential_rejected/provider_rate_limited/provider_risk_control/provider_protocol` 失败结果交给 `P115AccountService`；请求取消、目标文件不可见、下载 Header 不兼容和其他文件级失败不污染账号健康。健康回写使用独立 2 秒上限，失败或旧结果被拒绝都不替换原始 DirectPlay 错误、302 或 Gateway fallback。
 
 preID 缓存仅保留验证过的前至多 128 KiB 哈希与字节数，最多 1024 条 LRU，成功读取后固定 10 分钟且命中不续期；过期/时钟回退丢弃，无后台刷新。key 绑定 source 账号、Provider UID、正 `DownloadCacheVersion`、精确 Cookie、AppType/source UA 等 Provider 参数、文件 ID/pickCode/完整 SHA1/Size 与范围，不包含用户、playback 目标、设备、会话或播放器 UA。每个请求仍执行源路径观察和各自的权限、租约、目标双查、任务、配额、上传及复核；challenge 始终真实读取。
 
@@ -567,11 +567,13 @@ stateDiagram-v2
 
 ### 7.2 文件级失败与账号健康
 
-单一且 pickCode 匹配的 downurl 条目返回 `url=false/null/缺失/空`，以及已识别的 `70005/231011/50003/50015`，映射为 `ErrFileUnavailable`；过期直链与空/过期/负并发候选同样按 `file_unavailable` fallback，不回写账号故障。`99/990001` 才按已列出的兼容表判为凭证失效；这些 errno 依据公开实现，**未经真实账号证实**。未知 errno 保持 `ErrProviderRejected`，不推断限流或风控。
+DirectPlay 将已识别的 downurl 文件错误 `70005/231011/50003/50015`、单一且 pickCode 匹配但 URL 为空的候选、过期或负并发候选按 `file_unavailable` 回退。凭证失效码 `99/990001` 只在约定端点和字段上生效。业务码分类依据社区实现，**未经真实账号证实**。
 
-Service 的秒传业务结果拒绝、目标复核不符、无效/重复 challenge 或查重候选不符只失败当前文件/任务；后两类仍可能使用 `provider_protocol` 作为 fallback 原因，但没有账号 `provider_protocol` 回写。真正返回的 `ErrProviderRejected/ErrProviderProtocol` 则按操作分类：源路径与源 preID/challenge 隔离，其他 playback 操作保留既有账号 `error` 语义，不能写成所有协议错误都被忽略。
+秒传业务结果拒绝、目标复核不符、无效或重复 challenge、查重候选不符均只影响当前文件或任务。未知业务拒绝 `ErrProviderRejected` 仍可返回 `provider_protocol` 回退原因，但不写账号 `error`。真正的 `ErrProviderProtocol` 仍按操作区分，源路径与源 preID/challenge 操作隔离，其他 playback 操作写入账号 `error`。
 
-downurl 和通用 GET 的响应体读取中断在调用方 context 有效时是 `ErrProviderUnavailable`，沿用 1 分钟冷却；context 取消/deadline 保留原错误。HTTP `429` 保留默认 15 秒限流冷却，裸 HTTP `403` 保留 1 分钟临时不可用冷却，不把它们与未知专有业务码混为一谈。完整映射见 [Cookie 合同 §5.5.1](./p115-cookie-playback-contract.md#551-downurl-文件失败与-errno未经真实账号证实) 和 [运行期失败分类](./p115-cookie-playback-contract.md#102-运行期失败分类)。
+DNS、TCP、TLS、普通 HTTP 错误（含裸 `403`）、CDN 拒绝和秒传、取链或通用 GET 响应体读取中断均不触发冷却。调用方取消或到期保留原 context 错误。Cookie API HTTP `429` 或明确的 `590075` 默认限流冷却 15 秒，`911` 默认风控冷却 30 秒。DirectPlay 和容量清理可记录经校验的 `providerErrorCode` 与 `providerErrorCodeField`，不记录错误原文。完整映射见 [Cookie 合同 §5.5.1](./p115-cookie-playback-contract.md#551-downurl-文件失败与-errno未经真实账号证实) 和 [运行期失败分类](./p115-cookie-playback-contract.md#102-运行期失败分类)。
+
+半开探测中的 `ErrProviderUnavailable`、`ErrProviderRejected` 和秒传结果 `RapidUploadProviderRejected` 不构成账号健康结论。若 source 因此失败，归还本次已领取的 source 和 playback 探测租约。若仅 playback 因此失败，只归还 playback 租约。`probe_inconclusive` 将租约到期时间更新为当前时间，保留原冷却状态与错误，既不记录成功也不重复告警。后续请求可重新竞争单个探测资格。
 
 ## 8. 302、fallback 与日志
 
@@ -742,9 +744,9 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 #### 【P2-1，已关闭】播放运行期已回写账号失效、冷却和成功状态
 
-- 关闭实现：`directplay.Service` 通过窄 `AccountHealthReporter` 只回传实际调用账号和六种固定结果；成功按 1 分钟采样更新 source/playback `lastSucceededAt`（首次及恢复立即写入），凭证失效进入 `expired + disabled`，临时不可用进入 1 分钟 `cooling_down`，HTTP `429` 默认 15 秒限流冷却，风控哨兵保留但裸 HTTP `403` 按 1 分钟临时不可用处理，账号级协议错误回写进入 `error`。本地 `MaxWait` 拒绝（入队估计或实际排队到期）不回写健康。
+- 运行期状态由 `directplay.Service` 经 `AccountHealthReporter` 条件回写。成功按 1 分钟采样更新 source/playback `lastSucceededAt`（首次及恢复立即写入），凭证失效进入 `expired + disabled`，限流或风控进入 `cooling_down`，账号级协议错误进入 `error`。本地 `MaxWait` 拒绝不回写健康。
 - 并发边界：冷却期间不读取 Cookie；到期后 `AcquireRuntimeByRole` 在 PostgreSQL 行锁内续租并只放行一个半开探测。回写同时匹配 Cookie 密文、`config_version` 和 `updated_at`，旧请求不能覆盖 Cookie 替换、显式验证、手工启停或更新后的健康结果。
-- 失败边界：2026-10-17 已将识别到的文件不可用/过期下载候选、秒传业务结果拒绝、目标不符与文件级 challenge/候选校验从账号故障中隔离；详情及仍保留的协议错误语义见 §7.2。请求取消、本地预算和 MaxWait 超限不写故障；源路径及源 preID/challenge 的业务/协议失败也不把源账号置为 `error`。downurl/通用 GET 读取中断且 context 有效时仍进入 1 分钟临时冷却；明确凭证失效、HTTP `429` 与裸 `403` 按原合同处理。fallback 的 `provider_protocol` 原因不等于账号已被写为 `error`。健康回写使用独立 2 秒上限，失败不改写原始 302/fallback 结果。
+- 失败隔离与探测租约归还见 §7.2。健康回写使用独立 2 秒上限，失败不改写原始 302/fallback 结果。
 - 验证证据：既有 Go/独立 PostgreSQL schema 证据覆盖历史四类映射、冷却阻断、半开单探测、成功恢复、凭证停用及旧 Cookie 结果丢弃。2026-10-17 新增分类、预算、租约、缓存与清理修复由上述 fake/race/SQL mock 验证，不代表这批改动已实测 PostgreSQL 或真实 115；生产自然故障的冷却时长仍待观察。
 
 #### 【P2-2，自动化已关闭】用户自有账号路由与 Redis 活跃/转存配额
@@ -762,7 +764,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 - 原问题：playback 专用目录无限增长，最终可能耗尽账号容量。
 - 现状：账号所有者可为 playback 账号设置容量上限（≥200GB，留空不清理）。API 进程每天 `CRON_TIMEZONE` 04:00 由 `p115ops.CleanupService` 串行处理：Ember 转存且未清理的成功记录在当前目标目录下的 `size` 合计超过上限时，按 `COALESCE(last_accessed_at, completed_at, started_at)` 从旧到新删除，删到上限以下；最近 24 小时访问过的不删。DirectPlay 播放路径仍不持有 `DeleteFile`。
-- 安全边界：Redis 租约不可读则整轮跳过；账号有预留/活跃播放则跳过该账号（只记日志，`last_cleanup_at` 不更新，次日再试），删除每个文件前再次检查；删除前用 `SearchBySHA1` 在目标目录实时核对 SHA1/size 与记录的 file ID——目录内按 SHA1+size 最多唯一匹配，查不到或唯一匹配的 ID 与记录不同都说明记录对应的文件已不在，只标记 `cleaned_at` 不删除；限流、风控与超时/取消回写运行期健康并结束整轮，凭证失效与 115 不可用回写后只结束当前账号；删除被 115 拒绝（`state=false`）只跳过该文件，次日重新核对。
+- 安全边界：Redis 租约不可读则整轮跳过；账号有预留/活跃播放则跳过该账号（只记日志，`last_cleanup_at` 不更新，次日再试），删除每个文件前再次检查；删除前用 `SearchBySHA1` 在目标目录实时核对 SHA1/size 与记录的 file ID——目录内按 SHA1+size 最多唯一匹配，查不到或唯一匹配的 ID 与记录不同都说明记录对应的文件已不在，只标记 `cleaned_at` 不删除；限流或风控回写冷却并结束整轮，调用方取消或到期只结束整轮。凭证失效停用并结束当前账号，普通 115 不可用只停止当前账号的清理，不改变账号健康。普通业务拒绝只跳过当前文件，次日重新核对。
 - 残余窗口：清理没有参与 DirectPlay 的内容级 advisory lock，Redis 租约也不记录具体文件。最后一次占用检查到删除完成之间，最长为数据面 FIFO 排队上限（`P115_DATA_PLANE_MAX_WAIT`，默认 2s、最大 1m）加单次 HTTP 超时 10s；期间新起播的同一内容可能拿到即将被删除文件的直链，删除后已签发直链是否继续可用未证实。候选需 24 小时内无人访问，触发概率低。
 - 运行证据与剩余验收见 §12.2。共享系统 playback 在 04:00 恰有播放时当天不清理，用户多的实例可能长期超出上限，可从日志「账号有播放，跳过」判断。
 

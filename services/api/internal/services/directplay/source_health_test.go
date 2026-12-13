@@ -53,11 +53,12 @@ func TestSourceRecoveryDoesNotOverwriteLaterSourceFailure(t *testing.T) {
 					service.store = &failingTerminalStore{}
 				}
 				_, err := service.Resolve(context.Background(), fixtureResolveRequest())
-				want := p115account.RuntimeHealthProviderUnavailable
+				// 传输中断不改健康状态；文件校验失败仍可采信独立的源路径成功。
+				ok := len(health.events) == 0
 				if invalid {
-					want = p115account.RuntimeHealthSucceeded
+					ok = len(health.events) == 1 && health.events[0].outcome == p115account.RuntimeHealthSucceeded
 				}
-				if err == nil || len(health.events) != 1 || health.events[0].outcome != want {
+				if err == nil || !ok {
 					t.Fatalf("stage=%d invalid=%t storeFailure=%t error=%v events=%+v", stage, invalid, failStore, err, health.events)
 				}
 			}
@@ -65,16 +66,15 @@ func TestSourceRecoveryDoesNotOverwriteLaterSourceFailure(t *testing.T) {
 	}
 }
 
-// TestSourceRangeHealthClassification rejects account-wide conclusions from
-// file/CDN protocol errors but preserves explicit credential and transport failures.
+// 源片段网络故障与文件错误均不判定账号不可用。
 func TestSourceRangeHealthClassification(t *testing.T) {
 	for _, operation := range []string{failureOperationHashSourcePreID, failureOperationHashSourceChallenge} {
-		for _, failure := range []error{p115.ErrProviderProtocol, p115.ErrProviderRejected, p115.ErrSourceRangeTimeout, ErrSourceReadTimeout, context.Canceled} {
+		for _, failure := range []error{p115.ErrProviderUnavailable, p115.ErrProviderProtocol, p115.ErrProviderRejected, p115.ErrSourceRangeTimeout, ErrSourceReadTimeout, context.Canceled} {
 			if _, ok := runtimeHealthOutcome(operation, failure); ok {
 				t.Fatalf("file error poisoned account: %s %v", operation, failure)
 			}
 		}
-		for _, failure := range []error{p115.ErrCredentialRejected, p115.ErrProviderUnavailable} {
+		for _, failure := range []error{p115.ErrCredentialRejected, p115.ErrProviderRateLimited} {
 			if _, ok := runtimeHealthOutcome(operation, failure); !ok {
 				t.Fatalf("account failure ignored: %s %v", operation, failure)
 			}
@@ -82,9 +82,7 @@ func TestSourceRangeHealthClassification(t *testing.T) {
 	}
 }
 
-// TestRateLimitAndRiskControlStayAccountWideButNeverExpire covers sentinel
-// mapping: real 429 and reserved risk-control stay brief cooling, never
-// expired+disabled, including source path. Bare HTTP 403 is unavailable.
+// 明确限流和风控只触发冷却，不停用账号。
 func TestRateLimitAndRiskControlStayAccountWideButNeverExpire(t *testing.T) {
 	tests := []struct {
 		err     error

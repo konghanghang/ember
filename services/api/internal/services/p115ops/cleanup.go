@@ -188,7 +188,7 @@ func (s *CleanupService) cleanCandidate(
 	return s.markCleaned(ctx, candidate, true)
 }
 
-// errStopAccount 表示账号开始有播放，只结束当前账号。
+// errStopAccount 表示播放占用或请求故障要求结束当前账号的清理。
 var errStopAccount = errors.New("p115 cleanup account busy")
 
 func (s *CleanupService) markCleaned(ctx context.Context, candidate CleanupCandidate, deleted bool) (int64, bool, error) {
@@ -231,7 +231,11 @@ func (s *CleanupService) handleProviderError(
 	err error,
 ) error {
 	scope, outcome := classifyCleanupProviderError(err)
-	logging.InfoCtx(ctx, "[P115Cleanup] 115 请求失败 stage=%s taskId=%s scope=%d errorType=%T", stage, candidate.TaskID, scope, err)
+	detail := ""
+	if fields := p115integration.InspectFailureDetail(err).LogFields(); len(fields) > 0 {
+		detail = " " + strings.Join(fields, " ")
+	}
+	logging.InfoCtx(ctx, "[P115Cleanup] 115 请求失败 stage=%s taskId=%s scope=%d errorType=%T%s", stage, candidate.TaskID, scope, err, detail)
 	if outcome != "" {
 		if reportErr := s.accounts.ReportRuntimeHealth(ctx, account, outcome); reportErr != nil {
 			logging.InfoCtx(ctx, "[P115Cleanup] 回写运行期健康失败 accountId=%s outcome=%s errorType=%T", account.Credential.AccountID, outcome, reportErr)
@@ -259,7 +263,8 @@ func classifyCleanupProviderError(err error) (cleanupStopScope, p115account.Runt
 	case errors.Is(err, p115integration.ErrCredentialRejected):
 		return stopAccount, p115account.RuntimeHealthCredentialRejected
 	case errors.Is(err, p115integration.ErrProviderUnavailable):
-		return stopAccount, p115account.RuntimeHealthProviderUnavailable
+		// 请求失败时暂停该账号的删除，不能据此判断账号健康。
+		return stopAccount, ""
 	default:
 		return skipItem, ""
 	}

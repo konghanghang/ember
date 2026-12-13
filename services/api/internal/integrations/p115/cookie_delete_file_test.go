@@ -190,6 +190,9 @@ func TestCookieHTTPAdapterDeleteFileMapsSafeProviderFailures(t *testing.T) {
 		wantErr    error
 	}{
 		{name: "rate limited", statusCode: http.StatusTooManyRequests, body: "cookie-secret", wantErr: ErrProviderRateLimited},
+		{name: "limited", statusCode: http.StatusOK, body: `{"state":false,"errno":590075}`, wantErr: ErrProviderRateLimited},
+		{name: "verification", statusCode: http.StatusOK, body: `{"state":false,"code":"911"}`, wantErr: ErrProviderRiskControl},
+		{name: "no credential inference", statusCode: http.StatusOK, body: `{"state":false,"errno":99}`, wantErr: ErrProviderRejected},
 		{name: "forbidden", statusCode: http.StatusForbidden, body: "cookie-secret", wantErr: ErrProviderUnavailable},
 		{name: "http status", statusCode: http.StatusServiceUnavailable, body: "cookie-secret", wantErr: ErrProviderUnavailable},
 		{name: "invalid json", statusCode: http.StatusOK, body: `{"state":`, wantErr: ErrProviderProtocol},

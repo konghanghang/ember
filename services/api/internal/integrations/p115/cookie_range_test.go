@@ -124,6 +124,11 @@ func TestCookieHTTPAdapterHashFileRangeRejectsUnsafeResponses(t *testing.T) {
 		{name: "ignored range", respond: func(*http.Request) (*http.Response, error) {
 			return rangeHTTPResponse(http.StatusOK, "", []byte("0123456789")), nil
 		}, wantErr: ErrProviderProtocol},
+		{name: "interrupted", respond: func(*http.Request) (*http.Response, error) {
+			response := rangeHTTPResponse(http.StatusPartialContent, "bytes 10-19/1024", []byte("0123456789"))
+			response.Body = &failingCookieBody{err: io.ErrUnexpectedEOF}
+			return response, nil
+		}, wantErr: ErrProviderUnavailable},
 		{name: "wrong content range", respond: func(*http.Request) (*http.Response, error) {
 			return rangeHTTPResponse(http.StatusPartialContent, "bytes 11-20/1024", []byte("0123456789")), nil
 		}, wantErr: ErrProviderProtocol},

@@ -345,9 +345,9 @@ Authorization: Bearer <account-access-token>
 - Provider 原始错误响应必须脱敏，禁止保存完整响应体。
 - 未确认的错误码不能写成稳定业务语义，必须保留原始错误码的脱敏映射能力。
 
-当前 Ember 内部健康状态机接受成功、凭证失效、临时不可用、限流、风控和协议错误六种固定结果；是否回写取决于具体操作和错误类型，不能由 Gateway 的 fallback reason 单独推断。运行期回写匹配 Cookie 密文、`config_version` 和 `updated_at`，旧请求不能覆盖新的凭证或状态；请求取消、本地预算/排队超限和已识别文件失败不回写故障。source 路径与源片段的业务/协议错误隔离，playback 只有实际下载接口成功才构成恢复证据，缓存命中不伪造成功。
+当前 Ember 内部健康状态机接受成功、凭证失效、探测无结论、限流、风控和协议错误六种固定结果；是否回写取决于具体操作和错误类型，不能由 Gateway 的 fallback reason 单独推断。运行期回写匹配 Cookie 密文、`config_version` 和 `updated_at`，旧请求不能覆盖新的凭证或状态；请求取消、本地预算/排队超限和已识别文件失败不回写故障。source 路径与源片段的业务/协议错误隔离，playback 只有实际下载接口成功才构成恢复证据，缓存命中不伪造成功。
 
-上述是当前 Cookie Provider 的内部实现事实，完整分类与未实机确认边界见 [Cookie 合同 §10.2](./p115-cookie-playback-contract.md#102-运行期失败分类)：临时不可用默认冷却 1 分钟，HTTP `429` 默认限流冷却 15 秒，裸 HTTP `403` 仍是临时不可用而非账号风控；风控 sentinel 与默认 30 秒冷却保留，当前无已验证的 HTTP 触发源。明确凭证失效进入 `expired + disabled`，账号级协议错误进入 `error`。冷却到期后仍通过 PostgreSQL 行锁发放 1 分钟半开租约，成功恢复 `active`。
+上述是当前 Cookie Provider 的内部实现事实，完整分类与未实机确认边界见 [Cookie 合同 §10.2](./p115-cookie-playback-contract.md#102-运行期失败分类)：Cookie API HTTP `429` 或业务码 `590075` 默认冷却 15 秒，验证拦截 `911` 默认冷却 30 秒。普通不可用和未知业务拒绝不写账号故障，探测无结论时归还租约。明确凭证失效进入 `expired + disabled`，账号级协议错误进入 `error`。冷却到期后仍通过 PostgreSQL 行锁发放 1 分钟半开租约，成功恢复 `active`。
 
 Cookie/Web 数据面沿用进程内 UID FIFO、令牌余额与 `MaxWait`，生产 Adapter 共享本进程限流器，空闲且自然回满后回收桶；提交成功的 tombstone 清理不提前刷新额度或中断等待者。源片段取链/Range 各有独立 5 秒窗口，没有额外竞争的 10 秒总定时器。这些 Cookie 端点、errno 与回收实现不构成官方 OpenAPI 的协议证明；未来 OpenAPI Provider 必须独立核对其错误码和时间合同，不能直接套用 Chrome downurl 的兼容表。
 

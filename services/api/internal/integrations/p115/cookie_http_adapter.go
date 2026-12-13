@@ -167,7 +167,7 @@ func (a *CookieHTTPAdapter) GetUploadInfo(ctx context.Context, credential Creden
 		return UploadInfo{}, protocolError("upload info state missing")
 	}
 	if !*response.State {
-		return UploadInfo{}, response.rejection()
+		return UploadInfo{}, response.rejection(cookieGET)
 	}
 	if !response.UserID.set || response.UserID.value == 0 || response.UserKey == nil {
 		return UploadInfo{}, protocolError("upload info fields missing")
@@ -230,7 +230,7 @@ func (a *CookieHTTPAdapter) SearchBySHA1(ctx context.Context, credential Credent
 		if strings.TrimSpace(response.Error) == "文件错误" {
 			return []File{}, nil
 		}
-		return nil, response.rejection()
+		return nil, response.rejection(cookieGET)
 	}
 
 	file, err := decodeSHASearchFile(response.Data)
@@ -328,7 +328,7 @@ func (a *CookieHTTPAdapter) resolveSourceParentDirectory(
 		return "", protocolError("source path response state missing")
 	}
 	if !*response.State {
-		return "", response.rejection()
+		return "", response.rejection(cookieGET)
 	}
 	nestedID := jsonUint64{}
 	if response.Data != nil {
@@ -475,7 +475,7 @@ func (a *CookieHTTPAdapter) findTargetFileOnce(ctx context.Context, credential C
 		return nil, protocolError("target search state missing")
 	}
 	if !*response.State {
-		return nil, response.rejection()
+		return nil, response.rejection(cookieGET)
 	}
 	if len(response.Data) == 0 || string(response.Data) == "null" {
 		return nil, protocolError("target search data missing")
@@ -557,7 +557,8 @@ func (a *CookieHTTPAdapter) initRapidUploadWithCache(
 
 // shouldInvalidateUploadInfoError 判断秒传失败是否可能由缓存的旧 UploadInfo 引起。
 func shouldInvalidateUploadInfoError(err error) bool {
-	return errors.Is(err, ErrCredentialRejected) || errors.Is(err, ErrProviderProtocol)
+	var upload *RapidUploadProtocolError
+	return errors.Is(err, ErrCredentialRejected) || errors.Is(err, ErrProviderProtocol) || errors.As(err, &upload)
 }
 
 // shouldRetryRapidUploadWithRefresh 只允许请求未发出（载荷/请求构建失败）或被鉴权拒绝时重试；
@@ -724,9 +725,9 @@ func (a *CookieHTTPAdapter) GetDownloadURL(ctx context.Context, credential Crede
 		return DownloadURLResult{}, protocolError("download response too large")
 	}
 	var outer struct {
+		providerErrorCodes
 		State *bool           `json:"state"`
 		Data  json.RawMessage `json:"data"`
-		Errno json.RawMessage `json:"errno"`
 	}
 	if err := json.Unmarshal(body, &outer); err != nil {
 		return DownloadURLResult{}, protocolError("download response JSON invalid")
@@ -735,7 +736,7 @@ func (a *CookieHTTPAdapter) GetDownloadURL(ctx context.Context, credential Crede
 		return DownloadURLResult{}, protocolError("download response state missing")
 	}
 	if !*outer.State {
-		return DownloadURLResult{}, downloadRejection(outer.Errno)
+		return DownloadURLResult{}, outer.rejection(chromeDownload)
 	}
 	var encryptedData *string
 	if json.Unmarshal(outer.Data, &encryptedData) != nil || encryptedData == nil || strings.TrimSpace(*encryptedData) == "" {
@@ -919,7 +920,7 @@ func (a *CookieHTTPAdapter) readFileRange(ctx context.Context, credential Creden
 		if ctx.Err() != nil {
 			return FileRangeHash{}, statusCode, ctx.Err()
 		}
-		return FileRangeHash{}, statusCode, protocolError("range response read failed")
+		return FileRangeHash{}, statusCode, &operationFailure{cause: ErrProviderUnavailable, stage: observation.stage, reason: "response_read_failed", status: statusCode}
 	}
 	if int64(len(body)) != expectedBytes {
 		return FileRangeHash{}, statusCode, protocolError("range response length invalid")
@@ -963,6 +964,9 @@ func (a *CookieHTTPAdapter) DeleteFile(ctx context.Context, credential Credentia
 	}
 	response, err := a.client.Do(request)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("%w: %v", ErrProviderUnavailable, upstream.SafeUpstreamError(err, "p115"))
 	}
 	defer closeResponseBody(response.Body)
@@ -971,12 +975,16 @@ func (a *CookieHTTPAdapter) DeleteFile(ctx context.Context, credential Credentia
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxCookieResponseBody+1))
 	if err != nil {
-		return protocolError("delete response read failed")
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return &operationFailure{cause: ErrProviderUnavailable, stage: "delete_file", reason: "response_read_failed", status: response.StatusCode}
 	}
 	if len(body) > maxCookieResponseBody {
 		return protocolError("delete response too large")
 	}
 	var result struct {
+		providerErrorCodes
 		State *bool `json:"state"`
 	}
 	if err := json.Unmarshal(body, &result); err != nil {
@@ -986,7 +994,7 @@ func (a *CookieHTTPAdapter) DeleteFile(ctx context.Context, credential Credentia
 		return protocolError("delete response state missing")
 	}
 	if !*result.State {
-		return ErrProviderRejected
+		return result.rejection(cookieWrite)
 	}
 	return nil
 }
@@ -1036,6 +1044,14 @@ func (a *CookieHTTPAdapter) getJSON(
 		return protocolError("response too large")
 	}
 	if err := json.Unmarshal(body, target); err != nil {
+		// 拒绝响应可能以 false 等占位符替代成功字段，不能据此推断协议损坏。
+		var rejected struct {
+			providerErrorCodes
+			State *bool `json:"state"`
+		}
+		if json.Unmarshal(body, &rejected) == nil && rejected.State != nil && !*rejected.State {
+			return rejected.rejection(cookieGET)
+		}
 		return protocolError("response JSON invalid")
 	}
 	return nil
@@ -1097,7 +1113,7 @@ func (a *CookieHTTPAdapter) listSourceDirectory(
 			return nil, protocolError("source list response state missing")
 		}
 		if !*response.State {
-			return nil, response.rejection()
+			return nil, response.rejection(cookieGET)
 		}
 		if !response.CID.set || !response.Count.set || !response.Offset.set || response.Data == nil ||
 			response.Count.value > math.MaxInt || response.Offset.value > math.MaxInt {
@@ -1596,22 +1612,32 @@ func normalizeRapidUploadRequest(request RapidUploadRequest) (normalizedRapidUpl
 // mapRapidUploadResponse parses decrypted JSON without retaining provider messages or response bodies.
 func mapRapidUploadResponse(plaintext []byte, fileSize int64) (RapidUploadResult, error) {
 	var response struct {
+		providerErrorCodes
 		State      *bool            `json:"state"`
 		Status     jsonUint64       `json:"status"`
 		StatusCode jsonProviderCode `json:"statuscode"`
-		Errno      jsonProviderCode `json:"errno"`
 		SignKey    *string          `json:"sign_key"`
 		SignCheck  *string          `json:"sign_check"`
 	}
 	if err := json.Unmarshal(plaintext, &response); err != nil {
 		return RapidUploadResult{}, protocolError("upload response JSON invalid")
 	}
+	rejected := response.State != nil && !*response.State
+	var errno jsonProviderCode
+	if len(response.Errno) != 0 && errno.UnmarshalJSON(response.Errno) != nil && !rejected {
+		return RapidUploadResult{}, protocolError("upload response JSON invalid")
+	}
 	providerCode := response.StatusCode.value
 	if providerCode == "" {
-		providerCode = response.Errno.value
+		providerCode = errno.value
 	}
-	if response.State != nil && !*response.State {
-		return RapidUploadResult{Status: RapidUploadProviderRejected, ProviderCode: providerCode}, nil
+	if rejected {
+		// 秒传 statuscode 属于独立状态机，只有明确拒绝时才读取通用业务码。
+		rejection := response.rejection(cookieWrite)
+		if !errors.Is(rejection, ErrProviderRejected) {
+			return RapidUploadResult{}, rejection
+		}
+		return RapidUploadResult{Status: RapidUploadProviderRejected, ProviderCode: providerCode, RejectionDetail: InspectFailureDetail(rejection)}, nil
 	}
 	if !response.Status.set {
 		return RapidUploadResult{}, protocolError("upload status missing")
@@ -1662,53 +1688,71 @@ func parseRapidUploadRange(value string, fileSize int64) (ByteRange, error) {
 	return ByteRange{Start: start, End: end}, nil
 }
 
-// downloadRejection classifies only the documented downurl errno allowlist.
-// Unknown or malformed codes keep the existing rejection semantics; raw text
-// never supplies credential or account-health evidence.
-func downloadRejection(errno json.RawMessage) error {
-	switch providerCodeValue(errno) {
-	case "70005", "231011", "50003", "50015":
-		return ErrFileUnavailable
-	default:
-		return stateFalseRejection(errno)
-	}
-}
-
-// providerErrorCodes captures the two numeric code fields 115 Web APIs use on
-// state=false. Community clients (115driver BasicResp) read errno first and
-// errNo only when errno is absent or zero.
 type providerErrorCodes struct {
 	Errno json.RawMessage `json:"errno"`
 	ErrNo json.RawMessage `json:"errNo"`
+	Code  json.RawMessage `json:"code"`
 }
 
-// rejection maps a state=false response to the shared credential allowlist.
-func (codes providerErrorCodes) rejection() error {
-	return stateFalseRejection(codes.Errno, codes.ErrNo)
+type rejectionScope uint8
+
+const (
+	cookieGET rejectionScope = iota
+	chromeDownload
+	cookieWrite
+)
+
+// providerRejection 只允许向日志传递固定字段名和短数字错误码。
+type providerRejection struct {
+	cause       error
+	field, code string
 }
 
-// stateFalseRejection uses the first non-zero code. Only the not-logged-in
-// codes are endpoint independent; file-scoped codes stay with downurl, and
-// unknown codes keep ErrProviderRejected. A present but malformed code fails
-// closed instead of falling through, so it can never disable an account.
-func stateFalseRejection(codes ...json.RawMessage) error {
-	for _, raw := range codes {
-		if len(raw) == 0 || string(raw) == "null" {
+func (e *providerRejection) Error() string { return e.cause.Error() }
+func (e *providerRejection) Unwrap() error { return e.cause }
+
+// rejection 只处理 state=false。冲突或畸形码不得触发冷却、停用或文件失效。
+func (codes providerErrorCodes) rejection(scope rejectionScope) error {
+	failure := &providerRejection{cause: ErrProviderRejected}
+	for _, candidate := range [...]struct {
+		field string
+		raw   json.RawMessage
+	}{{"errno", codes.Errno}, {"errNo", codes.ErrNo}, {"code", codes.Code}} {
+		if len(candidate.raw) == 0 || string(candidate.raw) == "null" {
 			continue
 		}
-		value := providerCodeValue(raw)
-		if value == "" {
-			return ErrProviderRejected
-		}
+		value := providerCodeValue(candidate.raw)
 		if value == "0" {
 			continue
 		}
-		if value == "99" || value == "990001" {
-			return ErrCredentialRejected
+		if value == "" || len(value) > 8 || strings.Trim(value, "0123456789") != "" {
+			return ErrProviderRejected
 		}
+		if failure.code != "" && failure.code != value {
+			return ErrProviderRejected
+		}
+		if failure.code == "" {
+			failure.code, failure.field = value, candidate.field
+		}
+	}
+	if failure.code == "" {
 		return ErrProviderRejected
 	}
-	return ErrProviderRejected
+	switch failure.code {
+	case "590075":
+		failure.cause = ErrProviderRateLimited
+	case "911":
+		failure.cause = ErrProviderRiskControl
+	case "99", "990001":
+		if scope != cookieWrite && failure.field != "code" {
+			failure.cause = ErrCredentialRejected
+		}
+	case "70005", "231011", "50003", "50015":
+		if scope == chromeDownload && failure.field != "code" {
+			failure.cause = ErrFileUnavailable
+		}
+	}
+	return failure
 }
 
 // providerCodeValue returns a validated code or empty for missing/malformed input.

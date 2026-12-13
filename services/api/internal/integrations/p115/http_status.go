@@ -13,8 +13,7 @@ import (
 // HTTP 429 maps to ErrProviderRateLimited because RFC 6585 / RFC 9110
 // define 429 as Too Many Requests. Bare HTTP 403 is Forbidden for many
 // reasons (file ACL, request authorization) and stays a generic upstream
-// failure. ErrProviderRiskControl is reserved until a verified 115
-// structured risk-control code exists; this mapper does not produce it.
+// failure. Risk control requires a structured business rejection.
 func mapCookieAPIStatus(status int) error {
 	if status >= http.StatusOK && status < http.StatusMultipleChoices {
 		return nil

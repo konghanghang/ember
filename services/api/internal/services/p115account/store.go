@@ -449,11 +449,14 @@ func (s *gormAccountStore) CompleteRuntimeHealth(
 	mutation runtimeHealthMutation,
 ) error {
 	updates := map[string]interface{}{
-		"status":             mutation.Status,
-		"cooldown_until":     mutation.CooldownUntil,
-		"last_error_code":    nil,
-		"last_error_message": nil,
-		"updated_at":         mutation.At,
+		"cooldown_until": mutation.CooldownUntil,
+		"updated_at":     mutation.At,
+	}
+	// 无结论的探测仅归还租约，保留上次冷却原因，允许下一请求重新探测。
+	if !mutation.ReleaseProbe {
+		updates["status"] = mutation.Status
+		updates["last_error_code"] = nil
+		updates["last_error_message"] = nil
 	}
 	if mutation.Disable {
 		updates["enabled"] = false

@@ -95,14 +95,14 @@ OpenAPI 合同仍单独引用 `dc13e14132006f877183dd6347fa6da3aca6b48e`，它�
 | 下载 | [`download_url_app`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L9556-L9666) 扩展应用别名和数字文件 ID 输入。Ember 传单个 pickcode，继续使用 Chrome 路径。[`download_url_web`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L9667-L9715) 的 `local`、UA 和 Cookie 规则只适用于对应 Web 分支，不能据此放宽 §5.5 的直链校验。 |
 | 业务拒绝 | [`check_response`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L227-L355) 补充内容或预览受限的 `2002/20022/70010`，将 `70008` 的说明从文件不存在改为文档未上传完整。仅凭通用异常类型无法判定文件已删除或账号已失效。`590075` 和 `911` 在三个版本中均存在。 |
 
-#### 对 Ember 的优化建议（未实施）
+#### 对 Ember 的影响与待验证项
 
-1. **优先隔离传输故障。** 当前 §10.2 的 `ErrProviderUnavailable` 同时覆盖 DNS、TCP、TLS、部分响应体中断和普通 HTTP 错误。建议保留请求失败、播放回退和清理停止范围，避免单次此类故障触发账号冷却。秒传读取中断还可能按协议故障进入 `error`，应与完整响应解析失败区分。同步核对 DirectPlay、容量清理和冷却到期探测租约，避免误报成功、延长冷却或重试结果不明的写操作。
-2. **按端点核实限流和验证信号。** 上游将 [`590075`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L343-L345) 解释为操作频繁，将 [`911`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L243-L248) 解释为要求验证。[Web 下载示例](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/tool/auth.py#L232-L239) 检查 `code=911`，尚不能证明 Chrome downurl 也返回该字段。Ember 通用失败解析读取 `errno/errNo`，Chrome downurl 仅读 `errno`。建议先按端点核实失败标志、字段及冲突优先级，再评估分别映射限流、风控。15 秒和 30 秒是 Ember 默认策略，验证拦截能否自动恢复未证实。裸 HTTP 403、CDN 拒绝和未知业务码均不足以证明账号风控。
-3. **区分业务拒绝和协议异常。** 当前部分 playback 操作会将未知拒绝写为账号 `error`。建议先用脱敏样本核实文件、权限和容量类失败，诊断只记录操作、白名单字段名和经校验的数字错误码，不记录响应正文。测试覆盖字段缺失、冲突、未知码和相同错误码在不同端点的语义，避免把所有 `code` 当成账号错误。
+1. **传输故障按请求隔离。** DNS、TCP、TLS、普通 HTTP 失败及秒传响应体读取中断均不能证明账号异常。运行期回写与探测租约见 §10，容量回收的停止范围见 §5.6。
+2. **按端点核实限流和验证信号。** 上游将 [`590075`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L343-L345) 解释为操作频繁，将 [`911`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L243-L248) 解释为要求验证。[Web 下载示例](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/tool/auth.py#L232-L239) 检查 `code=911`，尚不能证明 Chrome downurl 也返回该字段。§5.5.1 记录 Ember 的兼容映射。15 秒和 30 秒是 Ember 默认策略，验证拦截能否自动恢复未证实。
+3. **区分业务拒绝和协议异常。** 未识别的拒绝码只用于脱敏诊断，不能据此停用账号、触发冷却或写入账号 `error`。真实端点的字段分布、错误码含义及相互冲突时的上游语义仍需实机核对。
 4. **验证目标搜索的完整性。** `findTargetFileOnce` 只检查首 100 条，唯一性仅在返回的候选内成立。建议用 fixture 覆盖满页、短页和跨页重复候选。尚无证据表明指定 SHA1 的实际请求发生截断，暂不扩大查询或增加翻页。
 
-本次仅核对源码和文档，未运行 Go 测试、真实 115 请求或播放器验收。运行期行为仍以 §10.2 为准，未修改已采用的协议基线或测试向量。
+上述上游版本比对仅核对源码和文档，未运行 Go 测试、真实 115 请求或播放器验收。运行期行为仍以 §10.2 为准，未修改已采用的协议基线或测试向量。
 
 ## 2. 首期范围
 
@@ -239,7 +239,7 @@ Ember 的 `CookieHTTPAdapter.GetUploadInfo` 当前固定：
 - 只发送 `GET /app/uploadinfo`，不带 query 和请求体；Header 仅承载固定 `Accept: */*`、账号 Cookie 和账号 User-Agent，不发送 `Authorization`。
 - 只接受 HTTP `2xx`、顶层布尔 `state=true`、顶层十进制 `user_id` 和非空 `userkey`；`user_id` 可为 JSON number 或十进制 string，进入内部合同前规范化为十进制 string。
 - 响应 `user_id` 必须与请求 Cookie 的规范化 `UID` 一致；不一致按凭证拒绝处理，禁止把其他账号的 `userkey` 带入上传初始化。
-- `state=false` 映射为 `ErrProviderRejected`；网络、响应体读取中断及一般非 `2xx` 映射为 `ErrProviderUnavailable`，其中 HTTP `429` 单独映射为 `ErrProviderRateLimited`；调用方取消/deadline 保留 context 错误。字段缺失、非法 JSON 或超限响应映射为 `ErrProviderProtocol`。这些 sentinel 是否回写账号健康还取决于运行期操作，见 §10.2。
+- `state=false` 按 §5.5.1 分类；网络、响应体读取中断及一般非 `2xx` 映射为 `ErrProviderUnavailable`，其中 HTTP `429` 单独映射为 `ErrProviderRateLimited`；调用方取消/deadline 保留 context 错误。字段缺失、非法 JSON 或超限响应映射为 `ErrProviderProtocol`。这些 sentinel 是否回写账号健康还取决于运行期操作，见 §10.2。
 - 错误不携带请求 URL、Cookie、`userkey`、响应正文或 Provider 原始错误文本。
 
 证据：[`upload_info_app`](https://github.com/ChenyangGao/p115client/blob/608a44396fea08d36131a68beb245be1fe17aa6d/p115client/client.py#L26750-L26783) 固定 method/path；[`py115 UploadInfoApi`](https://github.com/deadblue/py115/blob/7f96f039be7ec62b937ee41290ba9469aca6921e/src/py115/lowlevel/api/upload.py) 固定顶层 `user_id` / `userkey` 映射。二者都属于公开实现证据，不代替目标账号实测。
@@ -259,7 +259,7 @@ Emby `PlaybackInfo` 提供媒体源 `Path` 和可能缺失或不可靠的 `Size`
 - 最终文件在已经确定的父目录内使用“精确文件名 + 非目录”匹配。零候选返回 `ErrSourceFileNotFound`，多个同名候选即使 Size 不同也返回 `ErrSourceFileAmbiguous`，禁止任意选择第一条。唯一命中后必须由 115 响应提供合法 fileId、pickCode、SHA1、正数 Size 和正确 parentId；这些 Provider 字段才是后续文件身份。
 - 为了检测最终文件同名项，最终目录必须读取完整分页快照；快照 count 变化或分页不连续按协议错误处理。首期最多检查 `10,000` 项，超过返回 `ErrSourceDirectoryTooLarge`。中间目录由 Provider 路径接口选择，Ember 不再自行枚举并判断同名目录歧义。
 - 最终返回的 `fileId/pickCode/SHA1/size/parentId` 才是源文件身份；文件名和路径本身不能替代内容身份。
-- 源解析的业务拒绝、响应协议异常和无效源文件身份只使本次 DirectPlay 失败，不据此回写源账号 `error`；目录/文件未找到、同名文件歧义和目录超限同样属于请求级错误。Gateway 继续按 `providerOperation=resolve_source_path` 记录失败并回退 Emby，DirectPlay 释放本次新建的播放 reservation。明确的 `ErrCredentialRejected` 和 `ErrProviderUnavailable` 仍分别触发凭证停用与临时冷却；源 preID/challenge 的文件级业务和协议错误同样不代表整个账号故障；播放账号操作按 §10.2 区分已识别文件失败与账号级错误。
+- 源解析的普通业务拒绝、响应协议异常和无效源文件身份只使本次 DirectPlay 失败，不据此回写源账号 `error`；目录/文件未找到、同名文件歧义和目录超限同样属于请求级错误。Gateway 继续按 `providerOperation=resolve_source_path` 记录失败并回退 Emby，DirectPlay 释放本次新建的播放 reservation。明确的凭证失效触发停用，只有限流或要求验证才触发冷却；源 preID/challenge 的文件级业务和协议错误同样不代表整个账号故障；播放账号操作按 §10.2 区分已识别文件失败与账号级错误。
 
 2026-09-08 源目录并发读取合同：
 
@@ -314,7 +314,7 @@ Ember 的 `CookieHTTPAdapter.SearchBySHA1` 当前固定：
 - `parentId` 为空时发送 `GET /files/shasearch?sha1=<UPPER_SHA1>`；成功响应为单个 `data` 对象，同时接受固定 normalizer 覆盖的 Web 短字段 `fid/cid/n|fn|file_name/pc/sha|sha1/s|fs`，以及旧 app2 长字段 `file_id`、`parent_id | category_id`、`file_name`、`pick_code`、`sha1 | file_sha1`、`file_size`。
 - `parentId` 非空时不调用全局 `shasearch`，而复用一次目录作用域 `/files/search`：固定发送目标 `cid`、SHA1、`fc=2`、`show_dir=0`、`type=99` 和首 100 条，只接受 Web 短字段数组中的唯一精确候选；多个精确候选失败关闭。
 - 两条路径最终都映射为同一份完整文件身份；只有 SHA1、size、`isDirectory=false` 以及作用域查询的父目录全部匹配时才返回一个候选，不匹配统一返回空列表，调用方仍需在业务层重复校验。
-- 固定公开源码确认的 `state=false + error="文件错误"` 映射为空列表；其他业务拒绝映射为 `ErrProviderRejected`，不向上暴露 Provider 原文。
+- 固定公开源码确认的 `state=false + error="文件错误"` 映射为空列表；其余失败响应按 §5.5.1 分类，不向上暴露 Provider 原文。
 
 证据：[`fs_shasearch`](https://github.com/ChenyangGao/p115client/blob/608a44396fea08d36131a68beb245be1fe17aa6d/p115client/client.py#L17349-L17392)、[`normalize_attr_web`](https://github.com/ChenyangGao/p115client/blob/608a44396fea08d36131a68beb245be1fe17aa6d/p115client/tool/attr.py#L59-L135)。
 
@@ -372,7 +372,7 @@ Ember 的 `CookieHTTPAdapter.InitRapidUpload` 当前固定：
 | `status=1` | `ordinary_upload_required` | 明确结束，不触发普通上传 |
 | `status=2` | `reused` | 不信任响应中的占位文件字段，继续目标目录复核 |
 | `status=7` | `range_challenge` | 必须有非空 `sign_key` 和合法的包含端点 Range，且 `end < sourceSize` |
-| 未知 `status` 或 `state=false` | `provider_rejected` | 仅保留短 Provider code，不暴露 message/error/正文 |
+| 未知 `status` 或未命中 §5.5.1 限流、风控规则的 `state=false` | `provider_rejected` | 仅保留短 Provider code，不暴露 message/error/正文 |
 
 证据：[`upload_init`](https://github.com/ChenyangGao/p115client/blob/608a44396fea08d36131a68beb245be1fe17aa6d/p115client/client.py#L26785-L26961)。
 
@@ -391,7 +391,7 @@ data=<RSA encrypted {pickcode,user_id}>
 
 真实播放客户端 User-Agent 必须原样参与本次直链签发，不能使用账号配置的 Provider User-Agent 代替。请求明文只包含单个合法文件 pickCode 和从 Cookie `UID` 规范化的 user ID；RSA 请求与响应变换由 `p115cipher` 边界负责，业务层不接触协议常量。
 
-成功响应固定为顶层布尔 `state=true` 和 RSA 加密的 `data` string；`state=false` 先按 §5.5.1 读取 errno，不要求失败响应仍携带 string data。解密结果必须只有一个文件条目，且条目的 `pick_code` 与请求完全一致；`url=false/null/缺失/空` 按文件不可用拒绝，非法 URL 字段类型、多条记录和 pickCode 错配仍属于协议错误。RSA 请求向量和任意密文解码向量来自固定 `p115cipher 0.0.5.4` 黑盒输出；HTTP 测试通过 cipher seam 返回合成 JSON，不伪造服务端私钥。
+成功响应固定为顶层布尔 `state=true` 和 RSA 加密的 `data` string；`state=false` 先按 §5.5.1 解析业务码，不要求失败响应仍携带 string data。解密结果必须只有一个文件条目，且条目的 `pick_code` 与请求完全一致；`url=false/null/缺失/空` 按文件不可用拒绝，非法 URL 字段类型、多条记录和 pickCode 错配仍属于协议错误。RSA 请求向量和任意密文解码向量来自固定 `p115cipher 0.0.5.4` 黑盒输出；HTTP 测试通过 cipher seam 返回合成 JSON，不伪造服务端私钥。
 
 公开实现指出下载链接包含以下约束信号：
 
@@ -420,23 +420,27 @@ data=<RSA encrypted {pickcode,user_id}>
 
 #### 5.5.1 downurl 文件失败与 errno（未经真实账号证实）
 
-本节依据社区逆向实现定义 Ember 的兼容映射，**未经真实账号证实**，不是 115 官方稳定错误码合同。仅当 HTTP 成功且顶层 `state=false` 时读取 `errno`；接受 JSON 整数或整数 string，不按 `error/message` 文本猜测账号状态。
+本节根据社区实现定义 Ember 的兼容映射，**未经真实账号证实**。仅在 HTTP 成功且顶层布尔 `state=false` 时识别以下业务码，接受 JSON 整数或十进制字符串，不按 `error/message` 文本猜测账号状态。显式登录检查见 §5.1。
+
+- 通用 Cookie GET、Chrome downurl、删除和解密后的秒传响应按 `errno`、`errNo`、`code` 顺序取首个非零码。跳过缺失、`null` 和零值。字段畸形或多个非零值冲突时不推断凭证失效、限流或风控。
+- 在上述失败响应中，`590075` 表示操作频繁，映射 `ErrProviderRateLimited`。`911` 表示要求验证，映射 `ErrProviderRiskControl`。不根据秒传 `status`、`statuscode` 或 CDN 状态码猜测这些业务信号。上游证据及其限制见 §1.4。
+- DirectPlay 与容量清理失败日志可附 `providerErrorCode`、`providerErrorCodeField`。仅输出无冲突的 1–8 位非零十进制码及上述固定字段名。缺失、畸形、冲突或超长的值不写入这两个字段，不输出响应正文。
 
 | downurl 响应 | 公开实现语义 | Ember 映射与账号影响 |
 | --- | --- | --- |
-| `errno=99`、`990001` | 未登录 `ErrNotLogin` | `ErrCredentialRejected`；实际调用账号进入 `expired + disabled` |
-| `errno=70005`、`231011` | 文件不存在或已删除 | `ErrFileUnavailable`；当前文件不可用，fallback，不回写账号健康 |
-| `errno=50003`、`50015` | pickCode 不存在，或不存在/已删除 | `ErrFileUnavailable`；与文件不存在同样隔离 |
-| 缺失、无法识别或其他 `errno` | 未确认 | 保持 `ErrProviderRejected`，不增加凭证失效或风控推断 |
+| `99`、`990001` | 未登录 `ErrNotLogin` | `ErrCredentialRejected`；实际调用账号进入 `expired + disabled` |
+| `70005`、`231011` | 文件不存在或已删除 | `ErrFileUnavailable`；当前文件不可用，fallback，不回写账号健康 |
+| `50003`、`50015` | pickCode 不存在，或不存在/已删除 | `ErrFileUnavailable`；与文件不存在同样隔离 |
+| 未命中上述分类或限流、风控规则 | 未确认 | `ErrProviderRejected`，不写账号故障 |
 | 单一且 pickCode 匹配的解密条目中 `url=false/null`、缺失 URL 或空 URL | 无有效文件下载地址 | `ErrFileUnavailable`；不作为账号协议错误 |
 
-其余 Cookie GET 端点（uploadinfo、SHA1 查重、`/files/get_path_id`、`/files`、目标搜索）在 `state=false` 时只共享凭证失效码：先读 `errno`，缺失、`null` 或为 `0` 时再读 `errNo`，取第一个非零值；任一字段存在但格式非法时直接保持 `ErrProviderRejected`，不再读取后续字段；`99/990001` 返回 `ErrCredentialRejected`，其他码（包括上表的文件级码）仍为 `ErrProviderRejected`。依据是 115driver `BasicResp.Err()` 对所有接口统一读取 `errno/errNo` 并查同一张表；这些端点在真实登录失效时是否返回该码，同样**未经真实账号证实**。SHA1 查重原有的 `error="文件错误"` 空结果语义保持不变。
+通用 Cookie GET（uploadinfo、SHA1 查重、`/files/get_path_id`、`/files`、目标搜索）及 Chrome downurl 只在 `errno/errNo` 上识别 `99/990001`，不根据 `code` 停用凭证。上述文件级码仅适用于 Chrome downurl 的 `errno/errNo`。SHA1 查重保留 `error="文件错误"` 的空结果语义。删除和秒传响应不使用该凭证及文件错误码表。
 
 证据：社区 Go 实现 [`SheltonZhu/115driver` 固定提交 `542720cb0034954750454e89f32b4852add6e2a9` 的 `pkg/driver/error.go`](https://github.com/SheltonZhu/115driver/blob/542720cb0034954750454e89f32b4852add6e2a9/pkg/driver/error.go) 给出上述 errno 表；同提交 [`pkg/driver/download.go` 的 `FileDownloadUrl.UnmarshalJSON` 与 `Valid`](https://github.com/SheltonZhu/115driver/blob/542720cb0034954750454e89f32b4852add6e2a9/pkg/driver/download.go#L14-L36) 明确容纳 `false/null`。这里只引用公开协议事实，不引入上游运行时依赖。真实端点是否在所有下载场景使用同一错误码仍未证实，未知码不类推。
 
-响应体读取遇到连接中断或 `http.Client.Timeout`，且调用方 context 仍有效时，downurl 与通用 Cookie GET 返回 `ErrProviderUnavailable`，沿用 1 分钟共享冷却；调用方 context 已取消或到期时保留原 context 错误，不写账号故障。成功读取后的超限、解密失败和非法 JSON 仍属于协议错误。
+调用方 context 仍有效时，通用 Cookie GET、downurl、秒传、CDN Range 和删除响应体读取中断返回 `ErrProviderUnavailable`，不触发账号冷却或账号 `error`，也不重试结果不明的写入。调用方已取消或到期时保留原 context 错误。完整响应超限、解密失败和非法 JSON 仍按协议错误处理。
 
-DirectPlay 对已识别的文件不可用、失效/空下载候选、负并发限制、秒传业务拒绝、目标文件复核不符及文件级 challenge 失败只结束当前请求/任务，不据此回写账号 `provider_protocol`。HTTP `429` 沿用 `ErrProviderRateLimited` 与短期限流冷却；裸 HTTP `403` 沿用 `ErrProviderUnavailable` 与默认 1 分钟不可用冷却。未经确认的 115 专有业务码保持既有拒绝分类，不据其猜测限流或账号风控；显式凭证错误与传输故障继续使用原健康状态机。
+DirectPlay 的回退原因与账号健康影响分别见 §10.2。裸 HTTP `403` 和 CDN Range 拒绝都不足以证明账号风控。
 
 ### 5.6 删除
 
@@ -449,21 +453,23 @@ Cookie: <playback-account-cookie>
 
 公开实现明确提示删除操作不要并发执行。Ember 必须按播放账号串行清理，并在删除前再次校验目标账号、文件 ID 和 Ember 任务归属，不能把搜索候选直接当作可删除对象。
 
-本节固定的是 Provider 删除协议，不代表第一阶段启用自动删除。第一阶段 playback 专用目录作为持久播放缓存，direct play Service、会话收口和受控写入检查器都不得调用 `DeleteFile`；该方法只为第二阶段经过独立设计和验证的容量回收保留。
+`DeleteFile` 只供 API 进程的容量回收任务使用。DirectPlay、会话收口和受控写入检查器都不得调用它。
 
 `CookieHTTPAdapter.DeleteFile` 当前固定：
 
 - 只接受一个正十进制 file ID；进入 HTTP 前规范化 ID，禁止逗号批量值、目录猜测或其他自由表单字段。
 - 固定发送 `POST /rb/delete`，body 仅为 `fid=<canonical-id>`；Header 使用账号 Cookie、账号 User-Agent、`Accept: */*` 和 `Content-Type: application/x-www-form-urlencoded`，不发送 `Authorization`。
-- 只接受 HTTP `2xx` 和顶层布尔 `state=true`；`state=false` 映射为 `ErrProviderRejected`，网络/HTTP/JSON/超限错误沿用脱敏 Provider 错误边界。
+- 只接受 HTTP `2xx` 和顶层布尔 `state=true`。`state=false` 时按 §5.5.1 区分限流、风控和普通业务拒绝。网络、HTTP、JSON 和超限错误遵守脱敏边界。
 - 串行键使用 Cookie 规范化后的 Provider UID，不使用 Ember 账号记录 ID；同一真实 115 账号即使被不同记录引用，也不会在同一进程内并发删除。
 - 同一 UID 的等待支持 context 取消，取消的 waiter 不发送 HTTP；不同 Provider UID 不互相阻塞。
 - 真正发出删除 HTTP 前走同一账号 Cookie/Web 数据面 FIFO 限流；本地 `MaxWait` 拒绝不发送删除请求。CDN Range 读取不取令牌。
 - 锁注册表由进程内所有 `CookieHTTPAdapter` 共享并在无持有者/等待者时清理。未来播放网关多实例部署时，业务层必须再使用数据库任务所有权和 advisory lock 或等价分布式互斥，不能把进程内锁误当成全局锁。
 
-Adapter 不判断一个文件是否应当删除。第二阶段若启用容量回收，业务层必须重新核对成功任务归属、播放账号、目标 parent、file ID、SHA1、size、最后访问时间、保留策略和活跃会话；任一不一致都不得调用删除端点。
+Adapter 不判断一个文件是否应当删除。容量回收业务层必须重新核对成功任务归属、播放账号、目标 parent、file ID、SHA1、size、最后访问时间、保留策略和活跃会话；任一不一致都不得调用删除端点。
 
 2026-12-09 起第二阶段容量回收已由 `p115ops.CleanupService` 启用（API 进程每日 cron）：只处理设置了容量上限的 playback 账号与其当前目标目录下 Ember 成功且未清理的任务；删除前以 `SearchBySHA1`（带目标 parent，单次查询）核对 file ID/SHA1/size，查不到或目录内唯一匹配的 file ID 与记录不同时只标记 `cleaned_at` 不删除；24 小时内访问过、账号存在预留/活跃租约或 Redis 不可读时不删。DirectPlay 播放路径、Stopped 与会话 TTL 仍不调用 `DeleteFile`。真实 115 删除尚未验收。
+
+清理遇限流或风控回写账号冷却并结束整轮，调用方取消或到期也结束整轮但不写健康。凭证失效停用并结束当前账号，普通 `ErrProviderUnavailable` 只停止当前账号的清理，其他业务拒绝仅跳过当前文件。
 
 证据：[`fs_delete`](https://github.com/ChenyangGao/p115client/blob/608a44396fea08d36131a68beb245be1fe17aa6d/p115client/client.py#L10457-L10513)。
 
@@ -658,11 +664,11 @@ DirectPlay 仅对源 preID 读取返回的类型化 `DownloadURLPolicyError(host
 - 第一阶段不承诺自动控制 playback 容量，管理员通过专用目录观察占用并手工处理；手工处理不属于 Ember 自动状态流转。
 - 第二阶段才设计自动回收。候选至少同时满足：无活跃会话、超过基于 `lastAccessedAt` 的最短保留期、容量策略要求回收、任务 provenance 完整、删除前 parent/fileId/SHA1/size 全量复核一致。
 - 第二阶段清理任务按账号串行执行，并补跨副本任务所有权/互斥；不能把 Adapter 进程内锁当成全局锁。
-- DirectPlay 当前将 `succeeded/credential_rejected/provider_unavailable/provider_rate_limited/provider_risk_control/provider_protocol` 六种固定账号级结果回写到实际调用的 source/playback 账号；Provider 原始错误和响应体不进入账号 Service。
-- `provider_unavailable` 当前按账号进入默认 1 分钟共享冷却，不让每个播放请求独立重试；冷却未到期时不读取 Cookie，到期后用 PostgreSQL 行锁另延长 1 分钟半开探测租约并只放行一个探测，成功立即恢复 `active`，失败按错误类型重新冷却。`active` 账号无需写入，source 与 playback 加载先做一次普通读取并直接返回，只有非 `active` 行才进入事务和行锁，避免所有起播请求串行等待同一行锁。
-- DirectPlay 路由入口先获取 playback 账号，再加载全局 source；两者都可能领取半开租约，先失败于范围更小的 playback 时不再占用全局 source 的探测机会。这是有意的取舍：source 不可用或位置不匹配时，已领取的 playback 探测同样未被使用，该 playback 账号多等一个 1 分钟窗口；影响范围小于全局 source，且此时所有请求本就回退 Emby。
-- `provider_rate_limited` 默认冷却 15 秒，`provider_risk_control` 默认冷却 30 秒，均保留启用意图，不进入 `expired + disabled`。冷却时长可通过 `P115_RATE_LIMIT_COOLDOWN` / `P115_RISK_CONTROL_COOLDOWN` 覆盖；非正值保留默认。风控哨兵与冷却配置已保留，但真实 115 结构化风控错误码尚未实机确认，当前没有 HTTP 触发源，待真实证据接入。
-- Cookie/Web 数据面按账号做本地 FIFO 发牌限流，覆盖源列表、SHA1 查重、downurl、秒传和删除；`Burst`/`MaxWait` 必须为正，`MaxWait=0` 不表示零等待或无限排队。业务上限为 `RPS<=100`、`Burst<=1000`、`MaxWait<=1m`。`RPS=0` 关闭等待；`Inf`/`NaN`/小于 `0.01`、大于 `100`、负数与负零（`-0`/`-0.0`）以及超量 `Burst`/`MaxWait` 保留默认并写日志。115 API `429` 使用 `ErrProviderRateLimited` 并短暂冷却：HTTP 429 是 RFC 6585 / RFC 9110 的标准 Too Many Requests 语义，不是未确认的 115 专有业务码。本地等待超过 `MaxWait` 使用 `ErrDataPlaneQueueLimited`：入队时比较理论等待，入队后还监听真实截止时间，令牌计时器因暂停或锁竞争晚触发时到期安全出队；与发牌同时到期则使用已授令牌，未授牌则归还。不回写账号健康、不进入共享冷却，该请求仍回退 Emby。裸 API `403` 使用 `ErrProviderUnavailable`，沿用默认 1 分钟不可用冷却，不据此推断账号风控。`ErrProviderRiskControl` 只在已验证的结构化风控错误码出现时映射，当前无触发源。取消是从等待队列移除，不预分配或回拨未来时隙。CDN Range 读取不取令牌，也不套用该 HTTP 映射。对外仍按 Provider 不可用回退 Emby，不改变播放器可见行为。
+- DirectPlay 向实际调用的账号报告成功、凭证失效、限流、风控或账号级协议错误。`ErrProviderUnavailable` 不触发共享冷却或账号告警。Gateway 的 `provider_unavailable` 也可能来自限流或风控，需结合 §10.2 判断。Provider 原始错误和响应体不进入账号 Service。
+- `active` 账号直接读取，未到期的 `cooling_down` 不解密 Cookie。到期后 PostgreSQL 行锁只放行一个探测并将 `cooldown_until` 推至 1 分钟后。这个时间是并发探测租约的上限。成功恢复 `active`，再次遇到限流或风控时按相应时长冷却。
+- 路由入口先获取 playback，再加载 source。半开探测遇到 `ErrProviderUnavailable`、`ErrProviderRejected` 或秒传结果 `RapidUploadProviderRejected` 时，`probe_inconclusive` 将本次持有的探测租约到期时间置为当前时间，保留 `cooling_down` 和上次错误，不写 `last_succeeded_at`。若 source 发生此类失败，归还两端已获取的探测租约。若仅 playback 失败，只归还 playback 租约。后续请求可再次竞争探测。归还同样受凭证与版本条件保护，不覆盖更新的状态。
+- `provider_rate_limited` 默认冷却 15 秒，`provider_risk_control` 默认冷却 30 秒，均保留启用意图，不进入 `expired + disabled`。冷却时长可通过 `P115_RATE_LIMIT_COOLDOWN` / `P115_RISK_CONTROL_COOLDOWN` 覆盖；非正值保留默认。结构化业务码来自社区实现，真实端点触发条件与恢复时间未证实。
+- Cookie/Web 数据面按账号做本地 FIFO 发牌限流，覆盖源列表、SHA1 查重、downurl、秒传和删除；`Burst`/`MaxWait` 必须为正，`MaxWait=0` 不表示零等待或无限排队。业务上限为 `RPS<=100`、`Burst<=1000`、`MaxWait<=1m`。`RPS=0` 关闭等待；`Inf`/`NaN`/小于 `0.01`、大于 `100`、负数与负零（`-0`/`-0.0`）以及超量 `Burst`/`MaxWait` 保留默认并写日志。115 API `429` 使用 `ErrProviderRateLimited` 并短暂冷却：HTTP 429 是 RFC 6585 / RFC 9110 的标准 Too Many Requests 语义，不是未确认的 115 专有业务码。本地等待超过 `MaxWait` 使用 `ErrDataPlaneQueueLimited`：入队时比较理论等待，入队后还监听真实截止时间，令牌计时器因暂停或锁竞争晚触发时到期安全出队；与发牌同时到期则使用已授令牌，未授牌则归还。不回写账号健康、不进入共享冷却，该请求仍回退 Emby。裸 API `403` 使用 `ErrProviderUnavailable`，不触发冷却。取消是从等待队列移除，不预分配或回拨未来时隙。CDN Range 读取不取令牌，也不套用该 HTTP 映射。对外仍按 Provider 不可用回退 Emby，不改变播放器可见行为。
 - `credential_rejected` 进入 `expired + disabled`，账号级 `provider_protocol` 回写进入 `error`；请求取消、大目录解析超时、本地数据面排队拒绝、目标文件不可见、下载 Header 不兼容等文件/请求级失败不污染账号健康。
 - 运行期回写同时匹配请求加载时的 Cookie 密文、`config_version` 和 `updated_at`；旧请求不能覆盖 Cookie 替换、显式验证、手工启停或较新的运行期结果。健康回写失败不改变原始 302/fallback 结果。
 - Cookie 失效、账号风控、下载地址不兼容、普通上传要求、本地数据面排队拒绝和 Provider 限流必须使用不同内部错误码。
@@ -682,17 +688,18 @@ DirectPlay 仅对源 preID 读取返回的类型化 `DownloadURLPolicyError(host
 | 输入或失败边界 | DirectPlay / Gateway 结果 | 账号健康影响 |
 | --- | --- | --- |
 | `ErrCredentialRejected`，包括 downurl 与其他 Cookie GET 端点已识别的 `99/990001`（§5.5.1） | `account_unavailable` | `expired + disabled`；errno 的公开证据仍未经真实账号证实 |
-| `ErrProviderUnavailable`，包括裸 HTTP `403`、downurl/通用 GET 的非 context 响应体读取失败 | `provider_unavailable` | 默认 1 分钟 `cooling_down` |
-| `ErrProviderRateLimited`，包括 HTTP `429` | `provider_unavailable` | 默认 15 秒限流冷却，可配置 |
-| `ErrProviderRiskControl` | `provider_unavailable` | 默认 30 秒风控冷却，可配置；当前无已验证的 HTTP 触发源 |
+| `ErrProviderUnavailable`，包括 DNS/TCP/TLS 失败、裸 HTTP `403`、CDN 非 `2xx` 响应和部分响应体读取中断 | `provider_unavailable` | 不写账号故障，不冷却 |
+| `ErrProviderRateLimited`，包括 Cookie API HTTP `429` 和业务码 `590075` | `provider_unavailable` | 默认 15 秒限流冷却，可配置 |
+| `ErrProviderRiskControl`，业务码 `911` | `provider_unavailable` | 默认 30 秒风控冷却，可配置，不判定 Cookie 失效 |
 | `ErrFileUnavailable`、`ErrDownloadURLExpired`，或候选 URL 空/过期/并发限制为负 | `file_unavailable` | 不回写账号健康 |
 | 秒传返回 `RapidUploadProviderRejected` / 普通上传要求；目标复核返回不匹配文件 | `rapid_upload_unavailable` / `target_unavailable` | 仅失败当前任务，不写账号 `provider_protocol` |
 | Service 发现 challenge 无效/重复，或目标查重候选重复/身份不符 | `provider_protocol` | 仅当前文件校验失败，不写账号 `provider_protocol` |
-| Provider 返回 `ErrProviderRejected` 或 `ErrProviderProtocol` | `provider_protocol` | 源路径解析、源 preID/challenge 不回写；其他 playback 操作保留既有 `error` 分类 |
+| `ErrProviderRejected`，包括未识别的 downurl 业务拒绝 | `provider_protocol` | 仅当前请求失败，不写账号 `error` |
+| `ErrProviderProtocol` | `provider_protocol` | 源路径解析、源 preID/challenge 不回写；其他 playback 操作进入 `error` |
 | 本地数据面排队超限、源目录/片段阶段预算耗尽、目标不可见/歧义、下载 Header 或 URL 安全策略拒绝 | 对应本地 fallback 分类 | 不回写账号健康，不因当前请求失败推断账号故障 |
 | 调用方取消或 deadline | 保留 context 错误，Gateway 按适用边界终止为 `499/504` | 不回写故障 |
 
-未知 downurl errno 继续返回 `ErrProviderRejected`，按上表的具体操作分类处理；不把它扩展为凭证失效、限流或风控。已完成的真实 source 路径观察可独立报告成功；playback 只有实际下载接口成功才构成恢复证据，缓存命中不伪造健康成功。半开租约、协议错误恢复条件与阈值保持既有合同。
+成功观察按账号独立结算。源路径解析成功后，若源 preID/challenge 返回普通不可用或业务拒绝，不报告 source 成功。仅 playback 失败时，已完成的源路径成功仍独立结算。playback 只有实际下载接口成功才构成恢复证据，缓存命中不伪造健康成功。
 
 ## 11. 自动化测试合同
 
@@ -723,7 +730,7 @@ DirectPlay 仅对源 preID 读取返回的类型化 `DownloadURLPolicyError(host
 
 真实验证必须由用户明确授权，使用测试账号和测试文件，并以一次性命令执行；不能启动 Ember 服务或后台进程作为验证手段。每次记录日期、平台、Infuse 当前稳定版本、脱敏请求字段和结果。
 
-仓库提供 `go -C services/api run ./cmd/p115-contract-check` 作为只读入口，具体环境变量、安全确认值、执行和清理步骤见 [115 Cookie Provider 一次性只读合同验证](../runbooks/p115-read-only-contract-check.md)。该命令使用不含 `InitRapidUpload` / `DeleteFile` 的窄接口，不连接 Ember 数据库；自动化测试只注入 fake Provider，禁止在测试中调用真实 115。失败 `code` 与写入检查器共用 `providerContractErrorCode`：HTTP 429 是 `provider_rate_limited`，本地排队是 `data_plane_queue_limited`，目录预算耗尽是 `source_directory_timeout`，保留风控哨兵是 `provider_risk_control`，不得落成 `unknown`。URL 安全策略失败时允许额外输出类型化的 reason、scheme 和 hostname，用于根据真实证据修订 allowlist，仍禁止输出任何可复用 URL 部分。
+仓库提供 `go -C services/api run ./cmd/p115-contract-check` 作为只读入口，具体环境变量、安全确认值、执行和清理步骤见 [115 Cookie Provider 一次性只读合同验证](../runbooks/p115-read-only-contract-check.md)。该命令使用不含 `InitRapidUpload` / `DeleteFile` 的窄接口，不连接 Ember 数据库；自动化测试只注入 fake Provider，禁止在测试中调用真实 115。失败 `code` 与写入检查器共用 `providerContractErrorCode`：HTTP 429 是 `provider_rate_limited`，本地排队是 `data_plane_queue_limited`，目录预算耗尽是 `source_directory_timeout`，风控是 `provider_risk_control`，不得落成 `unknown`。URL 安全策略失败时允许额外输出类型化的 reason、scheme 和 hostname，用于根据真实证据修订 allowlist，仍禁止输出任何可复用 URL 部分。
 
 受控写入验证使用独立命令 `go -C services/api run ./cmd/p115-transfer-contract-check` 和更强的显式确认值，按本合同 §8.1 执行“playback 单进程二次查重 → 秒传/单次 challenge → 目标复核 → playback downurl → playback 128 KiB Range → retained=true”。命令明确声明文件会保留在 playback 专用目录，报告 `cleanup.attempted=false`，且接口层不持有 `DeleteFile` 能力；具体步骤见 [115 playback 保留式秒传合同验证](../runbooks/p115-retained-transfer-contract-check.md)。该命令不连接 PostgreSQL，不能把二次查重结果表述为生产唯一约束/advisory lock 已验证。
 

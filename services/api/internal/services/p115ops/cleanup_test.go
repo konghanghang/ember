@@ -3,6 +3,7 @@ package p115ops
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -269,17 +270,23 @@ func TestCleanupStopsRunAndReportsHealthOnRateLimit(t *testing.T) {
 }
 
 func TestCleanupAccountFailureOnlyStopsThatAccount(t *testing.T) {
-	for _, err := range []error{p115integration.ErrCredentialRejected, p115integration.ErrProviderUnavailable} {
+	for _, tc := range []struct {
+		err  error
+		want []p115account.RuntimeHealthOutcome
+	}{
+		{p115integration.ErrCredentialRejected, []p115account.RuntimeHealthOutcome{p115account.RuntimeHealthCredentialRejected}},
+		{p115integration.ErrProviderUnavailable, nil},
+	} {
 		service, accounts, provider, store := newCleanupFixture(200, 300, candidate("a", 40), candidate("b", 40))
-		provider.deleteErr = map[string]error{"f-a": err}
+		provider.deleteErr = map[string]error{"f-a": tc.err}
 		addSecondAccount(accounts, provider, store)
 
 		service.Run(context.Background())
-		if len(provider.deleted) != 1 || provider.deleted[0] != "f-z" {
-			t.Fatalf("%v must stop only the failing account: deleted=%v", err, provider.deleted)
+		if !slices.Equal(provider.deleted, []string{"f-z"}) || !slices.Equal(store.cleaned, []string{"z"}) {
+			t.Fatalf("%v must stop only the failing account: deleted=%v cleaned=%v", tc.err, provider.deleted, store.cleaned)
 		}
-		if len(accounts.reported) != 1 {
-			t.Fatalf("%v must be reported to runtime health: %v", err, accounts.reported)
+		if !slices.Equal(accounts.reported, tc.want) {
+			t.Fatalf("%v reported=%v want=%v", tc.err, accounts.reported, tc.want)
 		}
 	}
 }
@@ -313,7 +320,7 @@ func TestClassifyCleanupProviderError(t *testing.T) {
 		{context.DeadlineExceeded, stopRun, ""},
 		{context.Canceled, stopRun, ""},
 		{p115integration.ErrCredentialRejected, stopAccount, p115account.RuntimeHealthCredentialRejected},
-		{p115integration.ErrProviderUnavailable, stopAccount, p115account.RuntimeHealthProviderUnavailable},
+		{p115integration.ErrProviderUnavailable, stopAccount, ""},
 		{p115integration.ErrProviderRejected, skipItem, ""},
 		{errors.New("other"), skipItem, ""},
 	}

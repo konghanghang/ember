@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	runtimeProviderCooldown    = time.Minute
+	runtimeProbeLease          = time.Minute
 	defaultRateLimitCooldown   = 15 * time.Second
 	defaultRiskControlCooldown = 30 * time.Second
 )
@@ -26,7 +26,7 @@ type RuntimeHealthOutcome string
 const (
 	RuntimeHealthSucceeded           RuntimeHealthOutcome = "succeeded"
 	RuntimeHealthCredentialRejected  RuntimeHealthOutcome = "credential_rejected"
-	RuntimeHealthProviderUnavailable RuntimeHealthOutcome = "provider_unavailable"
+	RuntimeHealthProbeInconclusive   RuntimeHealthOutcome = "probe_inconclusive"
 	RuntimeHealthProviderRateLimited RuntimeHealthOutcome = "provider_rate_limited"
 	RuntimeHealthProviderRiskControl RuntimeHealthOutcome = "provider_risk_control"
 	RuntimeHealthProviderProtocol    RuntimeHealthOutcome = "provider_protocol"
@@ -61,7 +61,13 @@ func runtimeRefForAccount(account *models.P115Account, ciphertext string) runtim
 	return ref
 }
 
+// IsRecoveryProbe 标记已取得到期冷却租约的运行期凭证。
+func (account ActiveAccountCredential) IsRecoveryProbe() bool {
+	return account.runtimeRef.previousStatus == models.P115AccountStatusCoolingDown
+}
+
 type runtimeHealthMutation struct {
+	ReleaseProbe  bool
 	Status        models.P115AccountStatus
 	Disable       bool
 	Succeeded     bool
@@ -84,6 +90,9 @@ func (s *Service) ReportRuntimeHealth(
 	ref := account.runtimeRef
 	if ref.accountID == "" || ref.expectedCiphertext == "" || ref.expectedUpdatedAt.IsZero() {
 		return ErrRuntimeStateChanged
+	}
+	if outcome == RuntimeHealthProbeInconclusive && !account.IsRecoveryProbe() {
+		return nil
 	}
 	now := s.now().UTC()
 	if outcome == RuntimeHealthSucceeded && !ref.lastHealthySuccess.IsZero() &&
@@ -116,12 +125,10 @@ func buildRuntimeHealthMutation(outcome RuntimeHealthOutcome, now time.Time) (ru
 		mutation.Disable = true
 		mutation.Code = validationCodeRejected
 		mutation.Message = "115 Cookie 已失效"
-	case RuntimeHealthProviderUnavailable:
+	case RuntimeHealthProbeInconclusive:
 		mutation.Status = models.P115AccountStatusCoolingDown
-		cooldownUntil := now.Add(runtimeProviderCooldown)
-		mutation.CooldownUntil = &cooldownUntil
-		mutation.Code = validationCodeUnavailable
-		mutation.Message = "115 服务暂不可用"
+		mutation.ReleaseProbe = true
+		mutation.CooldownUntil = &now
 	case RuntimeHealthProviderRateLimited:
 		mutation.Status = models.P115AccountStatusCoolingDown
 		cooldownUntil := now.Add(rateLimitCooldown())
@@ -144,14 +151,12 @@ func buildRuntimeHealthMutation(outcome RuntimeHealthOutcome, now time.Time) (ru
 	return mutation, nil
 }
 
-// rateLimitCooldown is the brief shared pause after a 115 429.
+// rateLimitCooldown 控制接口限流后的共享冷却时长。
 func rateLimitCooldown() time.Duration {
 	return durationFromEnv("P115_RATE_LIMIT_COOLDOWN", defaultRateLimitCooldown)
 }
 
-// riskControlCooldown is the brief shared pause after a verified
-// provider_risk_control outcome. Bare HTTP 403 is not a trigger;
-// the sentinel stays reserved until a structured 115 code is confirmed.
+// riskControlCooldown 控制账号验证拦截后的共享冷却时长。
 func riskControlCooldown() time.Duration {
 	return durationFromEnv("P115_RISK_CONTROL_COOLDOWN", defaultRiskControlCooldown)
 }

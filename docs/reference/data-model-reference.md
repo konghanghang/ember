@@ -614,7 +614,7 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 - 启用前必须同时满足 `active`、非空 `provider_user_id` 和非空 `last_validated_at`；检查与更新在事务行锁内完成
 - 验证回写必须匹配发起请求时的 Cookie 密文，防止并发轮换后旧验证结果覆盖新凭证状态
 - DirectPlay 运行期回写同时匹配加载凭证时的 Cookie 密文、`config_version` 和 `updated_at`；旧请求不能覆盖 Cookie 轮换、显式验证、手工启停或更新后的健康结果
-- `credential_rejected` 进入 `expired + disabled`；`provider_unavailable` 保留启用意图并进入默认 1 分钟 `cooling_down`；HTTP `429` 的 `provider_rate_limited` 默认冷却 15 秒，风控 sentinel 默认 30 秒，均可按既有配置覆盖。裸 HTTP `403` 沿用 1 分钟临时不可用冷却，不触发风控；当前尚无已验证的结构化风控 HTTP 触发源
+- `credential_rejected` 进入 `expired + disabled`；Cookie API HTTP `429` 或业务码 `590075` 默认冷却 15 秒，验证拦截 `911` 默认冷却 30 秒，均可配置。普通不可用和未知业务拒绝不写账号故障，探测无结论时仅更新 `cooldown_until` 和 `updated_at` 归还租约
 - 只有账号级 `provider_protocol` 回写才进入 `error`；`ErrFileUnavailable`、过期/空/负并发下载候选、秒传业务结果拒绝与目标/challenge 文件校验不写故障。source 路径和源 preID/challenge 的业务/协议失败也隔离。fallback 的 `provider_protocol` 原因不等于已写 `last_error_code`；完整区分见 [Cookie 运行期失败分类](./p115-cookie-playback-contract.md#102-运行期失败分类)
 - 本地排队超限、源读取预算耗尽、请求取消不回写故障；真实成功观察可恢复并清除冷却/错误，持续健康观察按 1 分钟采样；已有凭证代际条件与状态恢复边界保持
 - 未到期冷却不读取运行期 Cookie；冷却到期后在 PostgreSQL 行锁内延长 1 分钟租约并只放行一个半开探测，成功立即恢复，失败重新开始冷却

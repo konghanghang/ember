@@ -350,7 +350,7 @@ func (s *Service) LoadActiveCredentialByRole(ctx context.Context, role models.P1
 		return ActiveAccountCredential{}, ErrInvalidRole
 	}
 	now := s.now().UTC()
-	account, err := s.store.AcquireRuntimeByRole(ctx, role, now, now.Add(runtimeProviderCooldown))
+	account, err := s.store.AcquireRuntimeByRole(ctx, role, now, now.Add(runtimeProbeLease))
 	if err != nil {
 		return ActiveAccountCredential{}, err
 	}

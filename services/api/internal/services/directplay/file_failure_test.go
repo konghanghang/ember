@@ -21,6 +21,8 @@ func TestFileFailuresDoNotPoisonPlaybackHealth(t *testing.T) {
 		want      error
 		taskFails bool
 	}{
+		{"unknown rejection", func(p *fakeProvider) { p.downloadErr = p115.ErrProviderRejected }, ErrProviderProtocol, false},
+		{"unavailable", func(p *fakeProvider) { p.downloadErr = p115.ErrProviderUnavailable }, ErrProviderUnavailable, false},
 		{"file unavailable", func(p *fakeProvider) { p.downloadErr = p115.ErrFileUnavailable }, ErrFileUnavailable, false},
 		{"expired link", func(p *fakeProvider) { p.downloadErr = p115.ErrDownloadURLExpired }, ErrFileUnavailable, false},
 		{"empty candidate", func(p *fakeProvider) { p.download.URL = "" }, ErrFileUnavailable, false},
@@ -65,6 +67,9 @@ func TestFileFailuresDoNotPoisonPlaybackHealth(t *testing.T) {
 			if len(health.events) != 1 || health.events[0].role != models.P115AccountRoleSource || health.events[0].outcome != p115account.RuntimeHealthSucceeded {
 				t.Fatalf("file failure wrote playback health or lost valid source observation: %+v", health.events)
 			}
+			if store.failedCode == "provider_rejected" && !InspectFailure(err).probeInconclusive {
+				t.Fatal("upload rejection must release the playback probe")
+			}
 			if (store.failedTaskID != "") != test.taskFails {
 				t.Fatalf("task failure=%t want=%t", store.failedTaskID != "", test.taskFails)
 			}
@@ -98,7 +103,7 @@ func TestDownloadAccountFailuresRetainHealthOutcomes(t *testing.T) {
 		failure error
 		want    p115account.RuntimeHealthOutcome
 	}{
-		{p115.ErrProviderUnavailable, p115account.RuntimeHealthProviderUnavailable},
+		{p115.ErrProviderRiskControl, p115account.RuntimeHealthProviderRiskControl},
 		{p115.ErrProviderRateLimited, p115account.RuntimeHealthProviderRateLimited},
 		{p115.ErrCredentialRejected, p115account.RuntimeHealthCredentialRejected},
 		{p115.ErrProviderProtocol, p115account.RuntimeHealthProviderProtocol},

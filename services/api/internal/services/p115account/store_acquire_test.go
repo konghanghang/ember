@@ -125,3 +125,29 @@ func TestGetActiveRuntimeByRoleMissingActiveIsUnavailable(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestInconclusiveProbeReleasesOnlyLease(t *testing.T) {
+	store, mock := newAcquireStoreForTest(t)
+	service := newServiceWithDependencies(store, fakeCredentialCipher{})
+	now := time.Now().UTC()
+	service.now = func() time.Time { return now }
+	sink := &recordingAlertSink{}
+	service.SetAlertSink(sink)
+	account := alertTestAccount(models.P115AccountStatusActive, "")
+	outcome := RuntimeHealthProbeInconclusive
+	if err := service.ReportRuntimeHealth(t.Context(), account, outcome); err != nil {
+		t.Fatal(err)
+	}
+	account.runtimeRef.previousStatus = models.P115AccountStatusCoolingDown
+	mock.ExpectBegin()
+	mock.ExpectExec(`UPDATE "p115_accounts" SET "cooldown_until"=\$1,"updated_at"=\$2 WHERE id = \$3 AND cookie_ciphertext = \$4 AND config_version = \$5 AND updated_at = \$6`).
+		WithArgs(now, now, "pb-1", "encrypted:cookie", 0, account.runtimeRef.expectedUpdatedAt).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	if err := service.ReportRuntimeHealth(t.Context(), account, outcome); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil || len(sink.events) != 0 {
+		t.Fatalf("probe release: %v, alerts=%d", err, len(sink.events))
+	}
+}

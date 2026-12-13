@@ -77,7 +77,7 @@ func (s *Service) ResolvePlaybackRoute(ctx context.Context, ownerUserID string, 
 // before Redis admission, including at most one expired-cooldown probe lease.
 func (s *Service) AcquirePlaybackRoute(ctx context.Context, route PlaybackRoute) (ActiveAccountCredential, error) {
 	now := s.now().UTC()
-	account, err := s.store.AcquirePlaybackRoute(ctx, route, now, now.Add(runtimeProviderCooldown))
+	account, err := s.store.AcquirePlaybackRoute(ctx, route, now, now.Add(runtimeProbeLease))
 	if err != nil {
 		return ActiveAccountCredential{}, err
 	}

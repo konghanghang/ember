@@ -717,6 +717,21 @@ func (service *Service) resolveWithAccounts(
 	request ResolveRequest,
 	quota *transferQuotaContext,
 ) (candidate RedirectCandidate, resolveErr error) {
+	// 源请求中断时，已取得的播放探测也没有恢复证据。归还租约让下次请求重新探测。
+	if source.IsRecoveryProbe() || playback.IsRecoveryProbe() {
+		defer func() {
+			failure := InspectFailure(resolveErr)
+			if !failure.probeInconclusive {
+				return
+			}
+			if failure.sourceHealthFailed && source.IsRecoveryProbe() {
+				service.reportRuntimeHealth(ctx, source, p115account.RuntimeHealthProbeInconclusive)
+			}
+			if playback.IsRecoveryProbe() {
+				service.reportRuntimeHealth(ctx, playback, p115account.RuntimeHealthProbeInconclusive)
+			}
+		}()
+	}
 	finishPreparation(ctx)
 	finishSource := measureStage(ctx, "sourceResolve")
 	readCtx, cancelRead := service.sourcePathContext(ctx)
@@ -1008,7 +1023,15 @@ func (service *Service) resolveUnderLock(
 	case p115integration.RapidUploadOrdinaryUploadRequired:
 		return service.failTask(ctx, task.ID, "ordinary_upload_required", "ordinary upload is disabled", ErrRapidUploadUnavailable)
 	default:
-		return service.failTask(ctx, task.ID, "provider_rejected", "rapid upload rejected", ErrRapidUploadUnavailable)
+		// 秒传业务拒绝通过结果状态返回，仍需传递脱敏诊断并归还探测租约。
+		operation := failureOperationRapidUpload
+		if uploadRequest.SignKey != "" {
+			operation = failureOperationRapidUploadRetry
+		}
+		failure := withFailureContext(ErrRapidUploadUnavailable, FailureContext{
+			ProviderOperation: operation, ProviderDetail: result.RejectionDetail, probeInconclusive: true,
+		})
+		return service.failTask(ctx, task.ID, "provider_rejected", "rapid upload rejected", failure)
 	}
 	// 115 has already retained the file once rapid upload reports reuse. From
 	// here on, client cancellation or lease loss must not abort verification:
@@ -1194,14 +1217,15 @@ func (service *Service) reportProviderFailure(
 	mapped := mapProviderFailure(operation, providerErr)
 	detail := InspectFailure(mapped)
 	detail.ProviderDetail = p115integration.InspectFailureDetail(providerErr)
-	mapped = withFailureContext(mapped, detail)
-	if outcome, ok := runtimeHealthOutcome(operation, providerErr); ok {
+	outcome, report := runtimeHealthOutcome(operation, providerErr)
+	detail.probeInconclusive = !report && (errors.Is(providerErr, p115integration.ErrProviderUnavailable) ||
+		errors.Is(providerErr, p115integration.ErrProviderRejected))
+	// 源片段中断或拒绝后，不能用先前的路径解析成功判定账号已恢复。
+	detail.sourceHealthFailed = account.Role == models.P115AccountRoleSource && (report || detail.probeInconclusive)
+	if report {
 		service.reportRuntimeHealth(ctx, account, outcome)
-		failure := InspectFailure(mapped)
-		failure.sourceHealthFailed = account.Role == models.P115AccountRoleSource
-		mapped = withFailureContext(mapped, failure)
 	}
-	return mapped
+	return withFailureContext(mapped, detail)
 }
 
 // reportPlaybackSuccess recovers playback accounts only after a fresh download
@@ -1240,9 +1264,7 @@ func (service *Service) reportRuntimeHealthWithContext(
 	}
 }
 
-// runtimeHealthOutcome excludes file/request failures from account-wide changes.
-// HTTP 429 retains rate-limit cooldown; bare HTTP 403 retains unavailable
-// cooldown. Unverified business codes do not imply account risk control.
+// 仅明确的账号级信号影响运行期健康。普通传输故障与业务拒绝仍按请求回退。
 func runtimeHealthOutcome(operation string, err error) (p115account.RuntimeHealthOutcome, bool) {
 	switch {
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
@@ -1256,13 +1278,11 @@ func runtimeHealthOutcome(operation string, err error) (p115account.RuntimeHealt
 		return "", false
 	case errors.Is(err, p115integration.ErrCredentialRejected):
 		return p115account.RuntimeHealthCredentialRejected, true
-	case errors.Is(err, p115integration.ErrProviderUnavailable):
-		return p115account.RuntimeHealthProviderUnavailable, true
 	case errors.Is(err, p115integration.ErrProviderRateLimited):
 		return p115account.RuntimeHealthProviderRateLimited, true
 	case errors.Is(err, p115integration.ErrProviderRiskControl):
 		return p115account.RuntimeHealthProviderRiskControl, true
-	case errors.Is(err, p115integration.ErrProviderRejected), errors.Is(err, p115integration.ErrProviderProtocol):
+	case errors.Is(err, p115integration.ErrProviderProtocol):
 		if operation == failureOperationResolveSourcePath || operation == failureOperationHashSourcePreID || operation == failureOperationHashSourceChallenge {
 			return "", false
 		}

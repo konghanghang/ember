@@ -39,15 +39,20 @@ func (e *operationFailure) Unwrap() error { return e.cause }
 
 // FailureDetail can only be populated by the adapter's redacted error boundary.
 type FailureDetail struct {
-	stage, reason string
-	status        int
-	rejectedHost  string
+	stage, reason             string
+	status                    int
+	rejectedHost              string
+	errorCode, errorCodeField string
 }
 
 // InspectFailureDetail 提取不可变的失败元数据，仅域名策略拒绝保留脱敏 hostname。
 func InspectFailureDetail(err error) FailureDetail {
 	s, r, h := FailureDiagnostic(err)
 	detail := FailureDetail{stage: s, reason: r, status: h}
+	var rejection *providerRejection
+	if errors.As(err, &rejection) {
+		detail.errorCode, detail.errorCodeField = rejection.code, rejection.field
+	}
 	var policy *DownloadURLPolicyError
 	if errors.As(err, &policy) && policy.Reason == DownloadURLPolicyHostNotAllowed {
 		host := safeDownloadURLHostname(policy.Host)
@@ -72,6 +77,9 @@ func (d FailureDetail) LogFields() []string {
 	}
 	if d.rejectedHost != "" {
 		fields = append(fields, "providerRejectedHost="+strconv.Quote(d.rejectedHost))
+	}
+	if d.errorCode != "" {
+		fields = append(fields, "providerErrorCode="+d.errorCode, "providerErrorCodeField="+d.errorCodeField)
 	}
 	return fields
 }

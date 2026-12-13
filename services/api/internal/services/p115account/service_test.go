@@ -384,6 +384,11 @@ func (s *fakeAccountStore) CompleteRuntimeHealth(_ context.Context, ref runtimeC
 	if stringValue(account.CookieCiphertext) != ref.expectedCiphertext || !account.UpdatedAt.Equal(ref.expectedUpdatedAt) || account.ConfigVersion != ref.expectedConfigVersion {
 		return ErrRuntimeStateChanged
 	}
+	if mutation.ReleaseProbe {
+		account.CooldownUntil = mutation.CooldownUntil
+		account.UpdatedAt = mutation.At
+		return nil
+	}
 	account.Status = mutation.Status
 	account.CooldownUntil = mutation.CooldownUntil
 	account.LastErrorCode = nil

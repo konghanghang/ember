@@ -39,6 +39,7 @@ type FailureContext struct {
 	ProviderOperation  string
 	AccountRole        string
 	sourceHealthFailed bool
+	probeInconclusive  bool
 	ProviderDetail     p115.FailureDetail
 }
 

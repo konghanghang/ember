@@ -74,7 +74,7 @@ func TestServiceLoadActiveCredentialByRoleUsesBoundedRuntimeProbe(t *testing.T) 
 		!account.runtimeRef.expectedUpdatedAt.Equal(now.Add(-time.Hour)) {
 		t.Fatalf("runtime account = %+v ref=%+v", account, account.runtimeRef)
 	}
-	if !store.acquireNow.Equal(now) || !store.acquireProbeUntil.Equal(now.Add(runtimeProviderCooldown)) {
+	if !store.acquireNow.Equal(now) || !store.acquireProbeUntil.Equal(now.Add(runtimeProbeLease)) {
 		t.Fatalf("runtime acquire now=%s probeUntil=%s", store.acquireNow, store.acquireProbeUntil)
 	}
 }
@@ -126,7 +126,6 @@ func TestServiceReportRuntimeHealthBuildsSafeStateMutation(t *testing.T) {
 	}{
 		{name: "success", outcome: RuntimeHealthSucceeded, wantStatus: models.P115AccountStatusActive, wantSuccess: true},
 		{name: "credential rejected", outcome: RuntimeHealthCredentialRejected, wantStatus: models.P115AccountStatusExpired, wantDisable: true, wantCode: "credential_rejected", wantMessage: "115 Cookie 已失效"},
-		{name: "provider unavailable", outcome: RuntimeHealthProviderUnavailable, wantStatus: models.P115AccountStatusCoolingDown, wantCode: "provider_unavailable", wantMessage: "115 服务暂不可用", wantCooldown: runtimeProviderCooldown},
 		{name: "provider rate limited", outcome: RuntimeHealthProviderRateLimited, wantStatus: models.P115AccountStatusCoolingDown, wantCode: "provider_rate_limited", wantMessage: "115 接口限流", wantCooldown: defaultRateLimitCooldown},
 		{name: "provider risk control", outcome: RuntimeHealthProviderRiskControl, wantStatus: models.P115AccountStatusCoolingDown, wantCode: "provider_risk_control", wantMessage: "115 账号风控", wantCooldown: defaultRiskControlCooldown},
 		{name: "provider protocol", outcome: RuntimeHealthProviderProtocol, wantStatus: models.P115AccountStatusError, wantCode: "provider_protocol_error", wantMessage: "115 响应格式不兼容"},
@@ -205,7 +204,7 @@ func TestServiceReportRuntimeHealthRejectsInvalidOrStaleUpdate(t *testing.T) {
 	account := ActiveAccountCredential{runtimeRef: runtimeCredentialRef{
 		accountID: "source", expectedCiphertext: "encrypted:old", expectedUpdatedAt: time.Now().UTC(),
 	}}
-	if err := service.ReportRuntimeHealth(context.Background(), account, RuntimeHealthProviderUnavailable); !errors.Is(err, ErrRuntimeStateChanged) {
+	if err := service.ReportRuntimeHealth(context.Background(), account, RuntimeHealthProviderRateLimited); !errors.Is(err, ErrRuntimeStateChanged) {
 		t.Fatalf("ReportRuntimeHealth(stale) error = %v, want ErrRuntimeStateChanged", err)
 	}
 }

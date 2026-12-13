@@ -52,7 +52,7 @@ func TestRuntimeSuccessSamplingUsesAcquiredSnapshot(t *testing.T) {
 				t.Fatalf("recent healthy success issued %d writes", store.mutationCalls)
 			}
 			// Sampling never suppresses or caches a failure.
-			if err := service.ReportRuntimeHealth(context.Background(), credential, RuntimeHealthProviderUnavailable); err != nil {
+			if err := service.ReportRuntimeHealth(context.Background(), credential, RuntimeHealthProviderRateLimited); err != nil {
 				t.Fatal(err)
 			}
 			if store.mutationCalls != 1 || store.mutation.Status != models.P115AccountStatusCoolingDown {
@@ -149,7 +149,7 @@ func TestSampledSuccessCannotClearConcurrentFailure(t *testing.T) {
 	if err := service.ReportRuntimeHealth(context.Background(), credential, RuntimeHealthSucceeded); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.ReportRuntimeHealth(context.Background(), credential, RuntimeHealthProviderUnavailable); err != nil {
+	if err := service.ReportRuntimeHealth(context.Background(), credential, RuntimeHealthProviderRateLimited); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.ReportRuntimeHealth(context.Background(), credential, RuntimeHealthSucceeded); err != nil {

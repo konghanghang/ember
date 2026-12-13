@@ -42,7 +42,7 @@ func TestReportRuntimeHealthEmitsAlertOnlyWhenEnteringProblemStatus(t *testing.T
 		{"active to error", models.P115AccountStatusActive, RuntimeHealthProviderProtocol, true, "provider_protocol_error"},
 		{"active to cooling", models.P115AccountStatusActive, RuntimeHealthProviderRateLimited, true, "provider_rate_limited"},
 		{"error stays error", models.P115AccountStatusError, RuntimeHealthProviderProtocol, false, ""},
-		{"cooling stays cooling", models.P115AccountStatusCoolingDown, RuntimeHealthProviderUnavailable, false, ""},
+		{"cooling stays cooling", models.P115AccountStatusCoolingDown, RuntimeHealthProviderRateLimited, false, ""},
 		{"cooling to expired", models.P115AccountStatusCoolingDown, RuntimeHealthCredentialRejected, true, "credential_rejected"},
 		{"recovery is silent", models.P115AccountStatusExpired, RuntimeHealthSucceeded, false, ""},
 	}

@@ -181,7 +181,7 @@ preID/challenge 读取使用独立的源取链和 CDN Range 窗口，各最多 5
 
 秒传初始化的 `provider_operation_completed stage=rapid_upload` 只描述上传 POST；获取上传信息仍是独立 `cookie_get` 观测。`rapidUploadMs` 已包含整个业务调用，不能再次叠加这两条 HTTP trace 的耗时。这里只读取已获授权的日志；真实复现仍须单独授权。
 
-文件与账号故障先按 [运行期失败分类](../reference/p115-cookie-playback-contract.md#102-运行期失败分类) 区分：`file_unavailable`、秒传业务结果拒绝和本地文件校验不写账号故障；即使 reason 为 `provider_protocol`，也要核对具体操作是否存在健康回写。downurl/通用 GET 读取中断且 context 有效仍是 1 分钟临时冷却；HTTP `429` 保留限流冷却，裸 `403` 保留临时不可用冷却。未知业务 errno 不类推账号风控。
+文件与账号故障先按 [运行期失败分类](../reference/p115-cookie-playback-contract.md#102-运行期失败分类) 区分：`file_unavailable`、秒传业务结果拒绝和本地文件校验不写账号故障；即使 reason 为 `provider_protocol`，也要核对具体操作是否存在健康回写。检查 `providerReason`、`networkPhase` 和 `providerHTTPStatus`。传输中断、裸 `403` 和未知业务拒绝不触发冷却。Cookie API HTTP `429` 或业务码 `590075` 触发限流冷却，`911` 触发验证冷却。业务码可查 `providerErrorCode` 与 `providerErrorCodeField`，字段缺失时不要推断账号风控。
 
 在设置中心临时开启 `LOG_LEVEL=debug`，等待至少 5 秒后分别复现“仅打开详情”和“点击播放直到出画，再停止”。记录客户端版本、平台、部署提交及操作时间，不收集原始鉴权 Header、事件 body 或 CDN URL。
 

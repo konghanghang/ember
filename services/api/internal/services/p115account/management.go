@@ -79,7 +79,7 @@ func (s *Service) validateAccount(ctx context.Context, account *models.P115Accou
 }
 
 // completeValidationError persists a non-reject validation failure on the
-// current Cookie generation. Rate-limit and reserved risk-control sentinels
+// current Cookie generation. Rate-limit and risk-control sentinels
 // keep distinct last_error_code values; local queue and source-path budget
 // stay generic unavailable. Public errors stay bounded Provider sentinels.
 func (s *Service) completeValidationError(ctx context.Context, account *models.P115Account, validationErr error, validatedAt time.Time) (*ValidationResult, error) {

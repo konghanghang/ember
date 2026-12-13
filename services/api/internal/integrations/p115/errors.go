@@ -47,8 +47,7 @@ const (
 	RapidUploadDecryptPhaseLZ4 RapidUploadDecryptPhase = "lz4"
 )
 
-// RapidUploadProtocolError carries only bounded response metadata for the
-// one-shot checker while preserving ErrProviderProtocol.
+// RapidUploadProtocolError 只保留阶段和受限的响应元数据，供一次性检查器定位失败。
 type RapidUploadProtocolError struct {
 	Phase        RapidUploadProtocolPhase
 	DecryptPhase RapidUploadDecryptPhase
@@ -59,11 +58,14 @@ type RapidUploadProtocolError struct {
 
 // Error intentionally omits phase metadata and Provider response content.
 func (err *RapidUploadProtocolError) Error() string {
-	return ErrProviderProtocol.Error()
+	return err.Unwrap().Error()
 }
 
-// Unwrap preserves errors.Is(err, ErrProviderProtocol).
+// Unwrap 读取中断时无法判定上游协议是否有效，避免将其上报为账号协议故障。
 func (err *RapidUploadProtocolError) Unwrap() error {
+	if err.Phase == RapidUploadPhaseResponseRead {
+		return ErrProviderUnavailable
+	}
 	return ErrProviderProtocol
 }
 
@@ -93,8 +95,7 @@ var (
 	// ErrProxyConfigUnavailable 表示 115 出口代理配置读取、解密或解析失败；
 	// 它属于本地配置故障，不得回写 115 账号运行期健康。
 	ErrProxyConfigUnavailable = errors.New("p115 proxy config unavailable")
-	// ErrProviderRiskControl is reserved until a verified 115 structured
-	// risk-control code exists. Bare HTTP 403 must not produce it.
+	// ErrProviderRiskControl 表示结构化账号验证要求，裸 HTTP 403 不触发。
 	ErrProviderRiskControl = errors.New("p115 provider risk control")
 	// ErrDataPlaneQueueLimited is a local MaxWait reject and is not upstream 429.
 	ErrDataPlaneQueueLimited = errors.New("p115 data-plane queue limited")

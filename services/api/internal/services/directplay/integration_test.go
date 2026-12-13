@@ -154,11 +154,11 @@ func TestIntegrationOrdinaryUploadPersistsFailedTask(t *testing.T) {
 	}
 }
 
-func TestIntegrationProviderFailureCoolsAccountAndSkipsNextProviderCall(t *testing.T) {
+func TestIntegrationRateLimitCoolsAccountAndSkipsNextProviderCall(t *testing.T) {
 	database := newDirectPlayIntegrationDatabase(t)
 	accounts := seedDirectPlayAccounts(t, database)
 	provider := newFakeProvider()
-	provider.resolveErr = p115integration.ErrProviderUnavailable
+	provider.resolveErr = p115integration.ErrProviderRateLimited
 	service, err := NewService(database, accounts, provider)
 	if err != nil {
 		t.Fatalf("NewService() error = %v", err)
@@ -173,7 +173,7 @@ func TestIntegrationProviderFailureCoolsAccountAndSkipsNextProviderCall(t *testi
 		t.Fatalf("load source account: %v", err)
 	}
 	if source.Status != models.P115AccountStatusCoolingDown || !source.Enabled || source.CooldownUntil == nil ||
-		!source.CooldownUntil.After(time.Now().UTC()) || source.LastErrorCode == nil || *source.LastErrorCode != "provider_unavailable" {
+		!source.CooldownUntil.After(time.Now().UTC()) || source.LastErrorCode == nil || *source.LastErrorCode != "provider_rate_limited" {
 		t.Fatalf("source runtime health = %+v", source)
 	}
 	if countCalls(provider.calls, "resolve_source") != 1 {
@@ -257,6 +257,56 @@ func TestIntegrationExpiredCooldownAllowsOnlyOneProbeLease(t *testing.T) {
 	}
 	if successes != 1 || cooling != 1 {
 		t.Fatalf("probe lease results success=%d cooling=%d", successes, cooling)
+	}
+}
+
+// 两个账号同时取得探测租约时，源请求失败不能占用未执行的播放探测。
+func TestIntegrationInconclusiveProbeReleasesBothAccounts(t *testing.T) {
+	database := newDirectPlayIntegrationDatabase(t)
+	accounts := seedDirectPlayAccounts(t, database)
+	past := time.Now().UTC().Add(-time.Minute)
+	if err := database.Model(&models.P115Account{}).
+		Where("role IN ?", []models.P115AccountRole{models.P115AccountRoleSource, models.P115AccountRolePlayback}).
+		Updates(map[string]any{
+			"status": models.P115AccountStatusCoolingDown, "cooldown_until": past,
+			"last_error_code": "provider_rate_limited", "last_succeeded_at": nil, "updated_at": past,
+		}).Error; err != nil {
+		t.Fatal(err)
+	}
+	provider := newFakeProvider()
+	provider.resolveErr = p115integration.ErrProviderUnavailable
+	service, err := NewService(database, accounts, provider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolve := func(want error) {
+		t.Helper()
+		_, err := service.ResolveMediaPath(context.Background(), fixtureMediaPathResolveRequest())
+		if !errors.Is(err, want) {
+			t.Fatalf("ResolveMediaPath() error=%v, want %v", err, want)
+		}
+	}
+	resolve(ErrProviderUnavailable)
+	var rows []models.P115Account
+	if err := database.Find(&rows).Error; err != nil || len(rows) != 2 {
+		t.Fatalf("load accounts: count=%d err=%v", len(rows), err)
+	}
+	for _, row := range rows {
+		if row.Status != models.P115AccountStatusCoolingDown || row.CooldownUntil == nil || row.CooldownUntil.After(time.Now()) ||
+			row.LastSucceededAt != nil || row.LastErrorCode == nil || *row.LastErrorCode != "provider_rate_limited" {
+			t.Fatalf("unexpected probe state: role=%s status=%s cooldown=%v", row.Role, row.Status, row.CooldownUntil)
+		}
+	}
+	provider.resolveErr = nil
+	provider.searchErr = p115integration.ErrProviderRejected
+	resolve(ErrProviderProtocol)
+	provider.searchErr = nil
+	provider.uploadResults = []p115integration.RapidUploadResult{{Status: p115integration.RapidUploadProviderRejected}}
+	resolve(ErrRapidUploadUnavailable)
+	provider.searchResults = [][]p115integration.File{{provider.targetFile}}
+	resolve(nil)
+	if countCalls(provider.calls, "init_upload") != 1 {
+		t.Fatal("unexpected rapid upload retry")
 	}
 }
 
@@ -497,7 +547,7 @@ func TestIntegrationStaleRuntimeFailureCannotOverrideReplacedCookie(t *testing.T
 		t.Fatalf("ReplaceCookie() error = %v", err)
 	}
 
-	err = accounts.ReportRuntimeHealth(context.Background(), active, p115account.RuntimeHealthProviderUnavailable)
+	err = accounts.ReportRuntimeHealth(context.Background(), active, p115account.RuntimeHealthProviderRateLimited)
 	if !errors.Is(err, p115account.ErrRuntimeStateChanged) {
 		t.Fatalf("ReportRuntimeHealth() error = %v, want ErrRuntimeStateChanged", err)
 	}

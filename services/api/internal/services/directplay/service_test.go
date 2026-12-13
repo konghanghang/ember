@@ -345,7 +345,7 @@ func TestServiceResolveReportsRuntimeSuccessForBothAccounts(t *testing.T) {
 	}
 }
 
-func TestServiceResolveReportsAccountWideProviderFailures(t *testing.T) {
+func TestServiceResolveReportsOnlyAccountWideProviderFailures(t *testing.T) {
 	tests := []struct {
 		name        string
 		configure   func(*fakeProvider)
@@ -368,7 +368,6 @@ func TestServiceResolveReportsAccountWideProviderFailures(t *testing.T) {
 				provider.resolveErr = p115integration.ErrProviderUnavailable
 			},
 			wantErr: ErrProviderUnavailable, wantAccount: "source_account", wantRole: models.P115AccountRoleSource,
-			wantOutcome: p115account.RuntimeHealthProviderUnavailable,
 		},
 		{
 			name: "playback request rejected",
@@ -376,7 +375,6 @@ func TestServiceResolveReportsAccountWideProviderFailures(t *testing.T) {
 				provider.searchErr = p115integration.ErrProviderRejected
 			},
 			wantErr: ErrProviderProtocol, wantAccount: "playback_account", wantRole: models.P115AccountRolePlayback,
-			wantOutcome: p115account.RuntimeHealthProviderProtocol,
 		},
 		{
 			name: "playback provider unavailable",
@@ -384,7 +382,6 @@ func TestServiceResolveReportsAccountWideProviderFailures(t *testing.T) {
 				provider.searchErr = p115integration.ErrProviderUnavailable
 			},
 			wantErr: ErrProviderUnavailable, wantAccount: "playback_account", wantRole: models.P115AccountRolePlayback,
-			wantOutcome: p115account.RuntimeHealthProviderUnavailable,
 		},
 		{
 			name: "playback provider protocol",
@@ -407,7 +404,10 @@ func TestServiceResolveReportsAccountWideProviderFailures(t *testing.T) {
 			if !errors.Is(err, tt.wantErr) {
 				t.Fatalf("Resolve() error = %v, want %v", err, tt.wantErr)
 			}
-			want := []runtimeHealthEvent{{accountID: tt.wantAccount, role: tt.wantRole, outcome: tt.wantOutcome}}
+			var want []runtimeHealthEvent
+			if tt.wantOutcome != "" {
+				want = append(want, runtimeHealthEvent{accountID: tt.wantAccount, role: tt.wantRole, outcome: tt.wantOutcome})
+			}
 			if tt.wantRole == models.P115AccountRolePlayback {
 				want = append(want, runtimeHealthEvent{accountID: "source_account", role: models.P115AccountRoleSource, outcome: p115account.RuntimeHealthSucceeded})
 			}

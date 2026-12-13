@@ -2,6 +2,7 @@ package p115
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -37,6 +38,11 @@ func TestDownloadFileFailuresStayFileScoped(t *testing.T) {
 		{name: "pickcode missing", outer: `{"state":false,"errno":50003}`, want: ErrFileUnavailable},
 		{name: "pickcode deleted", outer: `{"state":false,"errno":"50015"}`, want: ErrFileUnavailable},
 		{name: "unknown errno", outer: `{"state":false,"errno":123456}`, want: ErrProviderRejected},
+		{name: "limit", outer: `{"state":false,"errno":"590075"}`, want: ErrProviderRateLimited},
+		{name: "verification", outer: `{"state":false,"code":911}`, want: ErrProviderRiskControl},
+		{name: "conflicting", outer: `{"state":false,"errno":590075,"code":911}`, want: ErrProviderRejected},
+		{name: "code not credential", outer: `{"state":false,"code":99}`, want: ErrProviderRejected},
+		{name: "errNo file", outer: `{"state":false,"errNo":70005}`, want: ErrFileUnavailable},
 		{name: "missing errno", outer: `{"state":false}`, want: ErrProviderRejected},
 		{name: "malformed errno", outer: `{"state":false,"errno":{"error":"fixture-secret"}}`, want: ErrProviderRejected},
 	} {
@@ -161,6 +167,11 @@ func TestCookieStateFalseCredentialCodesAcrossEndpoints(t *testing.T) {
 		{name: "malformed code", body: `{"state":false,"errno":{"error":"fixture-secret"}}`, want: ErrProviderRejected},
 		{name: "malformed errno does not fall through", body: `{"state":false,"errno":{"error":"x"},"errNo":99}`, want: ErrProviderRejected},
 		{name: "null errno falls through", body: `{"state":false,"errno":null,"errNo":99}`, want: ErrCredentialRejected},
+		{name: "limit", body: `{"state":false,"errno":0,"errNo":590075}`, want: ErrProviderRateLimited},
+		{name: "verification", body: `{"state":false,"errno":"911","code":911}`, want: ErrProviderRiskControl},
+		{name: "conflicting", body: `{"state":false,"errno":99,"errNo":911}`, want: ErrProviderRejected},
+		{name: "invalid", body: `{"state":false,"errno":"fixture-secret","code":911}`, want: ErrProviderRejected},
+		{name: "failure placeholder", body: `{"state":false,"user_id":false,"code":911}`, want: ErrProviderRiskControl},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			adapter, err := newCookieHTTPAdapter(httpDoerFunc(func(*http.Request) (*http.Response, error) {
@@ -176,5 +187,119 @@ func TestCookieStateFalseCredentialCodesAcrossEndpoints(t *testing.T) {
 				t.Fatalf("SearchBySHA1() error = %v, want %v", err, test.want)
 			}
 		})
+	}
+}
+
+func TestCookieRejectionSafeDiagnostics(t *testing.T) {
+	for _, test := range []struct{ body, fields string }{
+		{`{"state":false,"errno":0,"errNo":"590075","message":"fixture-secret"}`, "providerErrorCode=590075 providerErrorCodeField=errNo"},
+		{`{"state":false,"code":911}`, "providerErrorCode=911 providerErrorCodeField=code"},
+		{`{"state":false,"errno":123456}`, "providerErrorCode=123456 providerErrorCodeField=errno"},
+		{`{"state":false,"errno":"fixture-secret"}`, ""},
+		{`{"state":false,"errno":1234567890123}`, ""},
+		{`{"state":false,"errno":99,"code":911}`, ""},
+	} {
+		adapter := newDeleteTestAdapter(t, httpDoerFunc(func(*http.Request) (*http.Response, error) {
+			return jsonHTTPResponse(http.StatusOK, test.body), nil
+		}))
+		_, err := adapter.GetUploadInfo(context.Background(), fixtureCredential())
+		fields := strings.Join(InspectFailureDetail(err).LogFields(), " ")
+		if err == nil || fields != test.fields || strings.Contains(err.Error(), "fixture-secret") {
+			t.Fatalf("error=%v fields=%q want=%q", err, fields, test.fields)
+		}
+	}
+}
+
+func TestRapidUploadRejectionAndReadFailureAvoidResend(t *testing.T) {
+	for _, test := range []struct {
+		response string
+		want     error
+	}{
+		{"", ErrProviderUnavailable},
+		{`{"state":false,"errno":590075}`, ErrProviderRateLimited},
+		{`{"state":false,"code":"911"}`, ErrProviderRiskControl},
+	} {
+		calls := 0
+		adapter, err := newCookieHTTPAdapter(httpDoerFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/app/uploadinfo" {
+				return jsonHTTPResponse(http.StatusOK, `{"state":true,"user_id":12345,"userkey":"fixture-user-key"}`), nil
+			}
+			calls++
+			if calls == 1 {
+				return binaryHTTPResponse(http.StatusOK, encryptedUploadResponse(t, `{"status":2}`)), nil
+			}
+			if test.response == "" {
+				return &http.Response{StatusCode: http.StatusOK, Body: &failingCookieBody{err: io.ErrUnexpectedEOF}}, nil
+			}
+			return binaryHTTPResponse(http.StatusOK, encryptedUploadResponse(t, test.response)), nil
+		}), cookieUploadInfoURL, cookieSHASearchURL, cookieUploadInitURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = adapter.InitRapidUpload(context.Background(), fixtureCredential(), fixtureRapidUploadRequest()); err != nil {
+			t.Fatal(err)
+		}
+		_, err = adapter.InitRapidUpload(context.Background(), fixtureCredential(), fixtureRapidUploadRequest())
+		if !errors.Is(err, test.want) || errors.Is(err, ErrProviderProtocol) || calls != 2 {
+			t.Errorf("upload error=%v want=%v calls=%d", err, test.want, calls)
+		}
+	}
+}
+
+func TestRapidUploadOnlyUsesExplicitRejectionForCooldown(t *testing.T) {
+	for _, response := range []string{
+		`{"state":false,"errno":{"message":"fixture-secret"},"code":911}`,
+		`{"state":false,"errno":590075,"errNo":"911"}`,
+		`{"state":false,"statuscode":911}`,
+		`{"state":false,"errno":99}`,
+	} {
+		result, err := mapRapidUploadResponse([]byte(response), 1024)
+		if err != nil || result.Status != RapidUploadProviderRejected {
+			t.Fatalf("unexpected upload classification: %v %v", result.Status, err)
+		}
+	}
+	result, err := mapRapidUploadResponse([]byte(`{"state":true,"status":2,"errno":590075}`), 1024)
+	if err != nil || result.Status != RapidUploadReused {
+		t.Fatalf("unexpected upload classification: %v %v", result.Status, err)
+	}
+}
+
+func TestRapidUploadUnknownRejectionRetainsOnlySafeLogFields(t *testing.T) {
+	for _, test := range []struct{ response, fields string }{
+		{`{"state":false,"errno":90008,"message":"fixture-secret"}`, "providerErrorCode=90008 providerErrorCodeField=errno"},
+		{`{"state":false,"code":"fixture-secret"}`, ""},
+		{`{"state":false,"errno":90008,"code":911}`, ""},
+	} {
+		result, err := mapRapidUploadResponse([]byte(test.response), 1024)
+		if err != nil || result.Status != RapidUploadProviderRejected {
+			t.Fatalf("unexpected rejection: %v %v", result.Status, err)
+		}
+		if fields := strings.Join(result.RejectionDetail.LogFields(), " "); fields != test.fields {
+			t.Fatalf("fields=%q want=%q", fields, test.fields)
+		}
+		data, err := json.Marshal(result)
+		if err != nil || strings.Contains(string(data), "RejectionDetail") || strings.Contains(string(data), "fixture-secret") {
+			t.Fatal("diagnostic fields leaked to JSON")
+		}
+	}
+}
+
+func TestDeleteInterruptedResponseDoesNotRetry(t *testing.T) {
+	for _, want := range []error{ErrProviderUnavailable, context.Canceled} {
+		ctx, cancel := context.WithCancel(context.Background())
+		calls := 0
+		adapter := newDeleteTestAdapter(t, httpDoerFunc(func(*http.Request) (*http.Response, error) {
+			calls++
+			if want == context.Canceled {
+				cancel()
+				return nil, context.Canceled
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: &failingCookieBody{err: io.ErrUnexpectedEOF}}, nil
+		}))
+		err := adapter.DeleteFile(ctx, fixtureCredential(), "789")
+		cancel()
+		if !errors.Is(err, want) || calls != 1 {
+			t.Errorf("error=%v want=%v calls=%d", err, want, calls)
+		}
 	}
 }
