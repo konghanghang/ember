@@ -40,14 +40,16 @@ OpenAPI 获批后的正式授权、Token 生命周期和官方端点合同见 [1
 | --- | --- | --- |
 | 已采用的 Cookie 协议参考 | `p115client 0.0.9.6.4`；`608a44396fea08d36131a68beb245be1fe17aa6d` | 保留为本文各端点合同的原始依据 |
 | 已采用的加密向量来源 | `p115cipher 0.0.5.4`；同一 `608a44396fea08d36131a68beb245be1fe17aa6d` 提交 | 保留 `p115cipher-0.0.5.4.json` / `p115rsa-0.0.5.4.json` 及其 `sourceCommit`、`moduleVersion` |
-| 最近已核对的客户端 | [`p115client 0.0.9.7.2`](https://pypi.org/project/p115client/0.0.9.7.2/)；[`856e4f8f09ce034534bd458f06d3dee4474a1698`](https://github.com/ChenyangGao/p115client/tree/856e4f8f09ce034534bd458f06d3dee4474a1698) | 2026-10-25 完成与已采用基线的源码差异核对，未发现当前 Cookie 链路必须跟进的协议改动 |
-| 最近已核对的加密模块 | [`p115cipher 0.0.6`](https://pypi.org/project/p115cipher/0.0.6/)；上述 `856e4f8f09ce034534bd458f06d3dee4474a1698` 提交内的模块 | 现有默认 RSA、AES/LZ4、上传签名行为没有需要移植的变化；未重新生成该版本向量 |
+| 最近已核对的客户端 | [p115client 0.0.9.8.5](https://pypi.org/project/p115client/0.0.9.8.5/) · [`6f873e86182db812f867322330a96fadb6c35de4`](https://github.com/ChenyangGao/p115client/tree/6f873e86182db812f867322330a96fadb6c35de4) | 2026-12-13 核对，见 §1.4。现有 Cookie 主链路无需迁移，错误分类有改进空间 |
+| 最近已核对的加密模块 | [p115cipher 0.0.6](https://pypi.org/project/p115cipher/0.0.6/) · 同一 `6f873e8` 提交 | 发布包与该提交的 Python 源文件一致，未重生成加密向量 |
 
-已核对范围是 [`608a443…856e4f8` 的源码差异](https://github.com/ChenyangGao/p115client/compare/608a44396fea08d36131a68beb245be1fe17aa6d...856e4f8f09ce034534bd458f06d3dee4474a1698)，不是对区间内每个发布版本逐个验收，也不是 Python 依赖的兼容版本声明。后续提交和版本不自动纳入结论。
+核对只覆盖下文列出的版本和接口。历史提交标识保留用于追溯，旧提交无法取回时用对应版本的发布包复核，并单独注明证据范围。
 
 OpenAPI 合同仍单独引用 `dc13e14132006f877183dd6347fa6da3aca6b48e`，它属于尚未启用的 OpenAPI Provider 调查依据，不作为当前 Cookie Provider 基线；本次没有复验 OpenAPI 授权、Token 或官方端点。
 
 ### 1.2 2026-10-25 上游重构核对结果
+
+当时对比 `608a443` 与 `856e4f8f09ce034534bd458f06d3dee4474a1698`（[p115client 0.0.9.7.2](https://pypi.org/project/p115client/0.0.9.7.2/)，`p115cipher 0.0.6`）。下表记录当时的实现范围。
 
 上游在 [`0.0.9.7` 重构提示](https://github.com/ChenyangGao/p115client/blob/856e4f8f09ce034534bd458f06d3dee4474a1698/readme.md#L8-L13) 中明确说明工具函数大幅调整并删除部分函数。核对结论限定于 Ember 实际使用的协议：
 
@@ -74,11 +76,33 @@ OpenAPI 合同仍单独引用 `dc13e14132006f877183dd6347fa6da3aca6b48e`，它�
 
 ### 1.3 后续跟进方式
 
-1. 从 [PyPI 客户端发布历史](https://pypi.org/project/p115client/#history)、[加密模块发布历史](https://pypi.org/project/p115cipher/#history) 和上游 README 确认新版本，再固定待核对提交；版本号与 Git 提交分别记录。当前增量入口为 [`856e4f8…main`](https://github.com/ChenyangGao/p115client/compare/856e4f8f09ce034534bd458f06d3dee4474a1698...main)，该链接会变化，不能代替固定提交证据。
+1. 从 [PyPI 客户端发布历史](https://pypi.org/project/p115client/#history)、[加密模块发布历史](https://pypi.org/project/p115cipher/#history) 和上游 README 确认新版本，再固定待核对提交；版本号与 Git 提交分别记录。当前增量入口为 [`6f873e8…main`](https://github.com/ChenyangGao/p115client/compare/6f873e86182db812f867322330a96fadb6c35de4...main)，该链接会变化，不能代替固定提交证据。
 2. 优先检查 `p115client/client.py`、`p115client/const.py`、`p115client/tool/attr.py`、`p115client/fs/fs_base.py`、`modules/p115cipher/`，沿本次改变的 helper 和依赖继续追踪；只影响未使用的 Python 工具时记录结论即可。
 3. 对照本文 §5–§7 核对 method/path、请求字段、响应身份字段、上传版本与 UA、加解密、状态码、错误分类、下载 URL 的 `t/c/f` 约束及 Range。涉及已采用协议时，同时与 `608a443` 基线比较，不能只看两个最新版本之间的差异。
 4. 必须适配时，先补无敏感信息的 fixture/合同测试，再调整 Go Adapter 与本文；影响账号状态或播放回退时，继续覆盖 `p115account`、`directplay` 和 Gateway 的相关 fake 测试。真实外部验证仍须单独获得授权。
 5. 更新本节“最近已核对”版本，并保留每次核对的日期、Ember SHA、固定上游提交、结论、测试和未验证边界。现有向量来源不随核对版本改名；只有按新固定版本实际生成并验证向量后，才记录新来源。若正式调整已采用基线，保留旧来源及迁移记录，同步受影响的合同、实现、测试和计划引用。
+
+### 1.4 2026-12-13 上游增量核对与优化建议
+
+核对基于 Ember `77a0e37c821b676f8f6f07b0137e8fc0ce5d5a4a`。GitHub 本次未能返回两个历史提交，改用 PyPI 的 [0.0.9.6.4](https://pypi.org/project/p115client/0.0.9.6.4/)、[0.0.9.7.2](https://pypi.org/project/p115client/0.0.9.7.2/) 和 [0.0.9.8.5](https://pypi.org/project/p115client/0.0.9.8.5/) wheel 对比。三个客户端包及 `p115cipher 0.0.6` 均按 PyPI 元数据校验 SHA-256。最新客户端的 42 个、加密模块的 3 个 Python 文件逐字节匹配 §1.1 的 `6f873e8` 源码。未安装或执行上游包，未复验历史提交与 wheel 的对应关系。
+
+#### 协议差异
+
+| 检查面 | 从 0.0.9.7.2 到 0.0.9.8.5 的变化与 Ember 影响 |
+| --- | --- |
+| 登录、上传、目录定位、删除和 Range | `login_status`、`upload_info_app`、`fs_dir_getid2`、[`upload_init`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L30981)、`fs_delete` 和 [`read_range`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/fs/fs_base.py#L4184) 的方法实现与两个旧版一致。保留上传版本、签名、受限 Range 和单文件删除边界。 |
+| 目录与查重 | [`fs_files`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L13019-L13027) 补充参数和接口受限说明。[`fs_search`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L20056-L20160) 改动空关键词处理，仍提示结果可能不足一页。Ember 显式传非空 SHA1，按父目录、SHA1 和大小复核，无需照搬默认参数。[`fs_shasearch`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L20532-L20555) 仍无法限定目录。 |
+| 下载 | [`download_url_app`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L9556-L9666) 扩展应用别名和数字文件 ID 输入。Ember 传单个 pickcode，继续使用 Chrome 路径。[`download_url_web`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L9667-L9715) 的 `local`、UA 和 Cookie 规则只适用于对应 Web 分支，不能据此放宽 §5.5 的直链校验。 |
+| 业务拒绝 | [`check_response`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L227-L355) 补充内容或预览受限的 `2002/20022/70010`，将 `70008` 的说明从文件不存在改为文档未上传完整。仅凭通用异常类型无法判定文件已删除或账号已失效。`590075` 和 `911` 在三个版本中均存在。 |
+
+#### 对 Ember 的优化建议（未实施）
+
+1. **优先隔离传输故障。** 当前 §10.2 的 `ErrProviderUnavailable` 同时覆盖 DNS、TCP、TLS、部分响应体中断和普通 HTTP 错误。建议保留请求失败、播放回退和清理停止范围，避免单次此类故障触发账号冷却。秒传读取中断还可能按协议故障进入 `error`，应与完整响应解析失败区分。同步核对 DirectPlay、容量清理和冷却到期探测租约，避免误报成功、延长冷却或重试结果不明的写操作。
+2. **按端点核实限流和验证信号。** 上游将 [`590075`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L343-L345) 解释为操作频繁，将 [`911`](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/client.py#L243-L248) 解释为要求验证。[Web 下载示例](https://github.com/ChenyangGao/p115client/blob/6f873e86182db812f867322330a96fadb6c35de4/p115client/tool/auth.py#L232-L239) 检查 `code=911`，尚不能证明 Chrome downurl 也返回该字段。Ember 通用失败解析读取 `errno/errNo`，Chrome downurl 仅读 `errno`。建议先按端点核实失败标志、字段及冲突优先级，再评估分别映射限流、风控。15 秒和 30 秒是 Ember 默认策略，验证拦截能否自动恢复未证实。裸 HTTP 403、CDN 拒绝和未知业务码均不足以证明账号风控。
+3. **区分业务拒绝和协议异常。** 当前部分 playback 操作会将未知拒绝写为账号 `error`。建议先用脱敏样本核实文件、权限和容量类失败，诊断只记录操作、白名单字段名和经校验的数字错误码，不记录响应正文。测试覆盖字段缺失、冲突、未知码和相同错误码在不同端点的语义，避免把所有 `code` 当成账号错误。
+4. **验证目标搜索的完整性。** `findTargetFileOnce` 只检查首 100 条，唯一性仅在返回的候选内成立。建议用 fixture 覆盖满页、短页和跨页重复候选。尚无证据表明指定 SHA1 的实际请求发生截断，暂不扩大查询或增加翻页。
+
+本次仅核对源码和文档，未运行 Go 测试、真实 115 请求或播放器验收。运行期行为仍以 §10.2 为准，未修改已采用的协议基线或测试向量。
 
 ## 2. 首期范围
 
@@ -115,7 +139,7 @@ OpenAPI 合同仍单独引用 `dc13e14132006f877183dd6347fa6da3aca6b48e`，它�
 | `GetDownloadURL` | 获取下载地址及其 UA、Cookie、过期时间等使用约束 |
 | `FindTargetFile` | 秒传后在目标目录复核文件并返回 fileId、pickCode |
 | `HashFileRange` | 在 Provider 内部读取一个有界 Range，只返回大写 SHA1 和读取字节数 |
-| `DeleteFile` | 第二阶段容量回收预留；同一账号内串行执行，第一阶段业务链路不调用 |
+| `DeleteFile` | 仅 API 容量回收定时任务调用，同一账号内串行执行，播放链路不调用 |
 
 `CookieProvider` 组合 `CookieCredentialValidator` 与 `CookieHTTPAdapter`，并通过 Go 编译期断言完整实现上述接口。后续 OpenAPI Provider 必须实现同一组业务语义。Provider 切换要显式配置，不能在某次请求失败后静默改用另一种认证模式。
 
