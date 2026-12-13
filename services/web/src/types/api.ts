@@ -18,6 +18,8 @@ export interface ManagedPlanGroup {
   sortOrder: number
   subscriptionAutoApproveDailyLimit?: number
   p115PlaybackMode: P115PlaybackMode
+  p115PlaybackAccountId?: string
+  p115PlaybackAccountAlias?: string
   p115TransferHourlyLimit: number
   p115TransferDailyLimit: number
   planCount?: number
@@ -930,6 +932,11 @@ export type P115AccountRole = 'source' | 'playback'
 export type P115AccountStatus = 'pending' | 'active' | 'expired' | 'error' | 'cooling_down' | 'revoked'
 export type P115AuthMode = 'legacy_cookie'
 
+export interface P115BoundPlanGroup {
+  key: string
+  name: string
+}
+
 export interface P115Account {
   id: string
   role: P115AccountRole
@@ -958,6 +965,7 @@ export interface P115Account {
   transferUsageBytes?: number
   lastCleanupAt?: string
   lastCleanupDeletedCount?: number
+  boundPlanGroups?: P115BoundPlanGroup[]
   createdAt: string
   updatedAt: string
 }
@@ -1388,6 +1396,7 @@ export interface CreatePlanGroupRequest {
   sortOrder?: number
   subscriptionAutoApproveDailyLimit?: number
   p115PlaybackMode?: P115PlaybackMode
+  p115PlaybackAccountId?: string
   p115TransferHourlyLimit?: number
   p115TransferDailyLimit?: number
 }
@@ -1403,6 +1412,7 @@ export interface UpdatePlanGroupRequest {
   sortOrder?: number
   subscriptionAutoApproveDailyLimit?: number
   p115PlaybackMode?: P115PlaybackMode
+  p115PlaybackAccountId?: string
   p115TransferHourlyLimit?: number
   p115TransferDailyLimit?: number
 }

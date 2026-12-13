@@ -16,8 +16,9 @@ var playbackRouteMetadataColumns = []string{
 }
 
 // ResolvePlaybackRouteMetadata locks the administrator or user's effective plan
-// references and reads the matching personal/shared account in one transaction
-// snapshot. The plan, not the role, determines the playback account source.
+// references and reads the matching personal account or the plan group's bound
+// administrator account in one transaction snapshot. The plan, not the role,
+// determines the playback account source; an unbound system group has no account.
 func (s *gormAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, ownerUserID string) (*models.P115Account, PersonalPlanPolicy, error) {
 	var account *models.P115Account
 	var policy PersonalPlanPolicy
@@ -33,8 +34,11 @@ func (s *gormAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, own
 			query = query.Where("owner_user_id = ? AND role = ? AND status <> ? AND enabled = ?",
 				ownerUserID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked, true)
 		} else {
-			query = query.Where("owner_user_id IS NULL AND role = ? AND status <> ? AND enabled = ?",
-				models.P115AccountRolePlayback, models.P115AccountStatusRevoked, true)
+			if policy.PlaybackAccountID == "" {
+				return gorm.ErrRecordNotFound
+			}
+			query = query.Where("id = ? AND owner_user_id IS NULL AND role = ? AND status <> ? AND enabled = ?",
+				policy.PlaybackAccountID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked, true)
 		}
 		if err := query.First(&selected).Error; err != nil {
 			return err
@@ -65,23 +69,6 @@ func (s *gormAccountStore) GetPersonalPlaybackMetadata(ctx context.Context, owne
 	}
 	if err != nil {
 		return nil, safeP115AccountStoreError("get_personal_playback_metadata", err)
-	}
-	return &account, nil
-}
-
-// GetSharedPlaybackMetadata selects the enabled administrator playback account
-// without reading its encrypted credential.
-func (s *gormAccountStore) GetSharedPlaybackMetadata(ctx context.Context) (*models.P115Account, error) {
-	var account models.P115Account
-	err := s.database(ctx).Select(playbackRouteMetadataColumns).
-		Where("owner_user_id IS NULL AND role = ? AND status <> ? AND enabled = ?",
-			models.P115AccountRolePlayback, models.P115AccountStatusRevoked, true).
-		First(&account).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, ErrAccountUnavailable
-	}
-	if err != nil {
-		return nil, safeP115AccountStoreError("get_shared_playback_metadata", err)
 	}
 	return &account, nil
 }

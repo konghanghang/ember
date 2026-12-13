@@ -181,6 +181,9 @@ func (s *gormAccountStore) loadPlanPolicy(tx *gorm.DB, ownerUserID string, lock 
 		TransferDailyLimit:      group.P115TransferDailyLimit,
 		SimultaneousStreamLimit: template.SimultaneousStreamLimit,
 	}
+	if group.P115PlaybackAccountID != nil {
+		policy.PlaybackAccountID = *group.P115PlaybackAccountID
+	}
 	if err := validatePersonalPlanPolicy(policy); err != nil {
 		return PersonalPlanPolicy{}, err
 	}

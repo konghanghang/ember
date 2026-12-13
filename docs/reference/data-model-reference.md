@@ -222,6 +222,7 @@
 | SortOrder | int | sortOrder | 排序 |
 | SubscriptionAutoApproveDailyLimit | int | subscriptionAutoApproveDailyLimit | 每个用户每天可自动通过的订阅数；`0` 表示全部走人工审核 |
 | P115PlaybackMode | enum | p115PlaybackMode | `personal` / `system`；历史和新建分组默认 `personal` |
+| P115PlaybackAccountID | *string | p115PlaybackAccountId | `system` 分组绑定的管理员 playback 账号（外键 `p115_accounts.id`，`ON DELETE RESTRICT`）；`personal` 必须为空，`system` 为空表示未绑定、播放回退 Emby |
 | P115TransferHourlyLimit | int | p115TransferHourlyLimit | 每用户滚动小时成功转存额度，`1..100`，默认 `5` |
 | P115TransferDailyLimit | int | p115TransferDailyLimit | 每用户 `CRON_TIMEZONE` 自然日成功转存额度，`1..1000`，默认 `10` |
 | CreatedAt | time.Time | createdAt | 自动 |
@@ -485,7 +486,8 @@ PlanGroup (1) ──→ (N) RedemptionCode（注册套餐分组引用）
 RedemptionCode ──→ Redemption   （码被使用时生成记录）
 Setting                         （全局 KV 配置，无外键）
 User (1) ──→ (0..1) P115Account（当前非 revoked 的个人 playback；owner 外键 ON DELETE RESTRICT）
-P115Account                     （管理员全局 source/shared playback 的 owner 为空；revoked tombstone 也清空 owner）
+P115Account                     （管理员全局 source/playback 的 owner 为空；revoked tombstone 也清空 owner）
+PlanGroup (N) ──→ (0..1) P115Account（`system` 分组绑定的管理员 playback；一个账号可被多个分组绑定）
 EmailVerification               （独立验证码，无外键）
 PlaybackRankingBatch (1) ──→ (N) PlaybackRanking（空榜为 0 条明细，批次外键 ON DELETE CASCADE）
 ClientBlacklist ──→ DeviceAction（按 clientName 审计）
@@ -602,7 +604,7 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 **约束**：
 
 - Cookie 只能通过 `services/p115account` 使用 `p115-cookie` purpose 派生密钥加密写入；安全摘要不包含明文或密文字段
-- 管理员共享范围每个角色至多一条启用记录；每个 owner 至多一条非 revoked 个人 playback
+- 管理员 source 至多一条启用记录，管理员 playback 可启用多条；每个 owner 至多一条非 revoked 个人 playback
 - 同一个非空 `provider_user_id` 不能出现在两个非 revoked 账号中；个人账号与管理员 source 不能复用同一 Provider UID
 - `source` 必须保持 playback 目录/并发为空；个人 playback 的 path/ID 必须同空或同非空，任何 enabled playback 必须具备完整目录和正整数并发
 - 新建或重新启用 `source` 必须同时设置 `emby_path_prefix + source_root_id`；两者属于账号的一对一运行配置，不另建路径映射表

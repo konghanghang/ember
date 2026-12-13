@@ -162,6 +162,8 @@ func (h *PaymentHandler) CreatePlanGroup(c *gin.Context) {
 			errors.Is(err, paymentpkg.ErrPlanGroupKeyExists),
 			errors.Is(err, paymentpkg.ErrPlanGroupSubscriptionAutoApproveDailyLimitInvalid),
 			errors.Is(err, paymentpkg.ErrPlanGroupP115PlaybackModeInvalid),
+			errors.Is(err, paymentpkg.ErrPlanGroupP115PlaybackAccountRequired),
+			errors.Is(err, paymentpkg.ErrPlanGroupP115PlaybackAccountInvalid),
 			errors.Is(err, paymentpkg.ErrPlanGroupP115TransferHourlyLimitInvalid),
 			errors.Is(err, paymentpkg.ErrPlanGroupP115TransferDailyLimitInvalid),
 			errors.Is(err, paymentpkg.ErrDefaultPlanGroupRequired):
@@ -190,6 +192,8 @@ func (h *PaymentHandler) UpdatePlanGroup(c *gin.Context) {
 			errors.Is(err, paymentpkg.ErrPlanGroupKeyExists),
 			errors.Is(err, paymentpkg.ErrPlanGroupSubscriptionAutoApproveDailyLimitInvalid),
 			errors.Is(err, paymentpkg.ErrPlanGroupP115PlaybackModeInvalid),
+			errors.Is(err, paymentpkg.ErrPlanGroupP115PlaybackAccountRequired),
+			errors.Is(err, paymentpkg.ErrPlanGroupP115PlaybackAccountInvalid),
 			errors.Is(err, paymentpkg.ErrPlanGroupP115TransferHourlyLimitInvalid),
 			errors.Is(err, paymentpkg.ErrPlanGroupP115TransferDailyLimitInvalid),
 			errors.Is(err, paymentpkg.ErrDefaultPlanGroupRequired):

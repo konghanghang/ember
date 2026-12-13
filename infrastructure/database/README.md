@@ -17,6 +17,7 @@
 - `20261004_01_plan_group_entitlements.sql`：单组商品显式有效期、用户独立权益、订单快照与人工处理；未发布阶段按用户确认原地收敛商品结构，已执行旧测试稿的库须按 [权益升级手册](../../docs/runbooks/entitlements-upgrade.md) 先转换并校验，不能仅改 checksum
 - `20261005_01_redemption_permanent_validity.sql`：兑换码与兑换历史显式有效期类型，旧记录保留 duration，永久码零天约束及启动指纹
 - `20261018_01_remove_watch_retention_reset.sql`：删除分组保号重开时间，替换规则校验约束，不改用户权益起点、失效或历史审计
+- `20261213_01_p115_admin_playback_accounts.sql`：套餐分组绑定管理员 playback 账号（可空外键与 personal 必空约束）、存量 `system` 分组按唯一启用账号回填，管理员启用唯一约束收窄为仅 source
 - `archive/`：仅供追溯，不参与任何运行时链路
 
 当前升级支持窗口：
@@ -49,6 +50,8 @@ API 启动期内嵌自动迁移：支持窗口内执行 `docker compose pull && 
 | 是 | 否 | 否 | 是 | **混合模式**：缺失项关联的 SQL 跑 forward-only，其余记账 |
 | 是 | 否 | 否 | 否 | **老库不对齐**：fail-fast，需人工对齐 schema |
 | — | 是 | — | — | **正常 forward-only**：未应用即跑、checksum 不一致即拒；**未应用 baseline 仅记账不执行**（重命名豁免） |
+
+混合模式只执行缺失项关联的 SQL。若因此重新执行了 `20260903_01`，须确认旧索引 `uq_p115_accounts_enabled_shared_role` 不存在（存在时手工 `DROP INDEX`），否则管理员无法启用第二个 playback 账号。
 
 并发保护：每次 Migrate 阶段用 `pg_try_advisory_lock` 抢独占锁，30s 超时窗口内重试；锁绑定到单条物理连接，避免连接池抢到不同连接导致 unlock 落空。
 

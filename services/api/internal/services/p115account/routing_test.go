@@ -22,7 +22,7 @@ func TestServicePlaybackRouteSurvivesConcurrentSuccess(t *testing.T) {
 		UpdatedAt: now.Add(-time.Minute), ConfigVersion: 7,
 	}
 	store := &fakeAccountStore{accounts: map[string]*models.P115Account{account.ID: account},
-		personalPolicy: PersonalPlanPolicy{PlaybackMode: models.P115PlaybackModeSystem}}
+		personalPolicy: PersonalPlanPolicy{PlaybackMode: models.P115PlaybackModeSystem, PlaybackAccountID: account.ID}}
 	service := newServiceWithDependencies(store, fakeCredentialCipher{})
 	service.now = func() time.Time { return now }
 	route, err := service.ResolvePlaybackRoute(context.Background(), "user-1", now)
@@ -118,7 +118,7 @@ func TestServiceResolvePlaybackRouteUsesSharedAccountWithoutPlanConcurrencyCap(t
 			},
 		},
 		personalPolicy: PersonalPlanPolicy{
-			PlanGroupKey: "VIP", PlaybackMode: models.P115PlaybackModeSystem,
+			PlanGroupKey: "VIP", PlaybackMode: models.P115PlaybackModeSystem, PlaybackAccountID: "shared",
 			TransferHourlyLimit: 5, TransferDailyLimit: 10, SimultaneousStreamLimit: 1,
 		},
 	}
@@ -235,5 +235,89 @@ func TestDownloadCacheVersionOnlyUsesCleanActiveSnapshots(t *testing.T) {
 	}
 	if downloadCacheVersion(nil) != 0 {
 		t.Fatal("nil account enabled cache")
+	}
+}
+
+func systemRouteFixtureAccount(id, providerUserID string) *models.P115Account {
+	return &models.P115Account{
+		ID: id, Role: models.P115AccountRolePlayback, ProviderUserID: stringPointer(providerUserID),
+		TargetParentID: stringPointer("300"), TargetParentPath: stringPointer("/" + id),
+		MaxConcurrentStreams: intPointer(5), Status: models.P115AccountStatusActive, Enabled: true,
+	}
+}
+
+func systemRouteFixturePolicy(accountID string) PersonalPlanPolicy {
+	return PersonalPlanPolicy{
+		PlanGroupKey: "VIP", PlaybackMode: models.P115PlaybackModeSystem, PlaybackAccountID: accountID,
+		TransferHourlyLimit: 5, TransferDailyLimit: 10, SimultaneousStreamLimit: 1,
+	}
+}
+
+// system 分组只走自己绑定的账号：两个账号同时启用时互不串用。
+func TestServiceResolvePlaybackRouteFollowsPlanGroupBinding(t *testing.T) {
+	store := &fakeAccountStore{accounts: map[string]*models.P115Account{
+		"admin-a": systemRouteFixtureAccount("admin-a", "201"),
+		"admin-b": systemRouteFixtureAccount("admin-b", "202"),
+	}}
+	service := newServiceWithDependencies(store, fakeCredentialCipher{})
+	for _, bound := range []string{"admin-a", "admin-b"} {
+		store.personalPolicy = systemRouteFixturePolicy(bound)
+		route, err := service.ResolvePlaybackRoute(context.Background(), "user-1", time.Now().UTC())
+		if err != nil || route.AccountID != bound || route.OwnerUserID != "" || route.PlaybackMode != models.P115PlaybackModeSystem {
+			t.Fatalf("bound=%s route=%+v err=%v", bound, route, err)
+		}
+	}
+}
+
+// 未绑定、绑定账号停用或 revoked 时不借用其他已启用的管理员账号。
+func TestServiceResolvePlaybackRouteFailsClosedForUnusableBinding(t *testing.T) {
+	tests := []struct {
+		name   string
+		bound  string
+		mutate func(*models.P115Account)
+	}{
+		{name: "unbound", bound: ""},
+		{name: "disabled", bound: "admin-a", mutate: func(account *models.P115Account) { account.Enabled = false }},
+		{name: "revoked", bound: "admin-a", mutate: func(account *models.P115Account) {
+			account.Status = models.P115AccountStatusRevoked
+			account.Enabled = false
+		}},
+		{name: "missing", bound: "admin-gone"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			bound := systemRouteFixtureAccount("admin-a", "201")
+			if tt.mutate != nil {
+				tt.mutate(bound)
+			}
+			store := &fakeAccountStore{
+				accounts: map[string]*models.P115Account{
+					"admin-a": bound, "admin-b": systemRouteFixtureAccount("admin-b", "202"),
+				},
+				personalPolicy: systemRouteFixturePolicy(tt.bound),
+			}
+			service := newServiceWithDependencies(store, fakeCredentialCipher{})
+			route, err := service.ResolvePlaybackRoute(context.Background(), "user-1", time.Now().UTC())
+			if !errors.Is(err, ErrAccountUnavailable) || route.AccountID != "" {
+				t.Fatalf("route=%+v err=%v", route, err)
+			}
+			if route.PlaybackMode != models.P115PlaybackModeSystem || route.TransferHourlyLimit != 5 {
+				t.Fatalf("diagnostics lost: %+v", route)
+			}
+		})
+	}
+}
+
+func TestValidatePlaybackRouteAccountRejectsAccountOutsideBinding(t *testing.T) {
+	now := time.Now().UTC()
+	account := systemRouteFixtureAccount("admin-b", "202")
+	if err := validatePlaybackRouteAccount(account, systemRouteFixturePolicy("admin-a"), "user-1", now); !errors.Is(err, ErrAccountUnavailable) {
+		t.Fatalf("mismatched binding error = %v", err)
+	}
+	if err := validatePlaybackRouteAccount(account, systemRouteFixturePolicy(""), "user-1", now); !errors.Is(err, ErrAccountUnavailable) {
+		t.Fatalf("unbound policy error = %v", err)
+	}
+	if err := validatePlaybackRouteAccount(account, systemRouteFixturePolicy("admin-b"), "user-1", now); err != nil {
+		t.Fatalf("matching binding error = %v", err)
 	}
 }

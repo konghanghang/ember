@@ -66,6 +66,7 @@ type fakeAccountStore struct {
 	playbackConfigMax                   int
 	playbackConfigErr                   error
 	personalPolicy                      PersonalPlanPolicy
+	boundPlanGroups                     map[string][]BoundPlanGroup
 	personalPolicyErr                   error
 	personalDirectoryOwner              string
 	personalDirectoryPath               string
@@ -139,14 +140,18 @@ func (s *fakeAccountStore) GetPersonalPlaybackMetadata(ctx context.Context, owne
 	return s.GetByOwner(ctx, ownerUserID)
 }
 
-func (s *fakeAccountStore) GetSharedPlaybackMetadata(_ context.Context) (*models.P115Account, error) {
-	for _, account := range s.accounts {
-		if account.OwnerUserID == nil && account.Role == models.P115AccountRolePlayback && account.Status != models.P115AccountStatusRevoked && account.Enabled {
-			copy := *account
-			return &copy, nil
-		}
+func (s *fakeAccountStore) boundPlaybackMetadata(accountID string) (*models.P115Account, error) {
+	account, ok := s.accounts[accountID]
+	if !ok || account.OwnerUserID != nil || account.Role != models.P115AccountRolePlayback ||
+		account.Status == models.P115AccountStatusRevoked || !account.Enabled {
+		return nil, ErrAccountUnavailable
 	}
-	return nil, ErrAccountUnavailable
+	copy := *account
+	return &copy, nil
+}
+
+func (s *fakeAccountStore) ListBoundPlanGroups(_ context.Context) (map[string][]BoundPlanGroup, error) {
+	return s.boundPlanGroups, nil
 }
 
 func (s *fakeAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, ownerUserID string) (*models.P115Account, PersonalPlanPolicy, error) {
@@ -158,7 +163,7 @@ func (s *fakeAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, own
 	if policy.PlaybackMode == models.P115PlaybackModePersonal {
 		account, err = s.GetPersonalPlaybackMetadata(ctx, ownerUserID)
 	} else {
-		account, err = s.GetSharedPlaybackMetadata(ctx)
+		account, err = s.boundPlaybackMetadata(policy.PlaybackAccountID)
 	}
 	return account, policy, err
 }

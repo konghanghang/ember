@@ -128,7 +128,7 @@ OpenAPI 合同仍单独引用 `dc13e14132006f877183dd6347fa6da3aca6b48e`，它�
 - `source`：管理员维护的全局源账号，只用于定位源文件、获取源下载地址和读取指定 Range。
 - `playback`：播放小号，只用于目标查重、秒传落盘和签发最终直链。
 
-管理员全局 source/shared playback 按角色各至多启用一条；个人 playback 按 owner 各至多保留一条非 revoked 记录。尝试 115 加速时必须取得唯一可运行的管理员 source 和本次套餐路由选中的 playback；账号缺失或不可用只使加速 fallback，不改变 Gateway 的普通 Emby 代理能力。两者不能是同一条账号记录或相同 Provider UID；非 revoked 账号之间也不能重复绑定同一 Provider UID。
+管理员全局 source 至多启用一条，管理员 playback 可启用多条并由 `system` 套餐分组绑定选择；个人 playback 按 owner 各至多保留一条非 revoked 记录。尝试 115 加速时必须取得唯一可运行的管理员 source 和本次套餐路由选中的 playback；账号缺失或不可用只使加速 fallback，不改变 Gateway 的普通 Emby 代理能力。两者不能是同一条账号记录或相同 Provider UID；非 revoked 账号之间也不能重复绑定同一 Provider UID。
 
 ### 4.2 Cookie 安全
 
@@ -540,7 +540,7 @@ playbackAccountId + SHA1 + size
 
 以下是 source 文件在 playback 缺失时的唯一首期闭环。各步骤不能交换顺序，也不能把 source 下载地址直接交给播放器：
 
-1. 运行时加载唯一可运行的 source 和 playback 账号，确认两个 Provider UID 不同；稳定态必须为 `active + enabled`，已到期 `cooling_down` 仅允许数据库半开租约持有者继续。playback 必须配置明确的 `targetParentId`，禁止默认写入根目录。
+1. 运行时加载唯一可运行的 source 和本次套餐路由选中的 playback 账号，确认两个 Provider UID 不同；稳定态必须为 `active + enabled`，已到期 `cooling_down` 仅允许数据库半开租约持有者继续。playback 必须配置明确的 `targetParentId`，禁止默认写入根目录。
 2. 使用 source 账号的 `embyPathPrefix + sourceRootId` 把 Emby `Path` 转换为 `rootId + relativePath`。相对路径存在父目录时，`ResolveFileByPath` 先以 `parent_id=rootId + path=相对父目录 + is_create=0` 一次取得父目录 ID；随后在最终目录完整分页并按最终文件名唯一取得 source `fileId/pickCode/SHA1/size/parentId`。Emby Size 只作为观察值，不参与解析或一致性判断，后续统一使用 Provider 返回的正数 Size。
 3. 使用 playback Cookie 按 source `SHA1 + size` 执行 `SearchBySHA1`：
    - 已命中：复核非目录和 size 后直接进入第 9 步；这是 playback 预存文件，不属于 Ember 秒传任务，禁止后续自动删除。

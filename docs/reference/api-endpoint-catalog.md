@@ -131,12 +131,12 @@
 | POST | `/api/v1/admin/external-api-key` | 生成或轮换全局 Admin API Key；响应只在本次返回 `apiKey` 明文 |
 | DELETE | `/api/v1/admin/external-api-key` | 禁用全局 Admin API Key，清空 `external_api_key_hash` |
 | GET | `/api/v1/admin/redemptions` | 全部兑换历史（支持 `username` / `userId` / `code` 过滤） |
-| GET | `/api/v1/admin/p115-accounts` | 管理员全局 115 账号概要列表（返回 `data`，排除个人/revoked；共享 playback 同时返回 Redis 用量可用性与计数） |
+| GET | `/api/v1/admin/p115-accounts` | 管理员全局 115 账号概要列表（返回 `data`，排除个人/revoked；管理员 playback 同时返回 Redis 用量可用性与计数，以及绑定它的套餐分组 `boundPlanGroups: [{key,name}]`，未被绑定时为空数组） |
 | POST | `/api/v1/admin/p115-accounts` | 创建 `pending + disabled` 管理员账号，Cookie 只写；source 提交 `embyPathPrefix/sourceRootId`，playback 可在验证后通过路径配置（仅管理员 JWT） |
 | GET | `/api/v1/admin/p115-accounts/:id` | 查询单个 115 账号概要，不返回 Cookie（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/cookie` | 替换 Cookie，并重置为 `pending + disabled`（仅管理员 JWT） |
 | POST | `/api/v1/admin/p115-accounts/:id/validate` | 只读验证当前 Cookie；成功进入 `active` 但不自动启用（仅管理员 JWT） |
-| PUT | `/api/v1/admin/p115-accounts/:id/enabled` | 设置启用状态；启用要求账号已验证为 `active`（仅管理员 JWT） |
+| PUT | `/api/v1/admin/p115-accounts/:id/enabled` | 设置启用状态；启用要求账号已验证为 `active`；playback 可同时启用多个，source 仍只能启用一个，冲突返回 `409`；停用仍被分组绑定的账号不受限（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/source-location` | 更新 source 账号的 `embyPathPrefix/sourceRootId`；playback 调用返回 400（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/playback-config` | 为已验证共享 playback 完整提交 `{targetParentPath,maxConcurrentStreams}`；路径解析与版本条件成立后原子保存（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/cleanup-capacity` | 设置系统 playback 账号容量上限：请求必须为 `{cleanupCapacityGb: number \| null}`，`null` 清除，非空须为 `200..1000000` 的整数；source 账号返回 400（仅管理员 JWT）。账号概要另含 `cleanupCapacityGb`、`transferUsageBytes`、`lastCleanupAt`、`lastCleanupDeletedCount` |
@@ -173,9 +173,9 @@
 | POST | `/api/v1/admin/media-libraries/default-order/apply` | 启动后台批量应用到现有用户；未配置 `400`，运行中 `409` |
 | GET | `/api/v1/admin/media-libraries/default-order/apply-status` | 最近一次批量状态（`status/total/completed/failed/failures`，`completed` 含失败；进程内存，重启后为 `idle`） |
 | POST | `/api/v1/admin/media-libraries/default-order/apply-retry-failed` | 仅重试最近一次失败用户；无失败 `400`，运行中 `409` |
-| GET | `/api/v1/admin/plan-groups` | 用户分组 / 权益模板列表（含订阅额度、`personal|system` 115 路由和小时/每日转存额度） |
-| POST | `/api/v1/admin/plan-groups` | 创建用户分组与默认 Emby 权益模板；115 策略缺省为 `personal / 5 / 10` |
-| PUT | `/api/v1/admin/plan-groups/:key` | 更新用户分组、默认分组、订阅额度和 115 路由/转存额度 |
+| GET | `/api/v1/admin/plan-groups` | 用户分组 / 权益模板列表（含订阅额度、`personal|system` 115 路由、`system` 分组绑定的 `p115PlaybackAccountId` / `p115PlaybackAccountAlias` 和小时/每日转存额度） |
+| POST | `/api/v1/admin/plan-groups` | 创建用户分组与默认 Emby 权益模板；115 策略缺省为 `personal / 5 / 10`；`system` 必须提供 `p115PlaybackAccountId`（已启用、未 revoked 的管理员 playback），否则 `400` |
+| PUT | `/api/v1/admin/plan-groups/:key` | 更新用户分组、默认分组、订阅额度和 115 路由/转存额度；`system` 必须有绑定账号（保存前已是未绑定的 `system` 分组可保持未绑定），绑定变化时才校验目标账号，切回 `personal` 清空绑定 |
 | DELETE | `/api/v1/admin/plan-groups/:key` | 删除用户分组；无业务引用时同步清理从属模板和同步记录 |
 | GET | `/api/v1/admin/plan-groups/:key/media-libraries` | 查询分组媒体库模板 |
 | PUT | `/api/v1/admin/plan-groups/:key/media-libraries` | 保存分组媒体库模板并同步该分组用户 Policy |

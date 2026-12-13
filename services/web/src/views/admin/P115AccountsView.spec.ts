@@ -14,7 +14,7 @@ import {
   updateP115AccountSourceLocation,
   validateP115Account,
 } from '@/api/admin'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 vi.mock('@/api/admin', () => ({
   createP115Account: vi.fn(),
@@ -39,6 +39,9 @@ vi.mock('element-plus', () => ({
   ElMessage: {
     success: vi.fn(),
     warning: vi.fn(),
+  },
+  ElMessageBox: {
+    confirm: vi.fn(),
   },
 }))
 
@@ -474,6 +477,58 @@ describe('P115AccountsView', () => {
     await findButton(wrapper, '启用').trigger('click')
     await flushPromises()
     expect(setP115AccountEnabled).toHaveBeenCalledWith('p115_source', true)
+  })
+
+  it('播放账号展示绑定分组，停用被绑定的账号前确认并列出分组', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValue({
+      data: [account({
+        id: 'p115_playback',
+        role: 'playback',
+        alias: '播放小号',
+        status: 'active',
+        enabled: true,
+        boundPlanGroups: [{ key: 'VIP', name: 'VIP 组' }, { key: 'SVIP', name: 'SVIP 组' }],
+      })],
+    })
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-test="bound-plan-groups"]').text()).toContain('VIP 组、SVIP 组')
+
+    await findButton(wrapper, '停用').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(ElMessageBox.confirm).mock.calls[0][0]).toContain('VIP 组、SVIP 组')
+    expect(setP115AccountEnabled).not.toHaveBeenCalled()
+
+    vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as never)
+    await findButton(wrapper, '停用').trigger('click')
+    await flushPromises()
+    expect(setP115AccountEnabled).toHaveBeenCalledWith('p115_playback', false)
+  })
+
+  it('未被分组绑定的播放账号直接停用，多个播放账号可各自启用', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValue({
+      data: [
+        account({ id: 'p115_a', role: 'playback', alias: '播放小号 A', status: 'active', enabled: true, boundPlanGroups: [] }),
+        account({ id: 'p115_b', role: 'playback', alias: '播放小号 B', status: 'active', enabled: false, targetParentPath: '/Ember/Playback', maxConcurrentStreams: 2, boundPlanGroups: [] }),
+      ],
+    })
+
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.get('[data-test="bound-plan-groups"]').text()).toContain('未绑定')
+
+    const enableButton = findButton(wrapper, '启用')
+    expect(enableButton.attributes('disabled')).toBeUndefined()
+    await enableButton.trigger('click')
+    await flushPromises()
+    expect(setP115AccountEnabled).toHaveBeenCalledWith('p115_b', true)
+
+    await findButton(wrapper, '停用').trigger('click')
+    await flushPromises()
+    expect(ElMessageBox.confirm).not.toHaveBeenCalled()
+    expect(setP115AccountEnabled).toHaveBeenCalledWith('p115_a', false)
   })
 
   it('验证请求失败后仍刷新后端已经落库的 error 状态', async () => {

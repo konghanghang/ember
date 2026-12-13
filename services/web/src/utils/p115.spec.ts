@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
+import type { P115Account } from '@/types/api'
 import {
+  buildP115PlaybackAccountOptions,
   cleanupCapacityInputValue,
   detectP115CookieAppType,
   formatCleanupCapacityUsage,
@@ -83,5 +85,46 @@ describe('容量展示', () => {
     expect(formatLastCleanup(undefined, undefined)).toBe('')
     expect(formatLastCleanup('2026-12-09T04:00:00+08:00', 3)).toMatch(/^上次清理 .+ · 删除 3 个文件$/)
     expect(formatLastCleanup('2026-12-09T04:00:00+08:00', undefined)).toMatch(/删除 0 个文件$/)
+  })
+})
+
+describe('buildP115PlaybackAccountOptions', () => {
+  const account = (overrides: Partial<P115Account>): P115Account => ({
+    id: 'p115_a',
+    role: 'playback',
+    alias: '播放小号 A',
+    authMode: 'legacy_cookie',
+    appType: 'web',
+    userAgent: 'Ember Test',
+    status: 'active',
+    enabled: true,
+    createdAt: '2026-08-18T00:00:00Z',
+    updatedAt: '2026-08-18T00:00:00Z',
+    ...overrides,
+  })
+
+  it('只列已启用的播放账号，非有效状态在别名后标注', () => {
+    expect(buildP115PlaybackAccountOptions([
+      account({}),
+      account({ id: 'p115_b', alias: '播放小号 B', status: 'expired' }),
+      account({ id: 'p115_off', enabled: false }),
+      account({ id: 'p115_source', role: 'source' }),
+    ])).toEqual([
+      { id: 'p115_a', label: '播放小号 A' },
+      { id: 'p115_b', label: '播放小号 B（已失效）' },
+    ])
+  })
+
+  it('当前绑定已在选项中时不重复追加', () => {
+    expect(buildP115PlaybackAccountOptions([account({})], { id: 'p115_a', alias: '播放小号 A' }))
+      .toEqual([{ id: 'p115_a', label: '播放小号 A' }])
+  })
+
+  it('当前绑定不在列表中时用别名补一项，缺少别名时退回账号 ID', () => {
+    expect(buildP115PlaybackAccountOptions([], { id: 'p115_gone', alias: '旧小号' }))
+      .toEqual([{ id: 'p115_gone', label: '旧小号' }])
+    expect(buildP115PlaybackAccountOptions([], { id: 'p115_gone' }))
+      .toEqual([{ id: 'p115_gone', label: 'p115_gone' }])
+    expect(buildP115PlaybackAccountOptions([], { id: '', alias: '' })).toEqual([])
   })
 })

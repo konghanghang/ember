@@ -28,7 +28,7 @@
 
 当前运行时保留唯一管理员 source，并按用户有效套餐在个人 playback 与管理员共享 playback 之间路由。实现不建立数据库播放会话或套餐播放并发：
 
-播放路由支持 `admin` 与 `user`，两者均读取本人显式分组（未指定时读取默认分组）的播放模式、转存额度和策略模板。管理员的 `system` 套餐选择共享 playback；`personal` 套餐仍要求本人个人账号，不隐式借用共享账号。个人账号控制面仍限制为普通用户；共享账号的合计并发、健康检查和 Redis 准入不因管理员身份而放宽。
+播放路由支持 `admin` 与 `user`，两者均读取本人显式分组（未指定时读取默认分组）的播放模式、转存额度和策略模板。`system` 套餐走本分组绑定的管理员 playback（`plan_groups.p115_playback_account_id`），未绑定或绑定账号停用、revoked 时回退 Emby，不改走其他已启用的管理员账号；`personal` 套餐仍要求本人个人账号，不隐式借用管理员账号。个人账号控制面仍限制为普通用户；共享账号的合计并发、健康检查和 Redis 准入不因管理员身份而放宽。
 
 管理员可在用户管理的“编辑用户”中调整所属分组，使用现有 `PUT /api/v1/admin/users/:id` 的 `planGroup` 字段；该操作不发放或转移权益、不修改有效期和管理员身份，也不接管管理员 Emby Policy。管理员不使用普通用户的“权益”入口。分组选择保存后，播放路由按最新分组读取上述来源与额度配置。
 
@@ -167,9 +167,9 @@ Compose 的 `gateway` profile 复用 `ember-api` 镜像，只把 command 改为 
 | `source` | 定位 Emby 原始文件并读取秒传所需的有界 Range | `embyPathPrefix + sourceRootId` |
 | `playback` | 保存保留式秒传文件并签发最终客户端直链 | `targetParentPath + targetParentId + maxConcurrentStreams` |
 
-运行期稳定态要求一个 `enabled + active` 管理员 source；playback 则由套餐路由选择用户本人的 enabled personal 账号或唯一 enabled shared 账号。数据库 partial unique 保证管理员每个角色最多启用一条、每个 owner 最多一个当前个人账号，并禁止 Provider UID 在任一非 revoked 账号间重复；已到期 `cooling_down` 仅允许 PostgreSQL 半开租约持有者临时加载并探测。
+运行期稳定态要求一个 `enabled + active` 管理员 source；playback 则由套餐路由选择用户本人的 enabled personal 账号，或本分组绑定的 enabled 管理员账号。管理员可同时启用多个 playback，一个账号可被多个 `system` 分组绑定；数据库 partial unique（`uq_p115_accounts_enabled_shared_source`）只保证管理员 source 最多启用一条，另有约束保证每个 owner 最多一个当前个人账号，并禁止 Provider UID 在任一非 revoked 账号间重复；已到期 `cooling_down` 仅允许 PostgreSQL 半开租约持有者临时加载并探测。
 
-管理员 source/shared playback 是全局基础设施；普通用户可在 `/console/p115` 绑定自己的 playback。`system` 只是套餐路由值，不是账号 role/scope，管理员控制面始终只查询 `owner_user_id IS NULL AND status <> revoked`。
+管理员 source/playback 是全局基础设施；普通用户可在 `/console/p115` 绑定自己的 playback。`system` 只是套餐路由值，不是账号 role/scope，管理员控制面始终只查询 `owner_user_id IS NULL AND status <> revoked`。分组绑定由 migration `20261213_01` 引入：升级时若恰好存在一个已启用的管理员 playback，存量 `system` 分组回填为该账号，否则保持未绑定并需管理员在分组表单手动选择。Gateway 与 API 共用路由代码，须同时发布；回滚到旧版本前必须先停用多余的管理员 playback、只保留一个，否则旧代码会任取一个已启用账号。
 
 ### 3.2 创建、验证、启用时序
 
@@ -791,10 +791,10 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 | 编号 / 验收项 | 待核对行为与所需证据 | 当前状态与已有证据边界 |
 | --- | --- | --- |
-| P115-01：personal/system 路由 | 核对历史及新套餐组默认 `personal`、管理员显式切换 `system`、未绑定个人账号时 Emby fallback；`system` 忽略已绑定个人账号，`personal` 不借用共享账号。用配置快照、`playbackMode/playbackAccountOwner` 和最终决策对照实际所选目标。 | 未验收；默认值、迁移和两段式路由已有 fake/PostgreSQL 证据。 |
+| P115-01：personal/system 路由 | 核对历史及新套餐组默认 `personal`、管理员显式切换 `system`、未绑定个人账号时 Emby fallback；`system` 忽略已绑定个人账号并只走本分组绑定的管理员账号，`personal` 不借用管理员账号。多账号口径：升级后未做操作时原 `system` 分组仍走原账号；两个分组绑定不同账号互不串用；未绑定或绑定账号停用的分组回退 Emby。用配置快照、`playbackMode/playbackAccountOwner` 和最终决策对照实际所选目标。 | 未验收；默认值、迁移回填、分组绑定和两段式路由已有 fake/PostgreSQL 证据。 |
 | P115-02：个人 Cookie 与 UA | 用测试账号走只提交 Cookie → 显式验证 → 已有目录/最大路数配置 → 启用；核对固定 `Mozilla/5.0` 是否实际支持验证、目录解析和目标查重，再验证个人目标秒传。分别记录 Provider UA、实际播放器 UA 和版本绑定上传 UA 的作用与结果，不保存凭证或原始外部响应。 | 未验收；固定 UA 有公开源码和 fake 依据，尚无目标个人 Cookie 的真实结果。 |
 | P115-03：个人账号并发 | 分别核对配置上限、正数套餐上限、套餐值 `0`、套餐降低后的有效值与越界拒绝；降级保留数据库配置值，新准入按较小有效值收紧，达到占用上限只 fallback。对照 configured/effective/套餐值、reserved/active/occupied 及请求结果。 | 未验收；已有配置与运行期 fake/race 证据；`0` 只表示 Ember 内部“无有限套餐上限”。 |
-| P115-04：共享账号合计并发 | 两个或多个 `system` 用户共用账号时，核对跨用户合计上限、个人绑定不影响选路、共享账号不与单个套餐比较；降低上限不终止旧播放，新准入等待占用下降。记录账号与用户统计及最终决策。 | 未验收；已有账号合计准入与用量 fake 证据，历史共享 `302` 不证明并发边界。 |
+| P115-04：管理员账号合计并发 | 两个或多个 `system` 用户共用同一个绑定账号时，核对跨用户合计上限、个人绑定不影响选路、管理员账号不与单个套餐比较；绑定到不同账号的分组各自计数、互不占用；降低上限不终止旧播放，新准入等待占用下降。记录账号与用户统计及最终决策。 | 未验收；已有账号合计准入与用量 fake 证据，历史共享 `302` 不证明并发边界。 |
 | P115-05：HEAD 与事件时序 | 分别记录 HEAD 无租约/已有同会话租约、首次 GET、Playing、暂停 Progress、恢复 Progress、Stopped、预加载未播放；HEAD 不建 reservation/转存、不续租，只有 Emby 成功接受且命中既有会话的事件更新租约。对照客户端事件间隔、上游结果和脱敏 sessionRef，不从 `204` 单独推断 Redis 已更新。 | 未验收；fake 已覆盖门控，历史 Infuse 事件 `204` 未证明个人租约及暂停持续上报时序。 |
 | P115-06：三类 TTL 与计数 | 对照 `reservation=30s`、`active=2m`、`paused=15m` 的晋级、续期和到期，覆盖预读未起播、事件中断、无 Stopped、暂停后恢复；确认 reservation 单列“准备中”，active/paused 才计活跃，过期占用释放，空闲索引按 `16m` Key TTL 回收。 | 未验收；可注入时钟的 fake 已覆盖三类业务 TTL 与索引回收，真实事件间隔尚未对照。 |
 | P115-07：成功转存配额 | 在有效起播/兼容准入下，分别核对第 5/6 个滚动小时请求、第 10/11 个自然日请求，以及预存命中、重复请求和失败退款；只给新成功文件计一次，超限不秒传，时间边界使用实际 `CRON_TIMEZONE`。记录每用户用量、目标复核和配额事件，避免把两种窗口混用。 | 未验收；默认 `5/10`、滚动小时/自然日、去重及退款已有 fake 证据。 |

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { Document, Key, Plus } from '@element-plus/icons-vue'
 
 import {
@@ -27,6 +27,7 @@ import type {
 } from '@/types/api'
 import { formatDateTime } from '@/utils/date'
 import {
+  P115_ACCOUNT_STATUS_LABELS,
   cleanupCapacityInputValue,
   detectP115CookieAppType,
   formatCleanupCapacityUsage,
@@ -101,12 +102,12 @@ const cleanupCapacityError = ref('')
 const cleanupCapacitySubmitting = ref(false)
 
 const statusMeta: Record<P115AccountStatus, { label: string; className: string }> = {
-  pending: { label: '待验证', className: 'border-amber-100 bg-amber-50 text-amber-700' },
-  active: { label: '有效', className: 'border-emerald-100 bg-emerald-50 text-emerald-700' },
-  expired: { label: '已失效', className: 'border-red-100 bg-red-50 text-red-700' },
-  error: { label: '验证异常', className: 'border-red-100 bg-red-50 text-red-700' },
-  cooling_down: { label: '冷却中', className: 'border-sky-100 bg-sky-50 text-sky-700' },
-  revoked: { label: '已撤销', className: 'border-gray-200 bg-gray-50 text-gray-600' },
+  pending: { label: P115_ACCOUNT_STATUS_LABELS.pending, className: 'border-amber-100 bg-amber-50 text-amber-700' },
+  active: { label: P115_ACCOUNT_STATUS_LABELS.active, className: 'border-emerald-100 bg-emerald-50 text-emerald-700' },
+  expired: { label: P115_ACCOUNT_STATUS_LABELS.expired, className: 'border-red-100 bg-red-50 text-red-700' },
+  error: { label: P115_ACCOUNT_STATUS_LABELS.error, className: 'border-red-100 bg-red-50 text-red-700' },
+  cooling_down: { label: P115_ACCOUNT_STATUS_LABELS.cooling_down, className: 'border-sky-100 bg-sky-50 text-sky-700' },
+  revoked: { label: P115_ACCOUNT_STATUS_LABELS.revoked, className: 'border-gray-200 bg-gray-50 text-gray-600' },
 }
 
 const detectedCreateAppType = computed(() => detectP115CookieAppType(createForm.value.cookie))
@@ -258,6 +259,32 @@ async function handleValidate(account: P115Account): Promise<void> {
   }
 }
 
+/** 绑定该播放账号的套餐分组名称，用顿号连接；没有绑定时为空串。 */
+function boundPlanGroupNames(account: P115Account): string {
+  return (account.boundPlanGroups ?? []).map(group => group.name).join('、')
+}
+
+/** 停用仍被分组绑定的播放账号前列出受影响分组；未绑定时直接放行。 */
+async function confirmDisableBoundAccount(account: P115Account): Promise<boolean> {
+  const groupNames = boundPlanGroupNames(account)
+  if (account.role !== 'playback' || !groupNames) return true
+  try {
+    await ElMessageBox.confirm(
+      `确定停用 ${account.alias} 吗？以下分组绑定了该账号：${groupNames}`,
+      '停用确认',
+      {
+        confirmButtonText: '停用',
+        cancelButtonText: '取消',
+        type: 'warning',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
 /** 只有 active 账号可以启用；停用不受当前验证状态限制。 */
 async function handleEnabled(account: P115Account): Promise<void> {
   const enabled = !account.enabled
@@ -265,6 +292,7 @@ async function handleEnabled(account: P115Account): Promise<void> {
   if (enabled && account.role === 'source' && !hasSourceLocation(account)) return
   if (enabled && account.role === 'playback' && !hasPlaybackConfig(account)) return
   if (isAccountBusy(account.id)) return
+  if (!enabled && !(await confirmDisableBoundAccount(account))) return
 
   setActionLoading(account.id, 'enable', true)
   try {
@@ -587,6 +615,10 @@ onMounted(() => {
             <div v-if="account.role === 'playback'">
               <dt class="text-xs text-gray-400">最大播放路数</dt>
               <dd class="mt-1 font-medium tabular-nums text-gray-700">{{ account.maxConcurrentStreams ?? '未配置' }}</dd>
+            </div>
+            <div v-if="account.role === 'playback'" class="sm:col-span-2" data-test="bound-plan-groups">
+              <dt class="text-xs text-gray-400">绑定分组</dt>
+              <dd class="mt-1 break-words font-medium text-gray-700">{{ boundPlanGroupNames(account) || '未绑定' }}</dd>
             </div>
             <div v-if="account.role === 'playback'" class="sm:col-span-2" data-test="cleanup-capacity">
               <dt class="text-xs text-gray-400">转存容量</dt>

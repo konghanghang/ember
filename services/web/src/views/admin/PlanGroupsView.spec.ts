@@ -7,13 +7,14 @@ import ElInputNumber from 'element-plus/es/components/input-number/index'
 import ElInput from 'element-plus/es/components/input/index'
 
 import PlanGroupsView from './PlanGroupsView.vue'
-import type { EmbyPolicySyncBatchDetail, ManagedPlanGroup } from '@/types/api'
+import type { EmbyPolicySyncBatchDetail, ManagedPlanGroup, P115Account } from '@/types/api'
 import {
   createPlanGroup,
   deletePlanGroup,
   getAdminMediaLibraries,
   getDefaultMediaLibraryOrderApplyStatus,
   getEmbyPolicySyncBatch,
+  getP115Accounts,
   getPlanGroupEmbyPolicyTemplate,
   getPlanGroupMediaLibraries,
   getPlanGroups,
@@ -36,6 +37,7 @@ vi.mock('@/api/admin', () => ({
   getAdminMediaLibraries: vi.fn(),
   getEmbyPolicySyncBatch: vi.fn(),
   getDefaultMediaLibraryOrderApplyStatus: vi.fn(),
+  getP115Accounts: vi.fn(),
   getPlanGroupEmbyPolicyTemplate: vi.fn(),
   getPlanGroupMediaLibraries: vi.fn(),
   getPlanGroups: vi.fn(),
@@ -156,6 +158,7 @@ type PlanGroupsSetupState = {
     watchRetentionDays: number
     watchRetentionMinMinutes: number | null | undefined
     p115PlaybackMode: 'personal' | 'system'
+    p115PlaybackAccountId: string
     p115TransferHourlyLimit: number
     p115TransferDailyLimit: number
   }
@@ -170,6 +173,7 @@ type PlanGroupsSetupState = {
     watchRetentionDays: number
     watchRetentionMinMinutes: number | null | undefined
     p115PlaybackMode: 'personal' | 'system'
+    p115PlaybackAccountId: string
     p115TransferHourlyLimit: number
     p115TransferDailyLimit: number
   }
@@ -180,6 +184,22 @@ type PlanGroupsSetupState = {
   handleUpdate: () => Promise<void>
   handleDelete: (group: ManagedPlanGroup) => Promise<void>
   handleSaveMediaLibraries: (applyToExistingUsers?: boolean) => Promise<void>
+}
+
+function playbackAccount(overrides: Partial<P115Account> = {}): P115Account {
+  return {
+    id: 'p115_playback',
+    role: 'playback',
+    alias: '播放小号',
+    authMode: 'legacy_cookie',
+    appType: 'web',
+    userAgent: 'Ember Test',
+    status: 'active',
+    enabled: true,
+    createdAt: '2026-08-18T00:00:00Z',
+    updatedAt: '2026-08-18T00:00:00Z',
+    ...overrides,
+  }
 }
 
 /**
@@ -198,11 +218,11 @@ const headerStub = defineComponent({
   },
 })
 
-function mountView(actionRows?: ManagedPlanGroup[], realNumericInputs = false) {
+function mountView(actionRows?: ManagedPlanGroup[], realNumericInputs = false, columnLabel = '操作') {
   const actionColumnStub = defineComponent({
     props: ['label'],
     setup(props, { slots }) {
-      return () => props.label === '操作'
+      return () => props.label === columnLabel
         ? h('div', actionRows?.map(row => h('div', { 'data-group': row.key }, slots.default?.({ row }))))
         : null
     },
@@ -246,6 +266,7 @@ describe('PlanGroupsView', () => {
     routeState.route.query = {}
     vi.mocked(getPlanGroups).mockResolvedValue({ data: [] })
     vi.mocked(getAdminMediaLibraries).mockResolvedValue({ data: [] })
+    vi.mocked(getP115Accounts).mockResolvedValue({ data: [] })
     vi.mocked(getPlanGroupMediaLibraries).mockResolvedValue({ data: null } as never)
     vi.mocked(getPlanGroupEmbyPolicyTemplate).mockResolvedValue({ data: null } as never)
     vi.mocked(getDefaultMediaLibraryOrderApplyStatus).mockResolvedValue({
@@ -583,6 +604,7 @@ describe('PlanGroupsView', () => {
       watchRetentionDays: 30,
       watchRetentionMinMinutes: 0,
       p115PlaybackMode: 'personal',
+      p115PlaybackAccountId: '',
       p115TransferHourlyLimit: 7,
       p115TransferDailyLimit: 3,
     }
@@ -619,6 +641,8 @@ describe('PlanGroupsView', () => {
       isDefault: false,
       sortOrder: 0,
       p115PlaybackMode: 'system',
+      p115PlaybackAccountId: 'p115_a',
+      p115PlaybackAccountAlias: '播放小号 A',
       p115TransferHourlyLimit: 12,
       p115TransferDailyLimit: 4,
     }
@@ -636,6 +660,7 @@ describe('PlanGroupsView', () => {
       watchRetentionDays: 30,
       watchRetentionMinMinutes: 0,
       p115PlaybackMode: 'system',
+      p115PlaybackAccountId: 'p115_a',
       p115TransferHourlyLimit: 12,
       p115TransferDailyLimit: 4,
     })
@@ -658,6 +683,7 @@ describe('PlanGroupsView', () => {
       watchRetentionDays: 30,
       watchRetentionMinMinutes: 0,
       p115PlaybackMode: 'personal',
+      p115PlaybackAccountId: '',
       p115TransferHourlyLimit: 101,
       p115TransferDailyLimit: 10,
     }
@@ -665,6 +691,162 @@ describe('PlanGroupsView', () => {
 
     expect(createPlanGroup).not.toHaveBeenCalled()
     expect(ElMessage.warning).toHaveBeenCalledWith('115 转存额度超出允许范围')
+
+    wrapper.unmount()
+  })
+
+  it('选择管理员账号后才显示播放账号下拉，只列已启用的播放账号并标注非有效状态', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValue({
+      data: [
+        playbackAccount({ id: 'p115_a', alias: '播放小号 A' }),
+        playbackAccount({ id: 'p115_b', alias: '播放小号 B', status: 'cooling_down' }),
+        playbackAccount({ id: 'p115_off', alias: '停用小号', enabled: false }),
+        playbackAccount({ id: 'p115_source', alias: '源账号', role: 'source' }),
+      ],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.find('[data-test="create-p115-playback-account"]').exists()).toBe(false)
+
+    setupStateOf(wrapper).createForm.p115PlaybackMode = 'system'
+    await nextTick()
+
+    const field = wrapper.find('[data-test="create-p115-playback-account"]')
+    expect(field.exists()).toBe(true)
+    expect(field.findAll('[value]').map(option => option.attributes('label'))).toEqual(['播放小号 A', '播放小号 B（冷却中）'])
+
+    setupStateOf(wrapper).createForm.p115PlaybackMode = 'personal'
+    await nextTick()
+    expect(wrapper.find('[data-test="create-p115-playback-account"]').exists()).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  it('管理员账号模式未选播放账号时阻止提交，选定后随分组提交绑定', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const state = setupStateOf(wrapper)
+    state.createForm.key = 'VIP_A'
+    state.createForm.name = 'VIP A'
+    state.createForm.p115PlaybackMode = 'system'
+
+    await state.handleCreate()
+    expect(createPlanGroup).not.toHaveBeenCalled()
+    expect(ElMessage.warning).toHaveBeenCalledWith('请选择播放账号')
+
+    state.createForm.p115PlaybackAccountId = 'p115_a'
+    await state.handleCreate()
+    expect(createPlanGroup).toHaveBeenCalledWith(expect.objectContaining({
+      p115PlaybackMode: 'system',
+      p115PlaybackAccountId: 'p115_a',
+    }))
+
+    wrapper.unmount()
+  })
+
+  it('原本未绑定的管理员账号分组不选播放账号也能保存其他字段', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const state = setupStateOf(wrapper)
+    state.openEditDialog({
+      key: 'VIP',
+      name: 'VIP',
+      isDefault: false,
+      sortOrder: 0,
+      p115PlaybackMode: 'system',
+      p115TransferHourlyLimit: 5,
+      p115TransferDailyLimit: 10,
+    })
+    state.editForm.name = 'VIP 改名'
+
+    await state.handleUpdate()
+
+    expect(ElMessage.warning).not.toHaveBeenCalledWith('请选择播放账号')
+    expect(updatePlanGroup).toHaveBeenCalledWith('VIP', expect.objectContaining({
+      name: 'VIP 改名',
+      p115PlaybackMode: 'system',
+      p115PlaybackAccountId: '',
+    }))
+
+    wrapper.unmount()
+  })
+
+  it('已绑定分组切回用户个人账号后提交不带绑定', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const state = setupStateOf(wrapper)
+    state.openEditDialog({
+      key: 'VIP',
+      name: 'VIP',
+      isDefault: false,
+      sortOrder: 0,
+      p115PlaybackMode: 'system',
+      p115PlaybackAccountId: 'p115_a',
+      p115PlaybackAccountAlias: '播放小号 A',
+      p115TransferHourlyLimit: 5,
+      p115TransferDailyLimit: 10,
+    })
+    state.editForm.p115PlaybackMode = 'personal'
+
+    await state.handleUpdate()
+
+    const payload = vi.mocked(updatePlanGroup).mock.calls[0][1]
+    expect(payload.p115PlaybackMode).toBe('personal')
+    expect(payload).not.toHaveProperty('p115PlaybackAccountId')
+
+    wrapper.unmount()
+  })
+
+  it('编辑绑定账号已停用的分组时保留当前绑定选项，改其他字段仍可保存', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValue({
+      data: [
+        playbackAccount({ id: 'p115_a', alias: '播放小号 A', enabled: false }),
+        playbackAccount({ id: 'p115_b', alias: '播放小号 B' }),
+      ],
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    const state = setupStateOf(wrapper)
+    state.openEditDialog({
+      key: 'VIP',
+      name: 'VIP',
+      isDefault: false,
+      sortOrder: 0,
+      p115PlaybackMode: 'system',
+      p115PlaybackAccountId: 'p115_a',
+      p115PlaybackAccountAlias: '播放小号 A',
+      p115TransferHourlyLimit: 5,
+      p115TransferDailyLimit: 10,
+    })
+    await nextTick()
+
+    const labels = wrapper.find('[data-test="edit-p115-playback-account"]')
+      .findAll('[value]').map(option => option.attributes('label'))
+    expect(labels).toEqual(['播放小号 B', '播放小号 A（已停用）'])
+
+    state.editForm.name = 'VIP 改名'
+    await state.handleUpdate()
+    expect(updatePlanGroup).toHaveBeenCalledWith('VIP', expect.objectContaining({
+      name: 'VIP 改名',
+      p115PlaybackAccountId: 'p115_a',
+    }))
+
+    wrapper.unmount()
+  })
+
+  it('列表 115 播放列显示绑定账号别名，未绑定与个人账号分别标出', async () => {
+    const rows: ManagedPlanGroup[] = [
+      { key: 'BOUND', name: '已绑定', isDefault: false, sortOrder: 0, p115PlaybackMode: 'system', p115PlaybackAccountId: 'p115_a', p115PlaybackAccountAlias: '播放小号 A', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 },
+      { key: 'UNBOUND', name: '未绑定', isDefault: false, sortOrder: 1, p115PlaybackMode: 'system', p115PlaybackAccountId: '', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 },
+      { key: 'PERSONAL', name: '个人', isDefault: true, sortOrder: 2, p115PlaybackMode: 'personal', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 },
+    ]
+    const wrapper = mountView(rows, false, '115 播放')
+    await flushPromises()
+
+    expect(wrapper.find('[data-group="BOUND"]').text()).toContain('播放小号 A')
+    expect(wrapper.find('[data-group="UNBOUND"]').text()).toContain('未绑定')
+    expect(wrapper.find('[data-group="PERSONAL"]').text()).toContain('用户个人账号')
 
     wrapper.unmount()
   })
@@ -758,7 +940,7 @@ describe('PlanGroupsView', () => {
 
 it('分组保号三项配置随编辑提交', async () => {
  const wrapper=mountView();await flushPromises()
- setupStateOf(wrapper).openEditDialog({key:'VIP',name:'VIP',isDefault:false,sortOrder:0,p115PlaybackMode:'system',p115TransferHourlyLimit:5,p115TransferDailyLimit:10,watchRetentionEnabled:true,watchRetentionDays:14,watchRetentionMinMinutes:90})
+ setupStateOf(wrapper).openEditDialog({key:'VIP',name:'VIP',isDefault:false,sortOrder:0,p115PlaybackMode:'system',p115PlaybackAccountId:'p115_a',p115TransferHourlyLimit:5,p115TransferDailyLimit:10,watchRetentionEnabled:true,watchRetentionDays:14,watchRetentionMinMinutes:90})
  await setupStateOf(wrapper).handleUpdate();await flushPromises()
  expect(updatePlanGroup).toHaveBeenCalledWith('VIP',expect.objectContaining({watchRetentionEnabled:true,watchRetentionDays:14,watchRetentionMinMinutes:90}))
  wrapper.unmount()

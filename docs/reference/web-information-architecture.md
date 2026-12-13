@@ -190,7 +190,7 @@
 - 视图：`views/admin/PlanGroupsView.vue`
 - 页面职责：
   - 用户业务分组 CRUD
-  - 配置 `personal|system` 115 播放账号来源，以及独立的滚动小时/自然日转存额度；创建默认 `personal / 5 / 10`，每日额度允许小于小时额度
+  - 配置 `personal|system` 115 播放账号来源（界面文案为“用户个人账号 / 管理员账号”），选“管理员账号”时必选一个已启用的管理员 playback（编辑原本未绑定的分组时可不选），列表显示绑定账号别名或“未绑定”；以及独立的滚动小时/自然日转存额度；创建默认 `personal / 5 / 10`，每日额度允许小于小时额度
   - 分组媒体库模板配置
   - 分组 Emby 权益模板配置
   - 展示模板保存后创建的 Emby Policy 同步批次入口结果
@@ -222,7 +222,7 @@
 - 视图：`views/admin/P115AccountsView.vue`
 - 页面职责：
   - 只展示 `owner_user_id IS NULL AND status <> revoked` 的管理员 source/shared playback 安全摘要、验证状态、启用状态及脱敏错误
-  - 创建账号、配置 source 的 Emby 挂载目录/115 源目录 ID、替换 Cookie、显式验证和启停
+  - 创建账号、配置 source 的 Emby 挂载目录/115 源目录 ID、替换 Cookie、显式验证和启停；playback 可同时启用多个并显示绑定它的套餐分组，停用仍被绑定的账号前列出受影响分组并确认
   - 共享 playback 通过已有目录路径和最大路数整体提交；页面不要求管理员填写内部目录 ID，并区分 Redis 零占用与用量不可用
   - `pending / expired / error / cooling_down` 账号不提供启用操作；停用不受验证状态限制
   - Cookie 只存在于创建或替换表单，提交成功或关闭弹窗后立即清空，任何查询结果都不回填

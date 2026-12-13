@@ -701,7 +701,7 @@ onMounted(() => {
           <EmberEmptyStateCard
             v-if="authStore.isAdmin"
             title="管理员账号请使用 115 账号管理"
-            description="此处用于普通用户配置个人播放账号。管理员共享账号请前往管理页面配置。"
+            description="此处用于普通用户配置个人播放账号。管理员账号请前往管理页面配置。"
             :icon="FolderOpened"
           >
             <template #actions>

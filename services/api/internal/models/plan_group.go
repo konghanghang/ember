@@ -24,6 +24,7 @@ type PlanGroup struct {
 	SortOrder                         int              `json:"sortOrder" gorm:"column:sort_order;default:0;not null"`
 	SubscriptionAutoApproveDailyLimit int              `json:"subscriptionAutoApproveDailyLimit" gorm:"column:subscription_auto_approve_daily_limit;default:0;not null"`
 	P115PlaybackMode                  P115PlaybackMode `json:"p115PlaybackMode" gorm:"column:p115_playback_mode;type:varchar(20);default:'personal';not null"`
+	P115PlaybackAccountID             *string          `json:"p115PlaybackAccountId,omitempty" gorm:"column:p115_playback_account_id;type:varchar(25)"`
 	P115TransferHourlyLimit           int              `json:"p115TransferHourlyLimit" gorm:"column:p115_transfer_hourly_limit;default:5;not null"`
 	P115TransferDailyLimit            int              `json:"p115TransferDailyLimit" gorm:"column:p115_transfer_daily_limit;default:10;not null"`
 	MediaLibraryTemplateVersion       int64            `json:"-" gorm:"column:media_library_template_version;not null;default:1"`

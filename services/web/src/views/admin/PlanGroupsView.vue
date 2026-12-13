@@ -19,6 +19,7 @@ import {
   createPlanGroup,
   deletePlanGroup,
   getAdminMediaLibraries,
+  getP115Accounts,
   getPlanGroupEmbyPolicyTemplate,
   getPlanGroupMediaLibraries,
   getPlanGroups,
@@ -37,12 +38,14 @@ import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard
 import { isConflictError } from '@/utils/api-error'
 import { resolveGroupPolicySyncPresentation } from '@/utils/policy-sync'
 import { formatMediaLibrarySummary } from '@/utils/media-library'
+import { buildP115PlaybackAccountOptions } from '@/utils/p115'
 import type {
   CreatePlanGroupRequest,
   EmbyPolicySyncBatchCreated,
   EmbyPolicySyncBatchDetail,
   ManagedPlanGroup,
   MediaLibraryOption,
+  P115Account,
   PlanGroupEmbyPolicyTemplateUpdateRequest,
   PlanGroupMediaLibraryUpdateResult,
   UpdatePlanGroupRequest
@@ -71,6 +74,12 @@ const allLibraries = ref<MediaLibraryOption[]>([])
 const selectedLibraryIds = ref<string[]>([])
 /** 模板里保存过、但 Emby 当前已不存在的媒体库，保存时随勾选集合一起移除。 */
 const removedTemplateLibraries = ref<MediaLibraryOption[]>([])
+/** 管理员 115 账号列表，作为播放账号下拉的数据来源。 */
+const p115Accounts = ref<P115Account[]>([])
+/** 正在编辑的分组保存的绑定账号，账号停用后仍据此保留下拉选项。 */
+const editBoundPlaybackAccount = ref<{ id?: string; alias?: string }>({})
+/** 正在编辑的分组保存时已是未绑定的管理员账号模式，此时不选播放账号也可保存其他字段。 */
+const editAllowsUnboundPlaybackAccount = ref(false)
 
 const createForm = ref({
   key: '',
@@ -83,6 +92,7 @@ const createForm = ref({
   watchRetentionDays: 30,
   watchRetentionMinMinutes: undefined as number | null | undefined,
   p115PlaybackMode: 'personal' as 'personal' | 'system',
+  p115PlaybackAccountId: '',
   p115TransferHourlyLimit: 5,
   p115TransferDailyLimit: 10
 })
@@ -98,6 +108,7 @@ const editForm = ref({
   watchRetentionDays: 30,
   watchRetentionMinMinutes: undefined as number | null | undefined,
   p115PlaybackMode: 'personal' as 'personal' | 'system',
+  p115PlaybackAccountId: '',
   p115TransferHourlyLimit: 5,
   p115TransferDailyLimit: 10
 })
@@ -125,7 +136,16 @@ const canRetrySyncBatch = (batch: EmbyPolicySyncBatchDetail) =>
 const syncBatchFailedUsers = (batch: EmbyPolicySyncBatchDetail) => (batch.failedUsers ?? []).slice(0, 5)
 const syncBatchHiddenFailedUserCount = (batch: EmbyPolicySyncBatchDetail) =>
   Math.max(batch.failedCount - syncBatchFailedUsers(batch).length, 0)
+const createPlaybackAccountOptions = computed(() => buildP115PlaybackAccountOptions(p115Accounts.value))
+const editPlaybackAccountOptions = computed(() =>
+  buildP115PlaybackAccountOptions(p115Accounts.value, editBoundPlaybackAccount.value))
 const groupNameOf = (key?: string) => (key ? groups.value.find(group => group.key === key)?.name || key : '')
+
+/** 列表的 115 播放来源：管理员账号模式显示绑定账号别名，未绑定时明确标出。 */
+const p115PlaybackSourceLabel = (group: ManagedPlanGroup) => {
+  if (group.p115PlaybackMode !== 'system') return '用户个人账号'
+  return group.p115PlaybackAccountAlias || '未绑定'
+}
 
 /** 判断分组是否允许删除；默认分组是系统兜底分组，不能暴露删除入口。 */
 const canDeletePlanGroup = (group: ManagedPlanGroup) => !group.isDefault
@@ -198,6 +218,16 @@ const fetchData = async () => {
   }
 }
 
+/** 拉取管理员 115 账号供播放账号下拉使用；失败时保持空列表，不影响分组列表。 */
+const fetchP115Accounts = async () => {
+  try {
+    const res = await getP115Accounts()
+    p115Accounts.value = res.data ?? []
+  } catch {
+    // request interceptor 已负责错误提示。
+  }
+}
+
 /** 新建成功后清空门槛，下一次启用保号仍须由管理员明确填写。 */
 const resetCreateForm = () => {
   createForm.value = {
@@ -211,6 +241,7 @@ const resetCreateForm = () => {
     watchRetentionDays: 30,
     watchRetentionMinMinutes: undefined,
     p115PlaybackMode: 'personal',
+    p115PlaybackAccountId: '',
     p115TransferHourlyLimit: 5,
     p115TransferDailyLimit: 10
   }
@@ -218,6 +249,8 @@ const resetCreateForm = () => {
 
 /** 回填分组配置；零门槛表示未填写，已有正数门槛保持不变。 */
 const openEditDialog = (group: ManagedPlanGroup) => {
+  editBoundPlaybackAccount.value = { id: group.p115PlaybackAccountId, alias: group.p115PlaybackAccountAlias }
+  editAllowsUnboundPlaybackAccount.value = group.p115PlaybackMode === 'system' && !group.p115PlaybackAccountId
   editForm.value = {
     key: group.key,
     name: group.name,
@@ -229,6 +262,7 @@ const openEditDialog = (group: ManagedPlanGroup) => {
     watchRetentionDays: group.watchRetentionDays ?? 30,
     watchRetentionMinMinutes: (group.watchRetentionMinMinutes ?? 0) > 0 ? group.watchRetentionMinMinutes : undefined,
     p115PlaybackMode: group.p115PlaybackMode ?? 'personal',
+    p115PlaybackAccountId: group.p115PlaybackAccountId ?? '',
     p115TransferHourlyLimit: group.p115TransferHourlyLimit ?? 5,
     p115TransferDailyLimit: group.p115TransferDailyLimit ?? 10
   }
@@ -241,6 +275,13 @@ const isValidP115Policy = (mode: string, hourly: number, daily: number) => {
     && Number.isInteger(hourly) && hourly >= 1 && hourly <= 100
     && Number.isInteger(daily) && daily >= 1 && daily <= 1000
 }
+
+/** 管理员账号模式必须选定播放账号才允许提交；个人账号模式不要求。 */
+const isMissingP115PlaybackAccount = (mode: string, accountId: string) => mode === 'system' && !accountId.trim()
+
+/** 只有管理员账号模式随请求提交绑定账号，个人账号模式不带绑定。 */
+const p115PlaybackAccountPayload = (mode: string, accountId: string) =>
+  mode === 'system' ? { p115PlaybackAccountId: accountId.trim() } : {}
 
 /** 打开媒体库模板弹窗时同时读取 Emby 当前库和该分组已保存模板。 */
 const openMediaDialog = async (group: ManagedPlanGroup) => {
@@ -310,6 +351,10 @@ const handleCreate = async () => {
     ElMessage.warning('115 转存额度超出允许范围')
     return
   }
+  if (isMissingP115PlaybackAccount(createForm.value.p115PlaybackMode, createForm.value.p115PlaybackAccountId)) {
+    ElMessage.warning('请选择播放账号')
+    return
+  }
 
   const payload: CreatePlanGroupRequest = {
     key: createForm.value.key.trim(),
@@ -322,6 +367,7 @@ const handleCreate = async () => {
     watchRetentionDays: createForm.value.watchRetentionDays,
     watchRetentionMinMinutes: createForm.value.watchRetentionMinMinutes ?? 0,
     p115PlaybackMode: createForm.value.p115PlaybackMode,
+    ...p115PlaybackAccountPayload(createForm.value.p115PlaybackMode, createForm.value.p115PlaybackAccountId),
     p115TransferHourlyLimit: createForm.value.p115TransferHourlyLimit,
     p115TransferDailyLimit: createForm.value.p115TransferDailyLimit
   }
@@ -354,6 +400,11 @@ const handleUpdate = async () => {
     ElMessage.warning('115 转存额度超出允许范围')
     return
   }
+  if (!editAllowsUnboundPlaybackAccount.value
+    && isMissingP115PlaybackAccount(editForm.value.p115PlaybackMode, editForm.value.p115PlaybackAccountId)) {
+    ElMessage.warning('请选择播放账号')
+    return
+  }
 
   const payload: UpdatePlanGroupRequest = {
     name: editForm.value.name.trim(),
@@ -365,6 +416,7 @@ const handleUpdate = async () => {
     watchRetentionDays: editForm.value.watchRetentionDays,
     watchRetentionMinMinutes: editForm.value.watchRetentionMinMinutes ?? 0,
     p115PlaybackMode: editForm.value.p115PlaybackMode,
+    ...p115PlaybackAccountPayload(editForm.value.p115PlaybackMode, editForm.value.p115PlaybackAccountId),
     p115TransferHourlyLimit: editForm.value.p115TransferHourlyLimit,
     p115TransferDailyLimit: editForm.value.p115TransferDailyLimit
   }
@@ -455,6 +507,7 @@ watch(
 )
 
 onMounted(async () => {
+  void fetchP115Accounts()
   await fetchData()
   const batchId = syncBatchIdFromRoute()
   await Promise.all([syncBatches.restore(), batchId ? syncBatches.track(batchId) : Promise.resolve()])
@@ -684,7 +737,7 @@ async function saveRanks() {
         <template #default="{ row }">
           <div class="space-y-1">
             <span class="text-sm font-medium text-gray-700">
-              {{ row.p115PlaybackMode === 'system' ? '系统共享账号' : '用户个人账号' }}
+              {{ p115PlaybackSourceLabel(row) }}
             </span>
             <div class="text-xs tabular-nums text-gray-500">
               {{ row.p115TransferHourlyLimit }}/小时 · {{ row.p115TransferDailyLimit }}/天
@@ -802,7 +855,26 @@ async function saveRanks() {
             <el-form-item label="播放账号来源">
               <el-select v-model="createForm.p115PlaybackMode" class="w-full form-select">
                 <el-option label="用户个人账号" value="personal" />
-                <el-option label="系统共享账号" value="system" />
+                <el-option label="管理员账号" value="system" />
+              </el-select>
+            </el-form-item>
+            <el-form-item
+              v-if="createForm.p115PlaybackMode === 'system'"
+              label="播放账号"
+              required
+              data-test="create-p115-playback-account"
+            >
+              <el-select
+                v-model="createForm.p115PlaybackAccountId"
+                placeholder="请选择播放账号"
+                class="w-full form-select"
+              >
+                <el-option
+                  v-for="option in createPlaybackAccountOptions"
+                  :key="option.id"
+                  :label="option.label"
+                  :value="option.id"
+                />
               </el-select>
             </el-form-item>
             <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
@@ -908,7 +980,26 @@ async function saveRanks() {
             <el-form-item label="播放账号来源">
               <el-select v-model="editForm.p115PlaybackMode" class="w-full form-select">
                 <el-option label="用户个人账号" value="personal" />
-                <el-option label="系统共享账号" value="system" />
+                <el-option label="管理员账号" value="system" />
+              </el-select>
+            </el-form-item>
+            <el-form-item
+              v-if="editForm.p115PlaybackMode === 'system'"
+              label="播放账号"
+              :required="!editAllowsUnboundPlaybackAccount"
+              data-test="edit-p115-playback-account"
+            >
+              <el-select
+                v-model="editForm.p115PlaybackAccountId"
+                placeholder="请选择播放账号"
+                class="w-full form-select"
+              >
+                <el-option
+                  v-for="option in editPlaybackAccountOptions"
+                  :key="option.id"
+                  :label="option.label"
+                  :value="option.id"
+                />
               </el-select>
             </el-form-item>
             <div class="grid grid-cols-1 gap-4 md:grid-cols-2">

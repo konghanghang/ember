@@ -1,3 +1,4 @@
+import type { P115Account, P115AccountStatus } from '@/types/api'
 import { formatDateTime } from './date'
 import { formatByteSize } from './format'
 
@@ -80,4 +81,43 @@ export function formatCleanupCapacityUsage(transferUsageBytes?: number | null, c
 export function formatLastCleanup(lastCleanupAt?: string | null, deletedCount?: number | null): string {
   if (!lastCleanupAt) return ''
   return `上次清理 ${formatDateTime(lastCleanupAt)} · 删除 ${deletedCount ?? 0} 个文件`
+}
+
+/** 115 账号验证状态的展示文案。 */
+export const P115_ACCOUNT_STATUS_LABELS: Readonly<Record<P115AccountStatus, string>> = {
+  pending: '待验证',
+  active: '有效',
+  expired: '已失效',
+  error: '验证异常',
+  cooling_down: '冷却中',
+  revoked: '已撤销',
+}
+
+export interface P115PlaybackAccountOption {
+  id: string
+  label: string
+}
+
+/**
+ * 生成套餐分组可绑定的播放账号选项：只列已启用的管理员播放账号，状态不是有效的在别名后标注状态。
+ * 当前绑定的账号已停用或不在列表中时，用绑定别名补一项，分组改其他字段时不必改绑。
+ */
+export function buildP115PlaybackAccountOptions(
+  accounts: P115Account[],
+  bound?: { id?: string; alias?: string },
+): P115PlaybackAccountOption[] {
+  const options = accounts
+    .filter(account => account.role === 'playback' && account.enabled)
+    .map(account => ({
+      id: account.id,
+      label: account.status === 'active'
+        ? account.alias
+        : `${account.alias}（${P115_ACCOUNT_STATUS_LABELS[account.status]}）`,
+    }))
+  const boundId = bound?.id?.trim()
+  if (!boundId || options.some(option => option.id === boundId)) return options
+
+  const alias = bound?.alias?.trim() || boundId
+  const disabled = accounts.some(account => account.id === boundId && !account.enabled)
+  return [...options, { id: boundId, label: disabled ? `${alias}（已停用）` : alias }]
 }

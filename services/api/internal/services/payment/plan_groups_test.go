@@ -433,3 +433,115 @@ func assertSQLContains(t *testing.T, sql string, fragment string) {
 		t.Fatalf("expected SQL to contain %q, got %s", fragment, sql)
 	}
 }
+
+func stubBindableP115PlaybackAccounts(t *testing.T, bindable ...string) *int {
+	t.Helper()
+	orig := paymentCountBindableP115PlaybackAccount
+	t.Cleanup(func() { paymentCountBindableP115PlaybackAccount = orig })
+	calls := 0
+	paymentCountBindableP115PlaybackAccount = func(_ *gorm.DB, accountID string) (int64, error) {
+		calls++
+		for _, id := range bindable {
+			if id == accountID {
+				return 1, nil
+			}
+		}
+		return 0, nil
+	}
+	return &calls
+}
+
+func TestResolveP115PlaybackBinding(t *testing.T) {
+	strPtr := func(value string) *string { return &value }
+	tests := []struct {
+		name      string
+		mode      models.P115PlaybackMode
+		current   *string
+		requested *string
+		want      string
+		wantErr   error
+		wantCheck int
+		unbound   bool
+	}{
+		{name: "personal clears binding", mode: models.P115PlaybackModePersonal, current: strPtr("acc-a"), requested: strPtr("acc-b")},
+		{name: "system without account", mode: models.P115PlaybackModeSystem, wantErr: ErrPlanGroupP115PlaybackAccountRequired},
+		{name: "system with blank account", mode: models.P115PlaybackModeSystem, current: strPtr("acc-a"), requested: strPtr("  "), wantErr: ErrPlanGroupP115PlaybackAccountRequired},
+		{name: "legacy unbound system stays unbound", mode: models.P115PlaybackModeSystem, unbound: true},
+		{name: "legacy unbound system can be bound", mode: models.P115PlaybackModeSystem, unbound: true, requested: strPtr("acc-a"), want: "acc-a", wantCheck: 1},
+		{name: "new binding is validated", mode: models.P115PlaybackModeSystem, requested: strPtr(" acc-a "), want: "acc-a", wantCheck: 1},
+		{name: "rebinding to unusable account", mode: models.P115PlaybackModeSystem, current: strPtr("acc-a"), requested: strPtr("acc-off"), wantErr: ErrPlanGroupP115PlaybackAccountInvalid, wantCheck: 1},
+		{name: "unchanged binding skips validation", mode: models.P115PlaybackModeSystem, current: strPtr("acc-off"), requested: strPtr("acc-off"), want: "acc-off"},
+		{name: "mode-only update keeps binding", mode: models.P115PlaybackModeSystem, current: strPtr("acc-off"), want: "acc-off"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := stubBindableP115PlaybackAccounts(t, "acc-a", "acc-b")
+			got, err := resolveP115PlaybackBinding(nil, tt.mode, tt.current, tt.requested, tt.unbound)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if (got == nil) != (tt.want == "") || (got != nil && *got != tt.want) {
+				t.Fatalf("binding = %v, want %q", got, tt.want)
+			}
+			if *calls != tt.wantCheck {
+				t.Fatalf("account validation calls = %d, want %d", *calls, tt.wantCheck)
+			}
+		})
+	}
+}
+
+// 绑定的账号被停用后，只改其他字段仍可保存；切回个人账号时清空绑定。
+func TestUpdatePlanGroupKeepsOrClearsP115Binding(t *testing.T) {
+	origBegin, origCommit, origRollback := beginPlanGroupTx, commitPlanGroupTx, rollbackPlanGroupTx
+	origGet, origSave, origAliases := paymentGetPlanGroupByKeyForUpdate, paymentSavePlanGroup, paymentLoadP115PlaybackAccountAliases
+	defer func() {
+		beginPlanGroupTx, commitPlanGroupTx, rollbackPlanGroupTx = origBegin, origCommit, origRollback
+		paymentGetPlanGroupByKeyForUpdate, paymentSavePlanGroup, paymentLoadP115PlaybackAccountAliases = origGet, origSave, origAliases
+	}()
+	beginPlanGroupTx = func() (*gorm.DB, error) { return nil, nil }
+	commitPlanGroupTx = func(*gorm.DB) error { return nil }
+	rollbackPlanGroupTx = func(*gorm.DB) {}
+	bound := "acc-off"
+	paymentGetPlanGroupByKeyForUpdate = func(*gorm.DB, string) (*models.PlanGroup, error) {
+		return &models.PlanGroup{Key: "VIP_A", Name: "VIP A", P115PlaybackMode: models.P115PlaybackModeSystem,
+			P115PlaybackAccountID: &bound, P115TransferHourlyLimit: 5, P115TransferDailyLimit: 10}, nil
+	}
+	var saved models.PlanGroup
+	paymentSavePlanGroup = func(_ *gorm.DB, group *models.PlanGroup) error {
+		saved = *group
+		return nil
+	}
+	paymentLoadP115PlaybackAccountAliases = func(*gorm.DB, []string) (map[string]string, error) {
+		return map[string]string{"acc-off": "停用的账号"}, nil
+	}
+	calls := stubBindableP115PlaybackAccounts(t)
+	service := &PaymentService{}
+
+	name, system := "改名", "system"
+	view, err := service.UpdatePlanGroup("VIP_A", &UpdatePlanGroupRequest{Name: &name, P115PlaybackMode: &system, P115PlaybackAccountID: &bound})
+	if err != nil {
+		t.Fatalf("update with unchanged disabled binding: %v", err)
+	}
+	if *calls != 0 || saved.Name != "改名" || saved.P115PlaybackAccountID == nil || *saved.P115PlaybackAccountID != "acc-off" ||
+		view.P115PlaybackAccountAlias != "停用的账号" {
+		t.Fatalf("calls=%d saved=%+v view=%+v", *calls, saved, view)
+	}
+
+	onlyName := "只改名"
+	if _, err := service.UpdatePlanGroup("VIP_A", &UpdatePlanGroupRequest{Name: &onlyName}); err != nil {
+		t.Fatalf("update without p115 fields: %v", err)
+	}
+	if *calls != 0 || saved.P115PlaybackAccountID == nil || *saved.P115PlaybackAccountID != "acc-off" {
+		t.Fatalf("update without p115 fields touched binding: calls=%d saved=%+v", *calls, saved)
+	}
+
+	personal := "personal"
+	view, err = service.UpdatePlanGroup("VIP_A", &UpdatePlanGroupRequest{P115PlaybackMode: &personal, P115PlaybackAccountID: &bound})
+	if err != nil {
+		t.Fatalf("switch to personal: %v", err)
+	}
+	if saved.P115PlaybackMode != models.P115PlaybackModePersonal || saved.P115PlaybackAccountID != nil ||
+		view.P115PlaybackAccountID != nil || view.P115PlaybackAccountAlias != "" {
+		t.Fatalf("personal mode kept binding: saved=%+v view=%+v", saved, view)
+	}
+}

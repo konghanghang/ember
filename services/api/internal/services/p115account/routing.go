@@ -3,6 +3,7 @@ package p115account
 import (
 	"context"
 	"errors"
+	"log"
 	"strings"
 	"time"
 
@@ -45,9 +46,11 @@ func (s *Service) ResolvePlaybackRoute(ctx context.Context, ownerUserID string, 
 		if policy.PlaybackMode == models.P115PlaybackModePersonal && errors.Is(err, ErrAccountNotFound) {
 			return route, ErrPersonalAccountMissing
 		}
+		logSystemRouteUnavailable(ownerUserID, policy, err)
 		return route, err
 	}
-	if err := validatePlaybackRouteAccount(account, policy.PlaybackMode, ownerUserID, now); err != nil {
+	if err := validatePlaybackRouteAccount(account, policy, ownerUserID, now); err != nil {
+		logSystemRouteUnavailable(ownerUserID, policy, err)
 		return route, err
 	}
 
@@ -97,7 +100,28 @@ func (s *Service) AcquirePlaybackRoute(ctx context.Context, route PlaybackRoute)
 	}, nil
 }
 
-func validatePlaybackRouteAccount(account *models.P115Account, mode models.P115PlaybackMode, ownerUserID string, now time.Time) error {
+// logSystemRouteUnavailable 记录 system 分组无法使用绑定账号的原因，便于区分未绑定与账号不可用。
+func logSystemRouteUnavailable(ownerUserID string, policy PersonalPlanPolicy, err error) {
+	if policy.PlaybackMode != models.P115PlaybackModeSystem {
+		return
+	}
+	var reason string
+	switch {
+	case errors.Is(err, ErrAccountCoolingDown):
+		reason = "cooling_down"
+	case !errors.Is(err, ErrAccountUnavailable):
+		return
+	case policy.PlaybackAccountID == "":
+		reason = "unbound"
+	default:
+		reason = "account_unavailable"
+	}
+	log.Printf("[P115Account] system 路由不可用 userId=%s planGroup=%s accountId=%s reason=%s",
+		ownerUserID, policy.PlanGroupKey, policy.PlaybackAccountID, reason)
+}
+
+func validatePlaybackRouteAccount(account *models.P115Account, policy PersonalPlanPolicy, ownerUserID string, now time.Time) error {
+	mode := policy.PlaybackMode
 	if account == nil || account.Role != models.P115AccountRolePlayback || !account.Enabled ||
 		account.ProviderUserID == nil || strings.TrimSpace(*account.ProviderUserID) == "" ||
 		account.TargetParentID == nil || strings.TrimSpace(*account.TargetParentID) == "" ||
@@ -110,7 +134,7 @@ func validatePlaybackRouteAccount(account *models.P115Account, mode models.P115P
 			return ErrAccountUnavailable
 		}
 	} else if mode == models.P115PlaybackModeSystem {
-		if account.OwnerUserID != nil {
+		if account.OwnerUserID != nil || policy.PlaybackAccountID == "" || account.ID != policy.PlaybackAccountID {
 			return ErrAccountUnavailable
 		}
 	} else {

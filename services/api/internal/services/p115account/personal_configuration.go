@@ -11,8 +11,10 @@ import (
 // PersonalPlanPolicy is the exact current plan-group policy used to validate a
 // personal account configuration and compute its runtime effective limit.
 type PersonalPlanPolicy struct {
-	PlanGroupKey            string
-	PlaybackMode            models.P115PlaybackMode
+	PlanGroupKey string
+	PlaybackMode models.P115PlaybackMode
+	// PlaybackAccountID 是 system 分组绑定的管理员播放账号，未绑定或 personal 时为空。
+	PlaybackAccountID       string
 	TransferHourlyLimit     int
 	TransferDailyLimit      int
 	SimultaneousStreamLimit int

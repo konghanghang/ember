@@ -55,6 +55,36 @@ func TestServiceListAndGetReturnSafeAccountSummaries(t *testing.T) {
 	}
 }
 
+func TestServiceListAttachesBoundPlanGroupsToPlaybackAccounts(t *testing.T) {
+	store := &fakeAccountStore{
+		accounts: map[string]*models.P115Account{
+			"source":     {ID: "source", Role: models.P115AccountRoleSource},
+			"playback-a": {ID: "playback-a", Role: models.P115AccountRolePlayback},
+			"playback-b": {ID: "playback-b", Role: models.P115AccountRolePlayback},
+		},
+		boundPlanGroups: map[string][]BoundPlanGroup{"playback-a": {{Key: "VIP", Name: "VIP 组"}}},
+	}
+	service := newServiceWithDependencies(store, fakeCredentialCipher{})
+
+	items, err := service.List(context.Background())
+	if err != nil {
+		t.Fatalf("List() failed: %v", err)
+	}
+	got := map[string][]BoundPlanGroup{}
+	for _, item := range items {
+		got[item.ID] = item.BoundPlanGroups
+	}
+	if !reflect.DeepEqual(got["playback-a"], []BoundPlanGroup{{Key: "VIP", Name: "VIP 组"}}) {
+		t.Fatalf("playback-a bound groups = %+v", got["playback-a"])
+	}
+	if got["playback-b"] == nil || len(got["playback-b"]) != 0 {
+		t.Fatalf("unbound playback account must return an empty list, got %#v", got["playback-b"])
+	}
+	if got["source"] != nil {
+		t.Fatalf("source account must not carry bound groups, got %#v", got["source"])
+	}
+}
+
 func TestAdministratorAccountMethodsRejectPersonalAccounts(t *testing.T) {
 	store := &fakeAccountStore{accounts: map[string]*models.P115Account{
 		"personal": {

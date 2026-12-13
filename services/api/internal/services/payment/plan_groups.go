@@ -3,6 +3,7 @@ package payment
 import (
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -61,7 +62,7 @@ var (
 	paymentSavePlanGroup = func(tx *gorm.DB, group *models.PlanGroup) error {
 		return tx.Model(&models.PlanGroup{}).
 			Where("key = ?", group.Key).
-			Select("watch_retention_enabled", "watch_retention_days", "watch_retention_min_minutes", "name", "description", "sort_order", "subscription_auto_approve_daily_limit", "p115_playback_mode", "p115_transfer_hourly_limit", "p115_transfer_daily_limit", "updated_at").
+			Select("watch_retention_enabled", "watch_retention_days", "watch_retention_min_minutes", "name", "description", "sort_order", "subscription_auto_approve_daily_limit", "p115_playback_mode", "p115_playback_account_id", "p115_transfer_hourly_limit", "p115_transfer_daily_limit", "updated_at").
 			Updates(map[string]any{
 				"watch_retention_enabled":               group.WatchRetentionEnabled,
 				"watch_retention_days":                  group.WatchRetentionDays,
@@ -71,10 +72,34 @@ var (
 				"sort_order":                            group.SortOrder,
 				"subscription_auto_approve_daily_limit": group.SubscriptionAutoApproveDailyLimit,
 				"p115_playback_mode":                    group.P115PlaybackMode,
+				"p115_playback_account_id":              group.P115PlaybackAccountID,
 				"p115_transfer_hourly_limit":            group.P115TransferHourlyLimit,
 				"p115_transfer_daily_limit":             group.P115TransferDailyLimit,
 				"updated_at":                            time.Now(),
 			}).Error
+	}
+	// paymentCountBindableP115PlaybackAccount 统计可被 system 分组绑定的账号：管理员、播放角色、未 revoked 且已启用。
+	paymentCountBindableP115PlaybackAccount = func(tx *gorm.DB, accountID string) (int64, error) {
+		var count int64
+		err := tx.Model(&models.P115Account{}).
+			Where("id = ? AND owner_user_id IS NULL AND role = ? AND status <> ? AND enabled = ?",
+				accountID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked, true).
+			Count(&count).Error
+		return count, err
+	}
+	paymentLoadP115PlaybackAccountAliases = func(tx *gorm.DB, accountIDs []string) (map[string]string, error) {
+		aliases := make(map[string]string, len(accountIDs))
+		if len(accountIDs) == 0 {
+			return aliases, nil
+		}
+		var accounts []models.P115Account
+		if err := tx.Select("id", "alias").Where("id IN ?", accountIDs).Find(&accounts).Error; err != nil {
+			return nil, err
+		}
+		for i := range accounts {
+			aliases[accounts[i].ID] = accounts[i].Alias
+		}
+		return aliases, nil
 	}
 	paymentUnsetOtherPlanGroupDefaults = func(tx *gorm.DB, key string) error {
 		return tx.Model(&models.PlanGroup{}).
@@ -141,6 +166,7 @@ type CreatePlanGroupRequest struct {
 	SortOrder                         int     `json:"sortOrder"`
 	SubscriptionAutoApproveDailyLimit int     `json:"subscriptionAutoApproveDailyLimit"`
 	P115PlaybackMode                  *string `json:"p115PlaybackMode"`
+	P115PlaybackAccountID             *string `json:"p115PlaybackAccountId"`
 	P115TransferHourlyLimit           *int    `json:"p115TransferHourlyLimit"`
 	P115TransferDailyLimit            *int    `json:"p115TransferDailyLimit"`
 }
@@ -156,6 +182,7 @@ type UpdatePlanGroupRequest struct {
 	SortOrder                         *int    `json:"sortOrder"`
 	SubscriptionAutoApproveDailyLimit *int    `json:"subscriptionAutoApproveDailyLimit"`
 	P115PlaybackMode                  *string `json:"p115PlaybackMode"`
+	P115PlaybackAccountID             *string `json:"p115PlaybackAccountId"`
 	P115TransferHourlyLimit           *int    `json:"p115TransferHourlyLimit"`
 	P115TransferDailyLimit            *int    `json:"p115TransferDailyLimit"`
 }
@@ -282,9 +309,23 @@ func (s *PaymentService) GetPlanGroups() (*GetPlanGroupsResponse, error) {
 		return nil, errors.New("获取套餐分组失败")
 	}
 
+	var boundAccountIDs []string
+	for i := range groups {
+		if groups[i].P115PlaybackAccountID != nil {
+			boundAccountIDs = append(boundAccountIDs, *groups[i].P115PlaybackAccountID)
+		}
+	}
+	aliases, err := paymentLoadP115PlaybackAccountAliases(db.DB, boundAccountIDs)
+	if err != nil {
+		return nil, errors.New("获取套餐分组失败")
+	}
+
 	views := make([]PlanGroupView, 0, len(groups))
 	for i := range groups {
 		view := buildPlanGroupView(groups[i])
+		if view.P115PlaybackAccountID != nil {
+			view.P115PlaybackAccountAlias = aliases[*view.P115PlaybackAccountID]
+		}
 		if err := db.DB.Model(&models.Plan{}).Where("plan_group = ?", view.Key).Count(&view.PlanCount).Error; err != nil {
 			return nil, errors.New("获取套餐分组失败")
 		}
@@ -402,6 +443,11 @@ func (s *PaymentService) CreatePlanGroup(req *CreatePlanGroupRequest) (*PlanGrou
 		rollbackPlanGroupTx(tx)
 		return nil, ErrPlanGroupKeyExists
 	}
+	p115PlaybackAccountID, err := resolveP115PlaybackBinding(tx, p115PlaybackMode, nil, req.P115PlaybackAccountID, false)
+	if err != nil {
+		rollbackPlanGroupTx(tx)
+		return nil, err
+	}
 	shouldBeDefault := req.IsDefault
 	defaultCount, err := paymentCountDefaultPlanGroups(tx)
 	if err != nil {
@@ -420,6 +466,7 @@ func (s *PaymentService) CreatePlanGroup(req *CreatePlanGroupRequest) (*PlanGrou
 		SortOrder:                         req.SortOrder,
 		SubscriptionAutoApproveDailyLimit: req.SubscriptionAutoApproveDailyLimit,
 		P115PlaybackMode:                  p115PlaybackMode,
+		P115PlaybackAccountID:             p115PlaybackAccountID,
 		P115TransferHourlyLimit:           p115HourlyLimit,
 		P115TransferDailyLimit:            p115DailyLimit,
 		MediaLibraryTemplateVersion:       1,
@@ -450,10 +497,18 @@ func (s *PaymentService) CreatePlanGroup(req *CreatePlanGroupRequest) (*PlanGrou
 		group.IsDefault = true
 	}
 
+	view := buildPlanGroupView(group)
+	if err := fillP115PlaybackAccountAlias(tx, &view); err != nil {
+		rollbackPlanGroupTx(tx)
+		return nil, errors.New("创建套餐分组失败")
+	}
 	if err := commitPlanGroupTx(tx); err != nil {
 		return nil, errors.New("创建套餐分组失败")
 	}
-	view := buildPlanGroupView(group)
+	if current := view.boundP115AccountID(); current != "" {
+		log.Printf("[PlanGroup] 115 播放账号绑定变更 planGroup=%s p115PlaybackMode=%s previousAccountId= accountId=%s",
+			group.Key, group.P115PlaybackMode, current)
+	}
 	return &view, nil
 }
 
@@ -499,8 +554,21 @@ func (s *PaymentService) UpdatePlanGroup(key string, req *UpdatePlanGroupRequest
 		}
 		group.SubscriptionAutoApproveDailyLimit = *req.SubscriptionAutoApproveDailyLimit
 	}
+	previousP115AccountID := ""
+	if group.P115PlaybackAccountID != nil {
+		previousP115AccountID = *group.P115PlaybackAccountID
+	}
+	wasUnboundSystem := group.P115PlaybackMode == models.P115PlaybackModeSystem && group.P115PlaybackAccountID == nil
 	if req.P115PlaybackMode != nil {
 		group.P115PlaybackMode = models.P115PlaybackMode(strings.ToLower(strings.TrimSpace(*req.P115PlaybackMode)))
+	}
+	if req.P115PlaybackMode != nil || req.P115PlaybackAccountID != nil {
+		binding, err := resolveP115PlaybackBinding(tx, group.P115PlaybackMode, group.P115PlaybackAccountID, req.P115PlaybackAccountID, wasUnboundSystem)
+		if err != nil {
+			rollbackPlanGroupTx(tx)
+			return nil, err
+		}
+		group.P115PlaybackAccountID = binding
 	}
 	if req.P115TransferHourlyLimit != nil {
 		group.P115TransferHourlyLimit = *req.P115TransferHourlyLimit
@@ -542,11 +610,65 @@ func (s *PaymentService) UpdatePlanGroup(key string, req *UpdatePlanGroupRequest
 		}
 	}
 
+	view := buildPlanGroupView(*group)
+	if err := fillP115PlaybackAccountAlias(tx, &view); err != nil {
+		rollbackPlanGroupTx(tx)
+		return nil, errors.New("更新套餐分组失败")
+	}
 	if err := commitPlanGroupTx(tx); err != nil {
 		return nil, errors.New("更新套餐分组失败")
 	}
-	view := buildPlanGroupView(*group)
+	if current := view.boundP115AccountID(); current != previousP115AccountID {
+		log.Printf("[PlanGroup] 115 播放账号绑定变更 planGroup=%s p115PlaybackMode=%s previousAccountId=%s accountId=%s",
+			group.Key, group.P115PlaybackMode, previousP115AccountID, current)
+	}
 	return &view, nil
+}
+
+// resolveP115PlaybackBinding 计算保存后分组应绑定的管理员播放账号。
+// personal 模式清空绑定；system 模式必须有绑定，且只在绑定发生变化时校验目标账号，
+// 使已绑定账号被停用后分组的其他字段仍可保存。allowUnbound 表示分组保存前已是未绑定的
+// system 分组，此时未选账号可保持未绑定，其他字段不因缺少可选账号而无法保存。
+func resolveP115PlaybackBinding(tx *gorm.DB, mode models.P115PlaybackMode, current, requested *string, allowUnbound bool) (*string, error) {
+	if mode != models.P115PlaybackModeSystem {
+		return nil, nil
+	}
+	target := ""
+	if current != nil {
+		target = *current
+	}
+	if requested != nil {
+		target = strings.TrimSpace(*requested)
+	}
+	if target == "" {
+		if allowUnbound {
+			return nil, nil
+		}
+		return nil, ErrPlanGroupP115PlaybackAccountRequired
+	}
+	if current != nil && *current == target {
+		return current, nil
+	}
+	count, err := paymentCountBindableP115PlaybackAccount(tx, target)
+	if err != nil {
+		return nil, errors.New("校验播放账号失败")
+	}
+	if count == 0 {
+		return nil, ErrPlanGroupP115PlaybackAccountInvalid
+	}
+	return &target, nil
+}
+
+func fillP115PlaybackAccountAlias(tx *gorm.DB, view *PlanGroupView) error {
+	if view.P115PlaybackAccountID == nil {
+		return nil
+	}
+	aliases, err := paymentLoadP115PlaybackAccountAliases(tx, []string{*view.P115PlaybackAccountID})
+	if err != nil {
+		return err
+	}
+	view.P115PlaybackAccountAlias = aliases[*view.P115PlaybackAccountID]
+	return nil
 }
 
 func resolveCreateP115Policy(req *CreatePlanGroupRequest) (models.P115PlaybackMode, int, int, error) {

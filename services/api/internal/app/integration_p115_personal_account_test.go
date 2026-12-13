@@ -233,8 +233,8 @@ func TestIntegrationP115PersonalConstraintsAndTombstonePreserveTransfers(t *test
 	secondShared.MaxConcurrentStreams = &maxStreams
 	secondShared.Status = models.P115AccountStatusActive
 	secondShared.Enabled = true
-	if err := harness.database.Create(&secondShared).Error; err == nil {
-		t.Fatal("second enabled shared playback account was accepted")
+	if err := harness.database.Create(&secondShared).Error; err != nil {
+		t.Fatalf("second enabled administrator playback account rejected: %v", err)
 	}
 
 	errorCode := "fixture_failure"

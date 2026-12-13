@@ -16,8 +16,22 @@ func TestIntegrationPlaybackRolesFollowPlan(t *testing.T) {
 	database := newDirectPlayIntegrationDatabase(t)
 	accounts := seedDirectPlayAccounts(t, database)
 	ctx := context.Background()
+	var bound models.P115Account
+	if err := database.Where("owner_user_id IS NULL AND role = ?", models.P115AccountRolePlayback).First(&bound).Error; err != nil {
+		t.Fatal(err)
+	}
 	group := models.PlanGroup{Key: "ROUTING", Name: "Routing fixture", P115PlaybackMode: models.P115PlaybackModeSystem,
-		P115TransferHourlyLimit: 7, P115TransferDailyLimit: 19}
+		P115PlaybackAccountID: &bound.ID, P115TransferHourlyLimit: 7, P115TransferDailyLimit: 19}
+	setMode := func(mode models.P115PlaybackMode) {
+		t.Helper()
+		values := map[string]any{"p115_playback_mode": mode, "p115_playback_account_id": nil}
+		if mode == models.P115PlaybackModeSystem {
+			values["p115_playback_account_id"] = bound.ID
+		}
+		if err := database.Model(&models.PlanGroup{}).Where("key = ?", "ROUTING").Updates(values).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := database.Create(&group).Error; err != nil {
 		t.Fatal(err)
 	}
@@ -35,13 +49,11 @@ func TestIntegrationPlaybackRolesFollowPlan(t *testing.T) {
 			if err != nil {
 				t.Fatalf("system plan route: %v", err)
 			}
-			if route.PlaybackMode != models.P115PlaybackModeSystem || route.OwnerUserID != "" || route.AccountID == "" ||
+			if route.PlaybackMode != models.P115PlaybackModeSystem || route.OwnerUserID != "" || route.AccountID != bound.ID ||
 				route.TransferHourlyLimit != 7 || route.TransferDailyLimit != 19 || route.EffectiveMaxConcurrentStreams != 3 {
 				t.Fatalf("plan policy or shared account capacity lost: %+v", route)
 			}
-			if err := database.Model(&group).Update("p115_playback_mode", models.P115PlaybackModePersonal).Error; err != nil {
-				t.Fatal(err)
-			}
+			setMode(models.P115PlaybackModePersonal)
 			if _, err := accounts.ResolvePlaybackRoute(ctx, user.ID, time.Now()); !errors.Is(err, p115account.ErrPersonalAccountMissing) {
 				t.Fatalf("personal plan must not borrow shared account: %v", err)
 			}
@@ -66,10 +78,38 @@ func TestIntegrationPlaybackRolesFollowPlan(t *testing.T) {
 					t.Fatalf("personal management role boundary changed: %v", err)
 				}
 			}
-			if err := database.Model(&group).Update("p115_playback_mode", models.P115PlaybackModeSystem).Error; err != nil {
-				t.Fatal(err)
-			}
+			setMode(models.P115PlaybackModeSystem)
 		})
+	}
+	// 第二个已启用的管理员账号只服务绑定它的分组；未绑定的 system 分组不借用任何账号。
+	second := bound
+	secondProvider := "provider-second-admin"
+	second.ID, second.Alias, second.ProviderUserID = "playback-second-admin", "second", &secondProvider
+	if err := database.Create(&second).Error; err != nil {
+		t.Fatalf("second enabled administrator playback account: %v", err)
+	}
+	for key, accountID := range map[string]*string{"ROUTING_B": &second.ID, "ROUTING_UNBOUND": nil} {
+		other := models.PlanGroup{Key: key, Name: key, P115PlaybackMode: models.P115PlaybackModeSystem,
+			P115PlaybackAccountID: accountID, P115TransferHourlyLimit: 5, P115TransferDailyLimit: 10}
+		if err := database.Create(&other).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := database.Create(&models.PlanGroupEmbyPolicyTemplate{PlanGroupKey: key, SimultaneousStreamLimit: 1}).Error; err != nil {
+			t.Fatal(err)
+		}
+		user := models.User{ID: "routing-" + key, Username: "routing-" + key, Email: key + "@routing.example", Role: "user", PlanGroup: &other.Key}
+		if err := database.Create(&user).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if route, err := accounts.ResolvePlaybackRoute(ctx, "routing-ROUTING_B", time.Now()); err != nil || route.AccountID != second.ID {
+		t.Fatalf("second binding: route=%+v err=%v", route, err)
+	}
+	if route, err := accounts.ResolvePlaybackRoute(ctx, "routing-user", time.Now()); err != nil || route.AccountID != bound.ID {
+		t.Fatalf("first binding leaked to another account: route=%+v err=%v", route, err)
+	}
+	if _, err := accounts.ResolvePlaybackRoute(ctx, "routing-ROUTING_UNBOUND", time.Now()); !errors.Is(err, p115account.ErrAccountUnavailable) {
+		t.Fatalf("unbound system plan borrowed an account: %v", err)
 	}
 	if _, err := accounts.ResolvePlaybackRoute(ctx, "missing-user", time.Now()); err == nil {
 		t.Fatal("missing user admitted")

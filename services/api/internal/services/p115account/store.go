@@ -18,7 +18,7 @@ import (
 var errStoreOperation = errors.New("115 账号存储操作失败")
 
 const (
-	enabledRoleConstraint         = "uq_p115_accounts_enabled_shared_role"
+	enabledRoleConstraint         = "uq_p115_accounts_enabled_shared_source"
 	enabledProviderUserConstraint = "uq_p115_accounts_non_revoked_provider_user"
 	currentOwnerConstraint        = "uq_p115_accounts_current_owner"
 )
@@ -44,6 +44,26 @@ func (s *gormAccountStore) List(ctx context.Context) ([]models.P115Account, erro
 		Order("id ASC").
 		Find(&accounts).Error
 	return accounts, safeP115AccountStoreError("list", err)
+}
+
+// ListBoundPlanGroups 按账号 ID 返回绑定它的套餐分组，顺序与套餐分组列表一致。
+func (s *gormAccountStore) ListBoundPlanGroups(ctx context.Context) (map[string][]BoundPlanGroup, error) {
+	var groups []models.PlanGroup
+	err := s.database(ctx).
+		Select("key", "name", "p115_playback_account_id").
+		Where("p115_playback_account_id IS NOT NULL").
+		Order("sort_order ASC").
+		Order("key ASC").
+		Find(&groups).Error
+	if err != nil {
+		return nil, safeP115AccountStoreError("list_bound_plan_groups", err)
+	}
+	bound := make(map[string][]BoundPlanGroup)
+	for i := range groups {
+		accountID := *groups[i].P115PlaybackAccountID
+		bound[accountID] = append(bound[accountID], BoundPlanGroup{Key: groups[i].Key, Name: groups[i].Name})
+	}
+	return bound, nil
 }
 
 func (s *gormAccountStore) GetByID(ctx context.Context, id string) (*models.P115Account, error) {

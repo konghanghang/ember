@@ -74,7 +74,7 @@ const clientLabel = computed(() => {
   return !appType || appType === 'unknown' ? '未识别' : appType
 })
 const lastCleanupLabel = computed(() => formatLastCleanup(account.value?.lastCleanupAt, account.value?.lastCleanupDeletedCount))
-const playbackModeLabel = computed(() => account.value?.p115PlaybackMode === 'system' ? '系统共享账号' : '个人账号')
+const playbackModeLabel = computed(() => account.value?.p115PlaybackMode === 'system' ? '管理员账号' : '个人账号')
 
 function isHTTPStatus(error: unknown, status: number): boolean {
   return typeof error === 'object'
@@ -332,7 +332,7 @@ onMounted(() => {
           </button>
         </div>
         <div v-if="usage?.p115PlaybackMode === 'system'" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
-          当前套餐使用系统共享账号；绑定个人账号不会改变当前播放路由。
+          当前套餐使用管理员账号；绑定个人账号不会改变当前播放路由。
         </div>
       </div>
 

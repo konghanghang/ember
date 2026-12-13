@@ -208,6 +208,7 @@ type schemaFingerprintIndex struct {
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"在已有表上 ADD COLUMN"
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
+	{"plan_groups", "p115_playback_account_id", "20261213_01_p115_admin_playback_accounts"},
 	{"email_verifications", "failed_attempts", "20261203_01_email_verification_failed_attempts"},
 	{"telegram_group_verifications", "token_hash", "20261202_02_telegram_group_moderation"},
 	{"telegram_keyword_rules", "reply_buttons", "20261202_02_telegram_group_moderation"},
@@ -272,6 +273,8 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"CREATE [UNIQUE] INDEX"
 // 的代表性索引追加到这里；尤其是带业务约束（partial unique / 复合唯一）的索引必须列入。
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
+	{"plan_groups", "idx_plan_groups_p115_playback_account", "20261213_01_p115_admin_playback_accounts"},
+	{"p115_accounts", "uq_p115_accounts_enabled_shared_source", "20261213_01_p115_admin_playback_accounts"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_cleanup", "20261209_01_p115_playback_cleanup"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_started_at", "20261209_01_p115_playback_cleanup"},
 	{"telegram_group_verifications", "uq_telegram_group_verifications_token_hash", "20261202_02_telegram_group_moderation"},
@@ -309,7 +312,6 @@ var schemaFingerprintIndexes = []schemaFingerprintIndex{
 	{"plan_group_media_libraries", "uq_plan_group_media_libraries_group_library", "20260527_01_user_media_library_policy"},
 	{"user_media_library_preferences", "uq_user_media_library_preferences_user_library", "20260527_01_user_media_library_policy"},
 	{"emby_policy_sync_tasks", "uq_emby_policy_sync_tasks_user_active", "20260527_01_user_media_library_policy"},
-	{"p115_accounts", "uq_p115_accounts_enabled_shared_role", "20260903_01_p115_personal_routing_and_quotas"},
 	{"p115_accounts", "uq_p115_accounts_non_revoked_provider_user", "20260903_01_p115_personal_routing_and_quotas"},
 	{"p115_accounts", "uq_p115_accounts_current_owner", "20260903_01_p115_personal_routing_and_quotas"},
 	{"p115_accounts", "idx_p115_accounts_status_cooldown", "20260801_01_create_p115_accounts"},

@@ -36,11 +36,11 @@ type directoryResolver interface {
 type accountStore interface {
 	Create(ctx context.Context, account *models.P115Account) error
 	List(ctx context.Context) ([]models.P115Account, error)
+	ListBoundPlanGroups(ctx context.Context) (map[string][]BoundPlanGroup, error)
 	GetByID(ctx context.Context, id string) (*models.P115Account, error)
 	GetByOwner(ctx context.Context, ownerUserID string) (*models.P115Account, error)
 	ResolvePlaybackRouteMetadata(ctx context.Context, ownerUserID string) (*models.P115Account, PersonalPlanPolicy, error)
 	GetPersonalPlaybackMetadata(ctx context.Context, ownerUserID string) (*models.P115Account, error)
-	GetSharedPlaybackMetadata(ctx context.Context) (*models.P115Account, error)
 	GetPersonalPlanPolicy(ctx context.Context, ownerUserID string) (PersonalPlanPolicy, error)
 	GetEnabledSourceLocation(ctx context.Context) (*models.P115Account, error)
 	AcquireRuntimeByRole(ctx context.Context, role models.P115AccountRole, now, probeUntil time.Time) (*models.P115Account, error)
@@ -81,6 +81,12 @@ type CreateAccountInput struct {
 	TargetParentID string
 }
 
+// BoundPlanGroup 是绑定到某个管理员播放账号的 system 套餐分组。
+type BoundPlanGroup struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+}
+
 // AccountSummary is the safe account view and intentionally has no credential field.
 type AccountSummary struct {
 	ID                      string                   `json:"id"`
@@ -99,6 +105,7 @@ type AccountSummary struct {
 	TransferUsageBytes      *int64                   `json:"transferUsageBytes,omitempty"`
 	LastCleanupAt           *time.Time               `json:"lastCleanupAt,omitempty"`
 	LastCleanupDeletedCount *int                     `json:"lastCleanupDeletedCount,omitempty"`
+	BoundPlanGroups         []BoundPlanGroup         `json:"boundPlanGroups,omitzero"`
 	UsageAvailable          *bool                    `json:"usageAvailable,omitempty"`
 	ReservedStreams         any                      `json:"reservedStreams,omitempty"`
 	ActiveStreams           any                      `json:"activeStreams,omitempty"`
@@ -225,9 +232,17 @@ func (s *Service) List(ctx context.Context) ([]AccountSummary, error) {
 	if err != nil {
 		return nil, err
 	}
+	boundGroups, err := s.store.ListBoundPlanGroups(ctx)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]AccountSummary, 0, len(accounts))
 	for i := range accounts {
-		items = append(items, *s.accountSummary(ctx, &accounts[i]))
+		summary := s.accountSummary(ctx, &accounts[i])
+		if accounts[i].Role == models.P115AccountRolePlayback {
+			summary.BoundPlanGroups = append([]BoundPlanGroup{}, boundGroups[accounts[i].ID]...)
+		}
+		items = append(items, *summary)
 	}
 	return items, nil
 }

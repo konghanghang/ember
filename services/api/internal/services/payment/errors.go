@@ -12,6 +12,8 @@ var (
 	ErrPlanGroupKeyExists                                = errors.New("套餐分组标识已存在")
 	ErrPlanGroupSubscriptionAutoApproveDailyLimitInvalid = errors.New("每日自动通过订阅数不能小于 0")
 	ErrPlanGroupP115PlaybackModeInvalid                  = errors.New("115 播放账号来源无效")
+	ErrPlanGroupP115PlaybackAccountRequired              = errors.New("管理员账号模式必须选择播放账号")
+	ErrPlanGroupP115PlaybackAccountInvalid               = errors.New("所选播放账号不存在或未启用")
 	ErrPlanGroupP115TransferHourlyLimitInvalid           = errors.New("115 每小时转存配额必须在 1 到 100 之间")
 	ErrPlanGroupP115TransferDailyLimitInvalid            = errors.New("115 每日转存配额必须在 1 到 1000 之间")
 	ErrDefaultPlanGroupNotFound                          = errors.New("默认套餐分组不存在")
