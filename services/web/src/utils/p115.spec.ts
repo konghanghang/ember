@@ -107,11 +107,23 @@ describe('buildP115PlaybackAccountOptions', () => {
     expect(buildP115PlaybackAccountOptions([
       account({}),
       account({ id: 'p115_b', alias: '播放小号 B', status: 'expired' }),
-      account({ id: 'p115_off', enabled: false }),
+      account({ id: 'p115_off', alias: '停用小号', enabled: false }),
       account({ id: 'p115_source', role: 'source' }),
     ])).toEqual([
       { id: 'p115_a', label: '播放小号 A' },
       { id: 'p115_b', label: '播放小号 B（已失效）' },
+    ])
+  })
+
+  it('同名账号附加尾号，尾号也相同时显示完整 ID，停用标记仍可见', () => {
+    expect(buildP115PlaybackAccountOptions([
+      account({ id: 'a_123456' }),
+      account({ id: 'b_123456' }),
+      account({ id: 'c_654321', enabled: false }),
+    ], { id: 'c_654321', alias: '播放小号 A' })).toEqual([
+      { id: 'a_123456', label: '播放小号 A · a_123456' },
+      { id: 'b_123456', label: '播放小号 A · b_123456' },
+      { id: 'c_654321', label: '播放小号 A · 654321（已停用）' },
     ])
   })
 

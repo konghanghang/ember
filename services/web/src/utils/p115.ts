@@ -98,6 +98,14 @@ export interface P115PlaybackAccountOption {
   label: string
 }
 
+/** 同名播放账号用 ID 末六位区分，尾号重复时展示完整 ID。 */
+export function p115PlaybackLabel(accounts: P115Account[], id: string, alias: string): string {
+  const peers = accounts.filter(account => account.role === 'playback' && account.alias === alias && account.id !== id)
+  if (!peers.length) return alias
+  const suffix = id.slice(-6)
+  return `${alias} · ${peers.some(account => account.id.endsWith(suffix)) ? id : suffix}`
+}
+
 /**
  * 生成套餐分组可绑定的播放账号选项：只列已启用的管理员播放账号，状态不是有效的在别名后标注状态。
  * 当前绑定的账号已停用或不在列表中时，用绑定别名补一项，分组改其他字段时不必改绑。
@@ -108,16 +116,15 @@ export function buildP115PlaybackAccountOptions(
 ): P115PlaybackAccountOption[] {
   const options = accounts
     .filter(account => account.role === 'playback' && account.enabled)
-    .map(account => ({
-      id: account.id,
-      label: account.status === 'active'
-        ? account.alias
-        : `${account.alias}（${P115_ACCOUNT_STATUS_LABELS[account.status]}）`,
-    }))
+    .map(account => {
+      const label = p115PlaybackLabel(accounts, account.id, account.alias)
+      const status = account.status === 'active' ? '' : `（${P115_ACCOUNT_STATUS_LABELS[account.status]}）`
+      return { id: account.id, label: label + status }
+    })
   const boundId = bound?.id?.trim()
   if (!boundId || options.some(option => option.id === boundId)) return options
 
-  const alias = bound?.alias?.trim() || boundId
+  const alias = p115PlaybackLabel(accounts, boundId, bound?.alias?.trim() || boundId)
   const disabled = accounts.some(account => account.id === boundId && !account.enabled)
   return [...options, { id: boundId, label: disabled ? `${alias}（已停用）` : alias }]
 }

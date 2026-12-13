@@ -32,6 +32,7 @@ import {
   detectP115CookieAppType,
   formatCleanupCapacityUsage,
   formatLastCleanup,
+  p115PlaybackLabel,
   parseCleanupCapacityInput,
 } from '@/utils/p115'
 import P115TransferTasksPanel from './P115TransferTasksPanel.vue'
@@ -158,7 +159,7 @@ function newCreateForm(): P115AccountForm {
 }
 
 /** 拉取安全摘要；后端响应没有任何 Cookie 字段。 */
-async function loadAccounts(): Promise<void> {
+async function loadAccounts(): Promise<boolean> {
   // 多账号操作可能并发刷新；只允许最后发出的请求覆盖页面状态。
   const requestVersion = ++loadRequestVersion
   loading.value = true
@@ -167,6 +168,7 @@ async function loadAccounts(): Promise<void> {
     const response = await getP115Accounts()
     if (requestVersion === loadRequestVersion) {
       accounts.value = response.data
+      return true
     }
   } catch {
     if (requestVersion === loadRequestVersion) {
@@ -177,6 +179,7 @@ async function loadAccounts(): Promise<void> {
       loading.value = false
     }
   }
+  return false
 }
 
 function openCreateDialog(): void {
@@ -264,13 +267,24 @@ function boundPlanGroupNames(account: P115Account): string {
   return (account.boundPlanGroups ?? []).map(group => group.name).join('、')
 }
 
-/** 停用仍被分组绑定的播放账号前列出受影响分组；未绑定时直接放行。 */
-async function confirmDisableBoundAccount(account: P115Account): Promise<boolean> {
+function accountLabel(account: P115Account): string {
+  return account.role === 'playback' ? p115PlaybackLabel(accounts.value, account.id, account.alias) : account.alias
+}
+
+/** 分组可能在其他页面改绑，只有最新列表明确给出绑定关系时才允许停用。 */
+async function confirmDisableBoundAccount(accountID: string): Promise<boolean> {
+  if (!(await loadAccounts())) return false
+  const account = accounts.value.find(item => item.id === accountID)
+  if (!account?.enabled) return false
+  if (!account.boundPlanGroups) {
+    ElMessage.warning('无法确认绑定分组，请刷新后重试')
+    return false
+  }
   const groupNames = boundPlanGroupNames(account)
-  if (account.role !== 'playback' || !groupNames) return true
+  if (!groupNames) return true
   try {
     await ElMessageBox.confirm(
-      `确定停用 ${account.alias} 吗？以下分组绑定了该账号：${groupNames}`,
+      `确定停用 ${accountLabel(account)} 吗？${groupNames} 将回退至 Emby 播放。`,
       '停用确认',
       {
         confirmButtonText: '停用',
@@ -292,10 +306,10 @@ async function handleEnabled(account: P115Account): Promise<void> {
   if (enabled && account.role === 'source' && !hasSourceLocation(account)) return
   if (enabled && account.role === 'playback' && !hasPlaybackConfig(account)) return
   if (isAccountBusy(account.id)) return
-  if (!enabled && !(await confirmDisableBoundAccount(account))) return
 
   setActionLoading(account.id, 'enable', true)
   try {
+    if (!enabled && account.role === 'playback' && !(await confirmDisableBoundAccount(account.id))) return
     await setP115AccountEnabled(account.id, enabled)
     ElMessage.success(enabled ? '115 账号已启用' : '115 账号已停用')
     await loadAccounts()
@@ -570,7 +584,9 @@ onMounted(() => {
         >
           <header class="flex flex-col gap-3 border-b border-gray-100 px-5 py-4 sm:flex-row sm:items-start sm:justify-between">
             <div class="min-w-0">
-              <h2 class="truncate text-lg font-semibold text-gray-900">{{ account.alias }}</h2>
+              <h2 class="text-lg font-semibold text-gray-900" :class="account.role === 'playback' ? 'break-all' : 'truncate'">
+                {{ accountLabel(account) }}
+              </h2>
               <p class="mt-1 break-all font-mono text-xs text-gray-400">{{ account.id }}</p>
             </div>
 

@@ -198,7 +198,7 @@ describe('P115AccountsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     routeState.query = {}
-    vi.mocked(getP115Accounts).mockResolvedValue({ data: [account()] })
+    vi.mocked(getP115Accounts).mockReset().mockResolvedValue({ data: [account()] })
     vi.mocked(createP115Account).mockResolvedValue(account({ id: 'created' }))
     vi.mocked(validateP115Account).mockResolvedValue({
       valid: true,
@@ -505,6 +505,42 @@ describe('P115AccountsView', () => {
     await findButton(wrapper, '停用').trigger('click')
     await flushPromises()
     expect(setP115AccountEnabled).toHaveBeenCalledWith('p115_playback', false)
+  })
+
+  it('停用前重新读取分组，同名账号按标识区分并确认最新影响', async () => {
+    const first = account({ id: 'playback_12345678', role: 'playback', alias: '共享', enabled: true, boundPlanGroups: [] })
+    const second = { ...first, id: 'playback_87654321' }
+    vi.mocked(getP115Accounts)
+      .mockResolvedValueOnce({ data: [first, second] })
+      .mockResolvedValueOnce({ data: [second, { ...first, boundPlanGroups: [{ key: 'VIP', name: '会员组' }] }] })
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    const wrapper = mountView()
+    await flushPromises()
+    const label = wrapper.get('h2').text()
+    expect(label).toContain('345678')
+    const button = findButton(wrapper, '停用')
+    await Promise.all([button.trigger('click'), button.trigger('click')])
+    await flushPromises()
+
+    expect(getP115Accounts).toHaveBeenCalledTimes(2)
+    expect(ElMessageBox.confirm).toHaveBeenCalledTimes(1)
+    const message = vi.mocked(ElMessageBox.confirm).mock.calls[0][0]
+    expect(message).toContain(label)
+    expect(message).toContain('会员组')
+    expect(message).toContain('回退至 Emby')
+    expect(setP115AccountEnabled).not.toHaveBeenCalled()
+  })
+
+  it.each(['刷新失败', '账号消失', '绑定信息缺失'])('%s时不按旧列表停用播放账号', async reason => {
+    const playback = account({ role: 'playback', enabled: true })
+    vi.mocked(getP115Accounts).mockResolvedValueOnce({ data: [{ ...playback, boundPlanGroups: [] }] })
+    if (reason === '刷新失败') vi.mocked(getP115Accounts).mockRejectedValueOnce(new Error('failed'))
+    else vi.mocked(getP115Accounts).mockResolvedValueOnce({ data: reason === '账号消失' ? [] : [playback] })
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '停用').trigger('click')
+    await flushPromises()
+    expect(setP115AccountEnabled).not.toHaveBeenCalled()
   })
 
   it('未被分组绑定的播放账号直接停用，多个播放账号可各自启用', async () => {

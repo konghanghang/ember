@@ -630,7 +630,7 @@ describe('PlanGroupsView', () => {
     wrapper.unmount()
   })
 
-  it('转存日额度可以小于滚动小时额度，并随分组更新整体提交', async () => {
+  it('转存日额度可以小于滚动小时额度，更新不回写未修改的播放来源和绑定', async () => {
     const wrapper = mountView()
     await flushPromises()
 
@@ -659,8 +659,6 @@ describe('PlanGroupsView', () => {
       watchRetentionEnabled: false,
       watchRetentionDays: 30,
       watchRetentionMinMinutes: 0,
-      p115PlaybackMode: 'system',
-      p115PlaybackAccountId: 'p115_a',
       p115TransferHourlyLimit: 12,
       p115TransferDailyLimit: 4,
     })
@@ -745,6 +743,32 @@ describe('PlanGroupsView', () => {
     wrapper.unmount()
   })
 
+  it('新建和编辑时各自刷新账号选项，主动改绑才提交新账号', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const state = setupStateOf(wrapper)
+    vi.mocked(getP115Accounts).mockResolvedValue({ data: [playbackAccount({ id: 'first' })] })
+    await wrapper.findAll('button').find(button => button.text() === '新建分组')!.trigger('click')
+    state.createForm.p115PlaybackMode = 'system'
+    await flushPromises()
+    expect(wrapper.find('[data-test="create-p115-playback-account"] [value="first"]').exists()).toBe(true)
+
+    vi.mocked(getP115Accounts).mockResolvedValue({ data: [playbackAccount({ id: 'second' })] })
+    state.openEditDialog({
+      key: 'VIP', name: 'VIP', isDefault: false, sortOrder: 0,
+      p115PlaybackMode: 'system', p115PlaybackAccountId: 'first',
+      p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10,
+    })
+    await flushPromises()
+    expect(wrapper.find('[data-test="edit-p115-playback-account"] [value="second"]').exists()).toBe(true)
+    state.editForm.p115PlaybackAccountId = 'second'
+    await state.handleUpdate()
+    expect(updatePlanGroup).toHaveBeenCalledWith('VIP', expect.objectContaining({
+      p115PlaybackMode: 'system', p115PlaybackAccountId: 'second',
+    }))
+    wrapper.unmount()
+  })
+
   it('原本未绑定的管理员账号分组不选播放账号也能保存其他字段', async () => {
     const wrapper = mountView()
     await flushPromises()
@@ -763,11 +787,10 @@ describe('PlanGroupsView', () => {
     await state.handleUpdate()
 
     expect(ElMessage.warning).not.toHaveBeenCalledWith('请选择播放账号')
-    expect(updatePlanGroup).toHaveBeenCalledWith('VIP', expect.objectContaining({
-      name: 'VIP 改名',
-      p115PlaybackMode: 'system',
-      p115PlaybackAccountId: '',
-    }))
+    const payload = vi.mocked(updatePlanGroup).mock.calls[0][1]
+    expect(payload.name).toBe('VIP 改名')
+    expect(payload).not.toHaveProperty('p115PlaybackMode')
+    expect(payload).not.toHaveProperty('p115PlaybackAccountId')
 
     wrapper.unmount()
   })
@@ -819,7 +842,7 @@ describe('PlanGroupsView', () => {
       p115TransferHourlyLimit: 5,
       p115TransferDailyLimit: 10,
     })
-    await nextTick()
+    await flushPromises()
 
     const labels = wrapper.find('[data-test="edit-p115-playback-account"]')
       .findAll('[value]').map(option => option.attributes('label'))
@@ -827,10 +850,9 @@ describe('PlanGroupsView', () => {
 
     state.editForm.name = 'VIP 改名'
     await state.handleUpdate()
-    expect(updatePlanGroup).toHaveBeenCalledWith('VIP', expect.objectContaining({
-      name: 'VIP 改名',
-      p115PlaybackAccountId: 'p115_a',
-    }))
+    const payload = vi.mocked(updatePlanGroup).mock.calls[0][1]
+    expect(payload.name).toBe('VIP 改名')
+    expect(payload).not.toHaveProperty('p115PlaybackAccountId')
 
     wrapper.unmount()
   })
@@ -841,10 +863,14 @@ describe('PlanGroupsView', () => {
       { key: 'UNBOUND', name: '未绑定', isDefault: false, sortOrder: 1, p115PlaybackMode: 'system', p115PlaybackAccountId: '', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 },
       { key: 'PERSONAL', name: '个人', isDefault: true, sortOrder: 2, p115PlaybackMode: 'personal', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 },
     ]
+    vi.mocked(getP115Accounts).mockResolvedValue({ data: [
+      playbackAccount({ id: 'p115_a', alias: '播放小号 A' }),
+      playbackAccount({ id: 'p115_b', alias: '播放小号 A' }),
+    ] })
     const wrapper = mountView(rows, false, '115 播放')
     await flushPromises()
 
-    expect(wrapper.find('[data-group="BOUND"]').text()).toContain('播放小号 A')
+    expect(wrapper.find('[data-group="BOUND"]').text()).toContain('播放小号 A · p115_a')
     expect(wrapper.find('[data-group="UNBOUND"]').text()).toContain('未绑定')
     expect(wrapper.find('[data-group="PERSONAL"]').text()).toContain('用户个人账号')
 

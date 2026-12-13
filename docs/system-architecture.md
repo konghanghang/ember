@@ -964,7 +964,8 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - 个人账号配置已受当前有效套餐模板约束：`SimultaneousStreamLimit > 0` 时保存值必须位于 `1..SimultaneousStreamLimit`，为 `0` 时账号配置仍限制为 `1..100`。运行时使用配置值与正数套餐上限的较小值，套餐降低不改写数据库配置；共享 playback 按所有 `system` 用户合计账号上限，用户索引只展示/归因，不形成第二套门控
 - 管理员共享 playback 使用 `PUT /api/v1/admin/p115-accounts/:id/playback-config` 完整提交已有目录路径和正整数并发上限；目录解析和账号版本条件成立后才原子保存 path、ID、并发。管理员可同时启用多个 playback（source 仍只能启用一个），套餐分组保存时为 `system` 模式选定其中一个，列表同时返回每个 playback 被哪些分组绑定（`boundPlanGroups`）；停用仍被绑定的账号不受限，对应分组回退 Emby。管理员列表/详情返回该账号现存租约合计，Redis Key 缺失是可用零值，故障则 `usageAvailable=false` 且计数为 `null`
 - 套餐转存配额默认每小时 `5`、每天 `10`，范围分别为 `1..100`、`1..1000` 且不要求大小关系。Redis 按发起用户统计，只有目标缺失且秒传/复核成功的新文件计一次；固定 `5m` pending 防并发穿透，成功以同一 opaque `transferAttemptId` 幂等转入 succeeded。晚到成功仍补记；成功提交使用独立 `2s` 总预算重试，Redis 客户端读写遵守调用方剩余 deadline，最终失败保留文件和 pending 并 fallback，不增加数据库补偿或历史重建。失败退款遇到 Redis 错误记录 `transfer_quota_release_failed`，保留原 pending TTL 收口，正常不存在不告警
-- 控制台 115 页面复用个人账号摘要中可用的用户与转存统计；未绑定、摘要查询失败或统计不可用时才调用独立用量接口。可用零值不触发重复查询，刷新失败清除旧用量；API 响应字段和不可用时的空值语义保持
+- 分组表单打开时刷新管理员播放账号，同名账号用 ID 尾号区分。编辑时仅在播放来源或绑定变化时提交相应字段。管理端停用播放账号前重新读取绑定分组，读取失败或缺少绑定信息时中止操作
+- 控制台 115 页面复用个人账号摘要中可用的用户与转存统计。未绑定、摘要查询失败或统计不可用时才调用独立用量接口。未绑定个人账号的 `system` 用户也能查看本人播放和转存用量，共享账号合计仅管理员可见。可用零值不触发重复查询，刷新失败清除旧用量
 - 115 `302` 使视频字节不经过 Emby 视频上游。当前没有证据证明 Emby `SimultaneousStreamLimit` 能限制这类分流播放，因此该效果保持“未证实”；计划不新增 Gateway 用户级总并发门控，不能把未证实的 Emby 行为写成已实现保证
 - 个人账号已按“只用 Cookie 创建 `pending + disabled` → 显式验证 `active + disabled` → 配置已有目录和并发 → 完整性/套餐复验后启用”流转；创建/替换 DTO 只提交 Cookie，后端从唯一合法 `UID` 派生 `app_type`，未知编码保存 `unknown`，并固定 Provider User-Agent `Mozilla/5.0`。Cookie 替换清空旧 Provider/目录但保留待复验并发配置；revoked tombstone 清空 owner、凭证、目录、并发和健康字段并保留 transfer provenance。最终直链仍使用真实播放器 UA，秒传初始化使用版本绑定上传 UA；个人 Cookie 的固定 Provider UA 尚未经过真实 115 验证
 - 视频处理固定为“本地身份/硬状态失败 reject；Principal 合法后 115 加速成功 redirect，否则 fallback Emby”，正常 Emby 视频代理是基线，115 只是可选加速

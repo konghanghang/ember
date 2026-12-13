@@ -222,7 +222,7 @@
 - 视图：`views/admin/P115AccountsView.vue`
 - 页面职责：
   - 只展示 `owner_user_id IS NULL AND status <> revoked` 的管理员 source/shared playback 安全摘要、验证状态、启用状态及脱敏错误
-  - 创建账号、配置 source 的 Emby 挂载目录/115 源目录 ID、替换 Cookie、显式验证和启停；playback 可同时启用多个并显示绑定它的套餐分组，停用仍被绑定的账号前列出受影响分组并确认
+  - 创建账号、配置 source 的 Emby 挂载目录/115 源目录 ID、替换 Cookie、显式验证和启停。playback 可同时启用多个并显示绑定分组。同名播放账号与分组页使用相同的 ID 尾号标识。停用前刷新绑定，刷新失败时停止操作，有绑定时列出受影响分组并确认回退 Emby 的影响
   - 共享 playback 通过已有目录路径和最大路数整体提交；页面不要求管理员填写内部目录 ID，并区分 Redis 零占用与用量不可用
   - `pending / expired / error / cooling_down` 账号不提供启用操作；停用不受验证状态限制
   - Cookie 只存在于创建或替换表单，提交成功或关闭弹窗后立即清空，任何查询结果都不回填
@@ -248,7 +248,7 @@
   - Cookie 只存在于密码输入框，创建/替换成功后立即销毁，不回显 Provider User-Agent、owner 或内部目录 ID
   - 同时展示账号配置值、按套餐计算的有效值、`SimultaneousStreamLimit`，以及账号/本人 reservation、真实活跃、总占用和转存用量
   - Redis 可用且 Key 缺失显示零；读取失败显示“用量不可用”，不把 `null` 渲染成成功读取的零
-  - 当前套餐为 `system` 时仍允许维护个人账号，但明确当前播放路由使用管理员共享账号
+  - 当前套餐为 `system` 时仍允许维护个人账号。未绑定个人账号也可查看本人播放和转存用量，共享账号合计用量仅在管理端展示
 - 数据源：
   - `GET/POST/DELETE /api/v1/user/p115-account`
   - `PUT /api/v1/user/p115-account/cookie`

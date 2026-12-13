@@ -171,6 +171,41 @@ describe('P115AccountSection', () => {
     expect(getPersonalP115Account).toHaveBeenCalledTimes(2)
   })
 
+  it('管理员账号模式未绑定个人账号时仍展示本人用量和转存额度', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValueOnce({ response: { status: 404 } })
+    vi.mocked(getPersonalP115Usage).mockResolvedValueOnce({
+      p115PlaybackMode: 'system', usageAvailable: true,
+      userReservedStreams: 0, userActiveStreams: 2, userOccupiedStreams: 2,
+      transferPending: 1, transferHourlyUsed: 3, transferDailyUsed: 7,
+      transferHourlyLimit: 5, transferDailyLimit: 10,
+    })
+    const wrapper = mountView({ embedded: true })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('绑定个人账号')
+    expect(wrapper.text()).toContain('2本人播放中')
+    expect(wrapper.text()).toContain('3 / 5')
+    expect(wrapper.text()).toContain('7 / 10')
+    expect(wrapper.text()).toContain('转存处理中')
+    expect(wrapper.text()).not.toContain('同时播放')
+    expect(wrapper.text()).not.toContain('个人账号播放用量')
+  })
+
+  it('管理员账号模式未绑定且本人用量不可用时不伪造零值', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValueOnce({ response: { status: 404 } })
+    vi.mocked(getPersonalP115Usage).mockResolvedValueOnce({
+      p115PlaybackMode: 'system', usageAvailable: false,
+      userReservedStreams: null, userActiveStreams: null, userOccupiedStreams: null,
+      transferPending: null, transferHourlyUsed: null, transferDailyUsed: null,
+      transferHourlyLimit: 5, transferDailyLimit: 10,
+    })
+    const wrapper = mountView()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('用量不可用')
+    expect(wrapper.text()).not.toContain('0 / 5')
+  })
+
   it('待验证账号只突出下一步验证，不提前开放配置和启用', async () => {
     vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount())
     const wrapper = mountView()

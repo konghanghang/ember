@@ -38,7 +38,7 @@ import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard
 import { isConflictError } from '@/utils/api-error'
 import { resolveGroupPolicySyncPresentation } from '@/utils/policy-sync'
 import { formatMediaLibrarySummary } from '@/utils/media-library'
-import { buildP115PlaybackAccountOptions } from '@/utils/p115'
+import { buildP115PlaybackAccountOptions, p115PlaybackLabel } from '@/utils/p115'
 import type {
   CreatePlanGroupRequest,
   EmbyPolicySyncBatchCreated,
@@ -77,9 +77,10 @@ const removedTemplateLibraries = ref<MediaLibraryOption[]>([])
 /** 管理员 115 账号列表，作为播放账号下拉的数据来源。 */
 const p115Accounts = ref<P115Account[]>([])
 /** 正在编辑的分组保存的绑定账号，账号停用后仍据此保留下拉选项。 */
-const editBoundPlaybackAccount = ref<{ id?: string; alias?: string }>({})
+const editBoundPlaybackAccount = ref<{ mode: 'personal' | 'system'; id: string; alias?: string }>({ mode: 'personal', id: '' })
 /** 正在编辑的分组保存时已是未绑定的管理员账号模式，此时不选播放账号也可保存其他字段。 */
-const editAllowsUnboundPlaybackAccount = ref(false)
+const editAllowsUnboundPlaybackAccount = computed(() =>
+  editBoundPlaybackAccount.value.mode === 'system' && !editBoundPlaybackAccount.value.id)
 
 const createForm = ref({
   key: '',
@@ -144,7 +145,8 @@ const groupNameOf = (key?: string) => (key ? groups.value.find(group => group.ke
 /** 列表的 115 播放来源：管理员账号模式显示绑定账号别名，未绑定时明确标出。 */
 const p115PlaybackSourceLabel = (group: ManagedPlanGroup) => {
   if (group.p115PlaybackMode !== 'system') return '用户个人账号'
-  return group.p115PlaybackAccountAlias || '未绑定'
+  const id = group.p115PlaybackAccountId
+  return id ? p115PlaybackLabel(p115Accounts.value, id, group.p115PlaybackAccountAlias || id) : '未绑定'
 }
 
 /** 判断分组是否允许删除；默认分组是系统兜底分组，不能暴露删除入口。 */
@@ -218,11 +220,14 @@ const fetchData = async () => {
   }
 }
 
-/** 拉取管理员 115 账号供播放账号下拉使用；失败时保持空列表，不影响分组列表。 */
+let accountRequestVersion = 0
+/** 弹窗重新打开时只接受最新请求，避免慢响应恢复已停用的选项。 */
 const fetchP115Accounts = async () => {
+  const version = ++accountRequestVersion
+  p115Accounts.value = []
   try {
     const res = await getP115Accounts()
-    p115Accounts.value = res.data ?? []
+    if (version === accountRequestVersion) p115Accounts.value = res.data ?? []
   } catch {
     // request interceptor 已负责错误提示。
   }
@@ -249,8 +254,11 @@ const resetCreateForm = () => {
 
 /** 回填分组配置；零门槛表示未填写，已有正数门槛保持不变。 */
 const openEditDialog = (group: ManagedPlanGroup) => {
-  editBoundPlaybackAccount.value = { id: group.p115PlaybackAccountId, alias: group.p115PlaybackAccountAlias }
-  editAllowsUnboundPlaybackAccount.value = group.p115PlaybackMode === 'system' && !group.p115PlaybackAccountId
+  editBoundPlaybackAccount.value = {
+    mode: group.p115PlaybackMode ?? 'personal',
+    id: group.p115PlaybackAccountId ?? '',
+    alias: group.p115PlaybackAccountAlias,
+  }
   editForm.value = {
     key: group.key,
     name: group.name,
@@ -261,8 +269,8 @@ const openEditDialog = (group: ManagedPlanGroup) => {
     watchRetentionEnabled: group.watchRetentionEnabled ?? false,
     watchRetentionDays: group.watchRetentionDays ?? 30,
     watchRetentionMinMinutes: (group.watchRetentionMinMinutes ?? 0) > 0 ? group.watchRetentionMinMinutes : undefined,
-    p115PlaybackMode: group.p115PlaybackMode ?? 'personal',
-    p115PlaybackAccountId: group.p115PlaybackAccountId ?? '',
+    p115PlaybackMode: editBoundPlaybackAccount.value.mode,
+    p115PlaybackAccountId: editBoundPlaybackAccount.value.id,
     p115TransferHourlyLimit: group.p115TransferHourlyLimit ?? 5,
     p115TransferDailyLimit: group.p115TransferDailyLimit ?? 10
   }
@@ -415,10 +423,15 @@ const handleUpdate = async () => {
     watchRetentionEnabled: editForm.value.watchRetentionEnabled,
     watchRetentionDays: editForm.value.watchRetentionDays,
     watchRetentionMinMinutes: editForm.value.watchRetentionMinMinutes ?? 0,
-    p115PlaybackMode: editForm.value.p115PlaybackMode,
-    ...p115PlaybackAccountPayload(editForm.value.p115PlaybackMode, editForm.value.p115PlaybackAccountId),
     p115TransferHourlyLimit: editForm.value.p115TransferHourlyLimit,
     p115TransferDailyLimit: editForm.value.p115TransferDailyLimit
+  }
+  // 只修改其他字段时，不用打开弹窗时的旧绑定覆盖其他管理员的改绑。
+  const { p115PlaybackMode: mode, p115PlaybackAccountId: id } = editForm.value
+  const original = editBoundPlaybackAccount.value
+  if (mode !== original.mode || (mode === 'system' && id !== original.id)) {
+    payload.p115PlaybackMode = mode
+    if (mode === 'system') payload.p115PlaybackAccountId = id.trim()
   }
 
   updating.value = true
@@ -505,6 +518,10 @@ watch(
     if (batchId) void syncBatches.track(batchId)
   }
 )
+
+watch([dialogVisible, editDialogVisible], ([create, edit]) => {
+  if (create || edit) void fetchP115Accounts()
+})
 
 onMounted(async () => {
   void fetchP115Accounts()

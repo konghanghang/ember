@@ -55,6 +55,7 @@ const statusPresentation: Record<P115AccountStatus, { label: string; className: 
   revoked: { label: '已撤销', className: 'border-gray-200 bg-gray-50 text-gray-600' },
 }
 
+const showUsage = computed(() => Boolean(account.value) || usage.value?.p115PlaybackMode === 'system')
 const isBusy = computed(() => activeAction.value !== null)
 const isValidated = computed(() => account.value?.status === 'active')
 const isConfigured = computed(() => Boolean(
@@ -305,39 +306,8 @@ onMounted(() => {
         </template>
       </EmberEmptyStateCard>
 
-      <div v-else-if="!loading && !account" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
-        <div class="max-w-2xl">
-          <h2 class="text-lg font-semibold text-gray-900">绑定个人账号</h2>
-          <p v-if="props.embedded" class="mt-1 text-sm text-gray-500">
-            Cookie 只在提交时写入，保存后不会回显。
-          </p>
-          <label class="mt-5 block space-y-2 text-sm font-medium text-gray-700">
-            <span>Cookie</span>
-            <el-input
-              v-model="createCookie"
-              type="password"
-              show-password
-              autocomplete="off"
-              placeholder="粘贴完整 Cookie"
-              class="input-ember"
-            />
-          </label>
-          <button
-            type="button"
-            class="btn-ember mt-4 cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-            :disabled="!createCookie.trim() || isBusy"
-            @click="handleCreate"
-          >
-            {{ activeAction === 'create' ? '绑定中' : '绑定账号' }}
-          </button>
-        </div>
-        <div v-if="usage?.p115PlaybackMode === 'system'" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
-          当前套餐使用管理员账号；绑定个人账号不会改变当前播放路由。
-        </div>
-      </div>
-
-      <div v-else-if="account" class="space-y-6">
-        <div class="grid grid-cols-1 gap-3 md:grid-cols-4">
+      <div v-else-if="account || !loading" class="space-y-6">
+        <div v-if="account" class="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div
             v-for="step in [
               { label: '绑定 Cookie', done: true },
@@ -359,12 +329,43 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]">
-          <article class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+        <div class="grid grid-cols-1 gap-5" :class="{ 'xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]': showUsage }">
+          <div v-if="!account" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+            <div class="max-w-2xl">
+              <h2 class="text-lg font-semibold text-gray-900">绑定个人账号</h2>
+              <p v-if="props.embedded" class="mt-1 text-sm text-gray-500">
+                Cookie 只在提交时写入，保存后不会回显。
+              </p>
+              <label class="mt-5 block space-y-2 text-sm font-medium text-gray-700">
+                <span>Cookie</span>
+                <el-input
+                  v-model="createCookie"
+                  type="password"
+                  show-password
+                  autocomplete="off"
+                  placeholder="粘贴完整 Cookie"
+                  class="input-ember"
+                />
+              </label>
+              <button
+                type="button"
+                class="btn-ember mt-4 cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                :disabled="!createCookie.trim() || isBusy"
+                @click="handleCreate"
+              >
+                {{ activeAction === 'create' ? '绑定中' : '绑定账号' }}
+              </button>
+            </div>
+            <div v-if="usage?.p115PlaybackMode === 'system'" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
+              绑定个人账号后，当前套餐仍使用管理员账号播放。
+            </div>
+          </div>
+
+          <article v-else class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
             <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
-                <h2 class="text-lg font-semibold text-gray-900">账号状态</h2>
-                <p class="mt-1 text-sm text-gray-500">{{ playbackModeLabel }}</p>
+                <h2 class="text-lg font-semibold text-gray-900">个人账号状态</h2>
+                <p class="mt-1 text-sm text-gray-500">当前套餐使用{{ playbackModeLabel }}播放</p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <span
@@ -469,19 +470,19 @@ onMounted(() => {
             </div>
           </article>
 
-          <aside class="space-y-5">
+          <aside v-if="showUsage" class="space-y-5">
             <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
               <div class="flex items-center gap-2 text-sm font-semibold text-gray-900">
                 <el-icon class="text-ember"><Setting /></el-icon>
-                播放用量
+                {{ account ? '个人账号播放用量' : '本人播放用量' }}
               </div>
-              <div v-if="account.usageAvailable" class="mt-4 grid grid-cols-3 gap-3 text-center">
+              <div v-if="account?.usageAvailable" class="mt-4 grid grid-cols-3 gap-3 text-center">
                 <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.reservedStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">准备中</div></div>
                 <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.activeStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">播放中</div></div>
                 <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.occupiedStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">总占用</div></div>
               </div>
-              <p v-else class="mt-4 text-sm font-medium text-amber-700">用量不可用</p>
-              <div v-if="usage?.usageAvailable" class="mt-4 border-t border-gray-100 pt-4">
+              <p v-else-if="account || !usage?.usageAvailable" class="mt-4 text-sm font-medium text-amber-700">用量不可用</p>
+              <div v-if="usage?.usageAvailable" class="mt-4" :class="{ 'border-t border-gray-100 pt-4': account }">
                 <div class="grid grid-cols-3 gap-3 text-center">
                   <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userReservedStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">本人准备中</div></div>
                   <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userActiveStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">本人播放中</div></div>
@@ -493,7 +494,7 @@ onMounted(() => {
             <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
               <h2 class="text-sm font-semibold text-gray-900">套餐限制</h2>
               <dl class="mt-4 space-y-3 text-sm">
-                <div class="flex items-center justify-between gap-4"><dt class="text-gray-500">同时播放</dt><dd class="font-medium tabular-nums text-gray-900">{{ account.simultaneousStreamLimit === 0 ? '无有限上限' : `${account.simultaneousStreamLimit ?? '-'} 路` }}</dd></div>
+                <div v-if="account" class="flex items-center justify-between gap-4"><dt class="text-gray-500">同时播放</dt><dd class="font-medium tabular-nums text-gray-900">{{ account.simultaneousStreamLimit === 0 ? '无有限上限' : `${account.simultaneousStreamLimit ?? '-'} 路` }}</dd></div>
                 <div class="flex items-center justify-between gap-4"><dt class="text-gray-500">滚动小时转存</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage?.usageAvailable ? `${usage.transferHourlyUsed ?? 0} / ${usage.transferHourlyLimit}` : '-' }}</dd></div>
                 <div class="flex items-center justify-between gap-4"><dt class="text-gray-500">每日转存</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage?.usageAvailable ? `${usage.transferDailyUsed ?? 0} / ${usage.transferDailyLimit}` : '-' }}</dd></div>
                 <div v-if="usage?.usageAvailable && (usage.transferPending ?? 0) > 0" class="flex items-center justify-between gap-4"><dt class="text-gray-500">转存处理中</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage.transferPending }}</dd></div>
@@ -502,7 +503,7 @@ onMounted(() => {
           </aside>
         </div>
 
-        <article class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+        <article v-if="account" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
           <h2 class="text-lg font-semibold text-gray-900">账号配置</h2>
           <div v-if="isValidated" class="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div>
