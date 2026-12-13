@@ -179,6 +179,11 @@ class _FakeApplication:
             set_my_commands=AsyncMock(),
         )
         self.updater = None
+        self.concurrent_updates = 0
+        self.error_handlers: list = []
+
+    def add_error_handler(self, callback, *args, **kwargs) -> None:
+        self.error_handlers.append(callback)
 
     async def initialize(self) -> None:
         return None
@@ -200,11 +205,20 @@ class _FakeApplication:
 
 
 class _Builder:
+    def __init__(self) -> None:
+        self._concurrent_updates = 0
+
     def token(self, *args, **kwargs):
         return self
 
+    def concurrent_updates(self, value):
+        self._concurrent_updates = value
+        return self
+
     def build(self):
-        return _FakeApplication()
+        application = _FakeApplication()
+        application.concurrent_updates = self._concurrent_updates
+        return application
 
 
 class Application:
@@ -358,6 +372,15 @@ class RankingNotificationEndpointTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 401)
         request.json.assert_not_awaited()
         notify.assert_not_awaited()
+
+
+class TelegramApplicationSetupTestCase(unittest.TestCase):
+    def test_application_processes_updates_concurrently_with_fixed_cap(self) -> None:
+        self.assertEqual(server.TELEGRAM_CONCURRENT_UPDATES, 8)
+        self.assertEqual(server.tg_app.concurrent_updates, 8)
+
+    def test_application_registers_global_error_handler(self) -> None:
+        self.assertEqual(server.tg_app.error_handlers, [server.handle_application_error])
 
 
 class EmbyCompensationAlertEndpointTestCase(unittest.IsolatedAsyncioTestCase):

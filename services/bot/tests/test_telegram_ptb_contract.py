@@ -103,7 +103,15 @@ async def main() -> None:
         await telegram_handler._do_search(message, 1001, "Dune", "multi")
     assert_link_preview_disabled(message.reply_text.call_args.kwargs, "_do_search")
 
-    print("CONTRACT_RESULT=" + json.dumps({"ptb": telegram.__version__, "checked": 7}))
+    # 6. 并发处理上限与全局错误处理函数的注册入口
+    from telegram.ext import Application
+
+    application = Application.builder().token("123456:contract-test-token").concurrent_updates(8).build()
+    assert application.concurrent_updates == 8, application.concurrent_updates
+    application.add_error_handler(telegram_handler.handle_application_error)
+    assert telegram_handler.handle_application_error in application.error_handlers
+
+    print("CONTRACT_RESULT=" + json.dumps({"ptb": telegram.__version__, "checked": 8}))
 
 
 asyncio.run(main())
@@ -143,7 +151,7 @@ class RealTelegramSignatureContractTest(unittest.TestCase):
         )
         self.assertIsNotNone(line, completed.stdout[-2000:])
         result = json.loads(line.removeprefix("CONTRACT_RESULT="))
-        self.assertEqual(result["checked"], 7)
+        self.assertEqual(result["checked"], 8)
 
 
 if __name__ == "__main__":

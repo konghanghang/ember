@@ -1486,5 +1486,70 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
 
 
 
+class ApplicationErrorHandlerTestCase(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def _context(err: Exception | None = None):
+        return SimpleNamespace(error=err or RuntimeError("boom"))
+
+    async def test_callback_query_error_is_answered_with_generic_alert(self) -> None:
+        query = SimpleNamespace(answer=AsyncMock())
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_message=message,
+            effective_user=SimpleNamespace(id=1001),
+            effective_chat=SimpleNamespace(type="private"),
+        )
+
+        with self.assertLogs(telegram_handler.logger, level="ERROR") as logs:
+            await telegram_handler.handle_application_error(update, self._context())
+
+        query.answer.assert_awaited_once_with("操作失败，请稍后重试", show_alert=True)
+        message.reply_text.assert_not_awaited()
+        rendered = " ".join(logs.output)
+        self.assertIn("updateKind=callback_query", rendered)
+        self.assertIn("userId=1001", rendered)
+        self.assertIn("errorType=RuntimeError", rendered)
+
+    async def test_callback_query_answer_failure_is_swallowed(self) -> None:
+        query = SimpleNamespace(answer=AsyncMock(side_effect=RuntimeError("query is too old")))
+        update = SimpleNamespace(
+            callback_query=query,
+            effective_message=None,
+            effective_user=SimpleNamespace(id=1001),
+            effective_chat=SimpleNamespace(type="private"),
+        )
+
+        with self.assertLogs(telegram_handler.logger, level="ERROR"):
+            await telegram_handler.handle_application_error(update, self._context())
+
+        query.answer.assert_awaited_once()
+
+    async def test_private_message_error_gets_generic_reply_and_group_stays_silent(self) -> None:
+        for chat_type, expect_reply in (("private", True), ("supergroup", False)):
+            with self.subTest(chat_type=chat_type):
+                message = SimpleNamespace(reply_text=AsyncMock())
+                update = SimpleNamespace(
+                    callback_query=None,
+                    effective_message=message,
+                    effective_user=SimpleNamespace(id=1002),
+                    effective_chat=SimpleNamespace(type=chat_type),
+                )
+
+                with self.assertLogs(telegram_handler.logger, level="ERROR") as logs:
+                    await telegram_handler.handle_application_error(update, self._context(ValueError("x")))
+
+                if expect_reply:
+                    message.reply_text.assert_awaited_once_with("操作失败，请稍后重试")
+                else:
+                    message.reply_text.assert_not_awaited()
+                self.assertIn("updateKind=message", " ".join(logs.output))
+
+    async def test_error_without_update_only_logs(self) -> None:
+        with self.assertLogs(telegram_handler.logger, level="ERROR") as logs:
+            await telegram_handler.handle_application_error(None, self._context())
+        self.assertIn("updateKind=none", " ".join(logs.output))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -89,6 +89,7 @@ from app.handlers.self_service_handler import (
     handle_stats_callback,
 )
 from app.handlers.telegram_handler import (
+    handle_application_error,
     handle_bind,
     handle_callback,
     handle_count,
@@ -198,7 +199,16 @@ _webhook_registration_state = {
     "lastError": "",
 }
 
-tg_app = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+# polling 模式下同时处理的更新数上限，避免单个慢请求让其他用户的更新排队。
+TELEGRAM_CONCURRENT_UPDATES = 8
+
+tg_app = (
+    Application.builder()
+    .token(TELEGRAM_BOT_TOKEN)
+    .concurrent_updates(TELEGRAM_CONCURRENT_UPDATES)
+    .build()
+)
+tg_app.add_error_handler(handle_application_error)
 
 
 async def handle_update_lifecycle(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

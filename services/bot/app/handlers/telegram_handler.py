@@ -792,6 +792,51 @@ async def send_subscription_result_notification(bot, data: dict) -> None:
         logger.exception("发送订阅结果消息失败 telegramId=%s subscriptionId=%s", telegram_id, data.get("subscriptionId"))
 
 
+GENERIC_HANDLER_ERROR_TEXT = "操作失败，请稍后重试"
+
+
+async def handle_application_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """全局兜底：记录处理函数未捕获的异常，并让触发操作的用户得到失败反馈。
+
+    按钮回调必须应答，否则客户端会一直显示加载；群内消息不回复，避免打扰其他成员。
+    """
+    err = getattr(context, "error", None)
+    query = getattr(update, "callback_query", None)
+    message = getattr(update, "effective_message", None)
+    user = getattr(update, "effective_user", None)
+    chat = getattr(update, "effective_chat", None)
+    if update is None:
+        update_kind = "none"
+    elif query is not None:
+        update_kind = "callback_query"
+    elif message is not None:
+        update_kind = "message"
+    else:
+        update_kind = "other"
+    logger.error(
+        "处理 Telegram 更新失败 updateKind=%s userId=%s chatType=%s errorType=%s",
+        update_kind,
+        getattr(user, "id", None),
+        getattr(chat, "type", None),
+        type(err).__name__,
+        exc_info=err,
+    )
+
+    if query is not None:
+        try:
+            await query.answer(GENERIC_HANDLER_ERROR_TEXT, show_alert=True)
+        except Exception:
+            # 回调可能已应答或已过期，此时无需再处理
+            pass
+        return
+
+    if message is not None and getattr(chat, "type", None) == "private":
+        try:
+            await message.reply_text(GENERIC_HANDLER_ERROR_TEXT)
+        except Exception as reply_err:
+            logger.warning("发送失败提示未成功 userId=%s errorType=%s", getattr(user, "id", None), type(reply_err).__name__)
+
+
 def _classify_telegram_send_error(err: Exception) -> str:
     """将 Telegram 发送异常归类为脱敏错误码，避免暴露原始响应或用户信息。"""
     name = type(err).__name__.lower()
