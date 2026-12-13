@@ -406,7 +406,7 @@
 | UserID | string(25) | user_id | 用户 ID（外键级联删除，联合时间索引） |
 | EntitlementID | string(120) | entitlement_id | 关联权益标识（`<userId>:<planGroup>`） |
 | ReminderType | string(50) | reminder_type | `entitlement_expiring_soon` / `watch_retention_warning` |
-| DedupeKey | string(200) | dedupe_key | 幂等去重键（与 `reminder_type` 组成唯一索引 `uq_telegram_reminder_logs_type_dedupe`） |
+| DedupeKey | string(200) | dedupe_key | 幂等去重键（与 `reminder_type` 组成唯一索引 `uq_telegram_reminder_logs_type_dedupe`）；只有 `sent` 记录阻止再次发送，`failed` 记录在下一轮重试并被新结果覆盖 |
 | Status | string(20) | status | `sent` / `failed` / `skipped` |
 | ErrorCode | *string(80) | error_code | 脱敏错误码（可选） |
 | SentAt | *time.Time | sent_at | 成功发送时间（可选） |

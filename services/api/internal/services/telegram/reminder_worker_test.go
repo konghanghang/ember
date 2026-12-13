@@ -87,8 +87,8 @@ func TestProactiveReminderWorkerExpiryFlowIdempotencyRenewalAndErrors(t *testing
 			return candidates, nil
 		},
 		HasReminderLogFn: func(ctx context.Context, reminderType, dedupeKey string) (bool, error) {
-			_, ok := seenLogs[reminderType+"::"+dedupeKey]
-			return ok, nil
+			entry, ok := seenLogs[reminderType+"::"+dedupeKey]
+			return ok && entry.Status == models.ReminderStatusSent, nil
 		},
 		SaveReminderLogFn: func(ctx context.Context, entry *models.TelegramReminderLog) error {
 			seenLogs[entry.ReminderType+"::"+entry.DedupeKey] = entry
@@ -110,13 +110,16 @@ func TestProactiveReminderWorkerExpiryFlowIdempotencyRenewalAndErrors(t *testing
 		t.Fatalf("unexpected first notification: %+v", notifierStub.expiryCalls[0])
 	}
 
-	// 同一天重复执行应完全幂等跳过
+	// 同一天重复执行：已发送的跳过，发送失败的重试
 	summary2, err := worker.Run(context.Background(), now)
 	if err != nil {
 		t.Fatalf("unexpected error on rerun: %v", err)
 	}
-	if summary2.ExpirySent != 0 || summary2.ExpiryFailed != 0 || summary2.ExpirySkipped != 4 {
-		t.Fatalf("expected all skipped on idempotent rerun, got %+v", summary2)
+	if summary2.ExpirySent != 0 || summary2.ExpiryFailed != 1 || summary2.ExpirySkipped != 3 {
+		t.Fatalf("expected sent skipped and failed retried on rerun, got %+v", summary2)
+	}
+	if len(notifierStub.expiryCalls) != 3 || notifierStub.expiryCalls[2].TelegramID != 2002 {
+		t.Fatalf("expected only the failed reminder to be retried, got %+v", notifierStub.expiryCalls)
 	}
 
 	// 用户续费后 expiresAt 推迟到 2027-01-04，在 2027-01-01 应重新触发新周期提醒
@@ -176,8 +179,8 @@ func TestProactiveReminderWorkerRetentionFlowAndEmbyErrorSkip(t *testing.T) {
 			return candidates, nil
 		},
 		HasReminderLogFn: func(ctx context.Context, reminderType, dedupeKey string) (bool, error) {
-			_, ok := seenLogs[reminderType+"::"+dedupeKey]
-			return ok, nil
+			entry, ok := seenLogs[reminderType+"::"+dedupeKey]
+			return ok && entry.Status == models.ReminderStatusSent, nil
 		},
 		SaveReminderLogFn: func(ctx context.Context, entry *models.TelegramReminderLog) error {
 			seenLogs[entry.ReminderType+"::"+entry.DedupeKey] = entry

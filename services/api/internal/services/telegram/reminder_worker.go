@@ -458,6 +458,7 @@ func (w *ProactiveReminderWorker) loadRetentionCandidates(ctx context.Context) (
 	return rows, err
 }
 
+// hasReminderLog 判断该去重键是否已成功发送；失败记录不算，留给下一轮重试。
 func (w *ProactiveReminderWorker) hasReminderLog(ctx context.Context, reminderType, dedupeKey string) (bool, error) {
 	if w.HasReminderLogFn != nil {
 		return w.HasReminderLogFn(ctx, reminderType, dedupeKey)
@@ -468,11 +469,12 @@ func (w *ProactiveReminderWorker) hasReminderLog(ctx context.Context, reminderTy
 	var count int64
 	err := w.DB.WithContext(ctx).
 		Model(&models.TelegramReminderLog{}).
-		Where("reminder_type = ? AND dedupe_key = ?", reminderType, dedupeKey).
+		Where("reminder_type = ? AND dedupe_key = ? AND status = ?", reminderType, dedupeKey, models.ReminderStatusSent).
 		Count(&count).Error
 	return count > 0, err
 }
 
+// saveReminderLog 按去重键写入发送结果，同键已有记录时以本次结果覆盖。
 func (w *ProactiveReminderWorker) saveReminderLog(ctx context.Context, entry *models.TelegramReminderLog) error {
 	if w.SaveReminderLogFn != nil {
 		return w.SaveReminderLogFn(ctx, entry)
@@ -483,7 +485,7 @@ func (w *ProactiveReminderWorker) saveReminderLog(ctx context.Context, entry *mo
 	return w.DB.WithContext(ctx).
 		Clauses(clause.OnConflict{
 			Columns:   []clause.Column{{Name: "reminder_type"}, {Name: "dedupe_key"}},
-			DoNothing: true,
+			DoUpdates: clause.AssignmentColumns([]string{"status", "error_code", "sent_at"}),
 		}).
 		Create(entry).Error
 }
