@@ -1,6 +1,7 @@
 package playback
 
 import (
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -38,7 +39,7 @@ type PlaybackRankingService struct {
 }
 
 type rankingNotifier interface {
-	NotifyRanking(data notifierint.RankingNotification)
+	NotifyRanking(ctx context.Context, data notifierint.RankingNotification)
 }
 
 type RankingResultItem struct {
@@ -800,7 +801,7 @@ func (s *PlaybackRankingService) GenerateRanking(period models.RankingPeriod, st
 
 	rankingPayload := buildRankingNotificationPayload(res)
 	if s.notifier != nil {
-		runAsync("playback.notifyRanking", func() { s.notifier.NotifyRanking(rankingPayload) })
+		runAsync("playback.notifyRanking", func() { s.notifier.NotifyRanking(context.TODO(), rankingPayload) })
 	}
 
 	return nil

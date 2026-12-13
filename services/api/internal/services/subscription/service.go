@@ -615,7 +615,7 @@ func (s *SubscriptionService) notifyNewSubscription(subscriptionID, userID strin
 		Note:       req.Note,
 	}
 
-	deliveries, err := s.notifier.NotifyNewSubscriptionWithDeliveries(payload)
+	deliveries, err := s.notifier.NotifyNewSubscriptionWithDeliveries(context.TODO(), payload)
 	if err != nil {
 		log.Printf("[Subscription] 管理员审批通知发送失败 subscriptionId=%s err=%v", subscriptionID, err)
 		return
@@ -1807,7 +1807,7 @@ func (s *SubscriptionService) notifyApproved(subscription models.Subscription) {
 	if !ok || user.TelegramID == nil {
 		return
 	}
-	s.notifier.NotifySubscriptionApproved(notifierint.SubscriptionResultNotification{
+	s.notifier.NotifySubscriptionApproved(context.TODO(), notifierint.SubscriptionResultNotification{
 		TelegramID:     *user.TelegramID,
 		SubscriptionID: subscription.ID,
 		UserName:       user.Username,
@@ -1833,7 +1833,7 @@ func (s *SubscriptionService) notifyAutoApprovedToAdmins(
 		return
 	}
 
-	s.notifier.NotifySubscriptionAutoApproved(notifierint.SubscriptionAutoApprovedNotification{
+	s.notifier.NotifySubscriptionAutoApproved(context.TODO(), notifierint.SubscriptionAutoApprovedNotification{
 		ID:                  subscription.ID,
 		UserName:            userName,
 		Type:                string(subscription.Type),
@@ -1858,7 +1858,7 @@ func (s *SubscriptionService) notifyRejected(subscription models.Subscription) {
 	if !ok || user.TelegramID == nil {
 		return
 	}
-	s.notifier.NotifySubscriptionRejected(notifierint.SubscriptionResultNotification{
+	s.notifier.NotifySubscriptionRejected(context.TODO(), notifierint.SubscriptionResultNotification{
 		TelegramID:     *user.TelegramID,
 		SubscriptionID: subscription.ID,
 		UserName:       user.Username,
@@ -1921,7 +1921,7 @@ func (s *SubscriptionService) syncAdminNotifications(subscription models.Subscri
 		return
 	}
 
-	results, err := s.notifier.SyncSubscriptionAdminMessages(notifierint.SubscriptionAdminSyncRequest{
+	results, err := s.notifier.SyncSubscriptionAdminMessages(context.TODO(), notifierint.SubscriptionAdminSyncRequest{
 		SubscriptionID: subscription.ID,
 		UserName:       userName,
 		Type:           string(subscription.Type),
@@ -1975,7 +1975,7 @@ func (s *SubscriptionService) notifyIngested(subscription models.Subscription) {
 	if !ok || user.TelegramID == nil {
 		return
 	}
-	s.notifier.NotifySubscriptionIngested(notifierint.SubscriptionResultNotification{
+	s.notifier.NotifySubscriptionIngested(context.TODO(), notifierint.SubscriptionResultNotification{
 		TelegramID:     *user.TelegramID,
 		SubscriptionID: subscription.ID,
 		UserName:       user.Username,

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"github.com/konghang/ember/backend/internal/async"
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/models"
@@ -18,7 +19,7 @@ func (s *AuthService) notifyNewRegistration(user models.User, mode string) {
 			expiresAt = &formatted
 		}
 
-		s.notifier.NotifyNewRegistration(notifierint.RegistrationNotification{
+		s.notifier.NotifyNewRegistration(context.TODO(), notifierint.RegistrationNotification{
 			ID:               user.ID,
 			UserName:         user.Username,
 			Email:            user.Email,

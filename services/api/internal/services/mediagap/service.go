@@ -428,7 +428,7 @@ func (s *Service) notifyNewGapSummary(ctx context.Context, result *ScanResult) {
 		return
 	}
 	async.SafeGo("media_gap.notifySummary", func() {
-		notifierint.GetSharedBotNotifier().NotifyMediaGapSummary(payload)
+		notifierint.GetSharedBotNotifier().NotifyMediaGapSummary(ctx, payload)
 	})
 }
 

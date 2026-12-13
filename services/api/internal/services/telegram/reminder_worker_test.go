@@ -34,7 +34,7 @@ type stubReminderNotifier struct {
 	retentionFn    func(notifierint.RetentionReminderNotification) (*notifierint.ReminderDeliveryResult, error)
 }
 
-func (s *stubReminderNotifier) NotifyExpiryReminder(data notifierint.ExpiryReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
+func (s *stubReminderNotifier) NotifyExpiryReminder(_ context.Context, data notifierint.ExpiryReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
 	s.expiryCalls = append(s.expiryCalls, data)
 	if s.expiryFn != nil {
 		return s.expiryFn(data)
@@ -42,7 +42,7 @@ func (s *stubReminderNotifier) NotifyExpiryReminder(data notifierint.ExpiryRemin
 	return &notifierint.ReminderDeliveryResult{OK: true, Sent: true}, nil
 }
 
-func (s *stubReminderNotifier) NotifyRetentionReminder(data notifierint.RetentionReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
+func (s *stubReminderNotifier) NotifyRetentionReminder(_ context.Context, data notifierint.RetentionReminderNotification) (*notifierint.ReminderDeliveryResult, error) {
 	s.retentionCalls = append(s.retentionCalls, data)
 	if s.retentionFn != nil {
 		return s.retentionFn(data)

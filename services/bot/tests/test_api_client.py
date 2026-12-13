@@ -16,6 +16,7 @@ os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-token")
 os.environ.setdefault("INTERNAL_API_SECRET", "0123456789abcdef0123456789abcdef")
 os.environ.setdefault("TELEGRAM_UPDATE_MODE", "polling")
 
+from app import trace
 from app.clients import api_client
 
 
@@ -72,6 +73,60 @@ class ApiClientRetryTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(response)
         self.assertEqual(response.status_code, 503)
         self.assertEqual(client.request.await_count, 1)
+
+    async def test_request_sends_current_trace_id_and_keeps_caller_headers(self) -> None:
+        request = httpx.Request("POST", "https://example.com")
+        client = _StubClient([httpx.Response(200, request=request, json={"ok": True})])
+        caller_headers = {"X-Internal-Secret": "fixture-secret"}
+        trace.set_trace_id("0123456789abcdef")
+
+        with patch.object(api_client, "_client", client):
+            await api_client._request(
+                "test_endpoint",
+                "POST",
+                "https://example.com",
+                timeout=5.0,
+                headers=caller_headers,
+            )
+
+        self.assertEqual(
+            client.request.await_args.kwargs["headers"],
+            {"X-Internal-Secret": "fixture-secret", "X-Request-Id": "0123456789abcdef"},
+        )
+        self.assertEqual(caller_headers, {"X-Internal-Secret": "fixture-secret"})
+
+    async def test_request_keeps_trace_header_passed_by_caller(self) -> None:
+        request = httpx.Request("POST", "https://example.com")
+        client = _StubClient([httpx.Response(200, request=request, json={"ok": True})])
+        trace.set_trace_id("0123456789abcdef")
+
+        with patch.object(api_client, "_client", client):
+            await api_client._request(
+                "test_endpoint",
+                "POST",
+                "https://example.com",
+                timeout=5.0,
+                headers={"x-request-id": "caller-value"},
+            )
+
+        self.assertEqual(client.request.await_args.kwargs["headers"], {"x-request-id": "caller-value"})
+
+    async def test_request_omits_trace_header_without_trace_id(self) -> None:
+        request = httpx.Request("POST", "https://example.com")
+        client = _StubClient([httpx.Response(200, request=request, json={"ok": True})])
+        caller_headers = {"X-Internal-Secret": "fixture-secret"}
+        self.assertIsNone(trace.get_trace_id())
+
+        with patch.object(api_client, "_client", client):
+            await api_client._request(
+                "test_endpoint",
+                "POST",
+                "https://example.com",
+                timeout=5.0,
+                headers=caller_headers,
+            )
+
+        self.assertEqual(client.request.await_args.kwargs["headers"], {"X-Internal-Secret": "fixture-secret"})
 
     async def test_renew_polling_lock_separates_lost_from_unavailable(self) -> None:
         request = httpx.Request("POST", "http://api/internal")

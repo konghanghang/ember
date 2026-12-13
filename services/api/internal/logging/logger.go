@@ -273,23 +273,25 @@ func GinAccessLogger() gin.HandlerFunc {
 			path = "unmatched"
 		}
 		method := ""
+		var requestCtx context.Context
 		if ctx.Request != nil {
 			method = boundedLogText(ctx.Request.Method, 32)
+			requestCtx = ctx.Request.Context()
 		}
 		if (path == "/" || path == "/health") && statusCode < http.StatusBadRequest {
 			return
 		}
 		if statusCode >= http.StatusBadRequest {
-			Infof("[API] level=info code=request_failed method=%s path=%q statusCode=%d durationMs=%d",
+			InfoCtx(requestCtx, "[API] level=info code=request_failed method=%s path=%q statusCode=%d durationMs=%d",
 				method, path, statusCode, duration.Milliseconds())
 			return
 		}
 		if duration >= apiSlowRequestThreshold {
-			Infof("[API] level=info code=request_slow method=%s path=%q statusCode=%d durationMs=%d",
+			InfoCtx(requestCtx, "[API] level=info code=request_slow method=%s path=%q statusCode=%d durationMs=%d",
 				method, path, statusCode, duration.Milliseconds())
 			return
 		}
-		Debugf("[API] level=debug code=request_completed method=%s path=%q statusCode=%d durationMs=%d",
+		DebugCtx(requestCtx, "[API] level=debug code=request_completed method=%s path=%q statusCode=%d durationMs=%d",
 			method, path, statusCode, duration.Milliseconds())
 	}
 }

@@ -43,7 +43,7 @@ func registerP115CleanupCron(c *cron.Cron, location *time.Location) io.Closer {
 
 	closers := multiCloser{leaseCloser, alertCloser}
 	if _, err := c.AddFunc(p115CleanupSchedule, func() {
-		ctx, cancel := context.WithTimeout(context.Background(), p115CleanupTimeout)
+		ctx, cancel := context.WithTimeout(newCronRunContext(), p115CleanupTimeout)
 		defer cancel()
 		cleanup.Run(ctx)
 	}); err != nil {

@@ -68,7 +68,7 @@ func NewEmbyCompensation(embyService *embyint.EmbyService) *EmbyCompensation {
 		updateOpFailure: updateFailedEmbyAsyncOpFailure,
 		deleteOp:        deleteFailedEmbyAsyncOp,
 		notifyExhausted: func(data notifierint.EmbyCompensationAlertNotification) {
-			notifierint.GetSharedBotNotifier().NotifyEmbyCompensationExhausted(data)
+			notifierint.GetSharedBotNotifier().NotifyEmbyCompensationExhausted(context.TODO(), data)
 		},
 		location: configpkg.LoadConfiguredTimezone,
 	}

@@ -247,6 +247,19 @@ curl http://localhost:8000/health
 
 先对照 [部署环境与配置](./deployment-environment.md) 和 [配置参考](../reference/configuration-reference.md) 补齐再说。
 
+## 按 traceId 串联日志
+
+API 每个响应的 `X-Request-Id` 头就是该请求的 traceId。拿到用户或前端报错时的这个值后，可以在 API 与 Bot 日志里检索同一条链路：
+
+```bash
+docker compose logs ember-api ember-bot | grep 'traceId=<id>'
+```
+
+- API 只有已迁移到上下文日志接口的位置带 `traceId`，其余业务日志仍需结合时间与用户 ID 定位；迁移进度见 [日志链路 traceId 方案](../plan/architecture/request-trace-id.md)
+- 请求 panic 时先按 traceId 找到 `code=request_panic` 一行，再看同一时刻 gin 输出的 panic 堆栈
+- Bot 日志的 `traceId=-` 表示这条日志不属于任何 update 或 HTTP 请求
+- Playback Gateway 不使用 traceId，继续按它自己的 `requestId` 排查
+
 ## 恢复动作
 
 ### 只重启单个服务

@@ -1416,7 +1416,7 @@ func (s *PaymentService) fulfillPayment(sessionID, paymentIntentID string, event
 		if s.notifier == nil || !s.notifier.IsConfigured() {
 			return
 		}
-		s.notifier.NotifyPaymentSuccess(paymentPayload)
+		s.notifier.NotifyPaymentSuccess(context.TODO(), paymentPayload)
 	})
 
 	return nil

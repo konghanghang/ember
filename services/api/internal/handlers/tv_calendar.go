@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 	mediagappkg "github.com/konghang/ember/backend/internal/services/mediagap"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	tvcalendarpkg "github.com/konghang/ember/backend/internal/services/tvcalendar"
@@ -234,47 +235,47 @@ func (h *TVCalendarHandler) Refresh(c *gin.Context) {
 }
 
 func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
-	requestID := strings.TrimSpace(c.GetHeader("X-Request-Id"))
+	traceID := logpkg.TraceID(c.Request.Context())
 	remoteIP := strings.TrimSpace(c.ClientIP())
 	configuredToken := resolveEmbyWebhookToken()
 	if configuredToken == "" {
-		log.Printf("[TV Calendar] Emby webhook 拒绝：token 未配置 requestId=%s remoteIP=%s", requestID, remoteIP)
+		log.Printf("[TV Calendar] Emby webhook 拒绝：token 未配置 traceId=%s remoteIP=%s", traceID, remoteIP)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Webhook token 未配置"})
 		return
 	}
 
 	reqToken := strings.TrimSpace(c.Query("token"))
 	if subtle.ConstantTimeCompare([]byte(reqToken), []byte(configuredToken)) != 1 {
-		log.Printf("[TV Calendar] Emby webhook 拒绝：token 无效 requestId=%s remoteIP=%s tokenProvided=%t tokenLength=%d", requestID, remoteIP, reqToken != "", len(reqToken))
+		log.Printf("[TV Calendar] Emby webhook 拒绝：token 无效 traceId=%s remoteIP=%s tokenProvided=%t tokenLength=%d", traceID, remoteIP, reqToken != "", len(reqToken))
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Webhook token 无效"})
 		return
 	}
 
 	body, err := io.ReadAll(c.Request.Body)
 	if err != nil {
-		log.Printf("[TV Calendar] Emby webhook 读取请求体失败 requestId=%s remoteIP=%s err=%v", requestID, remoteIP, err)
+		log.Printf("[TV Calendar] Emby webhook 读取请求体失败 traceId=%s remoteIP=%s err=%v", traceID, remoteIP, err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "读取请求体失败"})
 		return
 	}
 
 	var payload map[string]interface{}
 	if err := json.Unmarshal(body, &payload); err != nil {
-		log.Printf("[TV Calendar] Emby webhook JSON 解析失败 requestId=%s remoteIP=%s bodyBytes=%d err=%v", requestID, remoteIP, len(body), err)
+		log.Printf("[TV Calendar] Emby webhook JSON 解析失败 traceId=%s remoteIP=%s bodyBytes=%d err=%v", traceID, remoteIP, len(body), err)
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求体格式错误"})
 		return
 	}
 
 	eventName := strings.ToLower(extractString(payload, "Event", "event", "NotificationType", "notificationType"))
-	log.Printf("[TV Calendar] Emby webhook 收到通知 requestId=%s remoteIP=%s event=%q bodyBytes=%d", requestID, remoteIP, eventName, len(body))
+	log.Printf("[TV Calendar] Emby webhook 收到通知 traceId=%s remoteIP=%s event=%q bodyBytes=%d", traceID, remoteIP, eventName, len(body))
 	if eventName != "library.new" && eventName != "item.added" {
-		log.Printf("[TV Calendar] Emby webhook 忽略：非入库事件 requestId=%s remoteIP=%s event=%q", requestID, remoteIP, eventName)
+		log.Printf("[TV Calendar] Emby webhook 忽略：非入库事件 traceId=%s remoteIP=%s event=%q", traceID, remoteIP, eventName)
 		c.JSON(http.StatusOK, gin.H{"success": true, "ignored": true})
 		return
 	}
 
 	item := extractMap(payload, "Item", "item")
 	if len(item) == 0 {
-		log.Printf("[TV Calendar] Emby webhook 忽略：缺少 Item 节点 requestId=%s remoteIP=%s event=%q", requestID, remoteIP, eventName)
+		log.Printf("[TV Calendar] Emby webhook 忽略：缺少 Item 节点 traceId=%s remoteIP=%s event=%q", traceID, remoteIP, eventName)
 		c.JSON(http.StatusOK, gin.H{"success": true, "ignored": true})
 		return
 	}
@@ -292,8 +293,8 @@ func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
 	physical := hasPhysicalMedia(item)
 
 	log.Printf(
-		"[TV Calendar] Emby webhook 条目详情 requestId=%s event=%q itemId=%q itemType=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d locationType=%q isMissing=%t hasPhysical=%t path=%q",
-		requestID,
+		"[TV Calendar] Emby webhook 条目详情 traceId=%s event=%q itemId=%q itemType=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d locationType=%q isMissing=%t hasPhysical=%t path=%q",
+		traceID,
 		eventName,
 		embyItemID,
 		itemType,
@@ -308,7 +309,7 @@ func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
 		itemPath,
 	)
 	if !physical {
-		log.Printf("[TV Calendar] Emby webhook 忽略：条目没有物理媒体 requestId=%s itemId=%q itemName=%q locationType=%q isMissing=%t path=%q", requestID, embyItemID, itemName, locationType, isMissing, itemPath)
+		log.Printf("[TV Calendar] Emby webhook 忽略：条目没有物理媒体 traceId=%s itemId=%q itemName=%q locationType=%q isMissing=%t path=%q", traceID, embyItemID, itemName, locationType, isMissing, itemPath)
 		c.JSON(http.StatusOK, gin.H{"success": true, "ignored": true})
 		return
 	}
@@ -324,11 +325,11 @@ func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
 			ItemName:   itemName,
 		})
 		if err != nil {
-			log.Printf("[Subscription] Emby webhook 电影入库回写失败 requestId=%s itemId=%q itemName=%q tmdbId=%q err=%v", requestID, embyItemID, itemName, tmdbID, err)
+			log.Printf("[Subscription] Emby webhook 电影入库回写失败 traceId=%s itemId=%q itemName=%q tmdbId=%q err=%v", traceID, embyItemID, itemName, tmdbID, err)
 			httpx.InternalError(c, err)
 			return
 		}
-		log.Printf("[Subscription] Emby webhook 电影处理完成 requestId=%s itemId=%q itemName=%q tmdbId=%q updated=%t updatedCount=%d", requestID, embyItemID, itemName, tmdbID, subscriptionCount > 0, subscriptionCount)
+		log.Printf("[Subscription] Emby webhook 电影处理完成 traceId=%s itemId=%q itemName=%q tmdbId=%q updated=%t updatedCount=%d", traceID, embyItemID, itemName, tmdbID, subscriptionCount > 0, subscriptionCount)
 		c.JSON(http.StatusOK, gin.H{
 			"success":             true,
 			"subscriptionUpdated": subscriptionCount > 0,
@@ -348,19 +349,19 @@ func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
 			ItemName:   itemName,
 		})
 		if err != nil {
-			log.Printf("[Subscription] Emby webhook 剧集入库回写失败 requestId=%s itemId=%q itemName=%q tmdbId=%q season=%d episode=%d err=%v", requestID, embyItemID, itemName, tmdbID, season, episode, err)
+			log.Printf("[Subscription] Emby webhook 剧集入库回写失败 traceId=%s itemId=%q itemName=%q tmdbId=%q season=%d episode=%d err=%v", traceID, embyItemID, itemName, tmdbID, season, episode, err)
 			httpx.InternalError(c, err)
 			return
 		}
 		subscriptionUpdatedCount = subscriptionCount
 	default:
-		log.Printf("[TV Calendar] Emby webhook 忽略：条目类型不支持 requestId=%s itemId=%q itemType=%q itemName=%q", requestID, embyItemID, itemType, itemName)
+		log.Printf("[TV Calendar] Emby webhook 忽略：条目类型不支持 traceId=%s itemId=%q itemType=%q itemName=%q", traceID, embyItemID, itemType, itemName)
 		c.JSON(http.StatusOK, gin.H{"success": true, "ignored": true})
 		return
 	}
 
 	if season <= 0 || episode <= 0 {
-		log.Printf("[TV Calendar] Emby webhook 忽略：季集号无效 requestId=%s itemId=%q itemName=%q season=%d episode=%d", requestID, embyItemID, itemName, season, episode)
+		log.Printf("[TV Calendar] Emby webhook 忽略：季集号无效 traceId=%s itemId=%q itemName=%q season=%d episode=%d", traceID, embyItemID, itemName, season, episode)
 		c.JSON(http.StatusOK, gin.H{
 			"success":             true,
 			"ignored":             true,
@@ -382,7 +383,7 @@ func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
 		ItemName:   itemName,
 	})
 	if err != nil {
-		log.Printf("[MediaGap] Emby webhook 缺集核销失败 requestId=%s itemId=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d err=%v", requestID, embyItemID, itemName, tmdbID, seriesID, season, episode, err)
+		log.Printf("[MediaGap] Emby webhook 缺集核销失败 traceId=%s itemId=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d err=%v", traceID, embyItemID, itemName, tmdbID, seriesID, season, episode, err)
 		httpx.InternalError(c, err)
 		return
 	}
@@ -390,12 +391,12 @@ func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
 
 	updatedCount, err := h.service.MarkEpisodeReadyByWebhook(c.Request.Context(), tmdbID, seriesID, season, episode, embyItemID)
 	if err != nil {
-		log.Printf("[TV Calendar] Emby webhook 更新失败 requestId=%s event=%q itemId=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d err=%v", requestID, eventName, embyItemID, itemName, tmdbID, seriesID, season, episode, err)
+		log.Printf("[TV Calendar] Emby webhook 更新失败 traceId=%s event=%q itemId=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d err=%v", traceID, eventName, embyItemID, itemName, tmdbID, seriesID, season, episode, err)
 		httpx.InternalError(c, err)
 		return
 	}
 
-	log.Printf("[TV Calendar] Emby webhook 更新完成 requestId=%s event=%q itemId=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d updated=%t updatedCount=%d subscriptionUpdated=%t subscriptionCount=%d mediaGapUpdated=%t mediaGapCount=%d", requestID, eventName, embyItemID, itemName, tmdbID, seriesID, season, episode, updatedCount > 0, updatedCount, subscriptionUpdatedCount > 0, subscriptionUpdatedCount, mediaGapUpdatedCount > 0, mediaGapUpdatedCount)
+	log.Printf("[TV Calendar] Emby webhook 更新完成 traceId=%s event=%q itemId=%q itemName=%q tmdbId=%q seriesId=%q season=%d episode=%d updated=%t updatedCount=%d subscriptionUpdated=%t subscriptionCount=%d mediaGapUpdated=%t mediaGapCount=%d", traceID, eventName, embyItemID, itemName, tmdbID, seriesID, season, episode, updatedCount > 0, updatedCount, subscriptionUpdatedCount > 0, subscriptionUpdatedCount, mediaGapUpdatedCount > 0, mediaGapUpdatedCount)
 
 	c.JSON(http.StatusOK, gin.H{
 		"success":             true,

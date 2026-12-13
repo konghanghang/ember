@@ -24,7 +24,7 @@ type fakeDeps struct {
 func newTestDispatcher(deps *fakeDeps) *Dispatcher {
 	location, _ := time.LoadLocation("Asia/Shanghai")
 	return &Dispatcher{
-		send: func(n notifier.P115AccountAlertNotification) { deps.sent = append(deps.sent, n) },
+		send: func(_ context.Context, n notifier.P115AccountAlertNotification) { deps.sent = append(deps.sent, n) },
 		ownerTelegramID: func(_ context.Context, userID string) (int64, bool, error) {
 			if deps.lookupErr != nil {
 				return 0, false, deps.lookupErr
@@ -139,7 +139,7 @@ func TestAccountStatusChangedReturnsImmediately(t *testing.T) {
 	block := make(chan struct{})
 	done := make(chan struct{})
 	d := &Dispatcher{
-		send:            func(notifier.P115AccountAlertNotification) { <-block; close(done) },
+		send:            func(context.Context, notifier.P115AccountAlertNotification) { <-block; close(done) },
 		ownerTelegramID: func(context.Context, string) (int64, bool, error) { return 0, false, nil },
 		claim:           func(context.Context, string, time.Duration) (bool, error) { return true, nil },
 		location:        func() *time.Location { return time.UTC },

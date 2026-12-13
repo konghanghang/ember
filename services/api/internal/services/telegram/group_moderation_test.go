@@ -70,22 +70,22 @@ type stubModerationNotifier struct {
 	unbanErr     error
 }
 
-func (n *stubModerationNotifier) NotifyGroupVerifyPass(data notifier.GroupVerifyPassRequest) error {
+func (n *stubModerationNotifier) NotifyGroupVerifyPass(_ context.Context, data notifier.GroupVerifyPassRequest) error {
 	n.passCalls = append(n.passCalls, data)
 	return n.passErr
 }
 
-func (n *stubModerationNotifier) NotifyGroupVerifyExpire(data notifier.GroupVerifyExpireRequest) error {
+func (n *stubModerationNotifier) NotifyGroupVerifyExpire(_ context.Context, data notifier.GroupVerifyExpireRequest) error {
 	n.expireCalls = append(n.expireCalls, data)
 	return n.expireErr
 }
 
-func (n *stubModerationNotifier) NotifyGroupBanUnban(data notifier.GroupBanUnbanRequest) error {
+func (n *stubModerationNotifier) NotifyGroupBanUnban(_ context.Context, data notifier.GroupBanUnbanRequest) error {
 	n.unbanCalls = append(n.unbanCalls, data)
 	return n.unbanErr
 }
 
-func (n *stubModerationNotifier) NotifyKeywordRulesRefresh() {
+func (n *stubModerationNotifier) NotifyKeywordRulesRefresh(_ context.Context) {
 	n.refreshCount++
 }
 

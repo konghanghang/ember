@@ -36,6 +36,7 @@ from telegram.ext import (
     filters,
 )
 
+from app import trace
 from app.clients import api_client
 from app.config import (
     BOT_PORT,
@@ -158,17 +159,18 @@ def configure_logging() -> bool:
 
     level, level_name, invalid = resolve_log_level(os.getenv("LOG_LEVEL"))
 
-    formatter = logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
-    stream_handler = logging.StreamHandler(sys.stdout)
-    stream_handler.setFormatter(formatter)
+    log_format = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+    stream_handler = trace.attach_trace_logging(logging.StreamHandler(sys.stdout), log_format)
 
-    file_handler = TimedRotatingFileHandler(
-        LOG_FILE,
-        when="midnight",
-        backupCount=14,
-        encoding="utf-8",
+    file_handler = trace.attach_trace_logging(
+        TimedRotatingFileHandler(
+            LOG_FILE,
+            when="midnight",
+            backupCount=14,
+            encoding="utf-8",
+        ),
+        log_format,
     )
-    file_handler.setFormatter(formatter)
 
     logging.basicConfig(
         level=level,
@@ -212,6 +214,15 @@ tg_app.add_error_handler(handle_application_error)
 
 
 async def handle_update_lifecycle(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """每个 update 最先执行的入口：确定本次处理的 traceId，再触发群菜单同步。
+
+    webhook 下沿用 HTTP 中间件为该请求设置的值，访问日志与处理日志共用一个 traceId；
+    polling 下每个 update 都生成新值，不依赖 update 是否在独立任务中处理。
+    """
+    if TELEGRAM_UPDATE_MODE == TELEGRAM_UPDATE_MODE_WEBHOOK:
+        trace.ensure_trace_id()
+    else:
+        trace.start_trace()
     await schedule_group_menu_sync(context.bot, update)
 
 
@@ -459,7 +470,8 @@ async def sync_bot_commands() -> None:
 
 def _verify_internal_secret(request: Request) -> JSONResponse | None:
     secret = request.headers.get("X-Internal-Secret", "")
-    if compare_digest(secret, INTERNAL_API_SECRET):
+    # HTTP 头里的非 ASCII 字节会按 latin-1 解码，compare_digest 对非 ASCII str 会抛 TypeError
+    if secret.isascii() and compare_digest(secret, INTERNAL_API_SECRET):
         return None
     return JSONResponse(status_code=401, content={"error": "unauthorized"})
 
@@ -532,6 +544,9 @@ app = FastAPI(lifespan=lifespan)
 async def log_http_request(request: Request, call_next):
     """Log only a route template and bounded result metadata, never raw query."""
     started_at = time.monotonic()
+    # 每个请求开启一条链路：只有带正确内部密钥的请求才采用其 X-Request-Id，其余一律生成
+    trusted = bool(INTERNAL_API_SECRET) and _verify_internal_secret(request) is None
+    trace.start_trace(request.headers.get(trace.TRACE_HEADER) if trusted else None)
     response = await call_next(request)
     if request.url.path == "/health":
         return response

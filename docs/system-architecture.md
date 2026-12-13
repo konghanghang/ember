@@ -608,7 +608,8 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 
 - 进程内通过 `GetSharedBotNotifier()` 复用单例，避免每次通知都重建客户端与配置解析
 - `BOT_NOTIFY_URL` 读取带 30 秒刷新节流；`Reload()` 可强制刷新配置缓存
-- 发送日志统一包含 `endpoint / event / payloadSize / requestId / latency`，便于串联 API → Bot 通知失败链路
+- 发送日志统一包含 `endpoint / event / payloadSize / requestId / latency`；`requestId`（`bot-notify-N`）区分同一进程内的逐次发送，行末的 `traceId` 用于串联 API → Bot 通知链路
+- 所有通知方法的首参是 `ctx`，只用于携带 traceId：请求头 `X-Request-Id` 发送上下文中的 traceId，上下文没有时生成一个；通知请求不随 `ctx` 取消
 - 排行通知使用独立的结果解析：日志关联 `batchId / period`，只有 Bot 显式返回 `ok: true, sent: true` 才记录已发送；Bot 未配置或无接收目标明确跳过。HTTP / 网络错误、超时和无效 / 旧响应记录结果未确认，不输出异常原文、URL 或响应体，也不重试或写入投递表；其余通知行为保持不变
 
 **通知类型**：
@@ -1006,6 +1007,18 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - 返回格式约定以 [docs/reference/api-response-standard.md](./reference/api-response-standard.md) 为准
 - 完整路径清单和分组用途统一维护在 [docs/reference/api-endpoint-catalog.md](./reference/api-endpoint-catalog.md)
 
+### 6.3 日志链路 traceId
+
+API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，按批次迁移，进度见 [日志链路 traceId 方案](./plan/architecture/request-trace-id.md)。Playback Gateway 沿用自己的进程内 `requestId`，不接入。
+
+- **产生**：API 全局中间件为每个请求生成 16 位小写十六进制 traceId，写入请求上下文，并在所有响应（含错误与 panic 后的 500）的 `X-Request-Id` 头返回。请求自带的 `X-Request-Id` 一律不采用
+- **跨服务**：只有通过 `InternalAuth` 的 Internal API 请求才采用调用方传入的 `X-Request-Id`（需匹配 `^[A-Za-z0-9._-]{1,64}$`，否则沿用已生成的值）；API 回调 Bot 时由 BotNotifier 发送当前 traceId
+- **日志格式**：`logging.InfoCtx` / `DebugCtx` 在日志首行末尾追加 ` traceId=<id>`，上下文没有 traceId 时不追加；尚未迁移的 `log.Printf` 调用不带该字段
+- **访问日志与 panic**：三类访问日志（失败 / 慢请求 / Debug）都带 traceId；panic 时 gin 原有记录不变，另有一行 `code=request_panic` 带 traceId，用于定位到该 panic 记录
+- **异步任务**：`async.SafeGoCtx` 派生的 goroutine 继承 traceId，不继承请求的取消与超时
+- **定时任务**：每次触发生成独立的 traceId，随 `ctx` 传给下层
+- **防回退**：`internal/logging/usage_check_test.go` 禁止待迁移名单之外的目录新增不带上下文的日志调用
+
 ---
 
 ## 7. 认证与授权
@@ -1076,6 +1089,7 @@ Telegram 账号绑定与 Bot 自助能力服务。
 
 - `polling` 模式启动前会通过 Internal API 申请 `bot_runtime_locks(name='telegram_polling')` 租约锁，避免多副本重复消费
 - `webhook` 模式注册失败达到最大重试次数后，`GET /health` 返回 `degraded`
+- Bot 全部日志行末带 `traceId=<id>`（没有时为 `-`）：每个 Telegram update 与每个 HTTP 请求各有一个 traceId，调用 Internal API 时经 `X-Request-Id` 传给 API；只有带正确内部密钥的 `/notify/*`、`/internal/*` 请求才采用 API 传入的值
 - 详细端点、命令、群菜单策略和环境变量语义统一维护在 [docs/reference/bot-architecture-reference.md](./reference/bot-architecture-reference.md)
 
 ---

@@ -22,6 +22,15 @@ Telegram 用户操作 → Telegram → Bot Webhook → Bot 处理 → 调用 Go 
 Telegram 用户操作 → Telegram → Bot Polling → Bot 处理 → 调用 Go Internal API → 返回结果
 ```
 
+### 2.1 日志链路 traceId
+
+Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（启动期、polling 租约续租、webhook 注册重试）。同一个值经 `X-Request-Id` 在 API 与 Bot 之间传递，两端日志可以用它串联。
+
+- **Telegram update**：`polling` 模式下每个 update 生成一个 traceId；`webhook` 模式下沿用该次 HTTP 请求的 traceId，访问日志与 update 处理日志相同
+- **HTTP 请求**：只有带正确 `X-Internal-Secret` 的请求才采用 API 传入的 `X-Request-Id`（需匹配 `^[A-Za-z0-9._-]{1,64}$`）；其余请求（含 `/telegram/webhook`）一律生成 16 位小写十六进制值
+- **调用 Internal API**：`api_client` 把当前 traceId 放进 `X-Request-Id`；当前没有 traceId 时不发送，由 API 生成
+- **派生任务**：update 处理中用 `asyncio.create_task` 派生的任务（延迟删除消息、群菜单同步）继承该 update 的 traceId
+
 ## 3. Bot 端点
 
 | 端点 | 用途 |

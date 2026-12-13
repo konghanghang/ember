@@ -1,8 +1,16 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/gin-gonic/gin"
+	logpkg "github.com/konghang/ember/backend/internal/logging"
 )
 
 func TestResolveEmbyWebhookTokenUsesSingleEnvKey(t *testing.T) {
@@ -204,5 +212,32 @@ func TestHasPhysicalMedia(t *testing.T) {
 				t.Fatalf("expected %t, got %t", tt.want, got)
 			}
 		})
+	}
+}
+
+func TestHandleEmbyWebhookLogsTraceIDInsteadOfExternalRequestID(t *testing.T) {
+	t.Setenv("EMBY_WEBHOOK_TOKEN", "")
+	gin.SetMode(gin.TestMode)
+	var logs bytes.Buffer
+	previousOutput, previousFlags := log.Writer(), log.Flags()
+	log.SetOutput(&logs)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previousOutput)
+		log.SetFlags(previousFlags)
+	})
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/webhooks/emby", nil)
+	request.Header.Set("X-Request-Id", "client-supplied")
+	c.Request = request.WithContext(logpkg.WithTraceID(request.Context(), "abc123"))
+
+	(&TVCalendarHandler{}).HandleEmbyWebhook(c)
+
+	if recorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status=%d, want 503", recorder.Code)
+	}
+	if got := logs.String(); !strings.Contains(got, "traceId=abc123") || strings.Contains(got, "client-supplied") {
+		t.Fatalf("webhook log=%q, want traceId label and no external value", got)
 	}
 }

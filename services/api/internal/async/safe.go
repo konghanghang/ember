@@ -8,9 +8,12 @@
 package async
 
 import (
+	"context"
 	"log"
 	"runtime/debug"
 	"time"
+
+	"github.com/konghang/ember/backend/internal/logging"
 )
 
 // SafeGo 在新的 goroutine 中执行 fn。
@@ -32,5 +35,29 @@ func SafeGo(name string, fn func()) {
 			}
 		}()
 		fn()
+	}()
+}
+
+// SafeGoCtx 与 SafeGo 相同，但把调用方上下文中的 traceId 带进新 goroutine。
+//
+// 新 goroutine 不继承调用方的取消与超时：请求结束后任务照常跑完。
+// panic 日志的首行带 traceId。
+func SafeGoCtx(ctx context.Context, name string, fn func(ctx context.Context)) {
+	if fn == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx = context.WithoutCancel(ctx)
+	go func() {
+		start := time.Now()
+		defer func() {
+			if r := recover(); r != nil {
+				logging.InfoCtx(ctx, "[async.SafeGoCtx] panic name=%s elapsed=%s recovered=%v\nstack=%s",
+					name, time.Since(start), r, debug.Stack())
+			}
+		}()
+		fn(ctx)
 	}()
 }
