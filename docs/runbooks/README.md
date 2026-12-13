@@ -5,6 +5,7 @@
 ## 文档列表
 
 - [观看保号配置与排障](./watch-retention.md) - 分组规则、考核调度、统计边界与权益恢复
+- [Emby 账号安全加固与应急对账](./emby-security-hardening-and-reconciliation.md) - 登录页隐藏、反代按 IP 限流、Emby 与 `ember.users` 差集审计及 API Key 零中断轮换
 
 - [部署指南](./deployment.md) - Docker 部署入口与最小启动路径
 - [部署环境与配置](./deployment-environment.md) - 必填变量、迁移策略、管理员初始化

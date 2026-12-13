@@ -42,6 +42,7 @@
 - [部署指南](./runbooks/deployment.md)
 - [部署环境与配置](./runbooks/deployment-environment.md)
 - [部署排障](./runbooks/deployment-troubleshooting.md)
+- [Emby 账号安全加固与应急对账](./runbooks/emby-security-hardening-and-reconciliation.md)
 - [测试指南](./runbooks/testing.md)
 - [集成测试手册](./runbooks/integration-testing.md)
 - [手工测试清单](./runbooks/manual-testing-checklist.md)
