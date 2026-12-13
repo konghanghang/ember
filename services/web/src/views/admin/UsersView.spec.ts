@@ -635,4 +635,23 @@ describe('UsersView', () => {
     await vm.handleToggle(createUser())
     expect(toggleUserStatus).toHaveBeenCalledTimes(2)
   })
+
+  it('较早发出的列表请求后返回时不覆盖最新结果', async () => {
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as { fetchData: () => Promise<void>; tableData: Array<{ id: string }>; loading: boolean }
+    let finishSlow: (value: never) => void = () => {}
+    vi.mocked(getUsers)
+      .mockImplementationOnce(() => new Promise<never>((resolve) => { finishSlow = resolve }))
+      .mockResolvedValueOnce({ data: [{ id: 'fresh' }], total: 1, page: 1, pageSize: 10, totalPages: 1 } as never)
+
+    const slow = vm.fetchData()
+    await vm.fetchData()
+    expect(vm.tableData.map(item => item.id)).toEqual(['fresh'])
+    expect(vm.loading).toBe(false)
+
+    finishSlow({ data: [{ id: 'stale' }], total: 1, page: 1, pageSize: 10, totalPages: 1 } as never)
+    await slow
+    expect(vm.tableData.map(item => item.id)).toEqual(['fresh'])
+    expect(vm.loading).toBe(false)
+  })
 })

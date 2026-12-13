@@ -78,7 +78,11 @@ const statusMeta = (status: PaymentStatus) => {
   }
 }
 
+// 列表请求序号：只有最新一次请求的结果可以写入表格和关闭加载态。
+let listRequestToken = 0
+
 const fetchData = async () => {
+  const requestToken = ++listRequestToken
   loading.value = true
   try {
     const res = await getAllPayments({
@@ -88,12 +92,15 @@ const fetchData = async () => {
       planId: activePlanId.value || undefined,
       status: activeStatus.value || undefined
     })
+    if (requestToken !== listRequestToken) return
     tableData.value = res.data || []
     total.value = res.total || 0
   } catch {
     // 全局错误拦截已处理
   } finally {
-    loading.value = false
+    if (requestToken === listRequestToken) {
+      loading.value = false
+    }
   }
 }
 

@@ -60,4 +60,23 @@ describe('兑换码权益类型', () => {
   expect(updateRedemptionCode).toHaveBeenLastCalledWith('code1', expect.objectContaining({ validityType: 'duration', defaultDays: 60 }))
   w.unmount()
  })
+
+ it('较早发出的列表请求后返回时不覆盖最新结果', async () => {
+   const w = await mountView()
+   const vm = w.vm as unknown as { fetchData: () => Promise<void>; tableData: Array<{ id: string }>; loading: boolean }
+   let finishSlow: (value: never) => void = () => {}
+   vi.mocked(getRedemptionCodes)
+     .mockImplementationOnce(() => new Promise<never>((resolve) => { finishSlow = resolve }))
+     .mockResolvedValueOnce({ data: [{ id: 'fresh' }], total: 1, page: 1, pageSize: 10, totalPages: 1 } as never)
+
+   const slow = vm.fetchData()
+   await vm.fetchData()
+   expect(vm.tableData.map(item => item.id)).toEqual(['fresh'])
+   expect(vm.loading).toBe(false)
+
+   finishSlow({ data: [{ id: 'stale' }], total: 1, page: 1, pageSize: 10, totalPages: 1 } as never)
+   await slow
+   expect(vm.tableData.map(item => item.id)).toEqual(['fresh'])
+   expect(vm.loading).toBe(false)
+ })
 })

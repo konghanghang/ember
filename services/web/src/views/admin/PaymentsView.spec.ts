@@ -1,5 +1,5 @@
 import { defineComponent, h } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import PaymentsView from './PaymentsView.vue'
@@ -133,5 +133,25 @@ describe('PaymentsView', () => {
 
     expect(vm.reviewPayment).toBeNull()
     expect(resolvePayment).not.toHaveBeenCalled()
+  })
+
+  it('较早发出的列表请求后返回时不覆盖最新结果', async () => {
+    const wrapper = shallowMount(PaymentsView, { global: { directives: { loading: {} } } })
+    await flushPromises()
+    const vm = wrapper.vm as unknown as { fetchData: () => Promise<void>; tableData: Array<{ id: string }>; loading: boolean }
+    let finishSlow: (value: never) => void = () => {}
+    vi.mocked(getAllPayments)
+      .mockImplementationOnce(() => new Promise<never>((resolve) => { finishSlow = resolve }))
+      .mockResolvedValueOnce({ data: [{ id: 'fresh' }], total: 1, page: 1, pageSize: 10, totalPages: 1 } as never)
+
+    const slow = vm.fetchData()
+    await vm.fetchData()
+    expect(vm.tableData.map(item => item.id)).toEqual(['fresh'])
+    expect(vm.loading).toBe(false)
+
+    finishSlow({ data: [{ id: 'stale' }], total: 1, page: 1, pageSize: 10, totalPages: 1 } as never)
+    await slow
+    expect(vm.tableData.map(item => item.id)).toEqual(['fresh'])
+    expect(vm.loading).toBe(false)
   })
 })

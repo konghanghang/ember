@@ -21,7 +21,11 @@ const queryParams = ref({
   code: ''
 })
 
+// 列表请求序号：只有最新一次请求的结果可以写入表格和关闭加载态。
+let listRequestToken = 0
+
 const fetchData = async () => {
+  const requestToken = ++listRequestToken
   loading.value = true
   try {
     const params: { page: number; pageSize: number; username?: string; code?: string } = {
@@ -36,12 +40,15 @@ const fetchData = async () => {
     }
 
     const res = await getAllRedemptions(params)
+    if (requestToken !== listRequestToken) return
     tableData.value = res.data
     total.value = res.total
   } catch {
     // handled
   } finally {
-    loading.value = false
+    if (requestToken === listRequestToken) {
+      loading.value = false
+    }
   }
 }
 

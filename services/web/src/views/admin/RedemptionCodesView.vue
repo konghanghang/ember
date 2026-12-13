@@ -90,7 +90,11 @@ const handlePageSizeChange = (size: number) => {
   fetchData()
 }
 
+// 列表请求序号：只有最新一次请求的结果可以写入表格和关闭加载态。
+let listRequestToken = 0
+
 const fetchData = async () => {
+  const requestToken = ++listRequestToken
   loading.value = true
   try {
     const params: RedemptionCodeListQuery = {
@@ -110,10 +114,13 @@ const fetchData = async () => {
     }
 
     const res = await getRedemptionCodes(params)
+    if (requestToken !== listRequestToken) return
     tableData.value = res.data
     total.value = res.total || 0
   } finally {
-    loading.value = false
+    if (requestToken === listRequestToken) {
+      loading.value = false
+    }
   }
 }
 
