@@ -38,6 +38,7 @@ const (
 	defaultUserEnablePlaybackRemuxing   = true
 	defaultUserEnableRemoteAccess       = true
 	defaultUserIsAdministrator          = false
+	defaultUserIsHidden                 = true
 )
 
 // NewEmbyService 创建 Emby 服务
@@ -585,6 +586,7 @@ func (s *EmbyService) GetLatestItems(embyUserID string, itemType string, limit i
 // EmbyUserPolicy Emby 用户权限策略
 type EmbyUserPolicy struct {
 	IsDisabled                     bool  `json:"IsDisabled"`
+	IsHidden                       *bool `json:"IsHidden,omitempty"`
 	IsAdministrator                *bool `json:"IsAdministrator,omitempty"`
 	EnableContentDownloading       *bool `json:"EnableContentDownloading,omitempty"`
 	EnableContentDeletion          *bool `json:"EnableContentDeletion,omitempty"`
@@ -612,9 +614,11 @@ func NewDefaultUserPolicy(isDisabled bool) EmbyUserPolicy {
 	allowRemux := defaultUserEnablePlaybackRemuxing
 	allowRemote := defaultUserEnableRemoteAccess
 	isAdmin := defaultUserIsAdministrator
+	isHidden := defaultUserIsHidden
 
 	return EmbyUserPolicy{
 		IsDisabled:                     isDisabled,
+		IsHidden:                       &isHidden,
 		IsAdministrator:                &isAdmin,
 		EnableContentDownloading:       &allowDownloading,
 		EnableContentDeletion:          &allowDeletion,
@@ -776,7 +780,14 @@ func (s *EmbyService) ApplyEmberDefaultUserPolicy(embyUserID string, isDisabled 
 	policy, err := s.getUserPolicyRaw(embyUserID)
 	if err == nil {
 		policy["IsDisabled"] = isDisabled
+		policy["IsHidden"] = defaultUserIsHidden
 		policy["IsAdministrator"] = defaultUserIsAdministrator
+		if _, ok := policy["IsHiddenRemotely"]; ok {
+			policy["IsHiddenRemotely"] = true
+		}
+		if _, ok := policy["IsHiddenFromUnusedDevices"]; ok {
+			policy["IsHiddenFromUnusedDevices"] = true
+		}
 		policy["EnableContentDownloading"] = defaultUserEnableContentDownloading
 		policy["EnableContentDeletion"] = defaultUserEnableContentDeletion
 		policy["EnableLiveTvAccess"] = defaultUserEnableLiveTvAccess

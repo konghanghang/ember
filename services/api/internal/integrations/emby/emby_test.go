@@ -299,3 +299,47 @@ func TestQueryPlaybackStatsAllowsNoDataMessage(t *testing.T) {
 		t.Fatalf("unexpected response: %+v", resp)
 	}
 }
+
+func TestDefaultUserPolicyHidesPublicUser(t *testing.T) {
+	policy := NewDefaultUserPolicy(true)
+	if policy.IsHidden == nil || !*policy.IsHidden {
+		t.Fatalf("expected NewDefaultUserPolicy IsHidden=true, got %+v", policy.IsHidden)
+	}
+
+	var posted map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/emby/Users/user-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Id":   "user-1",
+				"Name": "demo",
+				"Policy": map[string]any{
+					"IsHidden":                  false,
+					"IsHiddenFromUnusedDevices": false,
+					"SimultaneousStreamLimit":   1,
+				},
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/emby/Users/user-1/Policy":
+			if err := json.NewDecoder(r.Body).Decode(&posted); err != nil {
+				t.Fatalf("decode posted policy failed: %v", err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			t.Fatalf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer server.Close()
+
+	t.Setenv("EMBY_URL", server.URL)
+	t.Setenv("EMBY_API_KEY", "token_1")
+	service := &EmbyService{baseURL: server.URL, apiKey: "token_1", client: server.Client()}
+	if err := service.ApplyEmberDefaultUserPolicy("user-1", true); err != nil {
+		t.Fatalf("ApplyEmberDefaultUserPolicy failed: %v", err)
+	}
+	if posted["IsHidden"] != true || posted["IsHiddenFromUnusedDevices"] != true {
+		t.Fatalf("expected hidden flags true in posted policy, got %+v", posted)
+	}
+	if _, exists := posted["IsHiddenRemotely"]; exists {
+		t.Fatalf("unexpected unknown hidden field added: %+v", posted)
+	}
+}

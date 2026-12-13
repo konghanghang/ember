@@ -1807,7 +1807,6 @@ func TestGatewayPublicBootstrapUsesApplicationHeaderWithoutTokenMapping(t *testi
 		path   string
 		body   string
 	}{
-		{name: "public users", method: http.MethodGet, path: "/emby/Users/Public", body: `[{"Id":"public-user"}]`},
 		{name: "public user image", method: http.MethodGet, path: "/emby/Users/public-user/Images/Primary?Tag=fixture", body: "fixture-image"},
 	}
 	for _, test := range tests {
@@ -1845,6 +1844,45 @@ func TestGatewayPublicBootstrapUsesApplicationHeaderWithoutTokenMapping(t *testi
 	}
 }
 
+func TestGatewayPublicUsersReturnsEmptyListWithoutUpstream(t *testing.T) {
+	for _, target := range []string{"/emby/Users/Public", "/Users/Public", "/emby/Users/Public?X-Emby-Client=Emby+Web"} {
+		t.Run(target, func(t *testing.T) {
+			var upstreamCalls atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+				upstreamCalls.Add(1)
+				writer.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(writer, `[{"Id":"should-not-leak"}]`)
+			}))
+			defer upstream.Close()
+
+			tokenService := &fakeTokenService{}
+			var logs bytes.Buffer
+			gateway := newTestGateway(t, upstream.URL, tokenService, &logs)
+			request := httptest.NewRequest(http.MethodGet, target, nil)
+			request.Header.Set("X-Emby-Authorization", fixtureApplicationAuthorization)
+			response := httptest.NewRecorder()
+			gateway.ServeHTTP(response, request)
+
+			if response.Code != http.StatusOK || response.Body.String() != "[]" {
+				t.Fatalf("response = status %d body=%q, want 200 []", response.Code, response.Body.String())
+			}
+			if got := response.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+				t.Fatalf("Content-Type = %q", got)
+			}
+			if got := response.Header().Get("Cache-Control"); got != "no-store" {
+				t.Fatalf("Cache-Control = %q", got)
+			}
+			if upstreamCalls.Load() != 0 {
+				t.Fatalf("upstream calls = %d, want 0", upstreamCalls.Load())
+			}
+			recorded, resolved := tokenService.snapshot()
+			if len(recorded) != 0 || len(resolved) != 0 {
+				t.Fatalf("token service calls: recorded=%d resolved=%d", len(recorded), len(resolved))
+			}
+		})
+	}
+}
+
 func TestGatewayPublicUsersAcceptsWebQueryMetadataWithoutTokenMapping(t *testing.T) {
 	query := url.Values{
 		"X-Emby-Client":         {"Emby Web"},
@@ -1854,10 +1892,9 @@ func TestGatewayPublicUsersAcceptsWebQueryMetadataWithoutTokenMapping(t *testing
 		"X-Emby-Language":       {"zh-CN"},
 	}
 	target := "/emby/users/public?" + query.Encode()
-	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.Method != http.MethodGet || request.URL.RequestURI() != target {
-			t.Fatalf("upstream request=%s %s, want GET %s", request.Method, request.URL.RequestURI(), target)
-		}
+	var upstreamCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
 		writer.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(writer, `[{"Id":"public-user"}]`)
 	}))
@@ -1869,8 +1906,8 @@ func TestGatewayPublicUsersAcceptsWebQueryMetadataWithoutTokenMapping(t *testing
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, httptest.NewRequest(http.MethodGet, target, nil))
 
-	if response.Code != http.StatusOK || response.Body.String() != `[{"Id":"public-user"}]` {
-		t.Fatalf("response=%d body=%q", response.Code, response.Body.String())
+	if response.Code != http.StatusOK || response.Body.String() != "[]" || upstreamCalls.Load() != 0 {
+		t.Fatalf("response=%d body=%q upstreamCalls=%d", response.Code, response.Body.String(), upstreamCalls.Load())
 	}
 	recorded, resolved := tokenService.snapshot()
 	if len(recorded) != 0 || len(resolved) != 0 {
@@ -1880,7 +1917,7 @@ func TestGatewayPublicUsersAcceptsWebQueryMetadataWithoutTokenMapping(t *testing
 }
 
 // TestGatewayPublicUsersPreservesOptionalWebQueryMetadata keeps pre-login
-// metadata variations transparent without widening the set of public routes.
+// metadata variations accepted while returning an empty public user list locally.
 func TestGatewayPublicUsersPreservesOptionalWebQueryMetadata(t *testing.T) {
 	validQuery := func() url.Values {
 		return url.Values{
@@ -1952,7 +1989,11 @@ func TestGatewayPublicUsersPreservesOptionalWebQueryMetadata(t *testing.T) {
 			response := httptest.NewRecorder()
 			gateway.ServeHTTP(response, request)
 
-			if response.Code != http.StatusNoContent || response.Body.Len() != 0 || upstreamCalls.Load() != 1 {
+			if test.path == "" {
+				if response.Code != http.StatusOK || response.Body.String() != "[]" || upstreamCalls.Load() != 0 {
+					t.Fatalf("response=%d body=%q upstreamCalls=%d", response.Code, response.Body.String(), upstreamCalls.Load())
+				}
+			} else if response.Code != http.StatusNoContent || response.Body.Len() != 0 || upstreamCalls.Load() != 1 {
 				t.Fatalf("response=%d body=%q upstreamCalls=%d", response.Code, response.Body.String(), upstreamCalls.Load())
 			}
 			if strings.Contains(logs.String(), test.wantLog) {
@@ -1965,11 +2006,8 @@ func TestGatewayPublicUsersPreservesOptionalWebQueryMetadata(t *testing.T) {
 
 func TestGatewayPublicBootstrapAcceptsMappedTokenCarrier(t *testing.T) {
 	var upstreamCalls atomic.Int32
-	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 		upstreamCalls.Add(1)
-		if request.URL.RequestURI() != "/emby/users/public?API_KEY="+fixtureAccessToken {
-			t.Fatalf("upstream request=%s", request.URL.RequestURI())
-		}
 		writer.WriteHeader(http.StatusNoContent)
 	}))
 	defer upstream.Close()
@@ -1982,8 +2020,8 @@ func TestGatewayPublicBootstrapAcceptsMappedTokenCarrier(t *testing.T) {
 	response := httptest.NewRecorder()
 	gateway.ServeHTTP(response, request)
 
-	if response.Code != http.StatusNoContent || upstreamCalls.Load() != 1 {
-		t.Fatalf("response=%d upstreamCalls=%d", response.Code, upstreamCalls.Load())
+	if response.Code != http.StatusOK || response.Body.String() != "[]" || upstreamCalls.Load() != 0 {
+		t.Fatalf("response=%d body=%q upstreamCalls=%d", response.Code, response.Body.String(), upstreamCalls.Load())
 	}
 	_, resolved := tokenService.snapshot()
 	if len(resolved) != 1 || resolved[0] != fixtureAccessToken {

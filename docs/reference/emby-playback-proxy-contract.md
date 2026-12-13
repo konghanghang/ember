@@ -196,7 +196,7 @@ POST /emby/Users/AuthenticateByName?X-Emby-Client=Emby+Web&X-Emby-Device-Name=Go
 | Method | Path | 用途 | 首期网关处理 |
 | --- | --- | --- | --- |
 | `GET` | `/System/Info/Public` 或 `/emby/System/Info/Public` | Infuse 登录前读取服务器公开信息 | 不做本地鉴权，规范化后透明转发并由 Emby 决定响应 |
-| `GET` | `/emby/Users/Public` | 获取允许显示在登录页的公开用户 | 无 Token 时直接转发由 Emby 决定响应，不要求本地应用元数据；携 Token 时保留本地资格检查 |
+| `GET` | `/emby/Users/Public` | 获取允许显示在登录页的公开用户 | 无 Token 或携有效 Token 时由网关直接返回 `200 []`（`Cache-Control: no-store`），不向上游透传，防止枚举用户名；携非法或冲突 Token 时仍本地拒绝 `401` |
 | `GET`, `HEAD` | `/emby/Users/{Id}/Images/{Type}` | 可选公开用户头像 | 精确路径无 Token 时直接转发；携 Token 时保留本地资格检查 |
 | `GET`, `HEAD` | `/emby/Branding/Css.css` | Web 登录前加载自定义 CSS | 精确路径不做本地 Token 门控，透明转发并由 Emby 决定响应 |
 | `GET` | `/emby/Branding/Configuration` | Web 登录前读取自定义 CSS 与登录免责声明配置 | 要求目标 Web 的严格 query 应用元数据，并受 Web Surface 开关控制后透明转发 |

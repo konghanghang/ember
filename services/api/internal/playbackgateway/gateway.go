@@ -300,11 +300,17 @@ func (gateway *Gateway) ServeHTTP(writer http.ResponseWriter, request *http.Requ
 				return
 			}
 			routeContext.principal = &principal
-			break
-		}
-		if reasonCode != "token_missing" {
+		} else if reasonCode != "token_missing" {
 			gateway.logger.Printf("[PlaybackGateway] code=token_header_invalid route=%s pathMode=%s reasonCode=%s", routeKindCode(kind), pathMode, reasonCode)
 			statusWriter.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		// 公开用户列表不透传上游，直接返回空数组防止枚举用户名。
+		if exactRequestPathFold(request.URL, publicUsersPath) {
+			statusWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
+			statusWriter.Header().Set("Cache-Control", "no-store")
+			statusWriter.WriteHeader(http.StatusOK)
+			_, _ = statusWriter.Write([]byte("[]"))
 			return
 		}
 	default:

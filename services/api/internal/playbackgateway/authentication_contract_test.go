@@ -152,17 +152,15 @@ func TestProtectedTokenIgnoresNonIdentityMetadata(t *testing.T) {
 	}
 }
 
-// TestGatewayPublicBootstrapWithoutMetadata delegates the official pre-login
-// endpoints to Emby while preserving mapped-token checks when a token exists.
+// TestGatewayPublicBootstrapWithoutMetadata verifies public users returns an
+// empty list locally while public user images remain delegated to Emby.
 func TestGatewayPublicBootstrapWithoutMetadata(t *testing.T) {
-	for _, target := range []string{"/emby/Users/Public", "/emby/Users/Public?X-Emby-Client=partial", "/emby/Users/user-1/Images/Primary"} {
+	for _, target := range []string{"/emby/Users/Public", "/emby/Users/Public?X-Emby-Client=partial"} {
 		t.Run(target, func(t *testing.T) {
-			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.RequestURI != target {
-					t.Error("bootstrap request changed")
-				}
-				w.WriteHeader(403)
-				_, _ = io.WriteString(w, "upstream-denied")
+			var calls int
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				calls++
+				w.WriteHeader(200)
 			}))
 			defer upstream.Close()
 			var logs bytes.Buffer
@@ -170,8 +168,8 @@ func TestGatewayPublicBootstrapWithoutMetadata(t *testing.T) {
 			gateway := newTestGateway(t, upstream.URL, store, &logs)
 			w := httptest.NewRecorder()
 			gateway.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
-			if w.Code != 403 || w.Body.String() != "upstream-denied" {
-				t.Fatal("bootstrap decision did not come from Emby")
+			if w.Code != http.StatusOK || w.Body.String() != "[]" || calls != 0 {
+				t.Fatalf("public users response = status %d body=%q calls=%d, want 200 [] without upstream", w.Code, w.Body.String(), calls)
 			}
 			records, resolved := store.snapshot()
 			if len(records) != 0 || len(resolved) != 0 {
@@ -179,6 +177,30 @@ func TestGatewayPublicBootstrapWithoutMetadata(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("/emby/Users/user-1/Images/Primary", func(t *testing.T) {
+		target := "/emby/Users/user-1/Images/Primary"
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.RequestURI != target {
+				t.Error("bootstrap request changed")
+			}
+			w.WriteHeader(403)
+			_, _ = io.WriteString(w, "upstream-denied")
+		}))
+		defer upstream.Close()
+		var logs bytes.Buffer
+		store := &fakeTokenService{}
+		gateway := newTestGateway(t, upstream.URL, store, &logs)
+		w := httptest.NewRecorder()
+		gateway.ServeHTTP(w, httptest.NewRequest(http.MethodGet, target, nil))
+		if w.Code != 403 || w.Body.String() != "upstream-denied" {
+			t.Fatal("bootstrap decision did not come from Emby")
+		}
+		records, resolved := store.snapshot()
+		if len(records) != 0 || len(resolved) != 0 {
+			t.Fatal("anonymous bootstrap used token store")
+		}
+	})
 }
 
 // TestAuthenticationSidecarRejectsInvalidXMLWithoutChangingResponse verifies

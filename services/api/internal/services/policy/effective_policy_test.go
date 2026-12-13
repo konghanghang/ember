@@ -32,6 +32,12 @@ func TestBuildManagedPolicyFieldsPreservesOnlyManagedBoundary(t *testing.T) {
 	if managed["IsDisabled"] != true {
 		t.Fatalf("expected disabled policy")
 	}
+	if managed["IsHidden"] != true {
+		t.Fatalf("expected IsHidden=true, got %+v", managed)
+	}
+	assertFieldPresent(t, fields, "IsHidden")
+	assertFieldAbsent(t, fields, "IsHiddenRemotely")
+	assertFieldAbsent(t, fields, "IsHiddenFromUnusedDevices")
 	if managed["IsAdministrator"] != false || managed["EnableContentDeletion"] != false {
 		t.Fatalf("expected forced safety fields, got %+v", managed)
 	}
@@ -50,13 +56,21 @@ func TestBuildManagedPolicyFieldsUsesMaxActiveSessionsCompatibility(t *testing.T
 	template := models.PlanGroupEmbyPolicyTemplate{SimultaneousStreamLimit: 2}
 
 	managed, fields := buildManagedPolicyFields(map[string]any{
-		"MaxActiveSessions": 1,
+		"MaxActiveSessions":         1,
+		"IsHiddenRemotely":          false,
+		"IsHiddenFromUnusedDevices": false,
 	}, false, template, nil)
 
 	assertFieldPresent(t, fields, "MaxActiveSessions")
 	assertFieldAbsent(t, fields, "SimultaneousStreamLimit")
+	assertFieldPresent(t, fields, "IsHidden")
+	assertFieldPresent(t, fields, "IsHiddenRemotely")
+	assertFieldPresent(t, fields, "IsHiddenFromUnusedDevices")
 	if managed["MaxActiveSessions"] != 2 {
 		t.Fatalf("expected MaxActiveSessions from template, got %+v", managed["MaxActiveSessions"])
+	}
+	if managed["IsHidden"] != true || managed["IsHiddenRemotely"] != true || managed["IsHiddenFromUnusedDevices"] != true {
+		t.Fatalf("expected all present hidden flags true, got %+v", managed)
 	}
 }
 

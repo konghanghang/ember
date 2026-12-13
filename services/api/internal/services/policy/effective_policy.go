@@ -356,6 +356,7 @@ func buildManagedPolicyFields(
 ) (map[string]any, []string) {
 	managed := map[string]any{
 		"IsDisabled":                     isDisabled,
+		"IsHidden":                       true,
 		"IsAdministrator":                false,
 		"EnableContentDeletion":          false,
 		"EnableAllFolders":               false,
@@ -370,6 +371,7 @@ func buildManagedPolicyFields(
 	}
 	fields := []string{
 		"IsDisabled",
+		"IsHidden",
 		"IsAdministrator",
 		"EnableContentDeletion",
 		"EnableAllFolders",
@@ -381,6 +383,15 @@ func buildManagedPolicyFields(
 		"EnableVideoPlaybackTranscoding",
 		"EnablePlaybackRemuxing",
 		"EnableRemoteAccess",
+	}
+
+	if _, ok := rawPolicy["IsHiddenRemotely"]; ok {
+		managed["IsHiddenRemotely"] = true
+		fields = append(fields, "IsHiddenRemotely")
+	}
+	if _, ok := rawPolicy["IsHiddenFromUnusedDevices"]; ok {
+		managed["IsHiddenFromUnusedDevices"] = true
+		fields = append(fields, "IsHiddenFromUnusedDevices")
 	}
 
 	if _, ok := rawPolicy["SimultaneousStreamLimit"]; ok {
