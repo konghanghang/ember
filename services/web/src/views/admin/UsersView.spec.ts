@@ -1,7 +1,7 @@
 import { defineComponent, h, inject, provide, type ComponentPublicInstance, type PropType } from 'vue'
 import { flushPromises, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 
 import UsersView from './UsersView.vue'
 import UserEntitlementsPanel from '@/components/billing/UserEntitlementsPanel.vue'
@@ -12,6 +12,8 @@ import {
   getPlanGroups,
   getUsers,
   previewPlanGroupMediaLibrarySync,
+  resetUserPassword,
+  toggleUserStatus,
   updateAdminUser
 } from '@/api/admin'
 import { getEntitlements } from '@/api/entitlements'
@@ -596,5 +598,41 @@ describe('UsersView', () => {
     await flushPromises()
 
     expect(applyAdminUserCurrentPolicySync).toHaveBeenCalledWith('user_1')
+  })
+
+  it('重置为随机密码时请求成功后才展示密码', async () => {
+    vi.mocked(ElMessageBox.prompt).mockResolvedValue({ value: '', action: 'confirm' } as never)
+    vi.mocked(ElMessageBox.alert).mockClear()
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as { handleResetPassword: (row: UserInfo) => Promise<void> }
+
+    vi.mocked(resetUserPassword).mockReset().mockRejectedValueOnce(new Error('failed'))
+    await vm.handleResetPassword(createUser())
+    expect(resetUserPassword).toHaveBeenCalledTimes(1)
+    expect(ElMessageBox.alert).not.toHaveBeenCalled()
+
+    vi.mocked(resetUserPassword).mockResolvedValueOnce(undefined as never)
+    await vm.handleResetPassword(createUser())
+    const password = vi.mocked(resetUserPassword).mock.calls[1][1]
+    expect(password).toHaveLength(16)
+    expect(ElMessageBox.alert).toHaveBeenCalledWith(`已生成随机密码: ${password}`, '提示')
+  })
+
+  it('账号状态切换进行中时忽略同一用户的再次点击', async () => {
+    let finish: () => void = () => {}
+    vi.mocked(toggleUserStatus).mockReset()
+      .mockImplementationOnce(() => new Promise<never>((resolve) => { finish = () => resolve(undefined as never) }))
+      .mockResolvedValue(undefined as never)
+    const wrapper = await mountView()
+    const vm = wrapper.vm as unknown as { handleToggle: (row: UserInfo) => Promise<void> }
+
+    const first = vm.handleToggle(createUser())
+    await vm.handleToggle(createUser())
+    expect(toggleUserStatus).toHaveBeenCalledTimes(1)
+
+    finish()
+    await first
+    await vm.handleToggle(createUser())
+    expect(toggleUserStatus).toHaveBeenCalledTimes(2)
   })
 })

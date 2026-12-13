@@ -459,13 +459,20 @@ const handleUpdateUser = async () => {
   }
 }
 
+// 状态接口是取反语义，同一用户的请求未完成时再次触发会把状态翻回去。
+const togglingUserIDs = new Set<string>()
+
 const handleToggle = async (row: UserInfo) => {
+  if (togglingUserIDs.has(row.id)) return
+  togglingUserIDs.add(row.id)
   try {
     await toggleUserStatus(row.id)
     ElMessage.success(row.isActive ? '已禁用' : '已启用')
     await fetchData()
   } catch {
     // handled
+  } finally {
+    togglingUserIDs.delete(row.id)
   }
 }
 
@@ -495,14 +502,15 @@ const handleResetPassword = async (row: UserInfo) => {
     // prompt 与 confirm 共用包含 Action 的声明；成功分支运行时固定返回输入对象。
     const { value } = result
 
-    let password = value
-    if (!password) {
-      password = generatePassword()
-      await ElMessageBox.alert(`已生成随机密码: ${password}`, '提示')
-    }
+    const generated = !value
+    const password = generated ? generatePassword() : value
 
     await resetUserPassword(row.id, password)
     ElMessage.success('密码重置成功')
+    if (generated) {
+      // 随机密码只在重置生效后展示，避免管理员拿到未生效的密码。
+      await ElMessageBox.alert(`已生成随机密码: ${password}`, '提示')
+    }
     await fetchData()
   } catch (error) {
     if (!isMessageBoxCancel(error)) {

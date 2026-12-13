@@ -78,6 +78,7 @@ const emailInput = ref('')
 const telegramBindCode = ref<TelegramBindCodeResponse | null>(null)
 const generatingBindCode = ref(false)
 const unbinding = ref(false)
+const updatingPassword = ref(false)
 const passwordForm = ref({
   oldPassword: '',
   newPassword: '',
@@ -489,6 +490,7 @@ const handleCancelEmailChange = () => {
 }
 
 const handleUpdatePassword = async () => {
+  if (updatingPassword.value) return
   // 显式拒绝空密码：避免两次空串绕过不一致校验后误把"未修改密码"发到后端。
   if (!passwordForm.value.oldPassword || !passwordForm.value.newPassword) {
     ElMessage.warning('请填写完整的密码信息')
@@ -499,6 +501,7 @@ const handleUpdatePassword = async () => {
     return
   }
 
+  updatingPassword.value = true
   try {
     // 走 userStore：成功后清 passwordResetRequired，与 auth 派生态保持单一事实源。
     await userStore.updatePassword(
@@ -509,6 +512,8 @@ const handleUpdatePassword = async () => {
     passwordForm.value = { oldPassword: '', newPassword: '', confirmPassword: '' }
   } catch {
     // handled
+  } finally {
+    updatingPassword.value = false
   }
 }
 
@@ -954,7 +959,8 @@ onMounted(() => {
             <div class="flex justify-end">
               <button
                 type="button"
-                class="btn-ember h-11 rounded-xl px-6 text-sm font-semibold cursor-pointer sm:min-w-[10rem]"
+                class="btn-ember h-11 rounded-xl px-6 text-sm font-semibold cursor-pointer disabled:opacity-60 sm:min-w-[10rem]"
+                :disabled="updatingPassword"
                 @click="handleUpdatePassword"
               >
                 更新密码

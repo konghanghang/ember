@@ -1206,6 +1206,31 @@ describe('AccountCenterView 密码修改', () => {
     expect(wrapper.find('[data-test="password-reset-banner"]').exists()).toBe(false)
   })
 
+  it('改密请求进行中时禁用按钮，重复点击只提交一次', async () => {
+    let finish: () => void = () => {}
+    updatePasswordMock.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve }))
+
+    const wrapper = mountView()
+    await flushPromises()
+    await switchAccountTab(wrapper, '安全设置')
+
+    const inputs = wrapper.findAll('input[type="password"]')
+    await inputs[0].setValue('old-pass')
+    await inputs[1].setValue('new-pass-1')
+    await inputs[2].setValue('new-pass-1')
+
+    const updateButton = wrapper.findAll('button').find(item => item.text().includes('更新密码'))!
+    await updateButton.trigger('click')
+    await updateButton.trigger('click')
+
+    expect(updatePasswordMock).toHaveBeenCalledTimes(1)
+    expect(updateButton.attributes('disabled')).toBeDefined()
+
+    finish()
+    await flushPromises()
+    expect(updateButton.attributes('disabled')).toBeUndefined()
+  })
+
   it('生成绑定码返回 deepLink 时展示 Telegram 一键绑定按钮', async () => {
     vi.mocked(generateTelegramBindCode).mockResolvedValueOnce({
       code: '654321',

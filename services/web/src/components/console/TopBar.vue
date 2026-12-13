@@ -92,10 +92,15 @@ const membershipLabel = computed(() => {
 })
 
 const handleLogout = async () => {
-  await authStore.logout()
-  userStore.clearUserData()
-  ElMessage.success('已登出')
-  router.push('/login')
+  try {
+    await authStore.logout()
+    ElMessage.success('已登出')
+  } catch {
+    // 请求拦截器已提示错误；本地会话已清空，仍需离开控制台。
+  } finally {
+    userStore.clearUserData()
+    router.push('/login')
+  }
 }
 </script>
 

@@ -208,12 +208,14 @@ export function syncTelegramBackButton(router: Router): void {
 
 /**
  * 打开外部链接（如 Stripe 结账页）：在 Mini App 内优先使用 Telegram 原生 openLink 跳出内置 WebView。
+ * 返回当前页面是否随之跳转离开；Mini App 内链接在外部打开，当前页面保留。
  */
-export function openExternalLink(url: string): void {
+export function openExternalLink(url: string): boolean {
   const webApp = getTelegramWebApp()
   if (isTelegramMiniApp() && webApp?.openLink) {
     webApp.openLink(url)
-    return
+    return false
   }
   window.location.assign(url)
+  return true
 }

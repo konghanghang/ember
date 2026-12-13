@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, onMounted, ref } from 'vue'
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { openExternalLink } from '@/utils/telegram-webapp'
@@ -149,8 +149,7 @@ const redirectToCheckout = async (planID: string) => {
       ElMessage.error('支付链接为空，请稍后重试')
       return
     }
-    redirectStarted = true
-    openExternalLink(res.url)
+    redirectStarted = openExternalLink(res.url)
   } catch {
     // 创建支付链接失败由 request 拦截器统一弹后端 error 文案，这里只复位按钮状态。
   } finally {
@@ -221,9 +220,21 @@ const consumeQueryState = async () => {
   }
 }
 
+// 从支付页后退时浏览器可能直接恢复本页，需要复位停留在跳转中的按钮。
+const handlePageShow = (event: PageTransitionEvent) => {
+  if (event.persisted) {
+    buyingPlanID.value = ''
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener('pageshow', handlePageShow)
   await consumeQueryState()
   await refreshAll()
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pageshow', handlePageShow)
 })
 </script>
 

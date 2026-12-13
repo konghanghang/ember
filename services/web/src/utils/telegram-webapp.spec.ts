@@ -48,7 +48,8 @@ describe('telegram-webapp utils', () => {
         openLink
       }
     }
-    openExternalLink('https://checkout.stripe.com/c/pay/cs_test_123')
+    const leftPage = openExternalLink('https://checkout.stripe.com/c/pay/cs_test_123')
     expect(openLink).toHaveBeenCalledWith('https://checkout.stripe.com/c/pay/cs_test_123')
+    expect(leftPage).toBe(false)
   })
 })
