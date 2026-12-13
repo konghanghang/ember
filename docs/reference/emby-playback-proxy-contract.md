@@ -263,7 +263,7 @@ Ember 本地撤销固定三种粒度：
 - 上游网络和 transport 失败返回空体 `502`。日志只允许固定错误 code 和 Go 错误类型，禁止写入请求 URL、密码、AccessToken、认证响应体或上游原始错误文本。
 - 固定 SDK 已确认 `Authorization/X-Emby-Authorization` 的 `Emby` scheme，目标 Infuse `8.5` 已确认 `X-Emby-Authorization: MediaBrowser ...`；兼容矩阵额外接受严格 `X-MediaBrowser-Authorization: MediaBrowser ...`，但不扩展到任意 Header/scheme。真实目标环境同时确认 SystemInfoPublic 无登录可访问，Gateway 对该公开路由记录不含 Header value、URL query 或响应体的上游状态日志。
 
-当前 HTTP 核心还会让大小写兼容的 root PlaybackInfo、视频和普通进度请求复用既有证明、115 `302`、Emby fallback 与默认代理处理器；Web Surface 已完成 fake 合同与目标浏览器实机验收，Redis 播放租约及 personal/system 路由已有自动化证据但尚未真实验收，且不建立数据库播放会话。Infuse 登录、普通资源 API、按需 PlaybackInfo、权威 Emby fallback `206`、source 映射、首次/复用 `302`、字幕和 Playing/Progress/Stopped 已有实机证据；115 CDN 完整响应合同、SenPlayer 的真实 115 播放分项及 10 月 25 日新增兼容修复仍待验收；Yamby 在 9 月 29 日已有登录与多项资源 API 成功记录，首页图片修复后的复测和完整播放仍缺证据，详见[客户端矩阵](./emby-client-compatibility-matrix.md)。历史收尾见 [Ember Gateway 透明代理与 Web 访问控制实现方案](../archive/plan/architecture/ember-gateway-transparent-proxy-and-web-access.md)，账号路由与租约的现行边界及未验收项见[端到端参考](./p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)，实施历史见[个人账号与 Redis 配额归档方案](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)。
+当前 HTTP 核心还会让大小写兼容的 root PlaybackInfo、视频和普通进度请求复用既有证明、115 `302`、Emby fallback 与默认代理处理器；Web Surface 已完成 fake 合同与目标浏览器实机验收，Redis 播放租约及 personal/system 路由已有自动化和部分运行日志证据，仍需受控复验。Gateway 不建立数据库播放会话。Infuse 登录、普通资源 API、按需 PlaybackInfo、权威 Emby fallback `206`、source 映射、首次/复用 `302`、字幕和 Playing/Progress/Stopped 已有实机证据；115 CDN 完整响应合同、SenPlayer 的真实 115 播放分项及 10 月 25 日新增兼容修复仍待验收；Yamby 在 9 月 29 日已有登录与多项资源 API 成功记录，首页图片修复后的复测和完整播放仍缺证据，详见[客户端矩阵](./emby-client-compatibility-matrix.md)。历史收尾见 [Ember Gateway 透明代理与 Web 访问控制实现方案](../archive/plan/architecture/ember-gateway-transparent-proxy-and-web-access.md)，账号路由与租约的现行边界及未验收项见[端到端参考](./p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)，实施历史见[个人账号与 Redis 配额归档方案](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)。
 
 ### 3.5 Emby Web Surface 与根 WebSocket
 
@@ -470,6 +470,10 @@ MediaSource 观察日志的 proof 结果固定为 `proofAccepted=true + proofRej
 两类补查均使用当前用户 Token 请求同一 Emby，重新核对路径、容器、已知 Size（`original.mkv` 仍要求 `Size > 0`）、本地媒体及播放能力；不扩大文件名、转码/选流、歧义或未知参数的资格。发布时仅写入原客户端 `PlaySessionId` 的单条内部证明别名，明确清空严格起播许可（严格模式仅复用已有目标/缓存，兼容模式走 `compatible_request` 子限额，`HEAD` 仍禁转存禁建租约），不改客户端请求/响应，不清除其他会话证明；后续 `Playing`/`Progress`/`Stopped` 自然命中原会话的 Redis 租约并重建 live binding。
 
 请求合并按固定 session、关联代次（或冷会话设备维度）和凭证摘要隔离；owner 与等待者有界。单个等待者取消不影响其他人，全部取消则取消共享查询并禁止发布。成功 Stopped、较新客户端响应、关联删除/过期或媒体变化使旧结果失效，旧清理不得删除后来创建的同键请求。失败保持原视频 URL、Range 和 Header 回退，不套用缺失 session 的 plain stream URL 改写。
+
+[Issue #53](https://github.com/konghanghang/ember/issues/53) 的停止抑制仍待完整验收。已观察到成功转发 `Stopped` 后，同一进程内相同 `sessionRef`、条目和媒体源的短间隔请求没有触发冷补查。此时普通证明仍可能有效，已有目标仍可返回 `302`。这些样本不足以证明停止抑制分支生效。
+
+复验时须在同一 Gateway 进程内排除新客户端 PlaybackInfo，等普通证明过期且仍在停止抑制窗口内，再核对同一会话请求。按 `requestId` 对照 `video_context_resolved` 与最终决策，确认缺少有效证明时在 `stage=proof` 回退，且未出现 `playback_info_revalidation_started` 或 `cold_session_revalidated`。
 
 ## 5. 原始视频流合同
 

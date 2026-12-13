@@ -1,8 +1,8 @@
 # 运行期配置缓存演进方案
 
-> 状态：草稿（观察期，尚未排期）
+> 状态：已归档（观察结束，保留现有缓存，未引入第三方库）
 > 负责人：Ember
-> 更新时间：2026-10-25（已同步取消隔离与首次转存策略缓存；通用缓存演进仍处观察期）
+> 更新时间：2026-12-13
 
 ## 背景
 
@@ -31,15 +31,15 @@ Ember 已为数据库 `settings` 建立按 key 的进程内缓存，解决同一
 - 不缓存 Admin API Key 实时校验等安全敏感读取，也不让缓存刷新代替启动期组件重建。
 - 不预先确定最终刷新时间；文中的候选值需要以查询量、更新频率和故障行为实证后确认。
 
-## 当前事实
+## 归档时的实现
 
 ### 相关文档与实现
 
-- 已归档的当前实现方案：[settings 按 Key 本地缓存方案](../../archive/plan/architecture/settings-key-cache.md)
-- 系统边界：[系统架构](../../system-architecture.md)
-- 配置来源与生效规则：[配置参考](../../reference/configuration-reference.md)
-- Bot 运行期配置边界：[Bot 架构参考](../../reference/bot-architecture-reference.md)
-- Gateway 独立进程配置背景：[Ember Gateway 透明代理与 Web 访问方案](../../archive/plan/architecture/ember-gateway-transparent-proxy-and-web-access.md)
+- 已归档的当前实现方案：[settings 按 Key 本地缓存方案](./settings-key-cache.md)
+- 系统边界：[系统架构](../../../system-architecture.md)
+- 配置来源与生效规则：[配置参考](../../../reference/configuration-reference.md)
+- Bot 运行期配置边界：[Bot 架构参考](../../../reference/bot-architecture-reference.md)
+- Gateway 独立进程配置背景：[Ember Gateway 透明代理与 Web 访问方案](./ember-gateway-transparent-proxy-and-web-access.md)
 - Go 通用缓存实现：`services/api/internal/config/settings_cache.go`
 - Go 配置解析入口：`services/api/internal/config/config.go`
 - API 到 Bot 通知配置缓存：`services/api/internal/integrations/notifier/notifier.go`
@@ -54,7 +54,7 @@ Ember 已为数据库 `settings` 建立按 key 的进程内缓存，解决同一
 | Bot Telegram 运行期配置 | Bot 聚合结果缓存 `30s` | 下一次 Bot 调用通过 Internal API 刷新 | 字段缺失或刷新失败保留最近缓存；显式空群 Chat ID 清除旧群目的地 | 无 |
 | API `BOT_NOTIFY_URL` | `30s` 刷新节流，底层仍经过 `ConfigService` | 下一次通知调用触发检查，支持显式 `Reload()` | 沿用 `ConfigService.GetString` 的空值语义 | 无 |
 
-Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，排行榜回退管理员；后续字段缺失或刷新失败不能恢复旧环境群值。管理员 Chat ID 仍不可清空。实现和回归分别见 `services/bot/app/runtime_settings.py`、`services/bot/tests/test_runtime_settings.py`，稳定语义见 [Bot 架构参考](../../reference/bot-architecture-reference.md)。未来缓存演进必须保持这些区别，不能把显式空值等同于读取失败。
+Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，排行榜回退管理员；后续字段缺失或刷新失败不能恢复旧环境群值。管理员 Chat ID 仍不可清空。实现和回归分别见 `services/bot/app/runtime_settings.py`、`services/bot/tests/test_runtime_settings.py`，稳定语义见 [Bot 架构参考](../../../reference/bot-architecture-reference.md)。未来缓存演进必须保持这些区别，不能把显式空值等同于读取失败。
 
 普通 Go 缓存还具备以下边界：
 
@@ -71,7 +71,7 @@ Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，�
 - Cron 开关、表达式和调度时区在 API 启动时装配；更新缓存不会自动重建 cron。
 - Gateway 的 `EMBY_URL` / `EMBY_API_KEY` 在 Gateway 初始化时用于上游身份核对和代理装配，不能只刷新一个字符串缓存就宣称运行期切换完成。
 
-## 候选技术
+## 历史候选技术（未采用）
 
 以下结论核对于 2026-08-30；进入实现前必须重新检查最新稳定版、Go 版本要求、公开 API 和维护状态。
 
@@ -84,7 +84,7 @@ Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，�
 - stale key 首次访问可先返回旧值并触发异步刷新。
 - 内置 loader、同 key 并发合并、容量限制、W-TinyLFU、统计和主动失效能力。
 
-当前稳定版 [v2.3.0](https://github.com/maypok86/otter/releases/tag/v2.3.0) 的 [go.mod](https://github.com/maypok86/otter/blob/v2.3.0/go.mod) 要求 Go `1.24`。Ember 模块已于 2026-11-30 随[本地媒体源](../../archive/plan/architecture/gateway-local-media-source.md)提升为 `go 1.24`（工具链仍为 `go1.24.13`），Go 语言版本不再是采用 Otter v2 的阻塞项；是否引入仍按本文观察期结论判断。
+评估时的 [v2.3.0](https://github.com/maypok86/otter/releases/tag/v2.3.0) 的 [go.mod](https://github.com/maypok86/otter/blob/v2.3.0/go.mod) 要求 Go `1.24`。归档时 `services/api/go.mod` 已声明 `go 1.26.12`，工具链兼容性本身不构成替换理由。
 
 ### 备选：Theine
 
@@ -94,7 +94,7 @@ Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，�
 
 只提供固定 TTL、访问续期或惰性 loader 的轻量库无法同时解决异步刷新、stale value、失败退避和失效竞态。若目标只是维持当前 60 秒惰性 TTL，继续保留现有实现比更换一个同能力依赖更简单。
 
-## 方案设计
+## 备选方案设计（未实施）
 
 ### 1. 用户可见行为
 
@@ -155,17 +155,16 @@ Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，�
 - 设置中心写入与异步刷新竞态：写后失效优先，旧 refresh 结果不得重新填充。
 - Gateway Web 开关读取失败：继续遵守现行 fail-closed `503` 合同，不因通用 stale policy 改成继续开放。
 - 多实例部署：除非另行实现 PostgreSQL `LISTEN/NOTIFY`、消息总线或外部缓存，否则仍只承诺最终一致，文档必须写明窗口。
-- 依赖版本：引入 Otter v2 前必须明确批准 Go `1.24` 基线变化，不能由 `go get` 顺手修改模块合同。
+- 依赖版本：重新评估时核对候选库对 Go 版本和模块依赖的要求。
 
-## 替换启动条件
+## 重新评估条件
 
-满足以下任一类实证后，才进入实现阶段：
+出现以下任一项时重新评估，先测量影响范围和现有实现的改进成本：
 
 1. 参数化 SQL 或数据库指标证明 `settings` 查询仍是可观测热点，现有 TTL 无法满足负载。
 2. 请求延迟或错误日志证明同步过期回源影响关键链路，需要 stale-while-refresh。
 3. 新增多个 key 需要访问后过期、失败退避、异步刷新，继续扩展自研状态机会明显增加维护成本。
 4. 当前缓存出现可复现的失效竞态、内存滞留或并发批量回源问题。
-5. Ember 已正式接受 Go `1.24+` 为最低构建基线，并完成 Docker/CI/发布链验证。
 
 如果没有上述证据，保持现有实现，不为了“换库”而换库。
 
@@ -174,7 +173,7 @@ Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，�
 - API：未来有，首批只涉及 `internal/config`、所有 `settings` 写后失效入口及配置测试。
 - Web：无协议或页面变化。
 - Bot：首批无代码变化，继续保持现有 30 秒聚合缓存和失败保留旧值语义。
-- 配置/部署：采用 Otter v2 时可能要求 Go 最低版本提升到 1.24；不新增环境变量或数据库配置项。
+- 配置/部署：不新增环境变量或数据库配置项。
 - 文档：实现后需同步 `docs/system-architecture.md`、`docs/reference/configuration-reference.md`、测试 runbook 和依赖/构建基线说明。
 
 ## 验证方式
@@ -205,35 +204,10 @@ Bot 成功读取 `TELEGRAM_GROUP_CHAT_ID: ""` 时必须清除旧群目的地，�
 - 通过故障注入证明数据库异常不会被错误记录成 negative cache。
 - 如决定升级 Go 基线，使用当前 Docker 构建和 CI 验证依赖可编译；不以本机 toolchain 通过代替发布链验证。
 
-## 已完成项、剩余项与归档条件
+## 归档结论
 
-### 已完成
+- [x] 核对普通配置、Gateway 专用策略、Bot 配置与通知缓存的刷新及失效行为。
+- [x] 分进程检查 GORM 参数化 `settings` 查询的频率、耗时分布和异常，结合慢请求日志判断是否存在影响关键路径的同步回源。样本未显示持续热点或明显延迟，保留现有实现，不引入 Otter 或 Theine。
+- [x] 记录重新评估条件。日志级别影响 SQL 可见性，查询样本只覆盖回源操作，无法直接计算缓存命中率，亦未测量长期内存占用。若负载变化或出现上述问题，补采命中、未命中、加载耗时和并发等待指标。
 
-- 已盘点普通 ConfigService、Gateway 特殊 key、Bot runtime settings 和 BotNotifier 的缓存现状。
-- 已确认当前实现明确不包含后台刷新和 expire-after-access。
-- 已记录 Otter v2、Theine 的能力边界以及 Otter v2 的 Go 1.24 前置条件。
-- 已确定“无实证不替换”的启动门槛。
-
-### 剩余
-
-- 收集 `settings` 查询频率、延迟、错误和缓存命中实证。
-- 决定 Ember 最低 Go 版本是否提升到 1.24。
-- 在实现时重新核对候选库版本、许可证、维护状态和 API。
-- 根据证据确定最终 refresh/expiry 时间和不同 key 的失败策略。
-- 完成 TDD、实现、全量测试、构建验证及现行文档同步。
-
-### 归档条件
-
-满足以下任一条件后移入 `docs/archive/plan/architecture/`：
-
-1. 已完成替换并通过计划内验证，稳定行为已提炼到系统架构和配置参考；或
-2. 经指标确认现有缓存足够，明确记录不替换结论及重新评估条件。
-
-## 落地后文档处理
-
-落地后应同步处理：
-
-- 在 `docs/system-architecture.md` 固化最终缓存策略、进程边界和失败语义。
-- 在 `docs/reference/configuration-reference.md` 标明各类运行期配置的实际生效窗口。
-- 如提升 Go 最低版本，同步构建、部署、开发约定和发布文档。
-- 完成态从 `docs/plan/README.md` 移除并迁入 `docs/archive/plan/architecture/`，同时更新直接引用路径。
+观察结论已形成，无替换实施任务。现行窗口及失败语义见[配置参考](../../../reference/configuration-reference.md)和[系统架构](../../../system-architecture.md)。候选库、实验设计与测试要求仅供重新评估时参考。

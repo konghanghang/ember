@@ -1,12 +1,12 @@
 # 115 直连播放运维与稳定性（阶段二）实现方案
 
-> 状态：已实现，待系统性 review 与真实环境验收
+> 状态：已归档（v2.6.3 实施完成，系统性审查通过）
 > 负责人：Ember
-> 更新时间：2026-12-09（按代码核对结果与确认口径重写：取消手工重试与定时巡检，告警改为状态变化分流，清理改为按账号容量上限）
+> 更新时间：2026-12-13
 
-## 背景
+## 实施前背景
 
-[Emby 115 直连播放网关总计划](../../archive/plan/architecture/emby-115-direct-play-gateway.md) 的阶段 1 播放数据面、个人账号路由、Redis 播放租约与转存配额、客户端兼容与冷启动优化均已落地。原总计划剩余三类运维欠账：
+[Emby 115 直连播放网关总计划](./emby-115-direct-play-gateway.md) 的阶段 1 播放数据面、个人账号路由、Redis 播放租约与转存配额、客户端兼容与冷启动优化均已落地。阶段一结束时还有三项运维需求：
 
 - `playback_transfer_tasks` 已落库，但管理员无法在后台查看转存任务和失败原因分布。
 - 账号在播放中出问题时只会被动回写状态，没有任何人收到通知；Cookie 失效后账号被自动停用，所有者往往要等用户反馈才发现。
@@ -26,20 +26,20 @@
 - 不删除非 Ember 转存的文件、旧转存目录里的文件或 source 账号文件。
 - 不做多 Gateway 协调、分布式清理锁或 115 OpenAPI Provider；不修改 302 直连决策、转存许可、配额扣减与 Emby 回退语义。
 
-## 当前事实
+## 实施前基线
 
-核对于 2026-12-09：
+以下为 2026-12-09 实施前的快照，交付结果见实施进度。
 
-- 相关文档：[系统架构](../../system-architecture.md)、[115 Cookie 直连播放端到端流程参考](../../reference/p115-playback-end-to-end-flow.md)、[115 Cookie 播放兼容合同](../../reference/p115-cookie-playback-contract.md)
+- 相关文档：[系统架构](../../../system-architecture.md)、[115 Cookie 直连播放端到端流程参考](../../../reference/p115-playback-end-to-end-flow.md)、[115 Cookie 播放兼容合同](../../../reference/p115-cookie-playback-contract.md)
 - 转存任务：`models.PlaybackTransferTask`（`playback_transfer_tasks`）有 `status`（`pending/initializing/challenging/verifying/succeeded/failed`）、`source_account_id`、`playback_account_id`、`size`、`file_name`、`target_parent_id`、`target_file_id`、`last_error_code`、`started_at`、`completed_at`、`last_accessed_at`；`sha1`、`target_file_id`、`target_pick_code` 不对外输出。**没有用户 ID 和源文件路径。**
 - 转存触发：`directplay.Service` 在用户播放请求内同步执行，依次经过起播许可、用户转存配额预留（`ReserveTransfer`）、按源路径解析源文件（`ResolveFileByPath`）后才 `BeginAttempt`；`TouchSucceeded` 在复用已转存文件时按 1 分钟采样刷新 `last_accessed_at`。302 之后客户端直连 CDN，长时间播放期间该时间不一定刷新。
 - 账号模型：`models.P115Account` 的 `role` 为 `source` 或 `playback`；`owner_user_id` 非空表示用户个人账号（只会是 playback）。状态含 `active/expired/error/cooling_down` 等。
 - 被动健康回写：`p115account.Service.ReportRuntimeHealth` → `CompleteRuntimeHealth` 以 `(id, cookie_ciphertext, config_version, updated_at)` 条件更新，并发请求只有一个能写成功。映射为：`credential_rejected` → `expired` 且 `enabled=false`；`provider_unavailable` / `provider_rate_limited` / `provider_risk_control` → `cooling_down`（15 秒至 1 分钟）；`provider_protocol` → `error`。风控结果目前保留未启用，实际只有 429 与 115 不可用会进入冷却。
 - 告警通道：`notifier.BotNotifier` 只有专用事件方法（如 `NotifyDeviceRisk` → Bot `/notify/device-risk`），没有通用的 115 账号告警端点；用户 Telegram 绑定在 `users.telegram_id`。
-- 删除能力：`CookieHTTPAdapter.DeleteFile` 已实现（按 Provider UID 串行），暂无生产调用方。
+- 删除能力：`CookieHTTPAdapter.DeleteFile` 已实现（按 Provider UID 串行），当时尚未用于容量清理。
 - 复用判断：是否已有可复用的转存文件由实时 `SearchBySHA1` / `FindTargetFile` 查询 115 决定，不读取任务记录；文件被删后下次播放会自然走新转存。
 - 播放租约：Redis 租约只记录账号、用户与不可逆会话指纹，**不记录具体文件**，无法判断单个文件是否正在播放；可按 playback 账号读取当前占用数。
-- 现有入口：管理端 `/api/v1/admin/p115-accounts/*`（含 `playback-config`）、`views/admin/P115AccountsView.vue`；用户端 `/api/v1/p115-account/*`、`/api/v1/p115-usage`，页面在账号中心。
+- 现有入口：管理端 `/api/v1/admin/p115-accounts/*`（含 `playback-config`）、`views/admin/P115AccountsView.vue`；用户端 `/api/v1/user/p115-account/*`、`/api/v1/user/p115-usage`，页面在账号中心。
 
 ## 方案设计
 
@@ -121,23 +121,23 @@ Bot（Internal API，`X-Internal-Secret`）：
 1. 选出 `cleanup_capacity_gb` 非空、已启用且状态为 `active` 的 playback 账号，逐个串行处理。
 2. Redis 不可用 → 整轮跳过；账号当前租约占用数大于 0 → 本轮跳过该账号。
 3. 统计占用：`status=succeeded`、`cleaned_at IS NULL`、`target_parent_id` 等于账号当前 `target_parent_id` 的记录 `size` 之和。未超过上限则结束该账号。
-4. 候选：同一范围内、按 `COALESCE(last_accessed_at, completed_at)` 升序，排除最近 24 小时内访问过的记录。
-5. 逐条处理直至占用降到上限以下：再次核对记录的 `target_parent_id` 仍等于账号当前目录，调用 `DeleteFile`；成功或 115 返回「文件不存在」时写 `cleaned_at`；遇到限流 / 风控立即停止本轮并照常回写运行期健康（可能触发冷却告警）；其他错误记日志后跳过该条。
+4. 候选：同一范围内、按 `COALESCE(last_accessed_at, completed_at, started_at)` 升序，排除最近 24 小时内访问过的记录。
+5. 逐条处理直至占用降到上限以下：再次核对记录的 `target_parent_id` 仍等于账号当前目录，按目标目录、SHA1、大小和文件 ID 核验文件。查不到原文件时仅标记已清理，匹配时复查播放占用，调用 `DeleteFile` 成功后写 `cleaned_at`；遇到限流 / 风控立即停止本轮并照常回写运行期健康（可能触发冷却告警）；其余错误按下方实施记录区分处理。
 6. 写回账号的 `last_cleanup_at` 与本轮删除数量。若候选耗尽仍超上限（全部在 24 小时内），只记日志，次日再处理。
 
 ### 5. 失败路径与边界条件
 
 - 账号已改转存目录：旧目录记录不计入占用、不进入候选，也不会被删除。
 - 用户手动放进转存目录的文件：没有转存记录，不计入也不删除。
-- 文件已被手动删除：`DeleteFile` 返回不存在时幂等写 `cleaned_at`，占用随之下降。
+- 文件已被手动删除：目录内查不到原目标文件时，只更新 `cleaned_at`，占用随之下降。
 - 已清理文件再次被播放：115 上搜不到该文件，正常走一次新转存并产生新记录；旧记录保留 `cleaned_at` 不再计入占用。
-- 清理与转存并发：同一内容的转存持有内容级锁；清理删除前核对记录与目录，删除后写 `cleaned_at` 以条件更新防止覆盖新记录。实施时需用测试锁定这一并发边界。
+- 清理与转存并发：同一内容的转存持有内容级锁；清理删除前核对记录与目录，删除后写 `cleaned_at` 以条件更新防止覆盖新记录。最后一次检查到删除之间仍有并发窗口，详见端到端参考 P2-4。
 - 日志与告警脱敏：不输出 Cookie、Token、完整 SHA1、签名 URL、完整路径或原始外部响应体；日志记录账号 ID、任务 ID、数量与字节数。
 
 ## 影响范围
 
 - API：转存任务查询服务与两个管理端接口；告警事件产生与 Redis 去重；清理服务与 cron 注册；两个容量上限接口及账号 DTO 字段；GORM 模型、migration 与 `VerifySchema`。
-- Web：管理后台 115 区域新增转存任务列表与失败分布，系统 playback 账号配置增加容量上限；账号中心个人 115 账号增加容量上限与占用展示。前端实现必须遵守 Ember 风格，设计与交互基线以 [Web 设计规范](../../reference/web-design-guide.md) 为准，本方案不预设偏离规范的特例。
+- Web：管理后台 115 区域新增转存任务列表与失败分布，系统 playback 账号配置增加容量上限；账号中心个人 115 账号增加容量上限与占用展示。前端实现必须遵守 Ember 风格，设计与交互基线以 [Web 设计规范](../../../reference/web-design-guide.md) 为准，本方案不预设偏离规范的特例。
 - Bot：新增 `/notify/p115-account-alert` 端点与消息格式化，区分管理员与所有者私聊。
 - 配置 / 部署：无新增环境变量；执行 migration 后才能部署新版本 API。
 - 文档：见「落地后文档处理」。
@@ -156,7 +156,7 @@ Bot（Internal API，`X-Internal-Secret`）：
 - Bot（工作目录 `services/bot`）：`python -m py_compile main.py`、`python -m pytest tests`；覆盖管理员与所有者两种接收人、未绑定时不发送、内容脱敏。
 - 所有测试 mock 115、Telegram Bot API 与 Redis，不触发真实外部链路。
 
-### 手工验证
+### 手工验证范围
 
 - 管理后台筛选转存任务并查看失败分布。
 - 为测试 playback 账号设置一个略低于当前占用的上限，次日确认只删除最久未访问的 Ember 转存文件，目录中其他文件未受影响。
@@ -168,7 +168,8 @@ Bot（Internal API，`X-Internal-Secret`）：
 - [x] 账号状态变化分流告警（`9f197394`）：`p115account` 回写成功后产生事件，Gateway 内 `p115alert.Dispatcher` 分流，Bot `/notify/p115-account-alert`；Gateway 容器补 `INTERNAL_API_SECRET`。
 - [x] 按账号容量上限清理：migration `20261209_01_p115_playback_cleanup.sql`、两个容量上限接口、`p115ops.CleanupService` 与每日 04:00 cron、管理端与账号中心设置及占用展示。删除前用 `SearchBySHA1`（带目标目录）实时核对 file ID，满足 Cookie 合同对删除前复核的要求。
 - [x] 系统性 review（无 P0/P1）及 P2/P3 修复。
-- [ ] 手工验证小节三项（需部署后用真实 115 账号执行）。
+- [x] 已核对转存任务与失败分布接口成功响应、定时清理执行和管理员冷却告警分发调用。
+- [ ] 继续核对筛选与展示、文件删除顺序及无关文件保护、个人账号失效通知送达和恢复后再次告警。
 
 实现与方案正文的差异：
 
@@ -180,7 +181,8 @@ Bot（Internal API，`X-Internal-Secret`）：
 - migration `20261209_01` 同时为管理端列表补 `started_at` 索引。
 - 已知项：转存任务时间按浏览器时区展示（沿用全站写法），清理 cron 注册暂无单测。
 
-## 落地后文档处理
+## 归档结论
 
-- 同步 `docs/system-architecture.md`、`docs/reference/api-endpoint-catalog.md`、`docs/reference/data-model-reference.md`、`docs/reference/p115-playback-end-to-end-flow.md`、`docs/reference/bot-architecture-reference.md`。
-- 三项能力完成实现、测试与文档同步后，将本方案移入 `docs/archive/plan/architecture/`，并同步 `docs/plan/README.md`、`docs/archive/README.md`、`docs/proposals/plan-inventory.md` 与 `docs/proposals/README.md`。
+转存查询、告警和容量清理均已交付。发布验证通过 Go 测试、静态检查与构建、Web 测试与构建、Bot 测试。`deleted=true` 表示删除接口成功后标记清理，`deleted=false` 只确认记录收口。告警分发日志先于发送调用，不能证明消息已送达。
+
+稳定规则见[系统架构](../../../system-architecture.md)和 [API 目录](../../../reference/api-endpoint-catalog.md)。剩余实机核对由[直连运维验收](../../../reference/p115-playback-end-to-end-flow.md#122-直连运维验收)跟踪。本文保留阶段二范围和实施取舍。

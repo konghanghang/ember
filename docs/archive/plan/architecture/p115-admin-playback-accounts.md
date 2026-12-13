@@ -1,12 +1,12 @@
 # 管理员多播放账号与套餐分组绑定实现方案
 
-> 状态：已实现，`go test/vet/build`、`npm run test/build` 通过，系统性 review 无 P0/P1；待真实环境验收
+> 状态：已归档（v2.7.0 实施完成，保留多账号实机验收）
 > 负责人：Ember
-> 更新时间：2026-12-13（实现完成）
+> 更新时间：2026-12-13
 
-## 背景
+## 实施前背景
 
-- 管理员的 115 播放账号目前只能启用一个，所有 `system` 模式套餐分组的用户都路由到这一个账号，合计并发先到先得。
+- 管理员的 115 播放账号在本次升级前只能启用一个，所有 `system` 模式套餐分组的用户都路由到这一个账号，合计并发先到先得。
 - 用户规模增长后，单个账号的播放路数、转存压力和风控风险都集中在一处；账号 Cookie 失效或进入冷却时，全部 `system` 用户同时失去 115 加速。
 - 管理员无法按分组区分资源，例如让高等级分组独占一个账号、低等级分组共用另一个账号。
 
@@ -25,11 +25,11 @@
 - 不修改 302 直连决策、转存起播许可和 Emby 回退语义。
 - 不解决不同播放账号对同一文件各自转存的重复占用。
 
-## 当前事实
+## 实施前基线
 
-以 2026-12-12 `master` 代码为准：
+以下为 2026-12-12 的改动前快照：
 
-- 相关文档：[115 Cookie 直连播放端到端流程](../../reference/p115-playback-end-to-end-flow.md)（账号与路由、12.1 待验收清单）、[系统架构](../../system-architecture.md)、[数据模型参考](../../reference/data-model-reference.md)、[API 目录](../../reference/api-endpoint-catalog.md)。
+- 相关文档：[115 Cookie 直连播放端到端流程](../../../reference/p115-playback-end-to-end-flow.md)（账号与路由、12.1 待验收清单）、[系统架构](../../../system-architecture.md)、[数据模型参考](../../../reference/data-model-reference.md)、[API 目录](../../../reference/api-endpoint-catalog.md)。
 - 唯一约束：`uq_p115_accounts_enabled_shared_role` 是 `p115_accounts (role)` 上的 partial unique（`enabled = true AND owner_user_id IS NULL AND status <> 'revoked'`，`20260903_01` migration），同时限制管理员的源账号与播放账号各最多启用一个；违反时服务返回 `ErrRoleAlreadyEnabled`（`p115account/store.go` 的 `enabledRoleConstraint`）。该索引登记在 `db/db.go` 的 schema 校验中。
 - 套餐分组：`plan_groups.p115_playback_mode` 取 `personal|system`（约束 `ck_plan_groups_p115_playback_mode`），分组不记录具体账号。保存校验在 `services/payment/plan_groups.go`。
 - 播放路由：`p115account/routing_store.go` 的 `ResolvePlaybackRouteMetadata` 每次请求在事务内读取用户分组策略（`loadPlanPolicy`），`personal` 查本人账号，其他模式用 `owner_user_id IS NULL AND role = playback AND status <> revoked AND enabled` 取第一条；`routing.go` 的 `validatePlaybackRouteAccount` 对 `system` 只校验账号无 owner。路由阶段没有分组策略缓存。
@@ -41,7 +41,7 @@
 - 决策日志：管理员账号的归属值为 `playbackAccountOwner=shared`。
 - Web：`PlanGroupsView.vue` 的新建与编辑表单用下拉框选择“用户个人账号 / 系统共享账号”，列表列显示同样的文案；`types/api.ts` 的 `P115PlaybackMode`；“共享账号”文案还出现在 `components/account/P115AccountSection.vue` 与 `views/console/AccountCenterView.vue`；管理端账号页为 `views/admin/P115AccountsView.vue`（`/console/p115-accounts`）。
 - 管理员账号没有删除接口，只能停用。
-- 验证现状：`system` 路由与共享账号合计并发只有 fake 证据，真实验收在端到端参考 12.1（P115-01、P115-04）待执行。
+- 改动前仅有模拟验证。归档时的运行证据见下方实施进度。
 
 ## 方案设计
 
@@ -64,17 +64,17 @@
 
 - 升级后未做任何操作时，现有 `system` 分组用户走的账号、并发上限、转存额度和回退行为与升级前一致。
 - `personal` 分组与个人账号的全部行为；`playbackMode=system`、`playbackAccountOwner=shared` 等日志与接口取值。
-- 前端面向用户的文案遵守 Ember 风格与 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md)，不新增解释性文案。
+- 前端面向用户的文案遵守 Ember 风格与 [docs/reference/web-design-guide.md](../../../reference/web-design-guide.md)，不新增解释性文案。
 
 ### 2. 数据与模型
 
-新增 SQL migration `infrastructure/database/YYYYMMDD_NN_p115_admin_playback_accounts.sql`（幂等，可重复执行）：
+新增 SQL migration `infrastructure/database/20261213_01_p115_admin_playback_accounts.sql`（幂等，可重复执行）：
 
 - `plan_groups` 新增 `p115_playback_account_id varchar(25) NULL`，外键引用 `p115_accounts(id)`（`ON DELETE RESTRICT`），并建普通索引。
 - 新增约束：`p115_playback_mode = 'personal'` 时 `p115_playback_account_id` 必须为空。`system` 允许为空，表示未绑定。
 - 回填：把所有 `p115_playback_mode = 'system'` 且绑定为空的分组，回填为当前唯一启用的管理员播放账号（`owner_user_id IS NULL AND role = 'playback' AND enabled AND status <> 'revoked'`）；不存在该账号时保持为空。回填在调整唯一索引之前执行。
 - 删除 `uq_p115_accounts_enabled_shared_role`，新建 `uq_p115_accounts_enabled_shared_source`：`p115_accounts (role)` 上的 partial unique，条件为原条件加 `role = 'source'`。
-- GORM 模型 `PlanGroup` 增加字段并显式指定列名；`db/db.go` 的 schema 校验同步新列、新约束与索引更名。
+- GORM 模型 `PlanGroup` 显式指定列名。启动时校验新列和索引，外键及模式约束由 SQL 和 PostgreSQL 集成测试覆盖。
 
 ### 3. 接口与边界
 
@@ -133,7 +133,7 @@
 API（工作目录 `services/api`：`go test ./...`、`go vet ./...`、`go build ./...`，先写失败测试，115 与 Redis 全部 fake）覆盖：
 
 - 路由：`system` 分组按绑定账号路由；两个分组绑定不同账号互不串用；未绑定、绑定账号停用或 revoked 时回退；账号 ID 与绑定不一致时拒绝；`personal` 回归。
-- 分组保存：`system` 缺少账号被拒绝；绑定个人账号、源账号、已 revoked 或未启用账号被拒绝；切回 `personal` 清空绑定；绑定未变化且账号已停用时其他字段仍可保存。
+- 分组保存：新建或切换到 `system` 时必须绑定，原有未绑定的 `system` 分组可保持未绑定；绑定个人账号、源账号、已 revoked 或未启用账号被拒绝；切回 `personal` 清空绑定；绑定未变化且账号已停用时其他字段仍可保存。
 - 账号启用：可同时启用两个播放账号；第二个源账号仍被拒绝并返回原错误。
 - 账号列表返回绑定分组。
 - migration：重复执行幂等；存在唯一启用播放账号时 `system` 分组被回填；不存在时保持为空；`personal` 分组不回填；索引更名后与 schema 校验一致。
@@ -142,7 +142,7 @@ PostgreSQL 集成（`EMBER_INTEGRATION_DATABASE_URL` 隔离库）：migration �
 
 Web（工作目录 `services/web`）：`npm run test`、`npm run build`；覆盖下拉框的显示与隐藏、必选校验、切回个人账号清空绑定、列表列显示别名、停用确认列出分组。
 
-### 手工验证（需单独授权的真实环境）
+### 手工验证范围（需单独授权的真实环境）
 
 - 升级后不做任何操作，原 `system` 分组用户仍走原账号。
 - 启用第二个播放账号，把一个分组改绑过去，该分组用户播放走新账号，其他分组不受影响。
@@ -160,12 +160,10 @@ Web（工作目录 `services/web`）：`npm run test`、`npm run build`；覆盖
   - 新增日志：`[P115Account] system 路由不可用`（`userId`、`planGroup`、`accountId`、`reason=unbound|account_unavailable|cooling_down`）与 `[PlanGroup] 115 播放账号绑定变更`。
 - 系统性 review（2026-12-13）：无 P0/P1；已处理文档残留的单账号表述、路由日志不再把存储错误记为账号不可用、补“不带 115 字段的更新不触发绑定校验”用例、迁移 README 补混合模式下旧索引的核对说明。
 - 已知项：`directplay.NewService`（不带路由的构造）仍按角色任取一个管理员播放账号，生产只使用 `NewRoutedService`，该入口仅测试在用。
-- 剩余：手工验证小节三项与端到端参考 12.1 前置真实验收（需单独授权的真实环境）；代码提交后按项目规则询问是否创建部署后验收 Issue。
-- 顺序：本方案 → 端到端参考 12.1 前置真实验收 → [115 共享车位](./p115-shared-seats.md)第一期。
-- 归档条件：代码、测试、参考文档收口并通过系统性 review；真实环境手工验证结果记录到端到端参考（未执行的保留为验收边界）。
+- [x] `079c01b4` 完成绑定与迁移，`2b799462` 补充编辑保护、刷新、重名区分与本人用量。Go 全量测试（含 PostgreSQL）、`go vet ./...`、`go build ./...`、`npm run test` 和 `npm run build` 通过。
+- [x] 已核对迁移记账、存量绑定和升级前后新增转存所用账号一致。共享账号出现合计占满后限制新请求的样本，命中本地媒体时仍可走本地播放。
+- [ ] 双账号改绑和并发隔离、停用绑定账号后的分组回退、动态降低上限仍需实机核对。
 
-## 落地后文档处理
+## 归档结论
 
-- 账号数量约束、分组绑定与 `system` 路由口径提炼到 `docs/system-architecture.md` 与 `docs/reference/p115-playback-end-to-end-flow.md`，并更新 12.1 的 P115-01、P115-04 验收项。
-- 新字段与接口写入 `docs/reference/data-model-reference.md` 与 `docs/reference/api-endpoint-catalog.md`。
-- 满足归档条件后，本方案移入 `docs/archive/plan/architecture/`，并同步 `docs/plan/README.md` 与归档索引。
+实现、回归和系统性审查已完成。稳定规则见[系统架构](../../../system-architecture.md)、[数据模型](../../../reference/data-model-reference.md)与 [API 目录](../../../reference/api-endpoint-catalog.md)。剩余验证由[端到端参考 §12.1](../../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)的 P115-01、P115-04 跟踪。[共享车位](../../../plan/architecture/p115-shared-seats.md)第一期仍须完成前置验收。

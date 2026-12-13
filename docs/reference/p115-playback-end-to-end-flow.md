@@ -6,7 +6,7 @@
 
 - Emby method/path/Header/DTO：看 [Emby 4.9 系列播放代理 API 合同](./emby-playback-proxy-contract.md)。
 - 115 Cookie/Web API、上传加密和直链安全：看 [115 Cookie 播放兼容合同](./p115-cookie-playback-contract.md)。
-- 阶段 2 待开发运维能力（转存任务查询/重试、主动账号健康告警、playback 缓存安全清理）：看 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md)；原阶段 1 实施历史见 [Emby 115 直连播放网关总计划（已归档）](../archive/plan/architecture/emby-115-direct-play-gateway.md)。
+- 转存任务查询、状态告警与容量清理的验证范围见 [12.2 直连运维验收](#122-直连运维验收)。实施历史见 [网关总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md) 与 [阶段二运维方案](../archive/plan/architecture/p115-direct-play-operations.md)。
 - 用户自有账号、套餐来源和 Redis 活跃数/转存配额的现行行为：看本文第 1.1 节；未执行受控验证由 [12.1 待验收清单](#121-个人账号与-redis-待验收清单) 维护。[个人账号实现方案](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md) 仅保留历史决策与验证记录。
 
 ## 1. 核心原则
@@ -24,7 +24,9 @@
 
 > Emby 正常代理播放是基线，115 是可选加速。只有安全失败可以拒绝；合法用户不能因为没有 115 条件而失去正常播放能力。
 
-### 1.1 用户账号路由与 Redis 配额（已实现，真实链路未验证）
+### 1.1 用户账号路由与 Redis 配额
+
+账号路由和配额已实现，部分场景已有运行日志证据。逐项结果见 [§12.1](#121-个人账号与-redis-待验收清单)。
 
 当前运行时保留唯一管理员 source，并按用户有效套餐在个人 playback 与管理员共享 playback 之间路由。实现不建立数据库播放会话或套餐播放并发：
 
@@ -34,7 +36,7 @@
 
 - 套餐组增加 `personal|system` 账号来源，migration 将历史套餐组统一回填为 `personal`，新建套餐组也默认 `personal`；既有用户没有个人账号时按已接受的产品语义进入公共 fallback，不为历史共享直连保留隐式 `system` 或 feature flag。只有管理员主动设置的套餐组使用当前管理员共享 playback；`system` 只是套餐路由值，不是账号类型或 scope。
 - `personal` 用户可在控制台绑定本人唯一 playback 账号，固定按“只提交 write-only Cookie 创建 `pending + disabled` → 显式验证为 `active + disabled` → 配置已有目录路径与最大播放路数 → 完整性和当前套餐复验后启用”流转。创建不请求 115 或套餐模板，页面和 API 不接受 `appType/UserAgent`；未绑定或账号不可用时回退 Emby。
-- 后端从 Cookie 唯一合法 `UID` 的 `ssoent` 自动派生个人账号 `app_type`，未知编码保存 `unknown`，缺失、重复或非法 `UID` 直接拒绝；普通 Cookie/Web 请求固定使用 `Mozilla/5.0`，该默认值尚未经过目标个人 Cookie 的真实 115 验证。
+- 后端从 Cookie 唯一合法 `UID` 的 `ssoent` 自动派生个人账号 `app_type`，未知编码保存 `unknown`，缺失、重复或非法 `UID` 直接拒绝；普通 Cookie/Web 请求固定使用 `Mozilla/5.0`，仍需用同一测试账号逐步核对各类 UA 的实际作用。
 - 最终下载直链继续使用 Gateway 收到的真实播放器 User-Agent，不能用固定 Provider User-Agent 替代；秒传初始化继续使用协议代码内的版本绑定上传 User-Agent。
 - 最大播放路数属于具体 playback 账号。个人账号配置时读取当前有效套餐模板：`SimultaneousStreamLimit > 0` 要求 `1 <= maxConcurrentStreams <= SimultaneousStreamLimit`，值为 `0` 时按 Ember 内部合同视为没有有限套餐上限，但账号配置仍限制为 `1..100`。运行时使用 `effectiveMaxConcurrentStreams = min(configuredMaxConcurrentStreams, positive SimultaneousStreamLimit)`；套餐降低不自动改写数据库配置。管理员共享 playback 按所有 `system` 使用者合计，不与单个套餐上限比较。
 - 管理员共享 playback 在显式验证为 `active` 后，通过 `PUT /api/v1/admin/p115-accounts/:id/playback-config` 原子提交已有目录路径和正整数 `maxConcurrentStreams`；两个字段都必填，目录解析失败时 path、ID 和并发配置全部不写，解析期间 Cookie、状态或账号版本变化则返回 `409`，禁止旧凭证解析结果覆盖新状态。已启用账号允许降低上限但不终止已有播放，新 reservation 等待合计占用降到新上限以下。现有管理员列表/详情直接返回该共享账号下由 `system` 路由建立的全部现存租约合计，不按用户当前套餐重新归类；Redis 查询成功且 Key 缺失时 `usageAvailable=true` 并返回零，Redis 不可用时 `usageAvailable=false` 且计数为 `null`，不新增独立用量端点。
@@ -339,7 +341,7 @@ GET/HEAD 的 plain stream、`stream.{Container}` 和固定 `original.mp4/mkv` �
 
 ### 4.3 固定会话续播重新核验
 
-成功 302 为所有已准入视频建立有界 session binding，初始 30 秒，只有成功找到租约的播放事件续期，GET 不续期。固定原文件或 static stream 的 proof 过期后，可以从同身份、item/source/session 的活跃关联发起当前用户 Token 的重新查询；无关联、过期或停止后仍回退。
+成功 302 为所有已准入视频建立有界 session binding，初始 30 秒，只有成功找到租约的播放事件续期，GET 不续期。固定原文件或 static stream 的 proof 过期后，可以从同身份、item/source/session 的活跃关联发起当前用户 Token 的重新查询；缺少有效关联时，符合条件的固定会话可以冷补查。成功转发 `Stopped` 后抑制冷补查，普通证明和媒体缓存仍可保留，详见 [播放代理合同 §4.7](./emby-playback-proxy-contract.md#47-固定会话的续播重新核验与冷会话补查)。
 
 补查保持原客户端会话，重新验证路径、容器、已知 Size 和播放能力，只发布本会话的证明别名，不重授严格起播许可。固定 session 与 binding 代次参与请求合并，其他会话不共享；停止、新客户端观察、媒体变化和全部等待者取消阻止旧结果发布。失败保留原始视频请求，不能混用 4.2 的 plain stream 补参数及 fallback URL 改写。
 
@@ -698,7 +700,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 【品味评分】
 
-🟡 凑合。用户自有账号、套餐来源、Redis 租约/转存配额、HEAD 收口和管理员目录路径配置已经完成代码、fake 测试、race、静态检查和构建；新增 PostgreSQL migration 已在专用集成库实际执行并通过，本轮未发现新的 P0/P1。个人 Cookie/Redis/客户端真实链路和 CDN 完整响应合同仍未验证。
+用户自有账号、套餐来源、Redis 租约/转存配额、HEAD 收口和管理员目录路径配置已经完成代码、fake 测试、race、静态检查和构建；新增 PostgreSQL migration 已在专用集成库实际执行并通过，本轮未发现新的 P0/P1。运行日志已覆盖部分账号路由、租约和配额路径。受控验证缺口见 §12.1，CDN 完整响应合同仍未证实。
 
 【致命问题】
 
@@ -707,7 +709,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 【改进方向】
 
-- 后续只把未验证边界作为受控验收：真实个人 Cookie 默认 UA、单 Gateway Redis 断连/配额与播放器事件时序、115 CDN 完整响应头/Range/全文件字节。主动健康告警和容量治理仍是独立后续能力。
+- 后续只把未验证边界作为受控验收：真实个人 Cookie 默认 UA、单 Gateway Redis 断连/配额与播放器事件时序、115 CDN 完整响应头/Range/全文件字节。账号状态变化告警与容量清理已实现，剩余验收见 §12.2。
 - 生产不为归档主动制造 Provider/账号故障；`providerOperation/accountRole` 继续由 fake 合同保护，出现自然故障时再补实机证据。
 
 问题总表：
@@ -749,7 +751,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 - 关闭实现：`p115account` 已提供 owner/tombstone/个人控制面与同事务路由元数据；`p115quota` 已提供 Lua/Sorted Set 租约和 pending/succeeded 配额；DirectPlay/Gateway 已接入准入、事件、成功记账、fallback 和固定日志；API/Web 已展示 null/zero 语义。
 - 自动化证据：关键包单元和 race、API 全量 test/vet/build、Web 全量 test/build、Compose YAML 静态合同均通过；外部依赖只使用 fake/miniredis。
-- 未关闭边界：真实 Redis、个人 115 Cookie 和播放器事件/配额验收未执行；新增 migration 已在专用 PostgreSQL 集成库实际执行并通过。
+- 验证边界：迁移已在专用 PostgreSQL 集成库验证，运行日志也有部分路由及租约证据。未覆盖的个人 Cookie、Redis 故障与播放器场景见 §12.1。
 
 #### 【P2-3，自动化已关闭】HEAD 无租约不再进入完整 DirectPlay
 
@@ -762,7 +764,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 - 现状：账号所有者可为 playback 账号设置容量上限（≥200GB，留空不清理）。API 进程每天 `CRON_TIMEZONE` 04:00 由 `p115ops.CleanupService` 串行处理：Ember 转存且未清理的成功记录在当前目标目录下的 `size` 合计超过上限时，按 `COALESCE(last_accessed_at, completed_at, started_at)` 从旧到新删除，删到上限以下；最近 24 小时访问过的不删。DirectPlay 播放路径仍不持有 `DeleteFile`。
 - 安全边界：Redis 租约不可读则整轮跳过；账号有预留/活跃播放则跳过该账号（只记日志，`last_cleanup_at` 不更新，次日再试），删除每个文件前再次检查；删除前用 `SearchBySHA1` 在目标目录实时核对 SHA1/size 与记录的 file ID——目录内按 SHA1+size 最多唯一匹配，查不到或唯一匹配的 ID 与记录不同都说明记录对应的文件已不在，只标记 `cleaned_at` 不删除；限流、风控与超时/取消回写运行期健康并结束整轮，凭证失效与 115 不可用回写后只结束当前账号；删除被 115 拒绝（`state=false`）只跳过该文件，次日重新核对。
 - 残余窗口：清理没有参与 DirectPlay 的内容级 advisory lock，Redis 租约也不记录具体文件。最后一次占用检查到删除完成之间，最长为数据面 FIFO 排队上限（`P115_DATA_PLANE_MAX_WAIT`，默认 2s、最大 1m）加单次 HTTP 超时 10s；期间新起播的同一内容可能拿到即将被删除文件的直链，删除后已签发直链是否继续可用未证实。候选需 24 小时内无人访问，触发概率低。
-- 未验边界：未对真实 115 执行删除验收；共享系统 playback 在 04:00 恰有播放时当天不清理，用户多的实例可能长期超出上限，可从日志「账号有播放，跳过」判断。
+- 运行证据与剩余验收见 §12.2。共享系统 playback 在 04:00 恰有播放时当天不清理，用户多的实例可能长期超出上限，可从日志「账号有播放，跳过」判断。
 
 #### 【P2-5】两次历史 Token Store error 的底层原因仍需新日志复验
 
@@ -781,27 +783,37 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 
 1. 需要数据库复验时，在专用 `EMBER_INTEGRATION_DATABASE_URL` 隔离库重跑既有 migration/约束及相关生命周期用例；A–C 没有新增 schema，tombstone 提交后 UID 清理的 SQL mock 不能代替真实 PostgreSQL 验证。
 2. 用户明确授权后，按下列清单验证个人 Cookie 固定 UA、单 Gateway Redis 断连/恢复、HEAD/Playing/Progress/Stopped 与 `5/10` 配额边界。起播许可、SenPlayer 和其他客户端的播放分项由 [Gateway 主计划](../archive/plan/architecture/gateway-client-compatibility.md#历史计划验收承接) 维护。
-3. 独立推进 115 CDN 完整响应合同、保留文件容量治理和主动账号健康告警；不得把这些后续项塞回当前 Redis 配额状态机。
+3. 继续核对 115 CDN 完整响应合同，并按 §12.2 补齐转存任务、告警与容量清理的实机验收。
 
 ### 12.1 个人账号与 Redis 待验收清单
 
-负责人：Ember。2026-10-25 从 [个人账号路由与 Redis 配额历史计划](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md) 接收全部未完成受控验证。四阶段实现、fake/race/Web 验证及 2026-09-05、2026-09-21 PostgreSQL 专项是历史实施证据；它们不证明真实个人 Cookie、Redis 或播放器链路通过。下面各项仍未验收，本次仅整理文档，没有执行真实操作。
+负责人：Ember。这里跟踪[个人账号与 Redis 配额](../archive/plan/architecture/p115-personal-account-routing-and-redis-quotas.md)及[管理员多播放账号与套餐分组绑定](../archive/plan/architecture/p115-admin-playback-accounts.md)的剩余验收。2026-12-13 根据既有 API、Gateway 日志和升级核对结果更新。下表的“部分验证”只覆盖已观察到的行为，其他条件仍待受控复验。
 
 后续须由用户明确授权具体环境、测试账号/文件、配置变更及故障范围。每项记录实际部署 revision、Emby/客户端精确版本与平台、单 Gateway/Redis 环境、`CRON_TIMEZONE`、操作时序、脱敏日志和可观察结果。已有共享账号的 `302` 或客户端播放记录不替代个人路由验收；fallback 日志也不证明 Emby 在该部署中有可读媒体或已完成播放。
 
 | 编号 / 验收项 | 待核对行为与所需证据 | 当前状态与已有证据边界 |
 | --- | --- | --- |
-| P115-01：personal/system 路由 | 核对历史及新套餐组默认 `personal`、管理员显式切换 `system`、未绑定个人账号时 Emby fallback；`system` 忽略已绑定个人账号并只走本分组绑定的管理员账号，`personal` 不借用管理员账号。多账号口径：升级后未做操作时原 `system` 分组仍走原账号；两个分组绑定不同账号互不串用；未绑定或绑定账号停用的分组回退 Emby。用配置快照、`playbackMode/playbackAccountOwner` 和最终决策对照实际所选目标。 | 未验收；默认值、迁移回填、分组绑定和两段式路由已有 fake/PostgreSQL 证据。 |
-| P115-02：个人 Cookie 与 UA | 用测试账号走只提交 Cookie → 显式验证 → 已有目录/最大路数配置 → 启用；核对固定 `Mozilla/5.0` 是否实际支持验证、目录解析和目标查重，再验证个人目标秒传。分别记录 Provider UA、实际播放器 UA 和版本绑定上传 UA 的作用与结果，不保存凭证或原始外部响应。 | 未验收；固定 UA 有公开源码和 fake 依据，尚无目标个人 Cookie 的真实结果。 |
-| P115-03：个人账号并发 | 分别核对配置上限、正数套餐上限、套餐值 `0`、套餐降低后的有效值与越界拒绝；降级保留数据库配置值，新准入按较小有效值收紧，达到占用上限只 fallback。对照 configured/effective/套餐值、reserved/active/occupied 及请求结果。 | 未验收；已有配置与运行期 fake/race 证据；`0` 只表示 Ember 内部“无有限套餐上限”。 |
-| P115-04：管理员账号合计并发 | 两个或多个 `system` 用户共用同一个绑定账号时，核对跨用户合计上限、个人绑定不影响选路、管理员账号不与单个套餐比较；绑定到不同账号的分组各自计数、互不占用；降低上限不终止旧播放，新准入等待占用下降。记录账号与用户统计及最终决策。 | 未验收；已有账号合计准入与用量 fake 证据，历史共享 `302` 不证明并发边界。 |
-| P115-05：HEAD 与事件时序 | 分别记录 HEAD 无租约/已有同会话租约、首次 GET、Playing、暂停 Progress、恢复 Progress、Stopped、预加载未播放；HEAD 不建 reservation/转存、不续租，只有 Emby 成功接受且命中既有会话的事件更新租约。对照客户端事件间隔、上游结果和脱敏 sessionRef，不从 `204` 单独推断 Redis 已更新。 | 未验收；fake 已覆盖门控，历史 Infuse 事件 `204` 未证明个人租约及暂停持续上报时序。 |
-| P115-06：三类 TTL 与计数 | 对照 `reservation=30s`、`active=2m`、`paused=15m` 的晋级、续期和到期，覆盖预读未起播、事件中断、无 Stopped、暂停后恢复；确认 reservation 单列“准备中”，active/paused 才计活跃，过期占用释放，空闲索引按 `16m` Key TTL 回收。 | 未验收；可注入时钟的 fake 已覆盖三类业务 TTL 与索引回收，真实事件间隔尚未对照。 |
-| P115-07：成功转存配额 | 在有效起播/兼容准入下，分别核对第 5/6 个滚动小时请求、第 10/11 个自然日请求，以及预存命中、重复请求和失败退款；只给新成功文件计一次，超限不秒传，时间边界使用实际 `CRON_TIMEZONE`。记录每用户用量、目标复核和配额事件，避免把两种窗口混用。 | 未验收；默认 `5/10`、滚动小时/自然日、去重及退款已有 fake 证据。 |
-| P115-08：pending 与晚到成功 | 核对固定 `5m` pending 不续期、失败释放和到期释放；pending 过期后的成功仍幂等补记一次。对照 `transfer_pending_expired_before_commit`、`transfer_quota_committed`、用量与目标状态；核对独立 `2s` succeeded 提交预算、重试成功与最终失败 fallback，失败保留外部文件及尚存 pending，不签发未记账 `302`。 | 未验收；已有晚到成功/重复完成/取消/预算耗尽 fake 回归；不得为归档自行制造真实长任务或记账故障。 |
-| P115-09：Redis 故障回退 | 获得对应故障操作授权后，核对短暂不可用、超时或脚本失败时只停止新的 115 加速，无未计数的新直链，不污染账号健康、不消耗半开探测机会。对照 `redis_unavailable`、账号状态与 Emby 实际响应；需要验证回退可播放时，使用 Emby 确有可读媒体的测试条目。 | 未验收；已有 fake 故障与恢复边界，尚无真实 Redis 故障下的播放证据。 |
-| P115-10：Redis 恢复与缺失 Key | 区分保留数据后的重连与经授权的数据重置：前者按现有 Key，后者缺失 Key 按零占用/零用量恢复，不等待、不重建数据库历史，不由迟到事件复活已丢失租约。记录恢复前后统计、请求与事件结果；不扩大为多 Gateway/Cluster 验收。 | 未验收；已有重连/空数据 fake 证据，接受计数随 Redis 数据丢失而重置不等于已实测恢复。 |
-| P115-11：用量 null/zero | 核对用户及管理员摘要、独立用户用量与 Web 展示：查询成功且 Key 缺失为 `usageAvailable=true` 和零；Redis 故障为 `usageAvailable=false` 和 `null`，刷新失败清旧值，不把故障显示成零。与同用户、相近时间的统计日志对照，跨请求快照不当作原子结果。 | 未验收；API/Web fake 已覆盖空值与零值，尚无真实 Redis 故障时的界面对照。 |
-| P115-12：Emby 对 302 分流的并发约束 | 独立记录 Emby `SimultaneousStreamLimit` 是否会限制视频字节绕开 Emby 的 115 `302` 播放；需要精确版本、限制值、操作与拒绝/放行来源证据，不能以 Ember 账号并发拦截代替。 | 未证实；没有已确认的外部保证，本项不引入 Gateway 用户级总并发门控。 |
+| P115-01：personal/system 路由 | 核对历史及新套餐组默认 `personal`、管理员显式切换 `system`、未绑定个人账号时 Emby fallback；`system` 忽略已绑定个人账号并只走本分组绑定的管理员账号，`personal` 不借用管理员账号。多账号口径：升级后未做操作时原 `system` 分组仍走原账号；两个分组绑定不同账号互不串用；未绑定或绑定账号停用的分组回退 Emby。用配置快照、`playbackMode/playbackAccountOwner` 和最终决策对照实际所选目标。 | 部分验证。已观察到个人与共享路由返回 `302`、缺少个人账号时回退 Emby，以及升级后新增转存仍使用原共享账号。默认值、回填和按绑定选路有 PostgreSQL 测试。仍需对照多账号改绑、个人与共享账号共存、未绑定或停用时的实际路由。 |
+| P115-02：个人 Cookie 与 UA | 用测试账号走只提交 Cookie → 显式验证 → 已有目录/最大路数配置 → 启用；核对固定 `Mozilla/5.0` 是否实际支持验证、目录解析和目标查重，再验证个人目标秒传。分别记录 Provider UA、实际播放器 UA 和版本绑定上传 UA 的作用与结果，不保存凭证或原始外部响应。 | 部分验证。已有个人账号创建、验证、配置与启用接口成功记录，个人路由也出现过目标复用和新增转存。未将各步骤关联到同一测试账号，具体 UA 的作用及客户端结果仍待实测。 |
+| P115-03：个人账号并发 | 分别核对配置上限、正数套餐上限、套餐值 `0`、套餐降低后的有效值与越界拒绝；降级保留数据库配置值，新准入按较小有效值收紧，达到占用上限只 fallback。对照 configured/effective/套餐值、reserved/active/occupied 及请求结果。 | 未验收。配置校验和运行期上限有 fake/race 覆盖。个人账号播放成功不能证明动态调整上限和超限处理。套餐值 `0` 只表示 Ember 内部无有限套餐上限。 |
+| P115-04：管理员账号合计并发 | 两个或多个 `system` 用户共用同一个绑定账号时，核对跨用户合计上限、个人绑定不影响选路、管理员账号不与单个套餐比较；绑定到不同账号的分组各自计数、互不占用；降低上限不终止旧播放，新准入等待占用下降。记录账号与用户统计及最终决策。 | 部分验证。不同用户共用账号时，已观察到合计占用达到有效上限、本人无占用的请求因 `account_concurrency_exceeded` 改走本地媒体。不同账号隔离、个人绑定与套餐上限的影响、降低上限后的行为仍待对照。 |
+| P115-05：HEAD 与事件时序 | 分别记录 HEAD 无租约/已有同会话租约、首次 GET、Playing、暂停 Progress、恢复 Progress、Stopped、预加载未播放；HEAD 不建 reservation/转存、不续租，只有 Emby 成功接受且命中既有会话的事件更新租约。对照客户端事件间隔、上游结果和脱敏 sessionRef，不从 `204` 单独推断 Redis 已更新。 | 部分验证。同进程、同 `sessionRef` 已关联到直链 GET、起播、暂停、恢复与停止对应的 `playback_lease_updated`。仍需核对 HEAD 有无前置租约、预加载未起播和上游拒绝时的行为。 |
+| P115-06：三类 TTL 与计数 | 对照 `reservation=30s`、`active=2m`、`paused=15m` 的晋级、续期和到期，覆盖预读未起播、事件中断、无 Stopped、暂停后恢复；确认 reservation 单列“准备中”，active/paused 才计活跃，过期占用释放，空闲索引按 `16m` Key TTL 回收。 | 部分验证。已有 `active`、`paused`、恢复和显式停止释放记录。租约自然到期、预留与活跃计数边界、空闲索引回收仍只有自动化证据。 |
+| P115-07：成功转存配额 | 在有效起播/兼容准入下，分别核对第 5/6 个滚动小时请求、第 10/11 个自然日请求，以及预存命中、重复请求和失败退款；只给新成功文件计一次，超限不秒传，时间边界使用实际 `CRON_TIMEZONE`。记录每用户用量、目标复核和配额事件，避免把两种窗口混用。 | 部分验证。已有新文件转存、`transfer_quota_committed` 且 `added=true` 的记录，也观察到目标复用。小时与自然日限额、复用和重复请求不多计、失败退款仍需受控对照。 |
+| P115-08：pending 与晚到成功 | 核对固定 `5m` pending 不续期、失败释放和到期释放；pending 过期后的成功仍幂等补记一次。对照 `transfer_pending_expired_before_commit`、`transfer_quota_committed`、用量与目标状态；核对独立 `2s` succeeded 提交预算、重试成功与最终失败 fallback，失败保留外部文件及尚存 pending，不签发未记账 `302`。 | 未验收。观察到正常提交，未观察到 `pendingExpiredBeforeCommit=true`。晚到成功、重复完成、取消和提交预算耗尽仍由 fake 回归覆盖。 |
+| P115-09：Redis 故障回退 | 获得对应故障操作授权后，核对短暂不可用、超时或脚本失败时只停止新的 115 加速，无未计数的新直链，不污染账号健康、不消耗半开探测机会。对照 `redis_unavailable`、账号状态与 Emby 实际响应；需要验证回退可播放时，使用 Emby 确有可读媒体的测试条目。 | 未验收。没有真实 Redis 故障下的播放证据。账号并发超限或个人账号缺失导致的回退均不覆盖本项。 |
+| P115-10：Redis 恢复与缺失 Key | 区分保留数据后的重连与经授权的数据重置：前者按现有 Key，后者缺失 Key 按零占用/零用量恢复，不等待、不重建数据库历史，不由迟到事件复活已丢失租约。记录恢复前后统计、请求与事件结果；不扩大为多 Gateway/Cluster 验收。 | 未验收。尚无保留数据重连与数据重置的对照样本。正常续租不能证明恢复语义。 |
+| P115-11：用量 null/zero | 核对用户及管理员摘要、独立用户用量与 Web 展示：查询成功且 Key 缺失为 `usageAvailable=true` 和零；Redis 故障为 `usageAvailable=false` 和 `null`，刷新失败清旧值，不把故障显示成零。与同用户、相近时间的统计日志对照，跨请求快照不当作原子结果。 | 部分验证。个人用量接口返回成功，`p115_user_usage_read` 记录了 `usageAvailable=true`。缺失 Key 时的零值和故障时的空值仍需对应 Redis 状态与 Web 展示复核。 |
+| P115-12：Emby 对 302 分流的并发约束 | 独立记录 Emby `SimultaneousStreamLimit` 是否会限制视频字节绕开 Emby 的 115 `302` 播放；需要精确版本、限制值、操作与拒绝/放行来源证据，不能以 Ember 账号并发拦截代替。 | 未证实。已观察到的并发限制来自 Ember 的账号准入，不能据此推断 Emby 对分流播放的限制。本项不引入 Gateway 用户级总并发门控。 |
 
 完成一项时更新该行实际结果和证据位置；未覆盖项继续保留“未验收”或“未证实”。记录不得包含 Cookie、Token、完整 URL/SHA1、Provider UID、原始 session、Redis DSN/Key、attempt ID 或 Provider 原始响应；只保留现有脱敏关联字段。需要配置写入、故障注入、重启或数据重置的步骤必须另获相应授权，清单本身不授权执行。
+
+### 12.2 直连运维验收
+
+| 能力 | 已有部署证据 | 剩余验收 |
+| --- | --- | --- |
+| 转存任务与失败分布 | 管理端只读接口 `/api/v1/admin/p115/transfer-tasks` 和 `/failure-summary` 子路径均有成功请求。 | 在浏览器按账号、时间等条件筛选，核对任务明细、分页和失败分布。失败统计忽略状态筛选，其他条件应一致。 |
+| 账号状态变化告警 | Gateway 已触发 `cooling_down` 管理员告警。分发器在调用 Bot 前记日志，不能凭该记录判定送达。 | 核对 Bot 结果和实际接收方，验证冷却去重、个人凭证失效时通知所有者、恢复后再次失效能重新告警。检查 Bot 返回的 `errorCode`，不以 HTTP 200 代替送达。 |
+| 按账号容量清理 | 已观察到定时调度、超限处理和多账号检查。清理成功日志的 `deleted=true` 表示 115 删除调用成功且记录已更新，`deleted=false` 表示只更新记录。 | 使用经授权的测试目录，对照清理前后清单、最近访问时间与目标文件身份，确认最久未访问的合格文件优先删除、近期文件和无关文件未受影响。 |
+
+真实删除、凭证失效和告警测试须另行确认测试账号、文件及影响范围。

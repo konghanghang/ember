@@ -34,26 +34,26 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-13，`docs/plan/` 共 12 份现行实施稿：6 份待开发、1 份实施中、1 份已实现待系统性 review 与真实环境验收、1 份已实现待真实环境验收、1 份已实现待浏览器手工验收、1 份第二期已实现待部署验收、1 份处于观察期。实施归档和外部验收分开记录，未验证事项由现行 runbook/reference 跟踪。
+截至 2026-12-13，`docs/plan/` 共 9 份现行实施稿，6 份待开发或待确认，1 份实施中，2 份已部署待补验收。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
-- [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md)（已实现，待系统性 review 与真实环境验收；转存任务只读查询与失败分布、账号状态变化分流告警、按账号容量上限清理 Ember 转存文件）
-- [管理员多播放账号与套餐分组绑定](./architecture/p115-admin-playback-accounts.md)（已实现，待真实环境验收；管理员可启用多个播放账号，`system` 分组绑定单个账号，升级自动回填；排在前置真实验收与共享车位第一期之前）
 - [115 共享车位](./architecture/p115-shared-seats.md)（口径已确认，待开发；分两期：第一期私家车位，乘客路由到车主个人账号、两侧保留期；第二期公共车位，排队分配、逐日结算延长车主权益、车主账号故障换车）
-- [日志链路 traceId](./architecture/request-trace-id.md)（已确认，实施中；API 与 Bot 请求、update、定时任务与 worker 的应用日志带 traceId，分 9 批迁移，Gateway 不变）
-- [运行期配置缓存演进](./architecture/runtime-settings-cache-evolution.md)（观察期，尚未排期；没有实证不替换）
+- [日志链路 traceId](./architecture/request-trace-id.md)（实施中，批次 1 已随 `v2.7.0` 发布，批次 2–9 待实施）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
-- [Telegram 配置按职责重新归位](./console-admin/telegram-settings-regroup.md)（已实现，待浏览器手工验收；设置中心保留 Telegram 接入，入群验证与欢迎语移至群管「入群设置」）
+- [Telegram 配置按职责重新归位](./console-admin/telegram-settings-regroup.md)（已部署，入群验证配置保存及读取有接口记录，待浏览器确认页面归属与刷新结果）
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
-- [媒体库显示顺序](./media-subscription/emby-library-view-order.md)（第一期含勾选卡片排序模式与统一 `Guid` 方案已部署并完成验收：客户端 SenPlayer 顺序生效、其他配置保留、新增普通库排在末尾；第二期全局默认顺序、新用户写入、批量应用与 Bot 顺序面板已实现，待部署验收）
+- [媒体库显示顺序](./media-subscription/emby-library-view-order.md)（第一期已验收。第二期批量应用与新用户默认顺序写入已有运行记录，待核对后台建号、写入结果、失败重试和 Bot 调整后的客户端表现）
 
 最近已完成归档的实施稿包括：
 
+- [管理员多播放账号与套餐分组绑定](../archive/plan/architecture/p115-admin-playback-accounts.md)（2026-12-13，v2.7.0 已发布，存量回填与共享账号合计并发已有证据。双账号改绑、并发隔离与停用回退见[端到端参考 §12.1](../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)）
+- [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md)（2026-12-13，v2.6.3 已发布，任务查询、容量清理及告警分发已有运行记录。清理范围、管理端展示和消息送达见[端到端参考 §12.2](../reference/p115-playback-end-to-end-flow.md#122-直连运维验收)）
+- [运行期配置缓存演进](../archive/plan/architecture/runtime-settings-cache-evolution.md)（2026-12-13，观察结束，现有负载下未见持续的配置查询热点。保留现有缓存，重新评估条件见[配置参考](../reference/configuration-reference.md)）
 - [用户端播放记录与正在播放](../archive/plan/console-admin/user-playback-records.md)（2026-12-09：`/console/my-playback` 正在播放与个人播放历史、共享 5 秒会话缓存、画像入口调整的代码、测试与参考文档收口；真实 Emby 账号三项手工验收保留为验收边界）
 - [Gateway 115 直链冷启动耗时优化](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)（2026-12-08：阶段一、二、三及阶段三补项 Infuse 显式起播意图预热均已部署并经实机验证收口归档）
-- [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md)（2026-12-08：阶段 1 播放数据面主体收口归档，阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](./architecture/p115-direct-play-operations.md) 独立跟踪）
+- [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md)（2026-12-08：阶段 1 播放数据面主体收口归档，阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md)，现已归档）
 - [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md)（2026-12-08：基于线上日志收口归档，未逐项抓包与客户端直连 CDN 体验保留为未验边界；Infuse 显式起播意图预热已随[冷启动优化计划](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)部署并验证归档）
 - [Telegram 群管能力（网页入群验证、关键词回复与封禁管理）](../archive/plan/bot-telegram/telegram-group-moderation.md)（2026-12-08：代码、迁移、单测与架构/配置文档收口并随 `v2.6.0` 发布；测试群端到端手工联调保留为验收边界）
 - [Telegram Mini App（全站复用）](../archive/plan/bot-telegram/telegram-mini-app.md)（2026-12-08：代码、单测、参考文档与部署说明收口并随 `v2.6.0` 发布）

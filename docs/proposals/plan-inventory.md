@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-09（移除已取消的 Telegram 通知静音规则与站内通知中心待开发计划）
+> 更新时间：2026-12-13（归档两份 115 实施方案，结束运行期配置缓存观察）
 
 本清单只回答三件事：
 
@@ -100,7 +100,7 @@
 
 ## B. 当前 `docs/plan/` 状态复核
 
-以下为分批历史记录，数量及未验收边界只描述当时版本；当前 6 份现行实施稿以本节末表格为准。
+以下为分批历史记录，数量及未验收边界只描述当时版本；当前 9 份现行实施稿以本节末表格为准。
 
 2026-09-05 继续核对代码、测试和稳定文档；115 用户自有账号、套餐来源、Redis 播放租约与转存配额已完成阶段 0–3 代码、fake/race/全量验证和稳定文档同步。新增 PostgreSQL migration 已在专用 `EMBER_INTEGRATION_DATABASE_URL` 环境实际执行并通过；本机也已使用占位配置完成包含 `gateway`、`bot` profile 的 `docker compose config --quiet`，但这不替代目标部署环境的实际 `.env` 验证。未获真实外部验证授权，因此个人 Cookie/Redis/客户端链路仍未验收。Gateway 本地媒体直出已按产品边界撤销并归档，不再列为现行计划。
 
@@ -121,8 +121,11 @@
 | 文档 | 盘点结论 | 主要证据或剩余项 | 建议动作 |
 |------|----------|------------------|----------|
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
-| [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) | 口径已确认，待开发 | 2026-12-09 重写：取消手工重试与定时巡检；转存任务只读查询与失败分布、账号状态变化分流告警、按账号容量上限（≥200GB）清理 Ember 转存文件均未实现 | 按单 Gateway 实施，需 migration 与系统性 review |
-| [运行期配置缓存演进](../plan/architecture/runtime-settings-cache-evolution.md) | 观察期 | 未取得替换启动条件实证；Go 语言基线已升至 1.24，5s 专用策略已有修补不等于通用刷新演进完成 | 无实证不替换，继续观察 |
+| [115 共享车位](../plan/architecture/p115-shared-seats.md) | 待开发 | 多账号分组绑定已交付，个人路由、租约与配额实机验收尚未完成 | 先核对端到端参考 §12.1，再推进私家车位 |
+| [日志链路 traceId](../plan/architecture/request-trace-id.md) | 实施中 | 批次 1 已发布，API 访问日志与内部请求传递已核对 | 按批次 2–9 继续迁移，补真实 update 关联 |
+| [Telegram 配置按职责重新归位](../plan/console-admin/telegram-settings-regroup.md) | 已部署待补验收 | 有配置写入与后续读取记录 | 浏览器核对设置归属和保存后刷新 |
+| [Emby 策略同步任务列表](../plan/console-admin/emby-policy-sync-task-list.md) | 草稿待确认 | 页面位置与任务清理规则未确定 | 保留实施计划 |
+| [媒体库显示顺序](../plan/media-subscription/emby-library-view-order.md) | 已部署待补验收 | 第一期已验收，第二期批量应用和新用户写入已有记录 | 核对后台建号、最终顺序、失败重试与 Bot 操作 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 待开发 | 已有人工设备处置，未发现风险记录、自动判定和告警闭环 | 继续保留实施计划 |
 | [媒体去重与质量治理](../plan/media-subscription/media-dedupe-and-quality-governance.md) | 待开发 | 已有质量报告，未发现重复版本组、评分、保留建议和忽略能力 | 继续保留实施计划 |
@@ -135,9 +138,12 @@
 
 | 文档 | 盘点结论 | 主要证据 | 建议动作 |
 |------|----------|----------|----------|
+| [管理员多播放账号与套餐分组绑定](../archive/plan/architecture/p115-admin-playback-accounts.md) | 2026-12-13 已归档 | v2.7.0 已发布，存量回填与共享账号合计并发已有证据 | 双账号改绑、并发隔离与停用回退见[端到端参考 §12.1](../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单) |
+| [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md) | 2026-12-13 已归档 | v2.6.3 已发布，任务查询、容量清理及告警分发已有运行记录 | 清理范围、管理端展示和消息送达见[端到端参考 §12.2](../reference/p115-playback-end-to-end-flow.md#122-直连运维验收) |
+| [运行期配置缓存演进](../archive/plan/architecture/runtime-settings-cache-evolution.md) | 2026-12-13 已归档 | 观察结束，现有负载下未见持续的配置查询热点 | 保留现有缓存，重新评估条件见[配置参考](../reference/configuration-reference.md) |
 | [用户端播放记录与正在播放](../archive/plan/console-admin/user-playback-records.md) | 2026-12-09 实施完成后归档 | `4af32bf0`：`internal/services/nowplaying` 共享会话服务、`/profile/now-playing` 与 `/profile/playback-history`、`MyPlaybackView` 与画像入口；Go 全量测试/vet/build 与 Web test/build 通过 | 稳定结论已提炼至系统架构、API 端点目录、Web 信息架构与会话列表合同；真实 Emby 账号三项手工验收保留为验收边界 |
 | [Gateway 115 直链冷启动耗时优化](../archive/plan/architecture/gateway-direct-play-latency-optimization.md) | 2026-12-08 全阶段部署实测后归档 | 阶段一/二/三及阶段三补项（`2cf9215c` / `e85754f3`）均已上线，Infuse 首次冷转存实机日志确认显式起播意图预热触发、`source_warm_finished result=warmed`、`preIDCache=hit` 与 `targetSearchCalls=1` | 稳定缓存与预热边界已沉淀至系统架构与端到端参考 |
-| [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md) | 2026-12-08 拆分运维项后归档 | 阶段 1 播放数据面主体、账号控制面、Cookie Provider、DirectPlay、Token 门控与被动健康回写已全部落地；未执行的完整 CDN 合同与长期风控取证保留为未验边界 | 阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) 独立跟踪 |
+| [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md) | 2026-12-08 拆分运维项后归档 | 阶段 1 播放数据面主体、账号控制面、Cookie Provider、DirectPlay、Token 门控与被动健康回写已全部落地；未执行的完整 CDN 合同与长期风控取证保留为未验边界 | 阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md)，现已归档 |
 | [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md) | 2026-12-08 基于线上日志收口归档 | 线上运行日志确认 `SenPlayer` 与 `Hills Windows` 正常走 `302`、回退均为预期边界且无 `playback_intent_required` 误拦截；三批次实现、CI 与后续协议/诊断/缓存增量已收口 | 未逐项执行的抓包分项与客户端直连 CDN 体验保留为未验边界；Infuse 意图预热已随[冷启动优化计划](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)验证归档 |
 | [Gateway 本地媒体源（硬盘优先）](../archive/plan/architecture/gateway-local-media-source.md) | 2026-12-01 实施收尾归档 | `os.Root` 本地媒体源、`decision=local` 日志、Compose 透传与部署文档已落地并随 `v2.5.1` 上线 | 挂载目录后的真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接 |
 | [Gateway 只读路径优化](../archive/plan/architecture/gateway-read-path-optimization.md) | 2026-12-01 实施收尾归档 | 失败短期退避、专用 Emby 连接池、图片条件缓存、全量/race、41 项采集测试与审查收口并随 `v2.5.0` 上线 | 真实流量命中率与收益观测由现行参考文档承接，不把 fake 计数当客户端验收 |
@@ -243,7 +249,7 @@
 
 ## 当前结论
 
-截至 2026-12-09，`docs/plan/` 共 6 份现行实施稿：5 份待开发、1 份观察期（无进行中计划）；逐项状态见 B 节，历史归档见 A/C 节。实施归档不删除未完成验收，所有待办已有现行承接位置。
+截至 2026-12-13，`docs/plan/` 共 9 份现行实施稿，6 份待开发或待确认，1 份实施中，2 份已部署待补验收。逐项状态见 B 节，归档记录见 A、C 节。实施归档不代表未完成的实机验收通过。
 
 10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 

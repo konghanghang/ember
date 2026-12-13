@@ -2,14 +2,14 @@
 
 > 状态：口径已确认，待开发；分两期交付（第一期私家车位，第二期公共车位）
 > 负责人：Ember
-> 更新时间：2026-12-12（口径修订：分两期交付、车主侧不可服务的收尾与入口、被更高分组盖过时保留车位、钩子提交后执行、结算只对已结束自然日生成名额；此前为 2026-12-10 第三轮系统性复审修订）
+> 更新时间：2026-12-13（管理员多账号已落地，前置真实验收部分完成）
 
 ## 背景
 
 Ember 的 115 直连播放目前只有两种账号来源：
 
 - `personal`：用户绑定自己的 115 playback 账号，只给本人使用。
-- `system`：管理员全局共享 playback 账号，按套餐分组整体路由。
+- `system`：使用套餐分组绑定的管理员 playback 账号，多个分组可共用一个账号。
 
 没有自备 115 会员的用户只能依赖管理员账号，规模和成本都压在管理员身上；而已经绑定个人账号的用户，其账号空闲的播放路数和会员权益无法安全地分给别人。用户之间直接传递 Cookie 不仅暴露网盘内容，多人多地使用还会触发 115 风控。
 
@@ -40,16 +40,16 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 ## 当前事实
 
-以 2026-12-10 `master` 代码为准：
+以 `v2.7.0` 为实施基线。
 
-- 前置依赖：[管理员多播放账号与套餐分组绑定](./p115-admin-playback-accounts.md)先于本方案实施。届时 `system` 模式改为按分组绑定的管理员账号路由，管理员可启用多个播放账号；本方案的车位显式分支在其基础上新增，下述路由与套餐模式事实在开工前按当时代码重新核对。“管理员永远不作为车主或乘客”不变。
+- [管理员多播放账号与套餐分组绑定](../../archive/plan/architecture/p115-admin-playback-accounts.md)已实现并归档。车位路由需另设显式分支，管理员仍不能作为车主或乘客。
 
-- 相关文档：[Emby 4.9 系列播放代理 API 合同](../../reference/emby-playback-proxy-contract.md)（§2、§4.6、§4.7、§8、§9）、[115 Cookie 直连播放端到端流程](../../reference/p115-playback-end-to-end-flow.md)、[115 直连播放运维与稳定性（阶段二）](./p115-direct-play-operations.md)、[系统架构](../../system-architecture.md) §5.16.1 / §5.24、[配置参考](../../reference/configuration-reference.md)。
+- 相关文档：[Emby 4.9 系列播放代理 API 合同](../../reference/emby-playback-proxy-contract.md)（§2、§4.6、§4.7、§8、§9）、[115 Cookie 直连播放端到端流程](../../reference/p115-playback-end-to-end-flow.md)、[115 直连播放运维与稳定性（阶段二）](../../archive/plan/architecture/p115-direct-play-operations.md)、[系统架构](../../system-architecture.md) §5.16.1 / §5.24、[配置参考](../../reference/configuration-reference.md)。
 - Gateway 门控：签发 302 前须通过合同 §8 的全部身份与访问检查；115 只是可选加速，合法用户不能因 115 条件不满足而失去 Emby 正常播放（§2）。§8 写明“Redis 用户索引只用于展示和归因，不新增 Gateway 用户级总并发门控”。
 - 固定会话补查：proof 过期后，活跃会话重验与冷会话补查（§4.7，`playbackgateway/playback_revalidation.go`）只重建证明别名，随后仍走 `ResolvePlaybackRoute → Reserve`；同会话账号变化时返回 `ErrPlaybackRouteChanged` 并回退。
-- 决策日志：现有并发拒绝实际为 `fallback/direct_play/account_concurrency_exceeded`（`playbackgateway/video.go`）；合同 §9 表格未与代码同步，`account_concurrency_exceeded`、`personal_account_missing`、`redis_unavailable` 等只出现在 `scripts/gateway-capture/logs.py` 白名单中。`appendRoutingDecisionContext` 只放行 `playbackMode=personal|system` 与 `playbackAccountOwner=shared|current_user`，其他值被丢弃。
+- 决策日志：共享账号并发达到上限时记录 `reasonCode=account_concurrency_exceeded`，需同时核对最终 `decision`。已有 `local` 本地媒体响应样本，不能只统计 `fallback`。`appendRoutingDecisionContext` 只放行 `playbackMode=personal|system` 与 `playbackAccountOwner=shared|current_user`，其他值被丢弃。
 - 套餐模式：`plan_groups.p115_playback_mode`（`varchar(20)`）受约束 `ck_plan_groups_p115_playback_mode CHECK IN ('personal','system')`（`20260903_01` migration）。校验点：`services/payment/plan_groups.go`（分组保存，允许原地修改模式）、`services/p115account/personal_store.go` 的 `validatePersonalPlanPolicy`（`GetPersonalAccount`、`GetPersonalUsage` 依赖）、`personal_configuration.go`；Web `types/api.ts` 模式类型、`PlanGroupsView.vue` 的 `isValidP115Policy` 与标签、`components/account/P115AccountSection.vue`（账号中心 115 页签，`/console/p115` 只是重定向到 `/console/account`）。
-- 播放路由：`ResolvePlaybackRoute` 读取 `users.plan_group`（缺省取默认分组）的策略；`routing_store.go` 对 `personal` 查本人账号，**其他模式一律查 `owner_user_id IS NULL` 的管理员共享账号**，仅靠 `validatePlaybackRouteAccount` 拒绝未知模式。`personal` 有效并发为 `min(账号配置, 正数 SimultaneousStreamLimit)`。
+- 播放路由：`ResolvePlaybackRoute` 读取 `users.plan_group`（缺省取默认分组）的策略。`personal` 查本人账号，有效并发为 `min(账号配置, 正数 SimultaneousStreamLimit)`。`system` 只查 `plan_groups.p115_playback_account_id` 指定的管理员播放账号，未绑定或不可用时不借用其他账号。
 - 权益投影：`entitlement.Resolve` 按分组等级选最高有效分组；`projectLocked` 只在授予、调整和每日过期任务（默认 `CRON_SCHEDULE=0 2 * * *`）时把结果投影到 `users.plan_group` 与 `users.resource_access_granted`，Gateway 以后者判断过期。`GrantLocked` 按 `sourceKey` 幂等；新建 holding 不带观看保号作废标记，会恢复作废权益；永久覆盖返回 `ErrAlreadyOwned`，等级未就绪返回 `ErrGroupsNotReady`。注册会按默认分组授予权益。
 - 并发租约：Redis Lua（reserve / transition / release / stop / confirm / usage）与 `MemoryLeaseStore` 只按账号占用准入；会话值严格为 4 段 `account|user|state|expiresAt`，Lua 与 `decodeLeaseSession` 均严格匹配；transition 无条件续活已有租约。
 - 转存额度：`validateTransferScopes` 最多 2 个附加范围，小时 `1..100`、每日 `1..1000`。兼容模式固定使用 `compat-user-<userId>` 与 `compat-account-<Provider UID HMAC>`；任一附加范围被拒都返回 `ErrCompatibilityQuotaExceeded`。
@@ -60,7 +60,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 - 设备：`emby_access_tokens` 记录 `user_id`、`device_id`、`last_seen_at`。
 - 删除：用户物理删除；个人账号解绑写 revoked tombstone 并清空 `owner_user_id`（`RESTRICT`）；删除顺序为 Token 撤销 → tombstone → Emby 删除 → Ember 用户删除。
 - 定时任务受 `CRON_ENABLED` 控制，调度器 `SkipIfStillRunning`；schema 校验依赖 `db/db.go` 的 `tableChecks` 与列/索引指纹。
-- 验证现状：个人账号路由与 Redis 配额只有 fake/单元证据，真实验收仍在[端到端参考 12.1](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单) 待执行。
+- 验证现状：已观察到个人与管理员账号的直链签发、共享账号合计并发限制、暂停与恢复、停止释放租约及新增转存计额。仍需核对个人并发上限变化、不同账号隔离、租约自然过期、配额临界值与晚到提交、Redis 故障及恢复等场景。逐项证据见[端到端参考 12.1](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)。
 
 ## 术语与判定数据源
 
@@ -307,7 +307,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 ### 前置验收
 
-- 先完成[端到端参考 12.1](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单) 中个人账号路由、Redis 租约与配额的真实验收，且须排在[管理员多播放账号与套餐分组绑定](./p115-admin-playback-accounts.md)完成之后、第一期编码之前：车位路由、并发与转存都直接叠加在这条链路上，验收发现的问题先在原链路修正，再开始车位开发。
+- 第一期编码前须完成[端到端参考 12.1](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单) 中个人账号路由、Redis 租约与配额的剩余真实验收。车位路由、并发与转存都依赖这条链路，验收发现的问题先在原链路修正。现有播放样本不计入车主带乘客的 14 天观察期。
 
 ### 编译/测试
 
@@ -346,7 +346,7 @@ Bot（`services/bot`）：`python -m py_compile main.py`、`python -m pytest tes
 ## 实施进度
 
 - 已完成：口径确认、计划编写、三轮系统性 review 与修订；2026-12-12 确认分两期交付、车主侧保留期与受限入口、被更高分组盖过时保留车位，并补入钩子提交后执行、单次路由查询与结算修正；同日确认前置验收排在第一期编码之前、第一期出口条件增加 14 天观察期。
-- 第一期剩余（按顺序）：[管理员多播放账号与套餐分组绑定](./p115-admin-playback-accounts.md)落地；前置真实验收；API（模型/migration、准入、路由、车位服务、每小时对账、接口）；Web；Bot；参考文档与合同同步；实现后的系统性 review；代码提交后按项目规则询问是否创建部署后验收 Issue；第一期手工验证与 14 天观察期。
+- 第一期剩余（按顺序）：补齐前置真实验收、开发 API（模型与 migration、准入、路由、车位服务、每小时对账、接口）、Web 和 Bot、同步参考文档与合同并完成系统性 review。代码提交后按项目规则询问是否创建部署后验收 Issue，再进行第一期手工验证与 14 天观察。
 - 第二期剩余：确认「6. 分期交付」列出的两项口径；公共车位、排队分配、采样与结算的全部实现、测试、文档与验收。
 - 归档条件：两期的代码、测试、参考文档收口并通过系统性 review（或第一期出口条件不满足、按实际结论收口）；真实环境手工验证结果记录到现行参考文档（未执行的保留为验收边界）。
 

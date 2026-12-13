@@ -1,8 +1,8 @@
 # Emby 115 直连播放网关实现方案
 
-> 状态：已完成（已归档；阶段 1 播放数据面主体已落地，阶段 2 运维能力已拆出为独立待开发计划 `p115-direct-play-operations.md`）
+> 状态：已完成（已归档；阶段 1 播放数据面主体已落地，阶段 2 运维另案完成并归档）
 > 负责人：Ember
-> 更新时间：2026-12-08（拆分阶段 2 运维项并归档总计划）
+> 更新时间：2026-12-13（同步阶段 2 归档与验收入口）
 
 ## 背景
 
@@ -29,7 +29,7 @@ Gateway 的通用透明代理、客户端根路径兼容、登录前 bootstrap �
 
 首版明确不做：
 
-- 本计划不扩展普通用户 115 账号控制面，也不增加二维码授权或 Cookie 抓取；已落地的个人 Cookie 绑定、解绑与账号路由见[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)，原实施决策见[个人账号归档方案](./p115-personal-account-routing-and-redis-quotas.md)。
+- 本计划不扩展普通用户 115 账号控制面，也不增加二维码授权或 Cookie 抓取；已落地的个人 Cookie 绑定、解绑与账号路由见[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额)，原实施决策见[个人账号归档方案](./p115-personal-account-routing-and-redis-quotas.md)。
 - 不支持多个源账号、多个播放小号、智能选路、主备切换或账号借用。
 - 不支持 Jellyfin、多 Emby Server 或多网盘 Provider 市场。
 - 不自动猜测 STRM、OpenList、WebDAV 或挂载路径格式。
@@ -215,7 +215,7 @@ ember-gateway (`ember gateway`)
 Ember API / Web
   |-- 账号、路径规则、套餐策略与 Redis 当前用量
   |-- PostgreSQL：加密凭证、Token 映射、转存任务和审计
-  `-- transfer 任务查询/手工重试：阶段 2 待实施
+  `-- transfer 任务查询及失败分布：阶段 2 已交付，不提供手工重试
 
 ember-gateway / Redis
   `-- 播放 reservation/active/paused 租约与 pending/succeeded 配额
@@ -351,7 +351,7 @@ Gateway 已代理客户端 PlaybackInfo，当前先用有界 5 分钟进程内�
 
 当前保留 `mappingId + ItemId + MediaSourceId + PlaySessionId` 的进程内 PlaybackInfo 短期证明；Redis 已将准入占用和真实活跃拆开：只有合格 `GET` 能在 302 前建立 `30s reservation` 并占用账号名额，`HEAD` 无既有租约时直接 fallback；成功的 Playing/Progress 才把 reservation 晋级为 `active` 并使用 `2m` TTL，暂停继续占用并使用 `15m` TTL，Stopped 成功转发后释放，无后续事件时自然过期。三类 TTL 首期使用代码常量，不增加运行时配置。
 
-Redis 不保存完整 115 直链、Cookie、Token、完整 SHA1 或播放历史；现行 Key、原子更新和故障回退边界见[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)，历史设计见[个人账号归档方案](./p115-personal-account-routing-and-redis-quotas.md)。
+Redis 不保存完整 115 直链、Cookie、Token、完整 SHA1 或播放历史；现行 Key、原子更新和故障回退边界见[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额)，历史设计见[个人账号归档方案](./p115-personal-account-routing-and-redis-quotas.md)。
 
 #### 4.7 套餐账号来源与转存配额（独立计划）
 
@@ -457,7 +457,7 @@ Token 撤销已复用现有设备/用户管理入口，没有创建第二套设�
 
 #### 6.6 会话与并发
 
-个人与共享 playback 的 Redis 准入、事件和配额语义已实现，现行合同由[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额已实现真实链路未验证)维护；以下为当前边界摘要：
+个人与共享 playback 的 Redis 准入、事件和配额语义已实现，现行合同由[端到端参考 1.1](../../../reference/p115-playback-end-to-end-flow.md#11-用户账号路由与-redis-配额)维护；以下为当前边界摘要：
 
 1. 按 `PlaySessionId + Ember 用户 + 设备` 归并 GET、HEAD、预加载和重连，同一会话不能重复计数；HEAD 只能复用既有租约，不能创建新租约。
 2. 合格 GET 在 302 前建立短期 `reservation`，同时进入 playback 账号与用户的 `leases` 占用索引；个人账号按配置值与正数套餐 `SimultaneousStreamLimit` 的较小值、管理员共享账号按自身配置值，以 `reservation + active + paused` 总占用数门控。
@@ -468,7 +468,7 @@ Token 撤销已复用现有设备/用户管理入口，没有创建第二套设�
 
 #### 6.7 Cookie 失效与冷却
 
-当前状态：被动运行期健康回写与共享冷却已实现；主动定时健康检查和告警仍属于阶段 2。
+阶段 1 已实现被动健康回写与共享冷却。阶段 2 已按状态变化分流告警，不做定时主动巡检。
 
 1. Provider 识别凭证失效后，将账号标记为 `expired + disabled`，阻止新任务和新直链。
 2. 临时 Provider 不可用（含裸 HTTP `403`、downurl/通用 GET 的非 context 读体失败）按实际账号进入默认 1 分钟冷却；HTTP `429` 默认限流冷却 15 秒，风控 sentinel 默认 30 秒且无已验证 HTTP 触发源。只有按操作分类的账号级协议错误进入 `error`；已识别文件失败不写账号故障，完整映射见 [Cookie 运行期失败分类](../../../reference/p115-cookie-playback-contract.md#102-运行期失败分类)。
@@ -566,8 +566,8 @@ Cookie 不进入环境变量。Cookie 以密文保存；播放小号目标目录
 
 ### 阶段 2：运营与稳定性
 
-- 管理端 transfer 任务查询、手工重试与失败趋势。
-- 主动账号健康检查、Bot 告警、失败趋势，以及基于 `lastAccessedAt`、无活跃会话和容量水位的串行清理任务；被动播放结果回写和共享冷却不再属于本阶段剩余项。
+- 管理端转存任务只读查询与失败分布，不提供手工重试。
+- 按运行期状态变化发送 Bot 告警，按账号容量上限串行清理 Ember 转存文件，遇到预留或活跃播放时跳过该账号。
 - transfer 内容互斥已使用 PostgreSQL advisory lock，但不能据此宣称整个 Gateway 支持多实例。当前清理设计只按单 Gateway 使用现有 Redis 租约判断活跃播放；跨副本互斥留给未来明确扩容后的独立方案。
 - 本地媒体 fallback 已有 `206` 实机证据；仍需补 115 CDN 完整合同和自然发生的云端故障恢复证据。
 - 已收口 HEAD 无租约 fallback、同 session 请求串行和同设备最终直链缓存；GET reservation 仍按 sessionFingerprint 独立归并，URL 缓存不包含 PlaySessionId，具体边界见下节。真实客户端复用效果待验证。
@@ -601,7 +601,7 @@ Gateway 不读取或返回本地媒体文件。115 DirectPlay 不适用或失败
 
 - API：新增播放网关、direct play Service、Cookie Provider、管理员全局账号/路径和任务接口。
 - Web：管理员/个人 115 账号、套餐组来源和 Redis 用量页面已落地；本计划只保留待实施的 transfer 运维界面。
-- Bot：阶段 2 可增加账号失效和连续失败告警。
+- Bot：阶段 2 已接入账号状态变化告警。
 - 数据库：账号表 source 位置字段、秒传任务表和 Token 摘要映射表已落地；本计划不再规划数据库播放会话或套餐直连策略表。
 - 配置/部署：网关进程、公开入口、原始 Emby 网络隔离与 Redis 已有部署入口；当前按单 Gateway 维护，不增加多实例要求。
 - 文档：实现时同步系统架构、配置、数据模型、API 目录、Web 信息架构、部署和测试 runbook。
@@ -719,7 +719,7 @@ Gateway 不读取或返回本地媒体文件。115 DirectPlay 不适用或失败
 - 非目标：不识别或拦截浏览预加载，不改变 GET/HEAD/Playing 合同，不缓存 HTTP 响应，不处理 302 后的 CDN 重试，不新增 schema、环境变量、依赖或后台刷新。
 - 验证：先补跨 session 重播的 Provider 调用次数失败回归，再覆盖隔离、TTL、不续期、Stopped、新 session 配额、账号失效、冷却探测、错误/取消、并发及日志脱敏；执行非数据库全量测试、相关 race、vet/build。真实客户端起播收益待部署验收，不由 fake 推断。
 - 已完成：跨会话媒体缓存、同键昂贵查询串行、固定期限、账号/凭证隔离、实时准入/最终确认及 mediaResolutionCache 日志。回归先复现跨 session 源解析/查重各两次，优化后两者及取链各一次；Stopped 后新 session 保留独立名额与访问采样，不复制转存任务/额度或健康观察。API 全量非数据库测试、DirectPlay/账号/配额/Gateway 四包 race、vet/build 通过，架构、Cookie 合同和端到端流程已同步。
-- 剩余与归档条件：本批未连接真实 PostgreSQL/Redis/115/Emby，未启动服务；客户端实际起播收益及浏览预加载识别仍待受控验收。总计划保留原有阶段 2 欠账，不因这项优化完成而归档。参考 MediaWarp 固定提交 `070ad99` 的先查元数据缓存思路，未复制其实现或弱化 Ember 权限/租约边界。
+- 剩余与归档条件：本批未连接真实 PostgreSQL/Redis/115/Emby，未启动服务；客户端实际起播收益及浏览预加载识别仍待受控验收。当时阶段 2 仍未完成。参考 MediaWarp 固定提交 `070ad99` 的先查元数据缓存思路，未复制其实现或弱化 Ember 权限/租约边界。
 
 ### 关键路径过程诊断（2026-09-21，已实现）
 
@@ -787,4 +787,4 @@ Gateway 不读取或返回本地媒体文件。115 DirectPlay 不适用或失败
 - `docs/reference/web-information-architecture.md`：管理员全局账号和播放分析页面职责。
 - 部署与测试 runbook：公网入口、原始 Emby 隔离、Cookie 轮换和故障排查。
 
-2026-12-08 已按用户确认将阶段 2 运维能力（转存任务查询/重试与失败趋势、主动账号健康检查与 Bot 告警、单 Gateway playback 文件安全清理）拆出至 [115 直连播放运维与稳定性（阶段二）实现方案](../../../plan/architecture/p115-direct-play-operations.md)，并将本总计划迁入 `docs/archive/plan/architecture/emby-115-direct-play-gateway.md`，仅保留历史追溯价值；未执行的完整 CDN 合同与长期风控取证保留为未验边界，现行实现事实以 [系统架构](../../../system-architecture.md) 与 [端到端参考](../../../reference/p115-playback-end-to-end-flow.md) 为准。
+2026-12-08 归档阶段 1。阶段 2 的最终交付范围见[直连运维归档](./p115-direct-play-operations.md)。完整 CDN 合同与长期风控取证保留为未验边界，现行实现以[系统架构](../../../system-architecture.md)与[端到端参考](../../../reference/p115-playback-end-to-end-flow.md)为准。

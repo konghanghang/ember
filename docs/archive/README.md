@@ -47,8 +47,11 @@
   - 例如：[「播放分析」菜单合并方案](./plan/console-admin/playback-center-merge.md)
   - 例如：[控制台概览与账号中心布局改造方案](./plan/console-admin/console-overview-account-layout-redesign.md)
 - `architecture/`：设置中心、邮箱鉴权边界、前端工程质量、项目级日志、数据库迁移 baseline、数据库迁移自动应用、OSS 部署体验、schema 与部署基线等结构性方案
+  - [管理员多播放账号与套餐分组绑定](./plan/architecture/p115-admin-playback-accounts.md)（2026-12-13，v2.7.0 已发布，存量回填与共享账号合计并发已有证据。双账号改绑、并发隔离与停用回退见[端到端参考 §12.1](../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)）
+  - [115 直连播放运维与稳定性（阶段二）](./plan/architecture/p115-direct-play-operations.md)（2026-12-13，v2.6.3 已发布，任务查询、容量清理及告警分发已有运行记录。清理范围、管理端展示和消息送达见[端到端参考 §12.2](../reference/p115-playback-end-to-end-flow.md#122-直连运维验收)）
+  - [运行期配置缓存演进](./plan/architecture/runtime-settings-cache-evolution.md)（2026-12-13，观察结束，现有负载下未见持续的配置查询热点。保留现有缓存，重新评估条件见[配置参考](../reference/configuration-reference.md)）
   - [Gateway 115 直链冷启动耗时优化](./plan/architecture/gateway-direct-play-latency-optimization.md)（2026-12-08：阶段一/二/三及 Infuse 显式起播意图预热补项均已部署并实机验证归档）
-  - [Emby–115 DirectPlay 总计划](./plan/architecture/emby-115-direct-play-gateway.md)（2026-12-08：阶段 1 播放数据面主体收口归档，阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md)）
+  - [Emby–115 DirectPlay 总计划](./plan/architecture/emby-115-direct-play-gateway.md)（2026-12-08：阶段 1 播放数据面主体收口归档，阶段 2 运维能力拆出至 [115 直连播放运维与稳定性（阶段二）](./plan/architecture/p115-direct-play-operations.md)）
   - [Gateway 客户端兼容与转存策略](./plan/architecture/gateway-client-compatibility.md)（2026-12-08：基于线上运行日志收口归档，未逐项抓包与客户端直连 CDN 体验保留为未验边界）
   - [Gateway 本地媒体源（硬盘优先）](./plan/architecture/gateway-local-media-source.md)（2026-12-01：代码、单测与部署文档收口并随 `v2.5.1` 上线，真实播放验收由[部署指南](../runbooks/deployment.md)与现行参考承接）
   - [Gateway 只读路径优化](./plan/architecture/gateway-read-path-optimization.md)（2026-12-01：失败退避、专用连接池与图片缓存收口并随 `v2.5.0` 上线，真实流量收益观测由现行参考承接）

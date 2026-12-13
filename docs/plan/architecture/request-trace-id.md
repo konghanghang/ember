@@ -1,10 +1,10 @@
 # 日志链路 traceId 实现方案
 
-> 状态：已确认，实施中
+> 状态：实施中，批次 1 已随 `v2.7.0` 发布，批次 2–9 待实施
 > 负责人：Ember
 > 更新时间：2026-12-13
 
-## 背景
+## 背景（接入前）
 
 - API 的业务日志是约 635 处全局 `log.Printf` / `logging.Infof`，分布在约 100 个文件里，不经过请求上下文；同一请求的日志无法串联。
 - API 访问日志（`logging.GinAccessLogger`）只记录方法、路径、状态码和耗时，没有请求标识。
@@ -29,6 +29,11 @@
 - 不涉及数据库变更。
 
 ## 当前事实
+
+- 批次 1 已部署。API 在请求入口生成 `traceId`，已鉴权的内部请求可沿用合法的上游 ID。Bot 的 HTTP 入口和 Telegram update 已接入，API 业务日志随所属批次迁移。现行规则见[系统架构](../../system-architecture.md)和[部署排障](../../runbooks/deployment-troubleshooting.md)。
+- 部署验证已覆盖普通成功与失败请求的 API 访问日志。通过 Bot 客户端读取非敏感配置时，Internal API 响应头与访问日志均沿用调用方传入的标识。真实 Telegram update 到业务处理的完整链路仍待核对。
+
+### 批次 1 接入前的代码盘点
 
 - 日志包：`services/api/internal/logging/logger.go`，导出 `Infof` / `Debugf` / `GinAccessLogger` / `Init` 等，未接收 `context.Context`。
 - 路由：`services/api/internal/app/server.go` 使用 `gin.New()` + `GinAccessLogger()` + `gin.Recovery()`；Internal API 路由组挂 `middleware.InternalAuth()`（`internal/app/routes.go`）。
@@ -87,8 +92,8 @@
 - FastAPI：在已有的 `log_http_request` 中间件里读取 `X-Request-Id`（同样校验格式），缺失时生成；访问日志带 traceId。
 - webhook 模式下，FastAPI 中间件与 update 入口各设置一次 traceId：update 入口在 webhook 模式复用已有值，访问日志与 update 处理日志相同；polling 模式每个 update 生成新值。
   - 实证（批次 1，Starlette 中间件直调 ASGI 应用，未启动 uvicorn）：中间件在 `call_next` 前设置的值，在路由与 `process_update` 内的 handler 中都可见；路由或 handler 里改写后的值回不到中间件；并发 update 之间不串值。
-  - 未证实：实证环境是 python-telegram-bot 21.6 / Starlette 0.38.6，与 `requirements.txt` 钉定的 22.8 / 0.165.1 不一致；真实 uvicorn 下跨请求隔离也未实测。
-- 外部 `X-Request-Id` 的信任边界在 Bot 侧同样成立：只有带正确 `X-Internal-Secret` 的请求才采用外部值，`/telegram/webhook` 等公网入口一律生成。
+  - `v2.7.0` 发布验证已按 `requirements.txt` 安装依赖并通过 Bot 测试，真实 uvicorn 下跨请求隔离仍未实测。
+- Bot 仅对通过 `X-Internal-Secret` 校验的 `/notify/*`、`/internal/*` 采用合法外部 `X-Request-Id`，`/telegram/webhook` 等公网入口一律自行生成。
 - `api_client` 的统一请求入口把当前 traceId 放进 `X-Request-Id`。
 
 ### 4. 分批交付
@@ -139,7 +144,7 @@
 
 ### 手工验证
 
-- 前端一次失败请求：响应头 `X-Request-Id` 与 API 日志中 `traceId` 一致（批次 1 后）。
+- 已核对失败响应带 `X-Request-Id`、失败访问日志带 `traceId`。仍需从浏览器对同一次失败请求逐值比对。
 - Bot `/libraries` 调整顺序：Bot 日志与 API Internal API 日志 traceId 一致（批次 1 后可验访问日志，批次 4 后可验业务日志）。
 - 订阅审批通知：API 触发通知与 Bot 处理通知日志 traceId 一致（批次 6 后）。
 - 定时任务一次运行内日志 traceId 一致，不同运行不同（对应域批次迁移后）。

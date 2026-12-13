@@ -1,10 +1,10 @@
 # Telegram 配置按职责重新归位实现方案
 
-> 状态：已实现，`npm run test` / `npm run build` 通过；待浏览器手工验收
+> 状态：已部署，配置保存与后续读取已有接口记录，待浏览器手工验收
 > 负责人：Ember
-> 更新时间：2026-12-11
+> 更新时间：2026-12-13
 
-## 背景
+## 背景（调整前）
 
 - 设置中心 `Telegram Bot` 分组同时承载 Bot 接入参数（通知地址、用户名、管理员 / 群组 Chat ID、Mini App）和群运营策略（入群验证、欢迎语）。
 - 「Telegram 群管」已提供验证记录与封禁名单，但产生这些记录的验证策略仍需回到设置中心修改，查看记录与调整策略来回跳转。
@@ -25,10 +25,9 @@
 
 ## 当前事实
 
-- 设置中心分组映射：`services/web/src/views/admin/settings-center.layout.ts`（`VIEW_GROUP_RULES`）；未显式分配的配置会按后端 `group` 兜底归入视图组，搬走的 `notification` 项若不排除会回落到 `Telegram Bot / 其他配置`。
-- 配置项渲染、草稿、按组保存、敏感项清空均内联在 `services/web/src/views/admin/SettingsView.vue`。
-- 群管页：`services/web/src/views/admin/TelegramModerationView.vue`，分段 `keywords / verifications / bans`，通过 `?tab=` 同步路由，默认 `keywords`。
-- 配置读写接口：`GET /api/v1/admin/configs`、`PUT /api/v1/admin/configs/:key`（`getConfigs` / `updateConfig`）。
+- `settings-center.layout.ts` 单独定义群管配置，设置中心排除已迁出的配置项。两页共用 `AdminConfigItemField` 与 `useAdminConfigEditor`。
+- `TelegramModerationView.vue` 通过 `?tab=` 同步分段，默认进入 `settings`。
+- 配置读写接口为 `GET /api/v1/admin/configs`、`PATCH /api/v1/admin/configs/:key`（`getConfigs` / `updateConfig`）。
 
 ## 方案设计
 
@@ -69,9 +68,10 @@
 
 ## 验证方式
 
-- `npm run test`、`npm run build`（`services/web`）。
+- 在 `services/web` 执行 `npm run test`、`npm run build` 均通过。
 - 测试覆盖：布局排除与群管分区映射；群管 `入群设置` 加载、保存、未保存切换确认；设置中心既有用例迁移到保留项。
-- 手工：设置中心 `Telegram 接入` 不再出现验证 / 欢迎语；群管 `入群设置` 修改保存后刷新仍生效。
+- 已观察到入群验证配置更新成功及后续配置列表读取成功。访问日志无法识别操作来自哪个页面，也无法确认重读值与提交值是否一致。
+- 浏览器待验收：设置中心 `Telegram 接入` 及搜索结果不再出现入群验证和欢迎语。在群管 `入群设置` 修改并保存，刷新后核对两类配置的实际值。
 
 ## 落地后文档处理
 

@@ -16,14 +16,16 @@
 
 `docs/plan/` 经过整理后，当前主要剩余内容为：
 
-- 6 份现行实施稿：5 份待开发、1 份观察期（无进行中计划）
+- 9 份现行实施稿，6 份待开发或待确认，1 份实施中，2 份已部署待补验收
 - 功能方案模板与后续新增实施稿入口
+
+2026-12-13 归档三份架构计划，详见[计划盘点 C 节](./plan-inventory.md#c-已完成的归档记录)。
 
 2026-12-09 取消并删除 Telegram 通知静音规则与站内通知中心两份待开发计划：现阶段通知统一走 Telegram Bot，暂无静音治理或站内留痕的实际需求。
 
 2026-12-09 归档 [用户端播放记录与正在播放](../archive/plan/console-admin/user-playback-records.md)：代码、测试与参考文档已收口，真实 Emby 账号三项手工验收保留为验收边界。
 
-2026-12-08 归档 5 份实施稿：随 `v2.6.0` 发布的 [Telegram Mini App（全站复用）](../archive/plan/bot-telegram/telegram-mini-app.md)与[Telegram 群管能力（网页入群验证、关键词回复与封禁管理）](../archive/plan/bot-telegram/telegram-group-moderation.md)、基于线上日志收口的 [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md)、阶段 1 播放数据面已落地的 [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md)，以及全阶段部署并经 Infuse 首次冷转存实机验证的 [Gateway 115 直链冷启动耗时优化](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)；原总计划阶段 2 运维欠账已拆出至 [115 直连播放运维与稳定性（阶段二）](../plan/architecture/p115-direct-play-operations.md) 独立跟踪。
+2026-12-08 归档 5 份实施稿：随 `v2.6.0` 发布的 [Telegram Mini App（全站复用）](../archive/plan/bot-telegram/telegram-mini-app.md)与[Telegram 群管能力（网页入群验证、关键词回复与封禁管理）](../archive/plan/bot-telegram/telegram-group-moderation.md)、基于线上日志收口的 [Gateway 客户端兼容与转存策略](../archive/plan/architecture/gateway-client-compatibility.md)、阶段 1 播放数据面已落地的 [Emby–115 DirectPlay 总计划](../archive/plan/architecture/emby-115-direct-play-gateway.md)，以及全阶段部署并经 Infuse 首次冷转存实机验证的 [Gateway 115 直链冷启动耗时优化](../archive/plan/architecture/gateway-direct-play-latency-optimization.md)；原总计划阶段 2 运维欠账已拆出至 [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md)，现已归档。
 
 2026-12-02 归档随 `v2.5.2` 发布的 5 份实施稿：[Bot 入口引导、Deep-Link 一键绑定与快捷菜单面板](../archive/plan/bot-telegram/bot-onboarding-and-menu.md)、[Bot 用户自助查询、求片闭环与快捷续费](../archive/plan/bot-telegram/bot-user-self-service.md)、[Telegram Login Widget 一键登录](../archive/plan/access-auth/telegram-login.md)、[Bot 用户到期预警与保号临检提醒](../archive/plan/bot-telegram/bot-proactive-reminders.md)、[Bot 管理员移动端快捷运维与异常告警](../archive/plan/bot-telegram/bot-admin-mobile-ops.md)；设备风控自动检测侧继续由[设备风控自动化](../plan/console-admin/device-risk-automation.md)独立跟踪。
 

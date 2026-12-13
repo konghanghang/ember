@@ -1,12 +1,12 @@
 # 媒体库显示顺序实现方案
 
-> 状态：第一期已部署验收；第二期（默认顺序、新用户写入、批量应用、Bot 顺序面板）已实现，`go test/vet/build`、`npm run test/build`、`pytest` 通过，待部署验收
+> 状态：第一期已部署验收。第二期已部署，默认顺序保存、新用户写入和批量处理已有运行证据，剩余验收见手工验证
 > 负责人：Ember
-> 更新时间：2026-12-11（第二期实现完成）
+> 更新时间：2026-12-13
 
-## 背景
+## 背景（实施前）
 
-- 用户在 Emby 客户端首页看到的媒体库顺序目前完全由 Emby 默认规则决定，管理员无法给出统一的默认顺序。
+- 用户在 Emby 客户端首页看到的媒体库顺序原先由 Emby 默认规则决定，管理员无法给出统一的默认顺序。
 - 部署实例不向普通用户开放 Emby Web，用户主要使用第三方客户端，缺少可用的调整顺序入口。
 - 不处理时，新用户首页顺序不可控，用户也没有自助调整途径。
 
@@ -32,7 +32,7 @@
   - `POST /Users/{Id}/Configuration` 请求体为完整 `UserConfiguration`（JSON），声明 `apikeyauth` / `embyauth`，响应 `200/400/401/403/404/500`，无条件写声明。
   - `POST /Users/{Id}/Configuration/Partial` 请求体仅声明为二进制流，语义不明，本方案不使用。
   - `GET /Users/{UserId}/Views` 已在 [Playback Reporting 合同](../../reference/playback-reporting-api-contract.md) 中使用；其返回顺序是否等同客户端首页顺序**未证实**。
-- 现行合同文档未覆盖用户 Configuration 接口，见 [用户与条目路由合同补充](../../reference/emby-user-policy-and-item-route-contract.md)。
+- 现行 Configuration 接口及完整对象写回约束见[用户与条目路由合同补充](../../reference/emby-user-policy-and-item-route-contract.md)。
 - 用户创建链路：
   - 后台创建 `services/user/create.go`：`CreateEmbyUser` → 本地落库 → `syncEmbyPolicy`，失败时清理 Emby 与本地用户。
   - 自助注册 `services/auth/register.go`：`CreateEmbyUserWithInitialDisabled` → `persistRegisteredUser`（含 Policy 同步状态）→ 通知。
@@ -60,7 +60,7 @@
 
 ### 2. 数据与模型
 
-- 全局默认顺序：`settings` 新增键 `emby_default_view_order`，值为媒体库 ID 的 JSON 数组；未配置时视为不写入默认顺序。键的注册与读取方式沿用现有配置服务，开发时核对是否需要种子 SQL。
+- 全局默认顺序直接存入 `settings` 的 `emby_default_view_order`，值为媒体库 Guid 的 JSON 数组。未配置时跳过默认顺序写入，无需种子 SQL。
 - 批量应用不持久化：同一份默认顺序整体覆盖写可重复执行，进度只保存在进程内存，不新增表，不复用 `EmbyPolicySyncBatch/Task`（执行体为 Policy 专属）。
 - 本次不涉及表结构变更；若 `settings` 键需要种子数据，按幂等 SQL migration 补充。
 
@@ -155,8 +155,8 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 - 新用户在两条创建链路写入默认顺序。
 - 批量应用到现有用户（进程内执行）。
 - Bot 顺序面板与 Internal API。
-- 实现状态（2026-12-11）：以上四项均已实现，待部署验收。实现口径：默认顺序直接存 `settings` 表、不进设置中心；新用户写入在 `async.SafeGo` 中异步执行；保存默认顺序须为当前全部库的完整排列；未列入默认顺序的库按现有媒体库接口的名称排序追加；批量状态 `completed` 为已处理数（含失败）；Bot 回调用位置下标加顺序指纹，不携带 Guid。
-- 未覆盖：自助注册完整链路依赖数据库，仅以钩子注入测试覆盖调用；默认顺序存储与目标用户查询未在真实数据库执行。
+- 以上四项已随 `v2.6.3` 发布并部署。默认顺序不进设置中心，新用户写入在 `async.SafeGo` 中异步执行。保存默认顺序须为当前全部库的完整排列，未列入默认顺序的库按现有媒体库接口的名称排序追加。批量状态 `completed` 为已处理数（含失败）。Bot 回调用位置下标加顺序指纹，不携带 Guid。
+- 自动化验证已通过 API 测试、静态检查和构建，Web 测试和构建，以及 Bot 测试。注册时触发写入的自动化用例使用注入钩子，真实写入的证据范围见下文。
 
 第一期出口条件不满足时停止第二期，本方案按实际结论收口；第一期的用户自助排序在遵守 `OrderedViews` 的客户端上保留。
 
@@ -190,9 +190,11 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 
 第二期：
 
-- 新注册与后台创建用户的首页顺序符合默认顺序且只含可见库。
-- 批量应用后抽查用户顺序；断开 Emby 时失败可重试。
-- Bot 调整顺序后客户端刷新可见变化。
+- [x] 默认顺序保存、批量预览和应用接口调用成功。批量结束日志同时核对目标数、处理数与成功数一致。尚未回读目标用户的配置。
+- [x] 已观察到可见库非空的新用户默认顺序写入成功。写入时间与自助注册请求成功时间相符，日志仅按时间关联，无法逐一确认用户来源。
+- [ ] 单独验证后台创建用户写入。分别核对自助注册和后台创建用户的可见库、`OrderedViews` 与客户端首页顺序。
+- [ ] 批量应用后抽查用户配置与客户端顺序，验证失败项可单独重试。
+- [ ] 通过 Bot 调整顺序后刷新客户端，核对首页变化。
 
 ## 落地后文档处理
 
