@@ -212,6 +212,51 @@ func TestSubmitPublicVerificationPassesAndNotifiesBot(t *testing.T) {
 	}
 }
 
+func TestSubmitPublicVerificationRevertsToPendingWhenBotCallbackFails(t *testing.T) {
+	gormDB, mock, cleanup := openModerationMockDB(t)
+	defer cleanup()
+
+	now := time.Date(2026, 12, 2, 15, 0, 0, 0, time.UTC)
+	token := "raw-token-retry"
+
+	rows := sqlmock.NewRows([]string{
+		"id", "chat_id", "telegram_user_id", "telegram_username", "telegram_display_name",
+		"token_hash", "prompt_message_id", "status", "resolved_by_telegram_id", "expires_at", "resolved_at", "created_at", "updated_at",
+	}).AddRow(
+		"ver_1", int64(-100123), int64(42), "alice", "Alice",
+		hashVerifyToken(token), nil, models.TelegramGroupVerifyStatusPending, nil, now.Add(time.Minute), nil, now, now,
+	)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "telegram_group_verifications" WHERE token_hash = $1`)).
+		WithArgs(hashVerifyToken(token), 1).
+		WillReturnRows(rows)
+
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "telegram_group_verifications" SET`)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	// 解禁回调失败后记录回到 pending，用户可在到期前重新提交
+	mock.ExpectBegin()
+	mock.ExpectExec(regexp.QuoteMeta(`UPDATE "telegram_group_verifications" SET "resolved_at"=$1,"status"=$2,"updated_at"=$3 WHERE id = $4 AND status = $5`)).
+		WithArgs(nil, models.TelegramGroupVerifyStatusPending, now, "ver_1", models.TelegramGroupVerifyStatusPassed).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	botNotifier := &stubModerationNotifier{passErr: errors.New("bot unavailable")}
+	svc := NewGroupModerationServiceWithDeps(gormDB, &stubModerationConfig{}, &stubModerationTurnstile{}, botNotifier, func() time.Time { return now })
+
+	err := svc.SubmitPublicVerification(context.Background(), token, SubmitGroupVerificationRequest{TurnstileToken: "tok"})
+	if !errors.Is(err, ErrGroupVerificationSyncFailed) {
+		t.Fatalf("expected ErrGroupVerificationSyncFailed, got %v", err)
+	}
+	if len(botNotifier.passCalls) != 1 {
+		t.Fatalf("unexpected bot pass calls: %+v", botNotifier.passCalls)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sql expectations: %v", err)
+	}
+}
+
 func TestSubmitPublicVerificationRejectsExpiredAndTurnstileError(t *testing.T) {
 	gormDB, mock, cleanup := openModerationMockDB(t)
 	defer cleanup()

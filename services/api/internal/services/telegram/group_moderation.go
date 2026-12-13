@@ -37,7 +37,7 @@ var (
 	ErrGroupVerificationUserMismatch = errors.New("当前 Telegram 账号与待验证成员不匹配")
 	ErrGroupVerificationInitData     = errors.New("缺少有效的 Telegram 身份校验信息")
 	ErrGroupVerificationTurnstile    = errors.New("人机验证失败，请重试")
-	ErrGroupVerificationSyncFailed   = errors.New("验证已通过，但群解禁同步失败，请联系群管理员放行")
+	ErrGroupVerificationSyncFailed   = errors.New("群解禁失败，请稍后重试；仍失败请联系群管理员放行")
 	ErrKeywordRuleNotFound           = errors.New("关键词规则不存在")
 	ErrKeywordRuleInvalid            = errors.New("关键词规则参数无效")
 	ErrGroupBanNotFound              = errors.New("封禁记录不存在")
@@ -394,7 +394,8 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 			DisplayName:     record.TelegramDisplayName,
 			PromptMessageID: record.PromptMessageID,
 		}); err != nil {
-			log.Printf("[GroupVerify] 回调 Bot 解禁失败 verificationId=%s chatId=%d userId=%d err=%v", record.ID, record.ChatID, record.TelegramUserID, err)
+			reverted := s.revertVerificationToPending(record.ID, models.TelegramGroupVerifyStatusPassed, now)
+			log.Printf("[GroupVerify] 回调 Bot 解禁失败 verificationId=%s chatId=%d userId=%d reverted=%t err=%v", record.ID, record.ChatID, record.TelegramUserID, reverted, err)
 			return ErrGroupVerificationSyncFailed
 		}
 	}
@@ -566,15 +567,20 @@ func (s *GroupModerationService) requeueExpiredVerification(item models.Telegram
 	if now.Sub(item.ExpiresAt) >= groupVerifyExpireRetryWindow {
 		return false
 	}
+	return s.revertVerificationToPending(item.ID, expiredStatus, now)
+}
+
+// revertVerificationToPending 在 Bot 回调失败时把记录从 fromStatus 条件退回 pending；返回是否已退回。
+func (s *GroupModerationService) revertVerificationToPending(id string, fromStatus string, now time.Time) bool {
 	updateRes := s.getDB().Model(&models.TelegramGroupVerification{}).
-		Where("id = ? AND status = ?", item.ID, expiredStatus).
+		Where("id = ? AND status = ?", id, fromStatus).
 		Updates(map[string]any{
 			"status":      models.TelegramGroupVerifyStatusPending,
 			"resolved_at": nil,
 			"updated_at":  now,
 		})
 	if updateRes.Error != nil {
-		log.Printf("[GroupVerify] 退回待重试状态失败 verificationId=%s err=%v", item.ID, updateRes.Error)
+		log.Printf("[GroupVerify] 退回待重试状态失败 verificationId=%s err=%v", id, updateRes.Error)
 		return false
 	}
 	return updateRes.RowsAffected > 0
