@@ -140,7 +140,7 @@
 | PUT | `/api/v1/admin/p115-accounts/:id/source-location` | 更新 source 账号的 `embyPathPrefix/sourceRootId`；playback 调用返回 400（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/playback-config` | 为已验证共享 playback 完整提交 `{targetParentPath,maxConcurrentStreams}`；路径解析与版本条件成立后原子保存（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/cleanup-capacity` | 设置系统 playback 账号容量上限：请求必须为 `{cleanupCapacityGb: number \| null}`，`null` 清除，非空须为 `200..1000000` 的整数；source 账号返回 400（仅管理员 JWT）。账号概要另含 `cleanupCapacityGb`、`transferUsageBytes`、`lastCleanupAt`、`lastCleanupDeletedCount` |
-| GET | `/api/v1/admin/p115/transfer-tasks` | 转存任务只读分页（`status/playbackAccountId/sourceAccountId/startDate/endDate/page/pageSize`，日期为 `CRON_TIMEZONE` 自然日，结束日含当天；响应 `{data,total,page,pageSize}`，不返回 SHA1、目标文件 ID 与目录 ID；仅管理员 JWT） |
+| GET | `/api/v1/admin/p115/transfer-tasks` | 转存任务只读分页（`username/status/playbackAccountId/sourceAccountId/startDate/endDate/page/pageSize`，`username` 去首尾空白后按当前用户名做不区分大小写的字面包含匹配，任务项可含发起人 `userId` 与 `username`，已删除用户只返回 ID，历史无归属时两者均省略，日期为 `CRON_TIMEZONE` 自然日，结束日含当天；响应 `{data,total,page,pageSize}`，不返回 SHA1、目标文件 ID 与目录 ID；仅管理员 JWT） |
 | GET | `/api/v1/admin/p115/transfer-tasks/failure-summary` | 同筛选范围内失败任务按 `lastErrorCode` 计数（无错误码归入 `unknown`，忽略 `status`），响应 `{data:[{code,count}]}`（仅管理员 JWT） |
 | GET | `/api/v1/admin/subscriptions` | 全部订阅 |
 | PUT | `/api/v1/admin/subscriptions/:id/approve` | 审批通过 |

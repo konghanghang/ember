@@ -234,6 +234,9 @@ func TestServiceResolveRunsOneChallengeAndPersistsSucceededTask(t *testing.T) {
 		t.Fatalf("transfer persistence: locker=%d/%d begin=%d increments=%d succeeded=%q",
 			locker.acquireCount, locker.releaseCount, store.beginCount, store.incrementCount, store.succeededTaskID)
 	}
+	if store.initiator != nil {
+		t.Fatal("unrouted transfer unexpectedly recorded an initiator")
+	}
 	wantStatuses := []models.PlaybackTransferTaskStatus{
 		models.PlaybackTransferTaskStatusInitializing,
 		models.PlaybackTransferTaskStatusChallenging,
@@ -682,6 +685,7 @@ func (provider *fakeProvider) record(call string) {
 
 type fakeTaskStore struct {
 	beginCount      int
+	initiator       *string
 	incrementCount  int
 	touchCount      int
 	statuses        []models.PlaybackTransferTaskStatus
@@ -692,6 +696,7 @@ type fakeTaskStore struct {
 
 func (store *fakeTaskStore) BeginAttempt(_ context.Context, input beginAttemptInput) (*models.PlaybackTransferTask, error) {
 	store.beginCount++
+	store.initiator = input.UserID
 	return &models.PlaybackTransferTask{
 		ID: "task_1", SourceAccountID: input.SourceAccountID, PlaybackAccountID: input.PlaybackAccountID,
 		SHA1: input.SHA1, Size: input.Size, FileName: input.FileName, TargetParentID: input.TargetParentID,

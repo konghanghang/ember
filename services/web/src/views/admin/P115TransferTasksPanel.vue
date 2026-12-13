@@ -6,6 +6,7 @@ import { getP115TransferFailureSummary, getP115TransferTasks } from '@/api/admin
 import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberDateRangeField from '@/components/ember/filters/EmberDateRangeField.vue'
+import EmberSearchInput from '@/components/ember/filters/EmberSearchInput.vue'
 import EmberSelectField from '@/components/ember/filters/EmberSelectField.vue'
 import EmberFilterPanel from '@/components/ember/layout/EmberFilterPanel.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
@@ -21,6 +22,7 @@ import { formatDateTime } from '@/utils/date'
 import { formatByteSize } from '@/utils/format'
 
 interface TransferFilterForm {
+  username: string
   status: P115TransferTaskStatus | ''
   playbackAccountId: string
   sourceAccountId: string
@@ -65,13 +67,15 @@ const failureMaxCount = computed(() => failureSummary.value.reduce((max, item) =
 
 /** 返回空白筛选表单。 */
 function newFilterForm(): TransferFilterForm {
-  return { status: '', playbackAccountId: '', sourceAccountId: '' }
+  return { username: '', status: '', playbackAccountId: '', sourceAccountId: '' }
 }
 
 /** 把表单与日期范围收口为请求筛选条件，空值不下发。 */
 function buildFilter(): P115TransferTaskFilter {
   const form = filterForm.value
   const filter: P115TransferTaskFilter = {}
+  const username = form.username.trim()
+  if (username) filter.username = username
   if (form.status) filter.status = form.status
   if (form.playbackAccountId) filter.playbackAccountId = form.playbackAccountId
   if (form.sourceAccountId) filter.sourceAccountId = form.sourceAccountId
@@ -181,7 +185,15 @@ onMounted(() => {
         </span>
       </template>
 
-      <EmberFilterPanel>
+      <EmberFilterPanel content-class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
+        <EmberSearchInput
+          v-model="filterForm.username"
+          label="转存用户"
+          placeholder="输入用户名"
+          :icon="Search"
+          @enter="handleSearch"
+        />
+
         <EmberSelectField
           v-model="filterForm.status"
           label="状态"
@@ -311,6 +323,12 @@ onMounted(() => {
       <el-table-column label="大小" width="110" align="right">
         <template #default="{ row }">
           <span class="tabular-nums">{{ formatByteSize(row.size) }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="转存用户" min-width="120" show-overflow-tooltip>
+        <template #default="{ row }">
+          <span v-if="row.userId && row.username">{{ row.username }}</span>
+          <span v-else class="text-gray-400">{{ row.userId ? '用户已删除' : '—' }}</span>
         </template>
       </el-table-column>
       <el-table-column prop="sourceAccountAlias" label="源账号" min-width="120" show-overflow-tooltip />

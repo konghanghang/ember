@@ -620,6 +620,7 @@ func assertDirectPlayMigrationsIdempotent(t *testing.T, database *gorm.DB) {
 		"20260903_01_p115_personal_routing_and_quotas.sql",
 		"20260912_01_p115_account_config_version.sql",
 		"20261213_01_p115_admin_playback_accounts.sql",
+		"20261213_02_playback_transfer_task_user.sql",
 	} {
 		path := filepath.Join(directPlayMigrationsDir(t), filename)
 		content, err := os.ReadFile(path)

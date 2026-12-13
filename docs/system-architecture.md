@@ -867,6 +867,7 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - 首次目录作用域查重命中时跳过任务与锁，成功签发直链后用单条条件 UPDATE 按 1 分钟窗口刷新最近成功任务的 `lastAccessedAt`；按 `created_at DESC, id DESC` 选定任务后再判断窗口，旧请求不回退时间，外部预存或窗口内访问允许零行更新
 - 未命中时以 `playbackAccountId + SHA1 + size` 获取 PostgreSQL session advisory lock；锁内二次查重按条件执行：本次取锁经历过本地排队、连接槽位或 advisory lock 等待，或同进程内同一 `(playbackAccountId, SHA1, size, targetParentId)` 在锁前查询后有转存完成代际变化时才再次查重，否则复用锁前查询结论直接进入准入。该跳过只依赖进程内代际记录，前提是 Gateway 单副本部署（见[部署指南](./runbooks/deployment.md)）；同进程同内容先在借连接前排队，未拿到数据库锁的轮询立即归还连接。有限连接池最多允许 `MaxOpenConns - 1` 个在途取锁/持锁任务，为任务 SQL 保留连接；池上限为 1 时拒绝转存。相同内容仍只有一个请求进入秒传，其余请求复用目标文件
 - 锁内目标仍缺失（含按上条条件跳过二次查重的情况）、且实时转存准入（明确起播许可或管理员兼容策略）通过后才申请配额并创建 `playback_transfer_tasks`，状态依次覆盖初始化、一次 challenge、目标复核和终态；许可缺失以 `playback_intent_required` 回退，不创建任务、不消耗转存配额。真实 Provider message、Cookie、完整路径和签名 URL 均不落库
+- Gateway 创建任务时记录实际触发转存的 Ember 用户 ID（`playback_transfer_tasks.user_id`），成功或失败均保留，其他人复用文件不改变归属。管理员列表按 ID 关联当前用户名，用户名筛选同时作用于分页总数、任务列表和失败分布。历史任务不回填，删除用户保留任务中的 ID。
 - 新增转存的 Redis 提交在 Info 记录 `transfer_quota_committed`，关联 `userId/taskId/playbackAccountId`、幂等新增结果及 pending/小时/每日用量；预算耗尽在 Warn 记录 `transfer_quota_commit_failed usageAvailable=false`，不伪造零。控制台用户用量成功读取在 Debug 记录 `p115_user_usage_read`，包含同一用户的播放/转存快照与 `CRON_TIMEZONE` 日窗口，供对照 Gateway 写入端和 API 展示端；详见 [部署排障](./runbooks/deployment-troubleshooting.md)。不输出 Redis 连接串、完整 Key、attempt ID 或凭证
 - `status=1`、重复/越界 challenge、Provider 故障和目标复核失败均写入固定脱敏失败码；成功保存目标 fileId/pickCode、完成时间和 `lastAccessedAt`
 - 已取得的 advisory lock 固定在一条 PostgreSQL 物理连接上；释放使用独立超时 context。取锁响应丢失或解锁失败时丢弃连接，避免状态不明的 session 锁进入连接池

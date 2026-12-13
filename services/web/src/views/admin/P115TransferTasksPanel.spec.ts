@@ -186,9 +186,10 @@ describe('P115TransferTasksPanel', () => {
     vi.clearAllMocks()
     vi.mocked(getP115TransferTasks).mockResolvedValue({
       data: [
-        task(),
+        task({ userId: 'user-1', username: 'viewer' }),
         task({
           id: 'task-2',
+          userId: 'deleted-user',
           fileName: 'Episode.S01E01.mp4',
           size: 700 * 1024 ** 2,
           status: 'succeeded',
@@ -228,11 +229,12 @@ describe('P115TransferTasksPanel', () => {
     expect(sourceOptions).toEqual(['全部', '源账号A'])
   })
 
-  it('查询时透传状态、账号与日期，并让列表与失败分布使用同一筛选', async () => {
+  it('查询时透传用户名、状态、账号与日期，并让列表与失败分布使用同一筛选', async () => {
     const wrapper = mountPanel()
     await flushPromises()
 
     await wrapper.get('select[data-label="状态"]').setValue('failed')
+    await wrapper.get('input[aria-label="转存用户"]').setValue('  Viewer  ')
     await wrapper.get('select[data-label="播放账号"]').setValue('p115_playback')
     await wrapper.get('select[data-label="源账号"]').setValue('p115_source')
     await wrapper.get('[data-test="date-range"]').setValue('2026-12-01,2026-12-07')
@@ -240,6 +242,7 @@ describe('P115TransferTasksPanel', () => {
     await flushPromises()
 
     const filter = {
+      username: 'Viewer',
       status: 'failed',
       playbackAccountId: 'p115_playback',
       sourceAccountId: 'p115_source',
@@ -274,6 +277,7 @@ describe('P115TransferTasksPanel', () => {
     await flushPromises()
 
     await wrapper.get('select[data-label="播放账号"]').setValue('p115_playback')
+    await wrapper.get('input[aria-label="转存用户"]').setValue('viewer')
     await wrapper.get('[data-test="date-range"]').setValue('2026-12-01,2026-12-07')
     await findButton(wrapper, '查询').trigger('click')
     await wrapper.get('[data-test="size-50"]').trigger('click')
@@ -286,6 +290,7 @@ describe('P115TransferTasksPanel', () => {
     expect(getP115TransferTasks).toHaveBeenLastCalledWith({ page: 1, pageSize: 20 })
     expect(getP115TransferFailureSummary).toHaveBeenLastCalledWith({})
     expect((wrapper.get('select[data-label="播放账号"]').element as HTMLSelectElement).value).toBe('')
+    expect((wrapper.get('input[aria-label="转存用户"]').element as HTMLInputElement).value).toBe('')
     expect((wrapper.get('[data-test="date-range"]').element as HTMLInputElement).value).toBe('')
     const pagination = wrapper.get('[data-test="pagination"]')
     expect(pagination.attributes('data-page')).toBe('1')
@@ -302,6 +307,9 @@ describe('P115TransferTasksPanel', () => {
     const cell = (index: number, label: string) => rows[index].get(`td[data-label="${label}"]`).text()
     expect(cell(0, '文件名')).toBe('Movie.2026.mkv')
     expect(cell(0, '大小')).toBe('5.50 GB')
+    expect(cell(0, '转存用户')).toBe('viewer')
+    expect(cell(1, '转存用户')).toBe('用户已删除')
+    expect(cell(2, '转存用户')).toBe('—')
     expect(cell(0, '源账号')).toBe('源账号A')
     expect(cell(0, '播放账号')).toBe('播放账号B')
     expect(cell(0, '状态')).toBe('失败')

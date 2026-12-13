@@ -384,6 +384,29 @@ func TestRoutedTransferQuotaChargesOnlyVerifiedNewTargets(t *testing.T) {
 	}
 }
 
+func TestSharedAccountTransferKeepsInitiatorOnReuse(t *testing.T) {
+	route := routedPlaybackFixture()
+	route.PlaybackMode, route.OwnerUserID = models.P115PlaybackModeSystem, ""
+	provider := newFakeProvider()
+	service := newRoutedDirectPlayForTest(t, &fakeRoutedAccountRuntime{route: route}, provider, p115quota.NewMemoryLeaseStore())
+	first := routedMediaPathRequest("GET", "first")
+	if _, err := service.ResolveMediaPath(t.Context(), first); err != nil {
+		t.Fatal(err)
+	}
+
+	provider.searchResults = [][]p115integration.File{{provider.targetFile}}
+	second := routedMediaPathRequest("GET", "second")
+	second.UserID = "user-2"
+	reused, err := service.ResolveMediaPath(t.Context(), second)
+	if err != nil || !reused.Preexisting {
+		t.Fatalf("reuse preexisting=%t, err=%v", reused.Preexisting, err)
+	}
+	store := service.store.(*fakeTaskStore)
+	if store.beginCount != 1 || store.initiator == nil || *store.initiator != first.UserID {
+		t.Fatal("shared file must retain the original transfer initiator")
+	}
+}
+
 func TestRoutedTransferFailureReleasesPendingQuota(t *testing.T) {
 	accounts := &fakeRoutedAccountRuntime{}
 	accounts.route = routedPlaybackFixture()
@@ -399,6 +422,9 @@ func TestRoutedTransferFailureReleasesPendingQuota(t *testing.T) {
 
 	if _, err := service.ResolveMediaPath(context.Background(), routedMediaPathRequest("GET", "session-1")); !errors.Is(err, ErrRapidUploadUnavailable) {
 		t.Fatalf("ResolveMediaPath(failed transfer) error = %v", err)
+	}
+	if initiator := service.store.(*fakeTaskStore).initiator; initiator == nil || *initiator != "user-1" {
+		t.Fatal("failed transfer must retain its initiator")
 	}
 	if _, err := service.ResolveMediaPath(context.Background(), routedMediaPathRequest("GET", "session-2")); err != nil {
 		t.Fatalf("ResolveMediaPath(after refund) error = %v", err)

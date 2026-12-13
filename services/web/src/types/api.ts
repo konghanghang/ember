@@ -1014,6 +1014,7 @@ export type P115TransferTaskStatus = 'pending' | 'initializing' | 'challenging' 
 
 /** 转存任务筛选条件；日期为业务时区自然日（YYYY-MM-DD），结束日期包含当天。 */
 export interface P115TransferTaskFilter {
+  username?: string
   status?: P115TransferTaskStatus
   playbackAccountId?: string
   sourceAccountId?: string
@@ -1025,6 +1026,8 @@ export interface P115TransferTaskQuery extends P115TransferTaskFilter, Paginatio
 
 export interface P115TransferTask {
   id: string
+  userId?: string
+  username?: string
   sourceAccountId: string
   sourceAccountAlias: string
   playbackAccountId: string

@@ -40,6 +40,7 @@ var validTransferTaskStatuses = map[string]bool{
 // TransferTaskQuery 是管理员转存任务筛选条件；日期为业务时区自然日，结束日包含当天。
 type TransferTaskQuery struct {
 	Status            string `form:"status"`
+	Username          string `form:"username"`
 	PlaybackAccountID string `form:"playbackAccountId"`
 	SourceAccountID   string `form:"sourceAccountId"`
 	StartDate         string `form:"startDate"`
@@ -51,6 +52,8 @@ type TransferTaskQuery struct {
 // TransferTaskItem 是对管理员展示的转存任务，不含 SHA1、目标文件 ID、提取码与目录 ID。
 type TransferTaskItem struct {
 	ID                   string     `json:"id"`
+	UserID               *string    `json:"userId,omitempty"`
+	Username             *string    `json:"username,omitempty"`
 	SourceAccountID      string     `json:"sourceAccountId"`
 	SourceAccountAlias   string     `json:"sourceAccountAlias"`
 	PlaybackAccountID    string     `json:"playbackAccountId"`
@@ -105,23 +108,25 @@ func (s *TransferTaskService) List(ctx context.Context, query TransferTaskQuery)
 		return nil, storeError(ctx, "count", err)
 	}
 
-	var tasks []models.PlaybackTransferTask
+	items := make([]TransferTaskItem, 0)
 	page := filter.apply(s.database(ctx).Model(&models.PlaybackTransferTask{})).
-		Order("started_at DESC, id DESC").Limit(filter.pageSize)
+		Select(`playback_transfer_tasks.id, user_id, users.username, source_account_id, playback_account_id,
+			file_name, size, status, attempt_count, last_error_code, started_at, completed_at, last_accessed_at`).
+		Order("started_at DESC, playback_transfer_tasks.id DESC").Limit(filter.pageSize)
 	if offset := (filter.page - 1) * filter.pageSize; offset > 0 {
 		page = page.Offset(offset)
 	}
-	if err := page.Find(&tasks).Error; err != nil {
+	if err := page.Scan(&items).Error; err != nil {
 		return nil, storeError(ctx, "list", err)
 	}
 
-	aliases, err := s.accountAliases(ctx, tasks)
+	aliases, err := s.accountAliases(ctx, items)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]TransferTaskItem, 0, len(tasks))
-	for _, task := range tasks {
-		items = append(items, toTransferTaskItem(task, aliases))
+	for i := range items {
+		items[i].SourceAccountAlias = aliases[items[i].SourceAccountID]
+		items[i].PlaybackAccountAlias = aliases[items[i].PlaybackAccountID]
 	}
 	return &TransferTaskListResponse{Data: items, Total: total, Page: filter.page, PageSize: filter.pageSize}, nil
 }
@@ -148,12 +153,17 @@ func (s *TransferTaskService) FailureSummary(ctx context.Context, query Transfer
 
 // transferTaskFilter 是校验后的查询条件；日期已转换为 UTC 半开区间。
 type transferTaskFilter struct {
-	status, playbackAccountID, sourceAccountID string
-	from, to                                   *time.Time
-	page, pageSize                             int
+	status, playbackAccountID, sourceAccountID, username string
+	from, to                                             *time.Time
+	page, pageSize                                       int
 }
 
 func (f transferTaskFilter) apply(query *gorm.DB) *gorm.DB {
+	// 保留历史任务和已删除用户的原始 ID，仅按当前用户名筛选。
+	query = query.Joins("LEFT JOIN users ON users.id = playback_transfer_tasks.user_id")
+	if f.username != "" {
+		query = query.Where("strpos(lower(users.username), lower(?)) > 0", f.username)
+	}
 	if f.status != "" {
 		query = query.Where("status = ?", f.status)
 	}
@@ -176,6 +186,7 @@ func (f transferTaskFilter) apply(query *gorm.DB) *gorm.DB {
 func (s *TransferTaskService) normalize(query TransferTaskQuery) (transferTaskFilter, error) {
 	filter := transferTaskFilter{
 		status:            strings.TrimSpace(query.Status),
+		username:          strings.TrimSpace(query.Username),
 		playbackAccountID: strings.TrimSpace(query.PlaybackAccountID),
 		sourceAccountID:   strings.TrimSpace(query.SourceAccountID),
 		page:              query.Page,
@@ -217,7 +228,7 @@ func (s *TransferTaskService) normalize(query TransferTaskQuery) (transferTaskFi
 }
 
 // accountAliases 批量读取本页涉及账号的别名；账号已删除时别名留空。
-func (s *TransferTaskService) accountAliases(ctx context.Context, tasks []models.PlaybackTransferTask) (map[string]string, error) {
+func (s *TransferTaskService) accountAliases(ctx context.Context, tasks []TransferTaskItem) (map[string]string, error) {
 	aliases := map[string]string{}
 	ids := make([]string, 0, len(tasks)*2)
 	seen := map[string]bool{}
@@ -243,24 +254,6 @@ func (s *TransferTaskService) accountAliases(ctx context.Context, tasks []models
 		aliases[row.ID] = row.Alias
 	}
 	return aliases, nil
-}
-
-func toTransferTaskItem(task models.PlaybackTransferTask, aliases map[string]string) TransferTaskItem {
-	return TransferTaskItem{
-		ID:                   task.ID,
-		SourceAccountID:      task.SourceAccountID,
-		SourceAccountAlias:   aliases[task.SourceAccountID],
-		PlaybackAccountID:    task.PlaybackAccountID,
-		PlaybackAccountAlias: aliases[task.PlaybackAccountID],
-		FileName:             task.FileName,
-		Size:                 task.Size,
-		Status:               string(task.Status),
-		AttemptCount:         task.AttemptCount,
-		LastErrorCode:        task.LastErrorCode,
-		StartedAt:            task.StartedAt,
-		CompletedAt:          task.CompletedAt,
-		LastAccessedAt:       task.LastAccessedAt,
-	}
 }
 
 // storeError 记录操作名与底层错误，对外只返回固定错误。

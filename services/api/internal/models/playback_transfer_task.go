@@ -23,6 +23,7 @@ const (
 // configured playback account. Signed URLs and Cookies are never persisted.
 type PlaybackTransferTask struct {
 	ID                string                     `json:"id" gorm:"column:id;type:varchar(25);primaryKey"`
+	UserID            *string                    `json:"userId,omitempty" gorm:"column:user_id;type:varchar(25)"`
 	SourceAccountID   string                     `json:"sourceAccountId" gorm:"column:source_account_id;type:varchar(25);not null"`
 	PlaybackAccountID string                     `json:"playbackAccountId" gorm:"column:playback_account_id;type:varchar(25);not null"`
 	SHA1              string                     `json:"-" gorm:"column:sha1;type:char(40);not null"`

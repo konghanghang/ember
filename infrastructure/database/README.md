@@ -18,6 +18,7 @@
 - `20261005_01_redemption_permanent_validity.sql`：兑换码与兑换历史显式有效期类型，旧记录保留 duration，永久码零天约束及启动指纹
 - `20261018_01_remove_watch_retention_reset.sql`：删除分组保号重开时间，替换规则校验约束，不改用户权益起点、失效或历史审计
 - `20261213_01_p115_admin_playback_accounts.sql`：套餐分组绑定管理员 playback 账号（可空外键与 personal 必空约束）、存量 `system` 分组按唯一启用账号回填，管理员启用唯一约束收窄为仅 source
+- `20261213_02_playback_transfer_task_user.sql`：转存任务新增可空的发起人 `user_id` 和非空值索引，历史记录不回填，删除用户不清除任务归属
 - `archive/`：仅供追溯，不参与任何运行时链路
 
 当前升级支持窗口：

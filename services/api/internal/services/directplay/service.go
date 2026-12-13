@@ -151,6 +151,7 @@ type TransferProvider interface {
 }
 
 type beginAttemptInput struct {
+	UserID            *string
 	SourceAccountID   string
 	PlaybackAccountID string
 	SHA1              string
@@ -888,6 +889,7 @@ func (service *Service) resolveUnderLock(
 
 	now := service.now().UTC()
 	transferAttemptID := ""
+	var initiator *string
 	releasePending := false
 	if quota != nil {
 		var err error
@@ -912,6 +914,10 @@ func (service *Service) resolveUnderLock(
 		if !reservation.Created {
 			return p115integration.File{}, "", false, ErrRedisUnavailable
 		}
+		// 记录实际发起转存的用户，共享账号下的后续播放不改变任务归属。
+		if userID := strings.TrimSpace(quota.UserID); userID != "" {
+			initiator = &userID
+		}
 		releasePending = true
 		defer func() {
 			if releasePending {
@@ -921,6 +927,7 @@ func (service *Service) resolveUnderLock(
 	}
 	finishTask := observeStep(ctx, "taskBegin")
 	task, err := service.store.BeginAttempt(ctx, beginAttemptInput{
+		UserID:          initiator,
 		SourceAccountID: source.Credential.AccountID, PlaybackAccountID: playback.Credential.AccountID,
 		SHA1: query.SHA1, Size: query.Size, FileName: sourceFile.Name,
 		TargetParentID: playback.TargetParentID, StartedAt: now,

@@ -109,6 +109,7 @@ describe('admin 115 account API', () => {
 
   it('转存任务列表与失败分布透传筛选参数', async () => {
     const filter = {
+      username: 'viewer',
       status: 'failed' as const,
       playbackAccountId: 'p115_playback',
       sourceAccountId: 'p115_source',

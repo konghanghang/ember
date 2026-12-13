@@ -46,6 +46,7 @@ func (store *gormTaskStore) BeginAttempt(ctx context.Context, input beginAttempt
 			return err
 		}
 		task = models.PlaybackTransferTask{
+			UserID:          input.UserID,
 			SourceAccountID: input.SourceAccountID, PlaybackAccountID: input.PlaybackAccountID,
 			SHA1: input.SHA1, Size: input.Size, FileName: input.FileName,
 			TargetParentID: input.TargetParentID, Status: models.PlaybackTransferTaskStatusPending,

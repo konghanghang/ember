@@ -266,6 +266,7 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 	{"p115_accounts", "cleanup_capacity_gb", "20261209_01_p115_playback_cleanup"},
 	{"p115_accounts", "last_cleanup_at", "20261209_01_p115_playback_cleanup"},
 	{"playback_transfer_tasks", "cleaned_at", "20261209_01_p115_playback_cleanup"},
+	{"playback_transfer_tasks", "user_id", "20261213_02_playback_transfer_task_user"},
 }
 
 // schemaFingerprintIndexes 列出当前 build 时间所有顶层增量 migration 引入的代表性索引。
@@ -275,6 +276,7 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
 	{"plan_groups", "idx_plan_groups_p115_playback_account", "20261213_01_p115_admin_playback_accounts"},
 	{"p115_accounts", "uq_p115_accounts_enabled_shared_source", "20261213_01_p115_admin_playback_accounts"},
+	{"playback_transfer_tasks", "idx_playback_transfer_tasks_user_id", "20261213_02_playback_transfer_task_user"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_cleanup", "20261209_01_p115_playback_cleanup"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_started_at", "20261209_01_p115_playback_cleanup"},
 	{"telegram_group_verifications", "uq_telegram_group_verifications_token_hash", "20261202_02_telegram_group_moderation"},
