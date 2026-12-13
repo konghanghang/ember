@@ -304,6 +304,27 @@ func (h *TelegramModerationHandler) InternalRecordGroupBan(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": record})
 }
 
+// InternalLookupGroupBan 按封禁记录 ID 返回记录，不改变状态。
+func (h *TelegramModerationHandler) InternalLookupGroupBan(c *gin.Context) {
+	var req struct {
+		BanID string `json:"banId"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		return
+	}
+	record, err := h.service.LookupGroupBan(req.BanID)
+	if err != nil {
+		if errors.Is(err, telegrampkg.ErrGroupBanNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询封禁记录失败"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": record})
+}
+
 // InternalMarkGroupUnbanned 供 Bot 同步群成员解封记录。
 func (h *TelegramModerationHandler) InternalMarkGroupUnbanned(c *gin.Context) {
 	var req telegrampkg.MarkGroupUnbannedRequest

@@ -916,6 +916,22 @@ func (s *GroupModerationService) RecordGroupBan(req RecordGroupBanRequest) (*mod
 	return &record, nil
 }
 
+// LookupGroupBan 按 ID 读取封禁记录，不改变其状态；供 Bot 在调用 Telegram 解封前确定目标成员。
+func (s *GroupModerationService) LookupGroupBan(id string) (*models.TelegramGroupBan, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, ErrGroupBanNotFound
+	}
+	var record models.TelegramGroupBan
+	if err := s.getDB().Where("id = ?", id).First(&record).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrGroupBanNotFound
+		}
+		return nil, err
+	}
+	return &record, nil
+}
+
 // MarkGroupUnbannedRequest 是 Bot 侧解封或原生解封事件回写记录的请求。
 type MarkGroupUnbannedRequest struct {
 	BanID          string `json:"banId"`

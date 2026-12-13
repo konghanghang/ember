@@ -713,7 +713,7 @@ async def handle_group_ban_unban_callback(update: Update, context: ContextTypes.
         await query.answer("无效的封禁记录", show_alert=True)
         return
 
-    res = await api_client.mark_group_unbanned(ban_id=ban_id, unbanned_by=_display_name(query.from_user))
+    res = await api_client.lookup_group_ban(ban_id)
     data = (res or {}).get("data") if isinstance(res, dict) else None
     if not isinstance(data, dict) or not data.get("telegramUserId"):
         await query.answer("未找到对应封禁记录", show_alert=True)
@@ -730,6 +730,11 @@ async def handle_group_ban_unban_callback(update: Update, context: ContextTypes.
         logger.warning("快捷解封失败 chatId=%s userId=%s err=%s", chat_id, target_user_id, err)
         await query.answer("解封失败，请检查 Bot 权限", show_alert=True)
         return
+
+    # Telegram 解封成功后才回写记录，失败时名单保持生效中，可再次点击或从后台解封。
+    marked = await api_client.mark_group_unbanned(ban_id=ban_id, unbanned_by=_display_name(query.from_user))
+    if not isinstance(marked, dict) or not isinstance(marked.get("data"), dict):
+        logger.warning("快捷解封已生效但回写记录失败 chatId=%s userId=%s banId=%s", chat_id, target_user_id, ban_id)
 
     try:
         await query.edit_message_text(

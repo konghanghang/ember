@@ -298,6 +298,38 @@ func TestSubmitPublicVerificationRejectsExpiredAndTurnstileError(t *testing.T) {
 	}
 }
 
+func TestLookupGroupBanReturnsRecordWithoutChangingStatus(t *testing.T) {
+	gormDB, mock, cleanup := openModerationMockDB(t)
+	defer cleanup()
+
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "telegram_group_bans" WHERE id = $1`)).
+		WithArgs("ban_1", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id", "chat_id", "telegram_user_id", "status"}).
+			AddRow("ban_1", int64(-100123), int64(4242), models.TelegramGroupBanStatusActive))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT * FROM "telegram_group_bans" WHERE id = $1`)).
+		WithArgs("ban_missing", 1).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+
+	svc := NewGroupModerationServiceWithDeps(gormDB, &stubModerationConfig{}, nil, &stubModerationNotifier{}, nil)
+
+	record, err := svc.LookupGroupBan(" ban_1 ")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if record.TelegramUserID != 4242 || record.ChatID != -100123 || record.Status != models.TelegramGroupBanStatusActive {
+		t.Fatalf("unexpected record: %+v", record)
+	}
+	if _, err := svc.LookupGroupBan("ban_missing"); !errors.Is(err, ErrGroupBanNotFound) {
+		t.Fatalf("expected ErrGroupBanNotFound, got %v", err)
+	}
+	if _, err := svc.LookupGroupBan("  "); !errors.Is(err, ErrGroupBanNotFound) {
+		t.Fatalf("expected ErrGroupBanNotFound for empty id, got %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sql expectations: %v", err)
+	}
+}
+
 func TestProcessExpiredGroupVerificationsKickPath(t *testing.T) {
 	gormDB, mock, cleanup := openModerationMockDB(t)
 	defer cleanup()

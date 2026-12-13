@@ -1253,6 +1253,17 @@ async def record_group_ban(
     )
 
 
+async def lookup_group_ban(ban_id: str) -> Optional[dict]:
+    """按封禁记录 ID 查询被封成员，不改变记录状态。"""
+    return await _call_internal_moderation(
+        "lookup_group_ban",
+        "POST",
+        "/api/v1/internal/telegram/group-bans/lookup",
+        "查询封禁记录失败",
+        payload={"banId": ban_id},
+    )
+
+
 async def mark_group_unbanned(
     *,
     ban_id: str = "",

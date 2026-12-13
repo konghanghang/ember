@@ -388,6 +388,54 @@ def test_handle_ban_and_unban_protect_admins_and_execute_api(monkeypatch):
     asyncio.run(run())
 
 
+def _run_quick_unban(monkeypatch, *, unban_side_effect=None):
+    async def run():
+        calls: list[str] = []
+        lookup = AsyncMock(
+            side_effect=lambda ban_id: calls.append("lookup") or {"data": {"id": ban_id, "telegramUserId": 4242}}
+        )
+        mark = AsyncMock(side_effect=lambda **kwargs: calls.append("mark") or {"data": {"id": kwargs["ban_id"]}})
+        monkeypatch.setattr(mod.api_client, "lookup_group_ban", lookup, raising=False)
+        monkeypatch.setattr(mod.api_client, "mark_group_unbanned", mark)
+        monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=True))
+
+        async def unban(**kwargs):
+            calls.append("telegram")
+            if unban_side_effect is not None:
+                raise unban_side_effect
+
+        bot = SimpleNamespace(unban_chat_member=AsyncMock(side_effect=unban))
+        query = SimpleNamespace(
+            data=f"{mod.GROUP_BAN_UNBAN_PREFIX}ban_1",
+            from_user=SimpleNamespace(id=1, full_name="Admin", username="admin"),
+            message=SimpleNamespace(chat_id=-100123456),
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(),
+        )
+        await mod.handle_group_ban_unban_callback(SimpleNamespace(callback_query=query), SimpleNamespace(bot=bot))
+        return calls, bot, query, mark
+
+    return asyncio.run(run())
+
+
+def test_quick_unban_marks_record_only_after_telegram_unban_succeeds(monkeypatch):
+    calls, bot, query, mark = _run_quick_unban(monkeypatch)
+
+    assert calls == ["lookup", "telegram", "mark"]
+    assert bot.unban_chat_member.await_args.kwargs["user_id"] == 4242
+    assert mark.await_args.kwargs["ban_id"] == "ban_1"
+    query.answer.assert_awaited_once_with("已解除封禁")
+
+
+def test_quick_unban_keeps_record_active_when_telegram_unban_fails(monkeypatch):
+    calls, _, query, mark = _run_quick_unban(monkeypatch, unban_side_effect=RuntimeError("not enough rights"))
+
+    assert calls == ["lookup", "telegram"]
+    mark.assert_not_awaited()
+    query.answer.assert_awaited_once_with("解封失败，请检查 Bot 权限", show_alert=True)
+    query.edit_message_text.assert_not_awaited()
+
+
 def test_ban_permission_uses_group_admin_status_for_non_config_admin(monkeypatch):
     async def run():
         monkeypatch.setattr(
