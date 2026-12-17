@@ -2,7 +2,7 @@
 
 > 状态：口径已确认，待开发；分两期交付（第一期私家车位，第二期公共车位）
 > 负责人：Ember
-> 更新时间：2026-12-13（管理员多账号已落地，前置真实验收部分完成）
+> 更新时间：2026-12-17（对齐简化运营口径：第一期仅上私家车位，第二期补充最低公共车位数与无空位限售护栏）
 
 ## 背景
 
@@ -17,9 +17,9 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 ## 目标
 
-1. 车主可以在个人 playback 账号上开放车位，车位分为私家车位（车主邀请）和公共车位（系统分配）。
+1. 车主可以在个人 playback 账号上开放车位，车位分为私家车位（车主邀请，车主与乘客各自按基础分组续费）和公共车位（系统分配，乘客购买含车位费的公共车位分组，车主达标即可免续费）。
 2. 乘客播放时路由到所在车位的车主账号，复用现有转存、查重、302、租约、配额和容量清理链路。
-3. 公共车位按“乘客实际可被服务且账号健康”逐日结算，自动为车主当前权益延长天数。
+3. 公共车位按“开放并保持达标数量的公共车位且账号健康”逐日结算，自动为车主当前权益延长天数（满月即免续费）；公共池无空位时支持限售/停售保护。
 4. 车主账号受硬性保护：车位数不超卖、车主保留 1 路、乘客转存总量受限、必须配置容量清理，均由系统强制执行。
 5. 车主账号不可用时乘客不中断播放，公共车位乘客在宽限期后自动换车。
 6. 乘客身份、价格和续期完全接入现有套餐分组、权益、兑换码和支付体系。
@@ -140,8 +140,10 @@ Ember 的 115 直连播放目前只有两种账号来源：
 | `P115_SEAT_ACCOUNT_HOURLY_LIMIT` | 30 | 1..100 | 全车乘客每小时转存总量 | 一 |
 | `P115_SEAT_ACCOUNT_DAILY_LIMIT` | 300 | 1..1000 | 全车乘客每日转存总量 | 一 |
 | `P115_SEAT_INVITE_TTL_HOURS` | 24 | 1..168 | 私家车位邀请码有效期 | 一 |
-| `P115_SEAT_CREDIT_MAX_SEATS` | 1 | 0..10 | 每个车主每日结算名额，0 关闭结算 | 二 |
+| `P115_SEAT_CREDIT_MIN_POOL_SEATS` | 2 | 1..10 | 车主触发每日免续费结算所需的最低健康公共车位数 | 二 |
+| `P115_SEAT_CREDIT_MAX_SEATS` | 1 | 0..10 | 每个车主每日结算名额，0 关闭结算（默认 1，达标即每日顺延 1 天） | 二 |
 | `P115_SEAT_CREDIT_HEALTHY_HOURS` | 20 | 1..24 | 每 24 个采样小时所需健康小时数，按比例折算 | 二 |
+| `P115_SEAT_POOL_SALE_GUARD_ENABLED` | true | bool | 公共池可用空位不足时限制新购/续购 `pool_seat` 套餐 | 二 |
 | `P115_SEAT_REASSIGN_GRACE_HOURS` | 24 | 1..168 | 公共车位换车宽限 | 二 |
 | `P115_SEAT_EXCLUSION_DAYS` | 30 | 1..365 | 退车或强制下车后不再分配到原车主的天数 | 二 |
 
@@ -238,7 +240,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 **逐日结算（第二期；`CRON_ENABLED`，每日 00:30，`CRON_TIMEZONE`）**
 
-1. 只处理已结束的自然日（不含运行当天）：对近 7 天内、当日有该车主采样但尚无任何名额记录的（账号, 日期）补生成名额 `slot = 1..N`（N 为生成时配置），漏跑的日期因此会被补算：`healthy_hours(slot)` = 当日 `healthy_pool_seats >= slot` 且该小时存在平台运行记录的小时数；`sampled_hours` = 当日平台运行小时数（`p115_seat_cron_runs` 条数），车主未开共享、无采样的运行小时按 0 计；`day_hours` = 当日实际小时数，仅作审计。
+1. 只处理已结束的自然日（不含运行当天）：对近 7 天内、当日有该车主采样但尚无任何名额记录的（账号, 日期）补生成名额 `slot = 1..N`（N 为生成时 `P115_SEAT_CREDIT_MAX_SEATS` 配置），漏跑的日期因此会被补算：`healthy_hours(slot)` = 当日 `healthy_pool_seats >= P115_SEAT_CREDIT_MIN_POOL_SEATS + slot - 1` 且该小时存在平台运行记录的小时数（默认 `MIN=2, MAX=1`，即单小时至少保持 2 个健康公共车位才计入当日免续费健康小时，避免单车位 1 换 1 倒挂与白嫖）；`sampled_hours` = 当日平台运行小时数（`p115_seat_cron_runs` 条数），车主未开共享、无采样的运行小时按 0 计；`day_hours` = 当日实际小时数，仅作审计。
 2. 判定：平台运行小时 `< 12` → `skipped(insufficient_samples)` 并输出平台侧告警日志；`healthy_hours / sampled_hours < P115_SEAT_CREDIT_HEALTHY_HOURS / 24` → `skipped(below_threshold)`；否则 `pending`。不达标也写记录，车主可见原因。平台停机缺失的小时不计入分母，车主关闭共享的小时计入分母。
 3. 处理近 7 天内全部 `pending` / `failed`：在车主用户行锁事务中实时 `Resolve`（含等级补全）车主当前有效分组；授予失败时事务回滚，在独立事务中把记录写为 `failed`：
    - `host_user_id` 为空（车主已删除）→ `skipped(host_deleted)`；
@@ -287,9 +289,9 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 第二期（公共车位，第一期出口条件满足后开始）：
 
-- 分组模式 `pool_seat`、公共车位数、排队与分配、换车与排除期、规则表的公共车位一列。
-- 每小时任务的排队对账、健康采样、分配与运行记录；逐日结算与车主权益延长。
-- 数据：`p115_seat_queue`、`p115_seat_exclusions`、`p115_seat_host_hour_samples`、`p115_seat_cron_runs`、`p115_seat_credit_days`，`p115_seat_hosts.pool_seat_count` 与分组模式约束扩展；配置表中标注为“二”的 4 个键。
+- 分组模式 `pool_seat`、公共车位数、排队与分配、换车与排除期、规则表的公共车位一列；公共池可用空位统计与 `P115_SEAT_POOL_SALE_GUARD_ENABLED` 限售保护（支付下单与购买页展示可用状态，避免池满继续售卖导致长期排队）。
+- 每小时任务的排队对账、健康采样、分配与运行记录；逐日结算与车主权益延长（含 `P115_SEAT_CREDIT_MIN_POOL_SEATS` 最低公共车位数门槛）。
+- 数据：`p115_seat_queue`、`p115_seat_exclusions`、`p115_seat_host_hour_samples`、`p115_seat_cron_runs`、`p115_seat_credit_days`，`p115_seat_hosts.pool_seat_count` 与分组模式约束扩展；配置表中标注为“二”的 6 个键。
 - 接口：`poolSeatCount`、车主结算记录、管理端结算列表与重试；Web 结算分段；Bot 公共车位与结算通知。
 - 开工前须先确认的口径：
   - `P115_SEAT_CREDIT_MAX_SEATS` 为 0 期间的日期，调回正数后是否补生成名额。
@@ -300,7 +302,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 - API：模型与 migration（含 CHECK 重建、`tableChecks`、指纹）；`p115account`（路由显式分支、策略校验、回调接口、用户接口乘客视图、清理容量清空限制）；`p115quota`（乘客索引、车位转存范围、错误区分，Lua 与内存 fake）；`directplay`（车位路由、诊断归属值、转存归因日志）；`playbackgateway`（日志白名单、`playbacksource`）；`p115ops` 清理规则；`payment` 分组模式校验与修改保护、默认分组与注册分组限制；兑换码注册分组校验；各分组变化钩子；新服务 `p115seat`；用户与管理 API；两个定时任务；`BotNotifier` 新方法；关键路径日志（`userId`、`seatId`、`hostAccountId`、分支原因）。
 - Web：账号中心 115 页签 `P115AccountSection` 的车主“车队”分段与乘客视图；管理端 `/console/p115-seats` 车位与结算列表；`PlanGroupsView` 的 `isValidP115Policy`、模式选项与标签；`types/api.ts` 模式类型。前端实现必须遵守 Ember 风格，设计与交互基线以 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md) 为准，提示文案遵守文案克制规则。
 - Bot：车位通知 `/notify/*` 入口与模板。
-- 配置/部署：9 个设置中心配置项（第一期 5 个、第二期 4 个），无新环境变量；两个定时任务受 `CRON_ENABLED` 控制（第一期只有每小时对账）；两期各一份 migration；`scripts/gateway-capture/logs.py` 只放行 `concurrencyScope` 与新枚举值，不放行 `seatId`。
+- 配置/部署：11 个设置中心配置项（第一期 5 个、第二期 6 个），无新环境变量；两个定时任务受 `CRON_ENABLED` 控制（第一期只有每小时对账）；两期各一份 migration；`scripts/gateway-capture/logs.py` 只放行 `concurrencyScope` 与新枚举值，不放行 `seatId`。
 - 文档：`docs/system-architecture.md`；`docs/reference/emby-playback-proxy-contract.md`（§8 并发口径；§9 新增 `seat_missing` / `seat_unavailable` 与 `concurrencyScope`，`local` 行沿用的 reasonCode 补充车位枚举，并把 `fallback/direct_play` 行补齐到与代码一致）；`docs/reference/p115-playback-end-to-end-flow.md`（并发门控口径、车位路由）；`docs/reference/configuration-reference.md`（新配置与兼容范围语义）；API 参考。
 
 ## 验证方式
@@ -345,7 +347,7 @@ Bot（`services/bot`）：`python -m py_compile main.py`、`python -m pytest tes
 
 ## 实施进度
 
-- 已完成：口径确认、计划编写、三轮系统性 review 与修订；2026-12-12 确认分两期交付、车主侧保留期与受限入口、被更高分组盖过时保留车位，并补入钩子提交后执行、单次路由查询与结算修正；同日确认前置验收排在第一期编码之前、第一期出口条件增加 14 天观察期。
+- 已完成：口径确认、计划编写、三轮系统性 review 与修订；2026-12-12 确认分两期交付、车主侧保留期与受限入口、被更高分组盖过时保留车位，并补入钩子提交后执行、单次路由查询与结算修正；同日确认前置验收排在第一期编码之前、第一期出口条件增加 14 天观察期；2026-12-17 对齐简化运营口径（第一期先落地私家车位，第二期公共池补充最低健康公共车位数门槛与无空位限售保护）。
 - 第一期剩余（按顺序）：补齐前置真实验收、开发 API（模型与 migration、准入、路由、车位服务、每小时对账、接口）、Web 和 Bot、同步参考文档与合同并完成系统性 review。代码提交后按项目规则询问是否创建部署后验收 Issue，再进行第一期手工验证与 14 天观察。
 - 第二期剩余：确认「6. 分期交付」列出的两项口径；公共车位、排队分配、采样与结算的全部实现、测试、文档与验收。
 - 归档条件：两期的代码、测试、参考文档收口并通过系统性 review（或第一期出口条件不满足、按实际结论收口）；真实环境手工验证结果记录到现行参考文档（未执行的保留为验收边界）。
