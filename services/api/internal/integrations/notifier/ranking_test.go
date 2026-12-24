@@ -11,10 +11,11 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
 	"time"
 )
 
-// TestNotifyRankingReportsActualOutcome 锁定单次发送合同及脱敏日志，不以 HTTP 200 推断送达。
+// TestNotifyRankingReportsActualOutcome 锁定无需重试的响应及脱敏日志，不以 HTTP 200 推断送达。
 func TestNotifyRankingReportsActualOutcome(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
@@ -36,7 +37,7 @@ func TestNotifyRankingReportsActualOutcome(t *testing.T) {
 		{name: "bot_rejected", body: `{"ok":false,"sent":true}`, configured: true, want: "outcome=unconfirmed reason=invalid_response"},
 		{name: "unknown_skip_reason", body: `{"ok":true,"sent":false,"reason":"private-response-body"}`, configured: true, want: "outcome=unconfirmed reason=invalid_response"},
 		{name: "unauthorized", status: http.StatusUnauthorized, body: `private-response-body`, configured: true, want: "outcome=unconfirmed reason=http_error status=401"},
-		{name: "bot_failure", status: http.StatusBadGateway, body: `private-response-body`, configured: true, want: "outcome=unconfirmed reason=http_error status=502"},
+		{name: "gateway_timeout", status: http.StatusGatewayTimeout, body: `private-response-body`, configured: true, want: "outcome=unconfirmed reason=http_error status=504"},
 		{name: "network_error", err: errors.New("private-network-error"), configured: true, want: "outcome=unconfirmed reason=request_error"},
 		{name: "timeout", err: context.DeadlineExceeded, configured: true, want: "outcome=unconfirmed reason=timeout"},
 		{name: "response_body_timeout", bodyError: context.DeadlineExceeded, configured: true, want: "outcome=unconfirmed reason=timeout"},
@@ -101,6 +102,52 @@ func TestNotifyRankingReportsActualOutcome(t *testing.T) {
 					t.Fatalf("log leaked private fixture %q", secret)
 				}
 			}
+		})
+	}
+}
+
+// 用虚拟时钟验证重试间隔、上限及同批次请求体复用。
+func TestNotifyRankingRetriesServerErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name, period string
+		statuses     []int
+	}{
+		{"recovered", "daily", []int{502, 200}},
+		{"exhausted", "weekly", []int{500, 503, 502}},
+		{"stop_on_auth_failure", "daily", []int{502, 401}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				calls := 0
+				var firstBody, trace string
+				client := newCapturingNotifier(func(req *http.Request) (*http.Response, error) {
+					if calls >= len(tc.statuses) {
+						t.Fatal("unexpected extra delivery")
+					}
+					if elapsed := time.Since(start); elapsed != time.Duration(calls)*10*time.Second {
+						t.Fatalf("attempt %d at %v", calls+1, elapsed)
+					}
+					body, err := io.ReadAll(req.Body)
+					if err != nil || len(body) == 0 {
+						t.Fatalf("missing payload: %v", err)
+					}
+					if calls == 0 {
+						firstBody, trace = string(body), req.Header.Get("X-Request-Id")
+					}
+					if string(body) != firstBody || trace == "" || req.Header.Get("X-Request-Id") != trace {
+						t.Fatal("retry changed payload or trace")
+					}
+					resp := okResponse(`{"ok":true,"sent":true}`)
+					resp.StatusCode = tc.statuses[calls]
+					calls++
+					return resp, nil
+				})
+				client.NotifyRanking(context.Background(), RankingNotification{BatchID: "fixture", Period: tc.period})
+				if calls != len(tc.statuses) {
+					t.Fatalf("got %d attempts, want %d", calls, len(tc.statuses))
+				}
+			})
 		})
 	}
 }

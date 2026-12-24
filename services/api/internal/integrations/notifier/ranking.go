@@ -13,18 +13,30 @@ import (
 	logpkg "github.com/konghang/ember/backend/internal/logging"
 )
 
-// NotifyRanking 单次发送并核对 Bot 的显式反馈；结果仅记日志，不持久化或重试。
-// 请求失败、超时和旧 Bot 响应都不能证明 Telegram 未发送，不据此再次投递。
+// NotifyRanking 仅在 Bot 返回服务端错误时重试，网关超时和未收到响应时不补投。
 func (n *BotNotifier) NotifyRanking(ctx context.Context, data RankingNotification) {
 	ctx, traceID := logpkg.EnsureTraceID(ctx)
+	for attempt := 1; attempt <= 3; attempt++ {
+		if attempt > 1 {
+			time.Sleep(10 * time.Second)
+		}
+		status := n.sendRanking(ctx, traceID, data, attempt)
+		if status < 500 || status >= 600 || status == http.StatusGatewayTimeout {
+			return
+		}
+	}
+}
+
+// 每次尝试独立关闭响应体并记录结果，同一榜单沿用批次和链路标识。
+func (n *BotNotifier) sendRanking(ctx context.Context, traceID string, data RankingNotification, attempt int) (status int) {
 	requestID := fmt.Sprintf("bot-notify-%d", n.requestSeq.Add(1))
 	started := time.Now()
 	outcome, reason := "unconfirmed", "invalid_payload"
-	status, payloadSize := 0, 0
+	payloadSize := 0
 	defer func() {
 		// 不输出 URL、异常原文或响应体，避免通知配置与 Telegram Token 泄露。
-		logpkg.InfoCtx(ctx, "[BotNotifier] endpoint=/notify/ranking event=notify.ranking batchId=%q period=%q requestId=%s outcome=%s reason=%s status=%d payloadSize=%d latency=%s",
-			data.BatchID, data.Period, requestID, outcome, reason, status, payloadSize, time.Since(started))
+		logpkg.InfoCtx(ctx, "[BotNotifier] endpoint=/notify/ranking event=notify.ranking batchId=%q period=%q requestId=%s outcome=%s reason=%s status=%d payloadSize=%d latency=%s attempt=%d",
+			data.BatchID, data.Period, requestID, outcome, reason, status, payloadSize, time.Since(started), attempt)
 	}()
 	if !n.IsConfigured() {
 		outcome, reason = "skipped", "bot_not_configured"
@@ -80,4 +92,5 @@ func (n *BotNotifier) NotifyRanking(ctx context.Context, data RankingNotificatio
 	} else if result.Reason == "chat_not_configured" {
 		outcome, reason = "skipped", "chat_not_configured"
 	}
+	return status
 }
