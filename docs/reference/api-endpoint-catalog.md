@@ -193,9 +193,10 @@
 | GET | `/api/v1/admin/system/info` | 系统统计 |
 | POST | `/api/v1/admin/system/test-emby` | 测试 Emby 连接 |
 | GET | `/api/v1/admin/media-gaps` | 工单明细；`status=OPEN` 为未收口，`ALL` 或省略为全部，支持指定工单状态 |
-| GET | `/api/v1/admin/media-gaps/grouped` | 聚合列表；省略状态默认 `OPEN`，`ALL` / 指定终态可查历史；计数、摘要和分页同口径，超界页码回退 |
-| GET | `/api/v1/admin/media-gaps/scan-status` | 当前进程最近任务状态：`idle/running/succeeded/partial/failed`；`failures` 含 `tmdbId/seriesName/season?/reason`，原因脱敏 |
-| POST | `/api/v1/admin/media-gaps/scan` | 异步扫描；可传 `tmdbId` 和 `force` 定向重扫失败剧集 |
+| GET | `/api/v1/admin/media-gaps/grouped` | 聚合列表省略状态默认 `OPEN`。通过 `ALL` 或指定终态查询历史。按筛选后的剧集分页，超界页码回退 |
+| GET | `/api/v1/admin/media-gaps/scan-status` | 当前进程最近任务状态：`idle/running/succeeded/partial/failed`；`failures` 含 `tmdbId/seriesName/season?/reason/stockOnly?`，原因脱敏 |
+| POST | `/api/v1/admin/media-gaps/scan` | 异步发现缺集并复核存量，传 `tmdbId` 可定向扫描，支持 `force`。存量失败重试按失败项透传 `stockOnly=true`，此时必须指定 `tmdbId`，只复核库存 |
+| POST | `/api/v1/admin/media-gaps/:id/review` | 按工单定位同剧同季同类的未收口记录，确认疑似分类或恢复待补 |
 | POST | `/api/v1/admin/media-gaps/:id/search` | 搜索缺集候选资源；回写遇到并发状态变化返回 409，前端清候选并刷新 |
 | POST | `/api/v1/admin/media-gaps/:id/dispatch` | 工单级跨副本互斥下发；REQUESTED 重发需 `retry=true` 与当前 `expectedUpdatedAt`（RFC3339）；争锁/版本/状态冲突返回 409，不表示撤回远端请求。结果未知保持 REQUESTED，明确业务拒绝为 DISPATCH_FAILED |
 | POST | `/api/v1/admin/media-gaps/:id/ignore` | 手动忽略缺集工单 |
@@ -221,6 +222,14 @@
 - `force=true` 时跳过轻量活跃剧筛选，并强制刷新 TMDB 缓存
 - `POST /api/v1/admin/tv-calendar/refresh` 仍保留，内部复用同步逻辑，作为兼容入口
 - Emby 入库 webhook 在保留 TV Calendar 点亮逻辑的同时，额外回写 `subscriptions`：电影按 `tmdbId` 命中 `APPROVED` 电影订阅；剧集优先按 webhook 自带 `tmdbId + season` 命中指定季订阅，若 webhook 未携带剧集主 TMDB ID，则回退用 `seriesId` 向 Emby 查询主剧 `ProviderIds`，优先走 `Items?Ids=`，未命中时再尝试 `/Items/{id}`，同时允许 `season=0` 的整剧订阅在任意季首个真实剧集入库时转为 `INGESTED`
+
+### 缺集分类与复核
+
+- 明细和聚合列表省略 `category` 时不限制分类。指定分类时只查未收口工单。`ACTIONABLE` 为 Web 默认待补范围，包含 `MIDDLE`（中间）、`TAIL`（末尾）和 `UNKNOWN`（未分类）。也可分别筛选这三类或选择 `COMPILATION`（疑似合集）、`NUMBERING`（疑似编号异常）、`REVIEW`（待复核）。`sort=priority` 将中间缺集排在前面，聚合列表按剧排序。
+- 两种列表顶层的 `categoryCounts` 先应用状态、关键词和播出日期等条件，再统计未收口工单，不受当前分类或分页限制。`ACTIONABLE` 是合计项，不能与组成项重复累加。列表 `data` 和总数按所选分类返回。
+- 工单包含 `category`、`categoryReason`、`reviewDecision` 和库存信息 `inventoryCount`、`maxEpisode`、`airedThrough`、`runtimeMinutes`。[字段语义](./data-model-reference.md#2181-mediagap缺集工单)区分收录数量、最大集号和已播进度。
+- `POST /api/v1/admin/media-gaps/:id/review` 传入 `decision` 和所选工单的 `expectedUpdatedAt`（RFC3339）。`CONFIRM` 确认疑似合集或编号异常，`RESTORE` 按最大收录集号恢复为中间或末尾缺集，缺少最大集号时恢复为未分类。操作仅涉及同 TMDB ID、同季、同类的未收口工单，范围不限于页面上可见的集数，不改变搜索和下发状态。
+- 复核成功返回 `data.updatedCount`。分类或复核参数无效返回 400，工单不存在返回 404，状态或版本冲突返回 409，刷新后再复核。
 
 ## 5. 内部服务路由（InternalAuth 中间件，Bot 调用）
 

@@ -9,6 +9,7 @@ import (
 
 // ScanFailure 只暴露扫描对象及安全原因，不向前端返回外部响应或连接详情。
 type ScanFailure struct {
+	StockOnly  bool   `json:"stockOnly,omitempty"`
 	TmdbID     string `json:"tmdbId"`
 	SeriesName string `json:"seriesName"`
 	Season     int    `json:"season,omitempty"`

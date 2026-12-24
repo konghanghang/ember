@@ -56,6 +56,7 @@ type MediaGapDispatchResponse struct {
 }
 
 type mediaGapListQuery struct {
+	Category    string `form:"category"`
 	Keyword     string `form:"keyword"`
 	Status      string `form:"status"`
 	AirDateFrom string `form:"airDateFrom"`
@@ -66,8 +67,14 @@ type mediaGapListQuery struct {
 }
 
 type mediaGapScanRequest struct {
-	TmdbID string `json:"tmdbId"`
-	Force  bool   `json:"force"`
+	TmdbID    string `json:"tmdbId"`
+	Force     bool   `json:"force"`
+	StockOnly bool   `json:"stockOnly"`
+}
+
+// scanRequest 把重试范围与缓存刷新选项一起传入异步任务。
+func (r mediaGapScanRequest) scanRequest() mediagappkg.ScanRequest {
+	return mediagappkg.ScanRequest{TMDBID: strings.TrimSpace(r.TmdbID), Force: r.Force, StockOnly: r.StockOnly}
 }
 
 type mediaGapDispatchRequest struct {
@@ -127,6 +134,8 @@ func (h *MediaGapHandler) GetMediaGaps(c *gin.Context) {
 	}
 
 	resp, err := h.service.ListMediaGaps(c.Request.Context(), mediagappkg.ListQuery{
+		Sort:        strings.TrimSpace(query.Sort),
+		Category:    strings.TrimSpace(query.Category),
 		Keyword:     strings.TrimSpace(query.Keyword),
 		Status:      strings.TrimSpace(query.Status),
 		AirDateFrom: strings.TrimSpace(query.AirDateFrom),
@@ -165,6 +174,7 @@ func (h *MediaGapHandler) GetGroupedMediaGaps(c *gin.Context) {
 	}
 
 	resp, err := h.service.ListGroupedMediaGaps(c.Request.Context(), mediagappkg.GroupedListQuery{
+		Category:    strings.TrimSpace(query.Category),
 		Keyword:     strings.TrimSpace(query.Keyword),
 		Status:      strings.TrimSpace(query.Status),
 		AirDateFrom: strings.TrimSpace(query.AirDateFrom),
@@ -190,9 +200,10 @@ func (h *MediaGapHandler) ScanMediaGaps(c *gin.Context) {
 		return
 	}
 
-	scanReq := mediagappkg.ScanRequest{
-		TMDBID: strings.TrimSpace(req.TmdbID),
-		Force:  req.Force,
+	scanReq := req.scanRequest()
+	if scanReq.StockOnly && scanReq.TMDBID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "存量复核必须指定 tmdbId"})
+		return
 	}
 
 	if !h.service.IsConfigured() {
@@ -322,6 +333,24 @@ func (h *MediaGapHandler) DispatchMediaGap(c *gin.Context) {
 	}})
 }
 
+// ReviewMediaGap 确认同季同类异常或恢复正常待补。
+func (h *MediaGapHandler) ReviewMediaGap(c *gin.Context) {
+	var req struct {
+		Decision          string    `json:"decision"`
+		ExpectedUpdatedAt time.Time `json:"expectedUpdatedAt"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		return
+	}
+	count, err := h.service.ReviewGap(c.Request.Context(), c.Param("id"), req.Decision, req.ExpectedUpdatedAt)
+	if err != nil {
+		writeMediaGapError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"updatedCount": count}})
+}
+
 // IgnoreMediaGap 忽略缺集工单。
 // POST /api/v1/admin/media-gaps/:id/ignore
 func (h *MediaGapHandler) IgnoreMediaGap(c *gin.Context) {
@@ -375,6 +404,8 @@ func writeMediaGapError(c *gin.Context, err error) {
 		return
 	case errors.Is(err, mediagappkg.ErrMediaGapDeleteIDs),
 		errors.Is(err, mediagappkg.ErrMediaGapInvalidStatus),
+		errors.Is(err, mediagappkg.ErrInvalidGapCategory),
+		errors.Is(err, mediagappkg.ErrInvalidGapReview),
 		errors.Is(err, mediagappkg.ErrMediaGapSearchState),
 		errors.Is(err, mediagappkg.ErrMediaGapDispatchState),
 		errors.Is(err, mediagappkg.ErrMediaGapCandidate):

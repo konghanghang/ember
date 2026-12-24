@@ -498,6 +498,7 @@ TMDBCache（独立缓存表）
 
 FailedEmbyAsyncOp               （Emby 写操作补偿队列，cron 重试，无外键）
 StripeWebhookEvent              （Stripe webhook event.id 去重表，无外键）
+MediaGap                        （按 TMDB 剧集 ID、季号和集号唯一的缺集工单）
 MediaGapScan                    （缺集扫描持久化记录，advisory lock 配套，无外键）
 ```
 
@@ -554,6 +555,25 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 - 单季元数据失败使该剧扫描失败；部分失败的 API 状态为 `partial`，数据库仍写 `failed` 并保存失败摘要；全部剧集失败不能记为 `success`。失败对象清单仅属于当前进程最近任务响应，不新增持久化字段。
 - advisory lock 绑定在持有连接的 PG session 上：进程 crash 时 PG 端会回收锁；`running` 记录留到 cron 清理时仍保留以便排查孤儿
 - cron `media-gap-scans-cleanup @weekly` 删除 7 天之前的 `success / failed` 记录
+
+### 2.18.1 MediaGap（缺集工单）
+
+`media_gaps` 对应 `models/media_gap.go`。`uk_media_gap_episode` 约束 `(tmdb_id, season, episode)` 唯一。重新关联 Emby 剧集时沿用原工单。分类和处理状态分别保存，已入库和已忽略工单不计入待补。
+
+| JSON 字段 | 数据库列 | 语义 |
+|---|---|---|
+| `category` | `category` | 中间 `MIDDLE`、末尾 `TAIL`、疑似合集 `COMPILATION`、疑似编号异常 `NUMBERING`、待复核 `REVIEW`。空值归入未分类 `UNKNOWN` |
+| `categoryReason` | `category_reason` | 分类依据 |
+| `inventoryCount` | `inventory_count` | 本季库存覆盖的不同集号数量，多集文件按覆盖集号计 |
+| `maxEpisode` | `max_episode` | 本季已收录的最大集号 |
+| `airedThrough` | `aired_through` | 已知已播最大集号，不能按库存和工单数相加推断 |
+| `runtimeMinutes` | `runtime_minutes` | 判断合集时参考的视频时长（分钟） |
+| `reviewDecision` | `review_decision` | 空值表示无人工决定，`CONFIRM` 确认疑似分类，`RESTORE` 恢复待补 |
+| 不对外返回 | `review_evidence` | 用于匹配人工决定的异常证据，记录合集时长或编号冲突的单集 ID 与位置 |
+| 不对外返回 | `aired_count` | 本季已播集数，用于判断合集。集号不连续时与 `aired_through` 不同 |
+| 不对外返回 | `episode_tmdb_id` | TMDB 单集 ID，用于核对编号冲突。与整剧的 `tmdb_id` 区分 |
+
+`ACTIONABLE` 是查询条件，不写入分类列。迁移不推断历史工单分类，首次成功复核前未分类工单仍可见。数字字段默认值为 0，缺少已播进度或时长证据时页面不展示对应数值。
 
 ### 2.19 BotRuntimeLock（Bot polling 单实例租约锁）
 

@@ -129,8 +129,8 @@ func TestScanMetadataNeverWritesStaleStatus(t *testing.T) {
 			if status == "" {
 				mock.ExpectExec(`UPDATE "media_gaps" SET "status"=\$1,"updated_at"=\$2 WHERE id = \$3 AND status = \$4`).WithArgs(models.MediaGapStatusMissing, sqlmock.AnyArg(), "gap", "").WillReturnResult(sqlmock.NewResult(0, 0))
 			}
-			mock.ExpectExec(`UPDATE "media_gaps" SET "air_date"=\$1,"emby_series_id"=\$2,"last_scanned_at"=\$3,"series_name"=\$4,"updated_at"=\$5 WHERE id = \$6`).WillReturnResult(sqlmock.NewResult(0, 1))
-			if err := updateScannedGapMetadata(context.Background(), &models.MediaGap{ID: "gap", Status: status, SeriesName: "updated"}); err != nil {
+			mock.ExpectExec(`UPDATE "media_gaps" SET "air_date"=.*"category"=.*"series_name"=\$[0-9]+,"updated_at"=\$[0-9]+ WHERE id = .* AND review_decision = .*`).WillReturnResult(sqlmock.NewResult(0, 1))
+			if _, err := updateScannedGapMetadata(context.Background(), &models.MediaGap{ID: "gap", Status: status, SeriesName: "updated"}, ""); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -185,7 +185,7 @@ func TestScanMetadataWriteErrors(t *testing.T) {
 			mock := newGapSQLMock(t)
 			failure := errors.New("database write failed")
 			mock.ExpectExec(`UPDATE "media_gaps" SET`).WillReturnError(failure)
-			if err := updateScannedGapMetadata(context.Background(), &models.MediaGap{ID: "gap", Status: status}); !errors.Is(err, failure) {
+			if _, err := updateScannedGapMetadata(context.Background(), &models.MediaGap{ID: "gap", Status: status}, ""); !errors.Is(err, failure) {
 				t.Fatalf("got %v", err)
 			}
 		})
@@ -219,7 +219,7 @@ func TestGroupedOpenFilterBeforePagination(t *testing.T) {
 			} else if status != "ALL" {
 				predicate = ` WHERE status = .*`
 			}
-			countQuery := mock.ExpectQuery(`SELECT count\(\*\) FROM "media_gaps"` + predicate + `$`)
+			countQuery := mock.ExpectQuery(`SELECT status, category, count\(\*\) AS total FROM "media_gaps"` + predicate + ` GROUP BY status, category$`)
 			dataQuery := mock.ExpectQuery(`SELECT \* FROM "media_gaps"` + predicate + ` ORDER BY`)
 			if status == "" || status == "OPEN" {
 				countQuery.WithArgs(models.MediaGapStatusMissing, models.MediaGapStatusSearched, models.MediaGapStatusRequested, models.MediaGapStatusDispatchFailed)
@@ -228,7 +228,7 @@ func TestGroupedOpenFilterBeforePagination(t *testing.T) {
 				countQuery.WithArgs(status)
 				dataQuery.WithArgs(status)
 			}
-			countQuery.WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
+			countQuery.WillReturnRows(sqlmock.NewRows([]string{"status", "category", "total"}))
 			dataQuery.WillReturnRows(sqlmock.NewRows([]string{"id"}))
 			result, err := (&Service{}).ListGrouped(context.Background(), GroupedListRequest{Status: status, Page: 3})
 			if err != nil {
@@ -358,7 +358,7 @@ func TestDispatchRetryRequiresCurrentVersion(t *testing.T) {
 // TestGroupedPageClampsWithOpenRecords 收口使页数缩小时仍返回最后一页工单及一致摘要。
 func TestGroupedPageClampsWithOpenRecords(t *testing.T) {
 	mock := newGapSQLMock(t)
-	mock.ExpectQuery(`SELECT count`).WithArgs(models.MediaGapStatusMissing, models.MediaGapStatusSearched, models.MediaGapStatusRequested, models.MediaGapStatusDispatchFailed).WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
+	mock.ExpectQuery(`SELECT status, category, count`).WithArgs(models.MediaGapStatusMissing, models.MediaGapStatusSearched, models.MediaGapStatusRequested, models.MediaGapStatusDispatchFailed).WillReturnRows(sqlmock.NewRows([]string{"status", "category", "total"}).AddRow("REQUESTED", "", 1).AddRow("DISPATCH_FAILED", "", 1))
 	mock.ExpectQuery(`SELECT \* FROM "media_gaps" WHERE status IN`).WithArgs(models.MediaGapStatusMissing, models.MediaGapStatusSearched, models.MediaGapStatusRequested, models.MediaGapStatusDispatchFailed).WillReturnRows(sqlmock.NewRows([]string{"id", "tmdb_id", "series_name", "season", "episode", "status"}).AddRow("a", "1", "A", 1, 1, "REQUESTED").AddRow("b", "2", "B", 1, 1, "DISPATCH_FAILED"))
 	result, err := (&Service{}).ListGrouped(context.Background(), GroupedListRequest{Page: 3, PageSize: 1, Sort: "name"})
 	if err != nil {

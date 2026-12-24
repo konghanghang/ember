@@ -29,9 +29,11 @@ import {
   getMediaGaps,
   getGroupedMediaGaps,
   ignoreMediaGap,
+  reviewMediaGap,
   scanMediaGaps,
   searchMediaGap
 } from '@/api/admin'
+import MediaGapSeasonSummary, { gapCategoryLabels } from './MediaGapSeasonSummary.vue'
 import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberDateRangeField from '@/components/ember/filters/EmberDateRangeField.vue'
@@ -46,6 +48,9 @@ import { formatSlashedDate, formatSlashedDateTime } from '@/utils/date'
 import { isMessageBoxCancel } from '@/utils/api-error'
 import { formatGapCandidateSize } from '@/utils/format'
 import type {
+  MediaGapCategoryCounts,
+  MediaGapCategoryFilter,
+  MediaGapReviewRequest,
   MediaGapGroupedQuery,
   MediaGapGroupedResponse,
   MediaGapIgnoreReasonCode,
@@ -98,7 +103,10 @@ const candidateResult = ref<MediaGapSearchResult>({
 const selectedCandidateId = ref('')
 const selectedGapId = ref('')
 const viewMode = ref<MediaGapViewMode>('grouped')
-const sortMode = ref<MediaGapSortMode>('missing')
+const sortMode = ref<MediaGapSortMode>('priority')
+const category = ref<MediaGapCategoryFilter | 'ALL'>('ACTIONABLE')
+const categoryCounts = ref<MediaGapCategoryCounts>({})
+const reviewing = ref(false)
 const expandedSeasonKeys = ref<string[]>([])
 const expandedSeriesKeys = ref<string[]>([])
 let scanStatusPollTimer: ReturnType<typeof setTimeout> | null = null
@@ -115,6 +123,22 @@ const queryParams = ref<MediaGapListQuery>({
 
 const groupedPageSizes = [9, 18, 36]
 const tablePageSizes = [20, 50, 100]
+
+// 分类只筛选开放工单，历史查询保留全部终态记录。
+const showCategories = computed(() => {
+  const status = queryParams.value.status
+  return status && status !== 'ALL' && status !== 'INGESTED' && status !== 'IGNORED'
+})
+
+// 每一项都使用后端应用分类筛选前的总数，不从当前分页反推。
+const categoryTabs = computed(() => {
+  const labels = { ACTIONABLE: '待补', ...gapCategoryLabels }
+  const tabs = Object.entries(labels).map(([key, label]) => {
+    const count = categoryCounts.value[key as MediaGapCategoryFilter]
+    return { key, label: count == null ? label : `${label} ${count}` }
+  })
+  return [...tabs, { key: 'ALL', label: '全部分类' }]
+})
 
 const statusOptions: Array<{ label: string; value: MediaGapStatus }> = [
   { label: '待处理', value: 'MISSING' },
@@ -140,6 +164,7 @@ const viewModeTabs: Array<{ key: MediaGapViewMode; label: string; icon: Componen
 ]
 
 const sortTabs: Array<{ key: MediaGapSortMode; label: string }> = [
+  { key: 'priority', label: '中间优先' },
   { key: 'missing', label: '缺口优先' },
   { key: 'updated', label: '最近变化' },
   { key: 'requested', label: '已下发优先' },
@@ -519,31 +544,15 @@ const normalizeSearchResult = (payload: unknown, gap?: MediaGapItem | null): Med
   }
 }
 
+// 两种视图共用状态、分类和日期口径，全部分类时省略筛选字段。
 const buildParams = (): MediaGapListQuery => {
   const params: MediaGapListQuery = {
     page: queryParams.value.page,
-    pageSize: queryParams.value.pageSize
-  }
-
-  if (queryParams.value.keyword?.trim()) {
-    params.keyword = queryParams.value.keyword.trim()
-  }
-  if (queryParams.value.status) {
-    params.status = queryParams.value.status
-  }
-  if (airDateRange.value && airDateRange.value.length === 2) {
-    params.airDateFrom = airDateRange.value[0]
-    params.airDateTo = airDateRange.value[1]
-  }
-
-  return params
-}
-
-const buildGroupedParams = () => {
-  const params: MediaGapGroupedQuery = {
-    page: queryParams.value.page,
     pageSize: queryParams.value.pageSize,
-    sort: sortMode.value
+    sort: 'priority'
+  }
+  if (showCategories.value && category.value !== 'ALL') {
+    params.category = category.value
   }
 
   if (queryParams.value.keyword?.trim()) {
@@ -559,6 +568,9 @@ const buildGroupedParams = () => {
 
   return params
 }
+
+// 聚合视图允许管理员切换剧集排序。
+const buildGroupedParams = (): MediaGapGroupedQuery => ({ ...buildParams(), sort: sortMode.value })
 
 // 读取后端权威分页，收口最后一条工单时回退到最后一个有效页。
 const fetchData = async () => {
@@ -571,6 +583,7 @@ const fetchData = async () => {
       if (requestToken !== fetchRequestToken) {
         return
       }
+      categoryCounts.value = res.categoryCounts ?? {}
       queryParams.value.page = res.page ?? queryParams.value.page
       selectedDeleteGaps.value = []
       groupedData.value = res.data ?? []
@@ -604,6 +617,7 @@ const fetchData = async () => {
       await fetchData()
       return
     }
+    categoryCounts.value = res.categoryCounts ?? {}
     selectedDeleteGaps.value = []
     groupedData.value = []
     tableData.value = res.data ?? []
@@ -626,6 +640,7 @@ const fetchData = async () => {
   } catch (error) {
     if (requestToken !== fetchRequestToken) return
     // 查询失败不能把旧数据伪装成本次结果，也不能推断工单已经入库或被忽略。
+    categoryCounts.value = {}
     groupedData.value = []
     tableData.value = []
     selectedDeleteGaps.value = []
@@ -647,7 +662,9 @@ const handleSearch = () => {
   fetchData()
 }
 
+// 重置筛选恢复默认待补范围，保留用户当前的排序偏好。
 const handleReset = () => {
+  category.value = 'ACTIONABLE'
   queryParams.value = {
     page: 1,
     pageSize: defaultPageSize.value,
@@ -668,11 +685,12 @@ const handlePageChange = () => {
   fetchData()
 }
 
-// 全库或失败剧集重扫共用启动状态；失败项重试只扫描指定 TMDB 剧集。
-const handleScan = async (tmdbId?: string) => {
+// 存量复核失败时仅重试原有工单，避免对完结剧发起新增缺集扫描。
+const handleScan = async (tmdbId?: string, stockOnly = false) => {
+  const retryMessage = stockOnly ? '重新复核这部剧集的存量工单，完成后刷新列表。' : '重新扫描这部剧集，完成后刷新列表。'
   try {
     await ElMessageBox.confirm(
-      tmdbId ? '重新扫描这部剧集，完成后刷新列表。' : '将按当前后端规则触发一次全库缺集扫描。任务会在后台执行，完成后自动刷新当前列表。',
+      tmdbId ? retryMessage : '将按当前后端规则触发一次全库缺集扫描。任务会在后台执行，完成后自动刷新当前列表。',
       '启动扫描',
       {
         confirmButtonText: '开始扫描',
@@ -693,7 +711,7 @@ const handleScan = async (tmdbId?: string) => {
   // 请求在途期间锁定按钮（防重复提交），scanStatus.running 在响应后才置位；finally 复位保证抛错不卡死。
   scanSubmitting.value = true
   try {
-    const res = await scanMediaGaps(tmdbId ? { tmdbId, force: true } : undefined)
+    const res = await scanMediaGaps(tmdbId ? { tmdbId, force: true, ...(stockOnly && { stockOnly }) } : undefined)
     applyScanStatus({
       scanId: res.data?.scanId,
       scope: res.data?.scope,
@@ -872,6 +890,34 @@ const handleDeleteGaps = async (gaps: MediaGapItem[]) => {
   }
 }
 
+// 按工单版本提交同季同类复核，冲突后刷新权威库存和操作入口。
+const handleReview = async (gap: MediaGapItem, decision: MediaGapReviewRequest['decision']) => {
+  if (reviewing.value || loading.value || !gap.tmdbId || isTerminalStatus(gap.status)) return
+  if (gap.category !== 'COMPILATION' && gap.category !== 'NUMBERING') return
+  const action = decision === 'CONFIRM' ? '确认异常' : '恢复待补'
+  const scope = `《${gap.seriesName}》${formatSeasonCode(gap.season)} 全部“${gapCategoryLabels[gap.category]}”待跟进工单`
+  reviewing.value = true
+  try {
+    try {
+      await ElMessageBox.confirm(`将对${scope}执行“${action}”，包括当前筛选外的记录。`, '本季复核', {
+        confirmButtonText: action, cancelButtonText: '取消', type: 'warning'
+      })
+    } catch (error) {
+      if (isMessageBoxCancel(error)) return
+      throw error
+    }
+    try {
+      await reviewMediaGap(gap.id, { decision, expectedUpdatedAt: gap.updatedAt })
+      ElMessage.success(`已${action}`)
+    } catch {
+      // 错误由请求层提示，不自动重试整季操作。
+    }
+    await fetchData()
+  } finally {
+    reviewing.value = false
+  }
+}
+
 const handleIgnore = async (gap: MediaGapItem) => {
   let reason = ''
   try {
@@ -1007,7 +1053,7 @@ watch(sortMode, () => {
         <ul v-if="scanStatus.failures?.length" class="mt-2 space-y-2">
           <li v-for="failure in scanStatus.failures" :key="`${failure.tmdbId}-${failure.season ?? 0}`" class="flex items-center justify-between gap-3">
             <span>{{ failure.seriesName }}{{ failure.season ? ` S${failure.season}` : '' }}：{{ failure.reason }}</span>
-            <button v-if="failure.tmdbId" class="shrink-0 cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-gray-700 disabled:opacity-50" :disabled="scanStatus.running || scanSubmitting" @click="handleScan(failure.tmdbId)">重试该剧</button>
+            <button v-if="failure.tmdbId" class="shrink-0 cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-gray-700 disabled:opacity-50" :disabled="scanStatus.running || scanSubmitting" @click="handleScan(failure.tmdbId, failure.stockOnly)">重试该剧</button>
           </li>
         </ul>
       </div>
@@ -1072,6 +1118,15 @@ watch(sortMode, () => {
         </template>
       </EmberFilterPanel>
 
+      <EmberSegmentTabs
+        v-if="showCategories"
+        v-model="category"
+        class="mt-4"
+        :tabs="categoryTabs"
+        ariaLabel="缺集分类"
+        @change="handleSearch"
+      />
+
       <div class="mt-4 flex flex-col gap-3 border-t border-gray-100 pt-4 xl:flex-row xl:items-center xl:justify-between">
         <div class="flex flex-wrap gap-2">
           <span
@@ -1086,7 +1141,7 @@ watch(sortMode, () => {
 
         <div
           v-if="viewMode === 'grouped'"
-          class="flex flex-wrap items-center gap-2"
+          class="flex min-w-0 flex-wrap items-center gap-2"
         >
           <span class="text-xs font-semibold uppercase tracking-[0.18em] text-gray-400">排序</span>
           <EmberSegmentTabs
@@ -1163,6 +1218,14 @@ watch(sortMode, () => {
                   </button>
                 </div>
               </div>
+
+              <MediaGapSeasonSummary
+                class="mt-2"
+                :gaps="seasonGroup.gaps"
+                :selected-id="selectedGapId"
+                :busy="reviewing || loading"
+                @review="handleReview"
+              />
 
               <div class="mt-3.5 flex flex-wrap gap-2 md:mt-4">
                 <button
@@ -1341,6 +1404,12 @@ watch(sortMode, () => {
               <span v-if="row.embySeriesId">Emby: <code class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] text-gray-700">{{ row.embySeriesId }}</code></span>
             </div>
           </div>
+        </template>
+      </el-table-column>
+
+      <el-table-column label="缺集分类" min-width="210">
+        <template #default="{ row }: { row: MediaGapItem }">
+          <MediaGapSeasonSummary :gaps="[row]" :busy="reviewing || loading" detail @review="handleReview" />
         </template>
       </el-table-column>
 

@@ -12,6 +12,8 @@ import (
 )
 
 type ListQuery struct {
+	Category    string
+	Sort        string
 	Keyword     string
 	Status      string
 	AirDateFrom string
@@ -21,6 +23,8 @@ type ListQuery struct {
 }
 
 type ListRequest struct {
+	Category    string
+	Sort        string
 	Keyword     string
 	Status      string
 	AirDateFrom *time.Time
@@ -30,13 +34,15 @@ type ListRequest struct {
 }
 
 type ListResponse struct {
-	Data  []models.MediaGap `json:"data"`
-	Total int64             `json:"total"`
+	CategoryCounts map[string]int64  `json:"categoryCounts"`
+	Data           []models.MediaGap `json:"data"`
+	Total          int64             `json:"total"`
 }
 
 type GroupedSortMode string
 
 const (
+	GroupedSortPriority  GroupedSortMode = "priority"
 	GroupedSortMissing   GroupedSortMode = "missing"
 	GroupedSortUpdated   GroupedSortMode = "updated"
 	GroupedSortRequested GroupedSortMode = "requested"
@@ -44,6 +50,7 @@ const (
 )
 
 type GroupedListQuery struct {
+	Category    string
 	Keyword     string
 	Status      string
 	AirDateFrom string
@@ -54,6 +61,7 @@ type GroupedListQuery struct {
 }
 
 type GroupedListRequest struct {
+	Category    string
 	Keyword     string
 	Status      string
 	AirDateFrom *time.Time
@@ -95,17 +103,19 @@ type GroupedSummary struct {
 }
 
 type GroupedListResponse struct {
-	Data      []GroupedSeries `json:"data"`
-	Total     int64           `json:"total"`
-	ItemTotal int64           `json:"itemTotal"`
-	Page      int             `json:"page"`
-	PageSize  int             `json:"pageSize"`
-	Summary   GroupedSummary  `json:"summary"`
+	CategoryCounts map[string]int64 `json:"categoryCounts"`
+	Data           []GroupedSeries  `json:"data"`
+	Total          int64            `json:"total"`
+	ItemTotal      int64            `json:"itemTotal"`
+	Page           int              `json:"page"`
+	PageSize       int              `json:"pageSize"`
+	Summary        GroupedSummary   `json:"summary"`
 }
 
 type ScanRequest struct {
-	TMDBID string
-	Force  bool
+	TMDBID    string
+	Force     bool
+	StockOnly bool
 }
 
 type ScanResult struct {
@@ -164,6 +174,13 @@ type DispatchRequest struct {
 }
 
 type MediaGapDTO struct {
+	Category          string                `json:"category"`
+	CategoryReason    string                `json:"categoryReason"`
+	InventoryCount    int                   `json:"inventoryCount"`
+	MaxEpisode        int                   `json:"maxEpisode"`
+	AiredThrough      int                   `json:"airedThrough"`
+	RuntimeMinutes    int                   `json:"runtimeMinutes"`
+	ReviewDecision    string                `json:"reviewDecision"`
 	ID                string                `json:"id"`
 	TmdbID            string                `json:"tmdbId"`
 	EmbySeriesID      string                `json:"embySeriesId,omitempty"`
@@ -188,6 +205,13 @@ type MediaGapDTO struct {
 
 func toDTO(gap models.MediaGap) *MediaGapDTO {
 	dto := &MediaGapDTO{
+		Category:          gap.Category,
+		CategoryReason:    gap.CategoryReason,
+		InventoryCount:    gap.InventoryCount,
+		MaxEpisode:        gap.MaxEpisode,
+		AiredThrough:      gap.AiredThrough,
+		RuntimeMinutes:    gap.RuntimeMinutes,
+		ReviewDecision:    gap.ReviewDecision,
 		ID:                gap.ID,
 		TmdbID:            gap.TmdbID,
 		EmbySeriesID:      gap.EmbySeriesID,
@@ -290,6 +314,8 @@ func normalizeSearchCandidates(candidates []moviepilotint.GapSearchCandidate) []
 
 func normalizeGroupedSortMode(sort string) GroupedSortMode {
 	switch GroupedSortMode(strings.TrimSpace(sort)) {
+	case GroupedSortPriority:
+		return GroupedSortPriority
 	case GroupedSortUpdated:
 		return GroupedSortUpdated
 	case GroupedSortRequested:
@@ -358,8 +384,11 @@ func buildGroupedSeries(items []models.MediaGap, sort string) ([]GroupedSeries, 
 		}
 	}
 
+	mode := normalizeGroupedSortMode(sort)
 	grouped := make([]GroupedSeries, 0, len(groupMap))
 	for _, group := range groupMap {
+		// 先排工单再拆季，首季和首条详情都能定位到同一优先级的断集。
+		sortMediaGapItems(group.Gaps, mode)
 		seasonMap := make(map[int][]models.MediaGap)
 		for _, gap := range group.Gaps {
 			seasonMap[gap.Season] = append(seasonMap[gap.Season], gap)
@@ -367,18 +396,16 @@ func buildGroupedSeries(items []models.MediaGap, sort string) ([]GroupedSeries, 
 
 		group.Seasons = make([]GroupedSeason, 0, len(seasonMap))
 		for season, gaps := range seasonMap {
-			sortMediaGapItems(gaps)
 			group.Seasons = append(group.Seasons, GroupedSeason{
 				Season: season,
 				Gaps:   gaps,
 			})
 		}
-		sortGroupedSeasons(group.Seasons)
-		sortMediaGapItems(group.Gaps)
+		sortGroupedSeasons(group.Seasons, mode)
 		grouped = append(grouped, *group)
 	}
 
-	sortGroupedSeries(grouped, normalizeGroupedSortMode(sort))
+	sortGroupedSeries(grouped, mode)
 	return grouped, summary
 }
 
@@ -414,8 +441,19 @@ func mediaGapStatusOrder(status models.MediaGapStatus) int {
 	}
 }
 
-func sortMediaGapItems(items []models.MediaGap) {
+// middlePriority 仅将开放的中间缺集提前，历史记录不参与优先级。
+func middlePriority(mode GroupedSortMode, gap *models.MediaGap) int {
+	if mode == GroupedSortPriority && gap.Category == models.GapMiddle && slices.Contains(openGapStatuses, gap.Status) {
+		return 0
+	}
+	return 1
+}
+
+func sortMediaGapItems(items []models.MediaGap, mode GroupedSortMode) {
 	slices.SortStableFunc(items, func(left, right models.MediaGap) int {
+		if diff := middlePriority(mode, &left) - middlePriority(mode, &right); diff != 0 {
+			return diff
+		}
 		if diff := mediaGapStatusOrder(left.Status) - mediaGapStatusOrder(right.Status); diff != 0 {
 			return diff
 		}
@@ -426,8 +464,11 @@ func sortMediaGapItems(items []models.MediaGap) {
 	})
 }
 
-func sortGroupedSeasons(seasons []GroupedSeason) {
+func sortGroupedSeasons(seasons []GroupedSeason, mode GroupedSortMode) {
 	slices.SortStableFunc(seasons, func(left, right GroupedSeason) int {
+		if diff := middlePriority(mode, &left.Gaps[0]) - middlePriority(mode, &right.Gaps[0]); diff != 0 {
+			return diff
+		}
 		return left.Season - right.Season
 	})
 }
@@ -461,6 +502,11 @@ func sortGroupedSeries(groups []GroupedSeries, sortMode GroupedSortMode) {
 			return strings.Compare(left.SeriesName, right.SeriesName)
 		case GroupedSortName:
 			return strings.Compare(left.SeriesName, right.SeriesName)
+		case GroupedSortPriority:
+			if diff := middlePriority(sortMode, &left.Gaps[0]) - middlePriority(sortMode, &right.Gaps[0]); diff != 0 {
+				return diff
+			}
+			fallthrough
 		case GroupedSortMissing:
 			fallthrough
 		default:

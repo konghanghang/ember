@@ -30,6 +30,7 @@ import type {
   MediaGapGroupedResponse,
   MediaGapListQuery,
   MediaGapListResponse,
+  MediaGapReviewRequest,
   MediaGapScanRequest,
   MediaGapScanResponse,
   MediaGapScanStatus,
@@ -366,6 +367,11 @@ export function dispatchMediaGap(id: string, data: MediaGapDispatchRequest): Pro
     method: 'post',
     data
   })
+}
+
+// 按当前工单版本复核同剧、同季、同异常分类的未收口工单。
+export function reviewMediaGap(id: string, data: MediaGapReviewRequest): Promise<{ data: { updatedCount: number } }> {
+  return request({ url: `/admin/media-gaps/${encodeURIComponent(id)}/review`, method: 'post', data })
 }
 
 export function ignoreMediaGap(id: string, data?: { reason?: string }): Promise<{ data: MediaGapActionResponse }> {

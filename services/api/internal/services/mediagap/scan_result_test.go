@@ -72,7 +72,7 @@ func TestSeasonFetchFailureStopsSeries(t *testing.T) {
 	mock := newGapSQLMock(t)
 	mock.ExpectQuery(`SELECT .* FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectQuery(`SELECT .* FROM "tmdb_cache"`).WillReturnRows(sqlmock.NewRows([]string{"cache_key"}))
-	_, err := svc.scanSingleSeries(context.Background(), embySeriesItem{ID: "series", Name: "Demo", ProviderIDs: map[string]string{"Tmdb": "1"}}, time.Now(), time.Now(), false)
+	_, err := svc.scanSingleSeries(context.Background(), []embySeriesItem{{ID: "series", Name: "Demo", ProviderIDs: map[string]string{"Tmdb": "1"}}}, time.Now(), time.Now(), false, false)
 	var failure *ScanFailure
 	if !errors.As(err, &failure) || failure.Season != 1 {
 		t.Fatalf("expected season failure, got %v", err)

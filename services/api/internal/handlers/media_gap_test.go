@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -278,5 +279,40 @@ func TestWriteMediaGapError(t *testing.T) {
 				t.Fatalf("expected error %q, got %q", tc.wantError, resp.Error)
 			}
 		})
+	}
+}
+
+// TestReviewGapRejectsMalformedRequests 输入无效时在读取工单前返回 400。
+func TestReviewGapRejectsMalformedRequests(t *testing.T) {
+	h := &MediaGapHandler{service: &mediagappkg.Service{}}
+	router := gin.New()
+	router.POST("/gaps/:id/review", h.ReviewMediaGap)
+	for _, body := range []string{`{`, `{"decision":"RESTORE"}`, `{"decision":"IGNORE","expectedUpdatedAt":"2026-12-20T08:15:00Z"}`} {
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest(http.MethodPost, "/gaps/a/review", strings.NewReader(body)))
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("code=%d body=%s", res.Code, res.Body)
+		}
+	}
+}
+
+// TestStockOnlyScanRequiresSeries 存量失败重试必须指定单剧，禁止意外扩大到全库。
+func TestStockOnlyScanRequiresSeries(t *testing.T) {
+	h := &MediaGapHandler{}
+	r := gin.New()
+	r.POST("/scan", h.ScanMediaGaps)
+	for _, body := range []string{`{"stockOnly":true}`, `{"stockOnly":true,"tmdbId":" "}`} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/scan", strings.NewReader(body)))
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("status=%d", w.Code)
+		}
+	}
+	var payload mediaGapScanRequest
+	if err := json.Unmarshal([]byte(`{"stockOnly":true,"tmdbId":" 123 ","force":true}`), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if got := payload.scanRequest(); !got.StockOnly || got.TMDBID != "123" || !got.Force {
+		t.Fatalf("request=%+v", got)
 	}
 }

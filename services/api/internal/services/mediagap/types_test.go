@@ -361,7 +361,7 @@ func TestSortMediaGapItemsOrdersByStatusSeasonAndEpisode(t *testing.T) {
 		{ID: "unknown", Status: models.MediaGapStatus("UNKNOWN"), Season: 1, Episode: 1},
 	}
 
-	sortMediaGapItems(items)
+	sortMediaGapItems(items, GroupedSortMissing)
 
 	wantOrder := []string{
 		"missing-first",

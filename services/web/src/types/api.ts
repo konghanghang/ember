@@ -674,7 +674,18 @@ export interface MediaQualityReport {
 export type MediaGapStatus = 'MISSING' | 'SEARCHED' | 'REQUESTED' | 'INGESTED' | 'IGNORED' | 'DISPATCH_FAILED'
 export type MediaGapIgnoreReasonCode = 'manual' | 'season_not_activated'
 
+export type MediaGapCategory = 'MIDDLE' | 'TAIL' | 'COMPILATION' | 'NUMBERING' | 'REVIEW' | 'UNKNOWN'
+export type MediaGapCategoryFilter = MediaGapCategory | 'ACTIONABLE'
+export type MediaGapCategoryCounts = Partial<Record<MediaGapCategoryFilter, number>>
+
+export interface MediaGapReviewRequest {
+  decision: 'CONFIRM' | 'RESTORE'
+  expectedUpdatedAt: string
+}
+
 export interface MediaGapListQuery extends PaginationQuery {
+  category?: MediaGapCategoryFilter
+  sort?: 'priority'
   keyword?: string
   status?: MediaGapStatus | 'OPEN' | 'ALL' | ''
   airDateFrom?: string
@@ -705,13 +716,9 @@ export interface MediaGapSearchSnapshot {
   query?: string
 }
 
-export type MediaGapGroupedSortMode = 'missing' | 'updated' | 'requested' | 'name'
+export type MediaGapGroupedSortMode = 'priority' | 'missing' | 'updated' | 'requested' | 'name'
 
-export interface MediaGapGroupedQuery extends PaginationQuery {
-  keyword?: string
-  status?: MediaGapStatus | 'OPEN' | 'ALL' | ''
-  airDateFrom?: string
-  airDateTo?: string
+export interface MediaGapGroupedQuery extends Omit<MediaGapListQuery, 'sort'> {
   sort?: MediaGapGroupedSortMode
 }
 
@@ -733,6 +740,13 @@ export interface MediaGapItem {
   episode: number
   airDate?: string
   status: MediaGapStatus
+  category?: MediaGapCategory | ''
+  categoryReason?: string
+  inventoryCount?: number
+  maxEpisode?: number
+  airedThrough?: number
+  runtimeMinutes?: number
+  reviewDecision?: MediaGapReviewRequest['decision'] | ''
   searchSnapshot?: MediaGapSearchSnapshot | string | null
   dispatchSnapshot?: MediaGapDispatchSnapshot | string | null
   lastDispatchError?: string | null
@@ -748,6 +762,7 @@ export interface MediaGapItem {
 }
 
 export interface MediaGapListResponse {
+  categoryCounts?: MediaGapCategoryCounts
   data: MediaGapItem[]
   total: number
   page: number
@@ -786,6 +801,7 @@ export interface MediaGapGroupedSummary {
 }
 
 export interface MediaGapGroupedResponse {
+  categoryCounts?: MediaGapCategoryCounts
   data: MediaGapGroupedSeries[]
   total: number
   itemTotal: number
@@ -825,13 +841,14 @@ export interface MediaGapActionResponse {
 
 export interface MediaGapScanRequest {
   tmdbId?: string
+  stockOnly?: boolean
   force?: boolean
 }
 
 export type MediaGapScanState = 'idle' | 'running' | 'succeeded' | 'partial' | 'failed'
 
 export interface MediaGapScanStatus {
-  failures?: Array<{ tmdbId: string; seriesName: string; season?: number; reason: string }>
+  failures?: Array<{ tmdbId: string; seriesName: string; season?: number; reason: string; stockOnly?: boolean }>
   scanId?: string
   scope?: 'all' | 'series'
   status: MediaGapScanState

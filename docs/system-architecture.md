@@ -351,7 +351,7 @@ Web 共享组件层、状态管理、路由守卫、关键页面职责与兼容�
 - Telegram 群管：`telegram_group_verifications`、`telegram_keyword_rules`、`telegram_group_bans`
 - 兑换与支付：`redemption_codes`、`redemptions`、`plans`、`plan_groups`、`payments`、`stripe_webhook_events`
 - 内容与行为：`subscriptions`、`subscription_admin_notifications`、`playback_ranking_batches`、`playback_rankings`、`client_blacklists`、`device_actions`
-- 追剧与媒体：`tv_calendar_sources`、`tv_calendar_items`、`tv_calendar_subscriptions`、`tmdb_cache`
+- 追剧与媒体：`tv_calendar_sources`、`tv_calendar_items`、`tv_calendar_subscriptions`、`tmdb_cache`、`media_gaps`
 - 系统运行期：`settings`、`failed_emby_async_ops`、`media_gap_scans`、`bot_runtime_locks`、`playback_transfer_tasks`
 
 ### 4.2 关键关系
@@ -541,9 +541,12 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 
 ### 5.11 MediaGapService (`services/mediagap/service.go`)
 
-- `ScanMediaGaps(tmdbId?)` — 扫描 Emby 连载剧的已激活季，创建/更新/核销缺集工单；后台异步执行，PG advisory lock 保证跨副本扫描互斥。执行入口用 `defer` 覆盖正常、取消和 panic 收尾，以独立上下文写终态和释放锁；解锁失败销毁物理连接，不能把持锁 session 归还连接池。
+- `ScanMediaGaps(tmdbId?)` — 常规扫描对 Emby 连载剧的已激活季发现新增缺集，同轮复核未收口工单，包括已完结剧集。连载列表为空仍复核存量，定向扫描仅处理指定 TMDB ID。后台异步执行，PG advisory lock 保证跨副本扫描互斥。执行入口用 `defer` 覆盖正常、取消和 panic 收尾，以独立上下文写终态和释放锁；解锁失败销毁物理连接，不能把持锁 session 归还连接池。
+- [库存复核与分类](./reference/system-flow-overview.md#12-缺集工单)按 TMDB ID、季号和集号核对 [Emby 库存](./reference/emby-media-gap-contract.md)。只复核存量的剧集复用上次已播摘要和单集 ID，不请求 TMDB 或补建历史工单。整剧查无匹配时保留待复核工单，查询失败不据此判定缺失。重分类不触发下载，也不计入 Bot 新增工单摘要。
 - 单季 TMDB 元数据失败时该剧扫描失败，不把残缺结果算成功；批次返回失败剧集、季号（已知时）和安全原因。状态接口区分 `succeeded / partial / failed`，全部失败为 `failed`；数据库沿用 `success / failed`，部分失败落 `failed` 并保存计数摘要。Web 展示失败项并支持指定 `tmdbId` 强制重扫；失败清单属于当前进程的最近一次任务状态，不是持久化历史清单。
-- `ListGroupedMediaGaps(query)` — 默认 `status=OPEN`，在查询阶段仅保留 MISSING / SEARCHED / REQUESTED / DISPATCH_FAILED，再分组、排序、统计和分页。全已入库、全已忽略或两种终态混合的剧集退出默认列表；不删除历史，也不把忽略当补全。`ALL` 或指定状态可查历史；页码超出结果范围时回退最后有效页，空结果为第 1 页。明细接口省略状态仍兼容全部工单，Web 两种视图默认选择未收口。
+- `ListGroupedMediaGaps(query)` — 默认 `status=OPEN`，在查询阶段仅保留 MISSING / SEARCHED / REQUESTED / DISPATCH_FAILED，再分组、排序、统计和分页。全已入库、全已忽略或两种终态混合的剧集退出默认列表。`ALL` 或指定状态可查历史。页码超界回退最后有效页，空结果为第 1 页。明细接口省略状态仍返回全部状态。
+- Web 两种视图默认请求 `status=OPEN` 和 `category=ACTIONABLE`，包含中间、末尾和未分类工单。聚合视图支持 `sort=priority`，优先展示有中间缺集的剧。省略分类可查全部待跟进工单。分类计数按工单计算，列表按剧聚合时同剧只展示一次。
+- 管理员可确认疑似合集、编号异常或恢复待补，仅作用于同剧同季相同疑似类型的开放工单。分类决定与工单状态分开保存，确认不会把工单改为已入库或已忽略。参见[缺集接口契约](./reference/api-endpoint-catalog.md#缺集分类与复核)。
 - `SearchGap(id)` — MoviePilot 搜索候选，以读取时状态为条件回写；仅 MISSING 推进 SEARCHED，保留 REQUESTED 搜索入口。冲突返回 409，前端清空旧候选并刷新。
 - `DispatchGap(id, candidate)` — 先取得工单级 PG session advisory lock，再读取工单；持锁直到外部下发及结果回写结束。发送前以 `id + status + dispatchSnapshot` 条件记录 REQUESTED、候选快照、请求时间及“结果待确认”。同工单并发下发返回 409；普通请求不能重发 REQUESTED，显式重发必须携带 `retry=true` 和当前 `expectedUpdatedAt`，Web 二次确认提示先核对 MoviePilot。
 - 下发受理后清空 `lastDispatchError`；明确业务拒绝进入 DISPATCH_FAILED 并保留安全原因；网络/HTTP 等不能确认是否受理的错误保持 REQUESTED 和待确认提示。中断或回写失败也保留发送意图，禁止自动重试。结果回写使用独立上下文及快照条件，不能覆盖人工忽略或入库终态；409 不代表已撤回外部请求，也不承诺上游 exactly-once。失败后 Web 刷新权威列表与当前工单，保留有效候选；目标已不在当前筛选页时关闭弹窗。

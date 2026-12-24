@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -48,15 +47,11 @@ type tmdbTVDetailResponse struct {
 
 type tmdbSeasonResponse struct {
 	Episodes []struct {
+		ID            int    `json:"id"`
 		EpisodeNumber int    `json:"episode_number"`
 		Name          string `json:"name"`
 		AirDate       string `json:"air_date"`
 	} `json:"episodes"`
-}
-
-type embySeriesItemsResponse struct {
-	Items            []embySeriesItem `json:"Items"`
-	TotalRecordCount int              `json:"TotalRecordCount"`
 }
 
 type embySeriesItem struct {
@@ -69,12 +64,10 @@ type embySeriesItem struct {
 	ProviderIDs  map[string]string `json:"ProviderIds"`
 }
 
-type embyEpisodeItemsResponse struct {
-	Items            []embyEpisodeItem `json:"Items"`
-	TotalRecordCount int               `json:"TotalRecordCount"`
-}
-
 type embyEpisodeItem struct {
+	RunTimeTicks      int64                     `json:"RunTimeTicks"`
+	PartCount         int                       `json:"PartCount"`
+	ProviderIDs       map[string]string         `json:"ProviderIds"`
 	ID                string                    `json:"Id"`
 	SeriesID          string                    `json:"SeriesId"`
 	ParentIndexNumber int                       `json:"ParentIndexNumber"`
@@ -87,11 +80,12 @@ type embyEpisodeItem struct {
 }
 
 type scanCandidate struct {
-	SeriesName string
-	SeriesID   string
-	Season     int
-	Episode    int
-	AirDate    time.Time
+	EpisodeTmdbID int
+	SeriesName    string
+	SeriesID      string
+	Season        int
+	Episode       int
+	AirDate       time.Time
 }
 
 type scanSeriesStats struct {
@@ -185,7 +179,7 @@ func (s *Service) buildListBaseQuery(ctx context.Context, req ListRequest) (*gor
 
 	status := normalizeMediaGapStatus(req.Status)
 	if status == "OPEN" {
-		query = query.Where("status IN ?", []models.MediaGapStatus{models.MediaGapStatusMissing, models.MediaGapStatusSearched, models.MediaGapStatusRequested, models.MediaGapStatusDispatchFailed})
+		query = query.Where("status IN ?", openGapStatuses)
 	} else if status != "" && status != "ALL" {
 		if !isValidMediaGapStatus(status) {
 			return nil, keyword, status, ErrMediaGapInvalidStatus
@@ -221,9 +215,12 @@ func (s *Service) List(ctx context.Context, req ListRequest) (*ListResponse, err
 		return nil, err
 	}
 
-	var total int64
-	if err := query.Count(&total).Error; err != nil {
-		return nil, fmt.Errorf("查询缺集总数失败: %w", err)
+	query, counts, total, err := filterGapCategory(query, status, req.Category)
+	if err != nil {
+		return nil, err
+	}
+	if req.Sort == string(GroupedSortPriority) {
+		query = query.Order("CASE WHEN category = 'MIDDLE' AND status NOT IN ('IGNORED', 'INGESTED') THEN 0 ELSE 1 END")
 	}
 
 	var items []models.MediaGap
@@ -240,13 +237,16 @@ func (s *Service) List(ctx context.Context, req ListRequest) (*ListResponse, err
 
 	logging.InfoCtx(ctx, "[MediaGap] 列表查询完成 keyword=%q status=%q page=%d pageSize=%d total=%d returned=%d", keyword, status, page, pageSize, total, len(items))
 	return &ListResponse{
-		Data:  items,
-		Total: total,
+		CategoryCounts: counts,
+		Data:           items,
+		Total:          total,
 	}, nil
 }
 
 func (s *Service) ListMediaGaps(ctx context.Context, query ListQuery) (*ListResponse, error) {
 	req := ListRequest{
+		Sort:     strings.TrimSpace(query.Sort),
+		Category: query.Category,
 		Keyword:  strings.TrimSpace(query.Keyword),
 		Status:   strings.TrimSpace(query.Status),
 		Page:     query.Page,
@@ -295,9 +295,9 @@ func (s *Service) ListGrouped(ctx context.Context, req GroupedListRequest) (*Gro
 		return nil, err
 	}
 
-	var itemTotal int64
-	if err := query.Count(&itemTotal).Error; err != nil {
-		return nil, fmt.Errorf("查询缺集总数失败: %w", err)
+	query, counts, _, err := filterGapCategory(query, status, req.Category)
+	if err != nil {
+		return nil, err
 	}
 
 	var items []models.MediaGap
@@ -309,6 +309,7 @@ func (s *Service) ListGrouped(ctx context.Context, req GroupedListRequest) (*Gro
 		return nil, fmt.Errorf("查询缺集聚合列表失败: %w", err)
 	}
 
+	itemTotal := int64(len(items))
 	grouped, summary := buildGroupedSeries(items, req.Sort)
 	groupTotal := len(grouped)
 	page = min(page, max(1, (groupTotal+pageSize-1)/pageSize))
@@ -323,17 +324,19 @@ func (s *Service) ListGrouped(ctx context.Context, req GroupedListRequest) (*Gro
 		keyword, status, normalizeGroupedSortMode(req.Sort), page, pageSize, groupTotal, itemTotal, len(pagedData))
 
 	return &GroupedListResponse{
-		Data:      pagedData,
-		Total:     int64(groupTotal),
-		ItemTotal: itemTotal,
-		Page:      page,
-		PageSize:  pageSize,
-		Summary:   summary,
+		CategoryCounts: counts,
+		Data:           pagedData,
+		Total:          int64(groupTotal),
+		ItemTotal:      itemTotal,
+		Page:           page,
+		PageSize:       pageSize,
+		Summary:        summary,
 	}, nil
 }
 
 func (s *Service) ListGroupedMediaGaps(ctx context.Context, query GroupedListQuery) (*GroupedListResponse, error) {
 	req := GroupedListRequest{
+		Category: query.Category,
 		Keyword:  strings.TrimSpace(query.Keyword),
 		Status:   strings.TrimSpace(query.Status),
 		Sort:     strings.TrimSpace(query.Sort),
@@ -365,23 +368,10 @@ func (s *Service) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error
 	scannedAt := time.Now().UTC()
 	today := currentCalendarDateInLocation(scannedAt, configpkg.LoadConfiguredTimezone())
 
-	seriesItems, err := s.loadSeriesForScan(ctx, req.TMDBID)
+	result, err := s.scanLibrary(ctx, req, scannedAt, today)
 	if err != nil {
 		return nil, err
 	}
-
-	result := &ScanResult{
-		ScannedAt: scannedAt,
-	}
-	if len(seriesItems) == 0 {
-		logging.InfoCtx(ctx, "[MediaGap] 扫描结束：没有待扫描剧集 tmdbId=%s", strings.TrimSpace(req.TMDBID))
-		return result, nil
-	}
-
-	result = scanSeriesBatch(ctx, seriesItems, func(series embySeriesItem) (*scanSeriesStats, error) {
-		return s.scanSingleSeries(ctx, series, scannedAt, today, req.Force)
-	})
-	result.ScannedAt = scannedAt
 
 	logging.InfoCtx(ctx, "[MediaGap] 扫描完成 tmdbId=%s scannedSeries=%d skippedSeries=%d examined=%d created=%d updated=%d ingested=%d",
 		strings.TrimSpace(req.TMDBID), result.ScannedSeries, result.SkippedSeries, result.ExaminedEpisodes, result.Created, result.Updated, result.Ingested)
@@ -722,90 +712,9 @@ func (s *Service) loadGapByID(ctx context.Context, id string) (models.MediaGap, 
 	return loadGapByIDFunc(ctx, id)
 }
 
-func (s *Service) loadSeriesForScan(ctx context.Context, tmdbID string) ([]embySeriesItem, error) {
-	trimmedTMDBID := strings.TrimSpace(tmdbID)
-	if trimmedTMDBID != "" {
-		return s.findSeriesByTMDBID(ctx, trimmedTMDBID)
-	}
-
-	startIndex := 0
-	items := make([]embySeriesItem, 0)
-	for {
-		body, err := s.embyService.GetWithAPIKey("/emby/Items", map[string]string{
-			"Recursive":        "true",
-			"IncludeItemTypes": "Series",
-			"Fields":           "ProviderIds,Path,LocationType,Status,SeriesStatus",
-			"Status":           "Continuing",
-			"StartIndex":       strconv.Itoa(startIndex),
-			"Limit":            strconv.Itoa(scanPageSize),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("拉取 Emby 连载剧失败: %w", err)
-		}
-
-		var resp embySeriesItemsResponse
-		if err := json.Unmarshal(body, &resp); err != nil {
-			return nil, fmt.Errorf("解析 Emby 连载剧失败: %w", err)
-		}
-		if len(resp.Items) == 0 {
-			break
-		}
-
-		for _, item := range resp.Items {
-			if !isScannableSeries(item, true) {
-				continue
-			}
-			items = append(items, item)
-		}
-
-		startIndex += len(resp.Items)
-		if resp.TotalRecordCount > 0 && startIndex >= resp.TotalRecordCount {
-			break
-		}
-		if len(resp.Items) < scanPageSize {
-			break
-		}
-	}
-
-	return items, nil
-}
-
-func (s *Service) findSeriesByTMDBID(ctx context.Context, tmdbID string) ([]embySeriesItem, error) {
-	body, err := s.embyService.GetWithAPIKey("/emby/Items", map[string]string{
-		"Recursive":           "true",
-		"IncludeItemTypes":    "Series",
-		"Fields":              "ProviderIds,Path,LocationType,Status,SeriesStatus",
-		"AnyProviderIdEquals": "Tmdb." + tmdbID,
-		"Limit":               "20",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("按 tmdbId 查询 Emby 剧集失败: %w", err)
-	}
-
-	var resp embySeriesItemsResponse
-	if err := json.Unmarshal(body, &resp); err != nil {
-		return nil, fmt.Errorf("解析 Emby 剧集查询结果失败: %w", err)
-	}
-
-	items := make([]embySeriesItem, 0, len(resp.Items))
-	for _, item := range resp.Items {
-		if extractProviderID(item.ProviderIDs, "Tmdb") != tmdbID {
-			continue
-		}
-		if !isScannableSeries(item, false) {
-			continue
-		}
-		items = append(items, item)
-	}
-
-	if len(items) == 0 {
-		logging.InfoCtx(ctx, "[MediaGap] 指定剧集未命中 Emby tmdbId=%s", tmdbID)
-	}
-	return items, nil
-}
-
 // scanSingleSeries 汇总单剧缺集并刷新元数据，入库和清理状态在写入时校验并发边界。
-func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, scannedAt, today time.Time, force bool) (*scanSeriesStats, error) {
+func (s *Service) scanSingleSeries(ctx context.Context, entries []embySeriesItem, scannedAt, today time.Time, force, stock bool) (*scanSeriesStats, error) {
+	series := entries[0]
 	tmdbID := extractProviderID(series.ProviderIDs, "Tmdb")
 	seriesID := strings.TrimSpace(series.ID)
 	seriesName := strings.TrimSpace(series.Name)
@@ -813,36 +722,29 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 		return nil, fmt.Errorf("缺少扫描所需的 tmdbId 或 seriesId")
 	}
 
-	detail, err := s.fetchTVDetail(ctx, tmdbID, force)
-	if err != nil {
-		return nil, err
+	detail := &tmdbTVDetailResponse{}
+	if !stock {
+		loaded, err := s.fetchTVDetail(ctx, tmdbID, force)
+		if err != nil {
+			return nil, err
+		}
+		detail = loaded
+		if seriesName == "" {
+			seriesName = strings.TrimSpace(detail.Name)
+		}
 	}
-	if seriesName == "" {
-		seriesName = strings.TrimSpace(detail.Name)
-	}
-
-	inventory, err := s.fetchEpisodeInventory(seriesID)
+	inventory, err := s.fetchEpisodeInventory(ctx, entries)
 	if err != nil {
 		return nil, err
 	}
 	activeSeasons := inventory.activeSeasons()
 
-	existingByKey, err := s.loadExistingGapMap(ctx, tmdbID)
+	existingByKey, err := s.loadExistingGapMap(ctx, tmdbID, stock)
 	if err != nil {
 		return nil, err
 	}
 
 	stats := &scanSeriesStats{}
-	if len(activeSeasons) == 0 {
-		cleaned, err := s.cleanupInactiveSeasonGaps(ctx, seriesID, seriesName, scannedAt, existingByKey, nil)
-		if err != nil {
-			return nil, err
-		}
-		stats.Updated += cleaned
-		logging.InfoCtx(ctx, "[MediaGap] 跳过整剧缺集生成：未发现已激活季 seriesId=%s tmdbId=%s seriesName=%q cleaned=%d", seriesID, tmdbID, seriesName, cleaned)
-		return stats, nil
-	}
-
 	missing := make(map[string]scanCandidate)
 	for _, seasonMeta := range detail.Seasons {
 		seasonNumber := seasonMeta.SeasonNumber
@@ -859,37 +761,30 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 			return nil, &ScanFailure{TmdbID: tmdbID, SeriesName: seriesName, Season: seasonNumber, Reason: "季元数据获取失败"}
 		}
 
-		for _, episodeMeta := range seasonDetail.Episodes {
-			if episodeMeta.EpisodeNumber <= 0 {
-				continue
-			}
-			airDate, ok := parseTMDBAirDate(episodeMeta.AirDate)
-			if !ok || !airDate.Before(today) {
-				continue
-			}
+		stats.Examined += inventory.collectAired(missing, seasonDetail, seasonNumber, seriesName, today)
+	}
 
-			stats.Examined++
-			if inventory.has(seasonNumber, episodeMeta.EpisodeNumber) {
-				continue
-			}
-
-			key := buildEpisodeKey(seasonNumber, episodeMeta.EpisodeNumber)
-			missing[key] = scanCandidate{
-				SeriesName: seriesName,
-				SeriesID:   seriesID,
-				Season:     seasonNumber,
-				Episode:    episodeMeta.EpisodeNumber,
-				AirDate:    airDate,
-			}
+	if !stock {
+		cleaned, err := s.cleanupInactiveSeasonGaps(ctx, seriesID, seriesName, scannedAt, existingByKey, activeSeasons)
+		if err != nil {
+			return nil, err
 		}
+		stats.Updated += cleaned
 	}
-
-	cleaned, err := s.cleanupInactiveSeasonGaps(ctx, seriesID, seriesName, scannedAt, existingByKey, activeSeasons)
-	if err != nil {
-		return nil, err
+	// 存量复核不创建历史工单；仍在库但不在本次已播清单中的开放记录也要重新关联。
+	for key, g := range existingByKey {
+		if _, ok := missing[key]; ok || !isSearchableMediaGapStatus(g.Status) || inventory.has(g.Season, g.Episode) {
+			continue
+		}
+		owner := seriesID
+		if season := inventory.seasons[g.Season]; season != nil {
+			owner = season.owner
+		} else if !stock {
+			continue
+		}
+		missing[key] = scanCandidate{SeriesName: seriesName, SeriesID: owner, Season: g.Season, Episode: g.Episode, AirDate: g.AirDate, EpisodeTmdbID: g.EpisodeTmdbID}
 	}
-	stats.Updated += cleaned
-
+	relinked := 0
 	for key, candidate := range missing {
 		existing := existingByKey[key]
 		if existing == nil {
@@ -903,6 +798,8 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 				Status:        models.MediaGapStatusMissing,
 				LastScannedAt: cloneTimePointer(scannedAt),
 			}
+			gap.EpisodeTmdbID = candidate.EpisodeTmdbID
+			inventory.classify(&gap)
 			if err := db.DB.WithContext(ctx).Create(&gap).Error; err != nil {
 				return nil, fmt.Errorf("创建缺集工单失败: %w", err)
 			}
@@ -910,33 +807,24 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 			continue
 		}
 
-		changed := false
-		if existing.EmbySeriesID != candidate.SeriesID && candidate.SeriesID != "" {
-			existing.EmbySeriesID = candidate.SeriesID
-			changed = true
-		}
-		if existing.SeriesName != candidate.SeriesName && candidate.SeriesName != "" {
+		relinkedSeries := existing.EmbySeriesID != candidate.SeriesID
+		existing.EmbySeriesID = candidate.SeriesID
+		if candidate.SeriesName != "" {
 			existing.SeriesName = candidate.SeriesName
-			changed = true
 		}
-		if !existing.AirDate.Equal(candidate.AirDate) {
-			existing.AirDate = candidate.AirDate
-			changed = true
-		}
-		if !timePointerEqual(existing.LastScannedAt, &scannedAt) {
-			existing.LastScannedAt = cloneTimePointer(scannedAt)
-			changed = true
-		}
-		if existing.Status == "" {
-			changed = true
-		}
-		if !changed {
-			continue
-		}
-		if err := updateScannedGapMetadata(ctx, existing); err != nil {
+		existing.AirDate = candidate.AirDate
+		existing.LastScannedAt = cloneTimePointer(scannedAt)
+		existing.EpisodeTmdbID = candidate.EpisodeTmdbID
+		previousDecision := existing.ReviewDecision
+		inventory.classify(existing)
+		updated, err := updateScannedGapMetadata(ctx, existing, previousDecision)
+		if err != nil {
 			return nil, err
 		}
-		stats.Updated++
+		if relinkedSeries {
+			relinked += updated
+		}
+		stats.Updated += updated
 	}
 
 	for key, existing := range existingByKey {
@@ -955,64 +843,61 @@ func (s *Service) scanSingleSeries(ctx context.Context, series embySeriesItem, s
 			continue
 		}
 
-		changed := false
-		if existing.Status != models.MediaGapStatusIngested {
-			existing.Status = models.MediaGapStatusIngested
-			changed = true
-		}
-		if existing.IngestedAt == nil {
-			existing.IngestedAt = cloneTimePointer(scannedAt)
-			changed = true
-		}
-		if existing.EmbySeriesID != seriesID && seriesID != "" {
-			existing.EmbySeriesID = seriesID
-			changed = true
-		}
-		if !timePointerEqual(existing.LastScannedAt, &scannedAt) {
-			existing.LastScannedAt = cloneTimePointer(scannedAt)
-			changed = true
-		}
-		if !changed {
+		if !isSearchableMediaGapStatus(existing.Status) {
 			continue
 		}
-		result := db.DB.WithContext(ctx).
-			Model(&models.MediaGap{}).
-			Where("id = ? AND status <> ?", existing.ID, models.MediaGapStatusIgnored).
-			Updates(map[string]interface{}{
-				"status":          existing.Status,
+		owner := inventory.owners[key]
+		result := db.DB.WithContext(ctx).Model(&models.MediaGap{}).
+			Where("id = ? AND status IN ?", existing.ID, openGapStatuses).
+			Updates(map[string]any{
+				"status":          models.MediaGapStatusIngested,
 				"ingested_at":     gorm.Expr("COALESCE(ingested_at, ?)", scannedAt),
-				"emby_series_id":  existing.EmbySeriesID,
-				"last_scanned_at": existing.LastScannedAt,
+				"emby_series_id":  owner,
+				"last_scanned_at": scannedAt,
 			})
 		if result.Error != nil {
 			return nil, fmt.Errorf("回写已入库缺集工单失败: %w", result.Error)
 		}
+		if existing.EmbySeriesID != owner {
+			relinked += int(result.RowsAffected)
+		}
 		stats.Ingested += int(result.RowsAffected)
 	}
 
-	logging.InfoCtx(ctx, "[MediaGap] 单剧扫描完成 seriesId=%s tmdbId=%s seriesName=%q examined=%d created=%d updated=%d ingested=%d",
-		seriesID, tmdbID, seriesName, stats.Examined, stats.Created, stats.Updated, stats.Ingested)
+	logging.InfoCtx(ctx, "[MediaGap] 单剧扫描完成 seriesId=%s tmdbId=%s seriesName=%q examined=%d created=%d updated=%d ingested=%d stock=%t relinked=%d",
+		seriesID, tmdbID, seriesName, stats.Examined, stats.Created, stats.Updated, stats.Ingested, stock, relinked)
 	return stats, nil
 }
 
 // updateScannedGapMetadata 仅写扫描元数据；历史空状态独立条件修复，避免旧扫描覆盖并发人工或入库状态。
-func updateScannedGapMetadata(ctx context.Context, gap *models.MediaGap) error {
+func updateScannedGapMetadata(ctx context.Context, gap *models.MediaGap, previousDecision string) (int, error) {
 	if gap.Status == "" {
 		if err := db.DB.WithContext(ctx).Model(&models.MediaGap{}).
 			Where("id = ? AND status = ?", gap.ID, "").Update("status", models.MediaGapStatusMissing).Error; err != nil {
-			return fmt.Errorf("修复缺集空状态失败: %w", err)
+			return 0, fmt.Errorf("修复缺集空状态失败: %w", err)
 		}
 	}
-	if err := db.DB.WithContext(ctx).Model(&models.MediaGap{}).Where("id = ?", gap.ID).
+	result := db.DB.WithContext(ctx).Model(&models.MediaGap{}).Where("id = ? AND review_decision = ?", gap.ID, previousDecision).
 		Updates(map[string]interface{}{
+			"category":        gap.Category,
+			"category_reason": gap.CategoryReason,
+			"review_decision": gap.ReviewDecision,
+			"review_evidence": gap.ReviewEvidence,
+			"inventory_count": gap.InventoryCount,
+			"max_episode":     gap.MaxEpisode,
+			"aired_through":   gap.AiredThrough,
+			"runtime_minutes": gap.RuntimeMinutes,
+			"episode_tmdb_id": gap.EpisodeTmdbID,
+			"aired_count":     gap.AiredCount,
 			"emby_series_id":  gap.EmbySeriesID,
 			"series_name":     gap.SeriesName,
 			"air_date":        gap.AirDate,
 			"last_scanned_at": gap.LastScannedAt,
-		}).Error; err != nil {
-		return fmt.Errorf("更新缺集工单失败: %w", err)
+		})
+	if result.Error != nil {
+		return 0, fmt.Errorf("更新缺集工单失败: %w", result.Error)
 	}
-	return nil
+	return int(result.RowsAffected), nil
 }
 
 // cleanupInactiveSeasonGaps 仅收口尚未下发的未激活季工单，按实际条件写入行数计数。
@@ -1089,9 +974,13 @@ func (s *Service) cleanupInactiveSeasonGaps(ctx context.Context, seriesID, serie
 	return cleaned, nil
 }
 
-func (s *Service) loadExistingGapMap(ctx context.Context, tmdbID string) (map[string]*models.MediaGap, error) {
+func (s *Service) loadExistingGapMap(ctx context.Context, tmdbID string, stock bool) (map[string]*models.MediaGap, error) {
 	var items []models.MediaGap
-	if err := db.DB.WithContext(ctx).Where("\"tmdb_id\" = ?", tmdbID).Find(&items).Error; err != nil {
+	query := db.DB.WithContext(ctx).Where("tmdb_id = ?", tmdbID)
+	if stock {
+		query = query.Where("status IN ?", openGapStatuses)
+	}
+	if err := query.Find(&items).Error; err != nil {
 		return nil, fmt.Errorf("查询历史缺集工单失败: %w", err)
 	}
 
@@ -1100,61 +989,6 @@ func (s *Service) loadExistingGapMap(ctx context.Context, tmdbID string) (map[st
 		result[buildEpisodeKey(items[i].Season, items[i].Episode)] = &items[i]
 	}
 	return result, nil
-}
-
-func (s *Service) fetchEpisodeInventory(seriesID string) (episodeInventory, error) {
-	inventory := make(episodeInventory)
-	startIndex := 0
-	for {
-		body, err := s.embyService.GetWithAPIKey("/emby/Items", map[string]string{
-			"ParentId":         seriesID,
-			"Recursive":        "true",
-			"IncludeItemTypes": "Episode",
-			"Fields":           "SeriesId,ParentIndexNumber,IndexNumber,IndexNumberEnd,LocationType,Path,MediaSources,IsMissing",
-			"StartIndex":       strconv.Itoa(startIndex),
-			"Limit":            strconv.Itoa(scanPageSize),
-		})
-		if err != nil {
-			return nil, fmt.Errorf("拉取 Emby 剧集库存失败: %w", err)
-		}
-
-		var resp embyEpisodeItemsResponse
-		if err := json.Unmarshal(body, &resp); err != nil {
-			return nil, fmt.Errorf("解析 Emby 剧集库存失败: %w", err)
-		}
-		if len(resp.Items) == 0 {
-			break
-		}
-
-		for _, item := range resp.Items {
-			if !hasPhysicalEpisodeMedia(item) {
-				continue
-			}
-			if item.ParentIndexNumber <= 0 || item.IndexNumber <= 0 {
-				continue
-			}
-			if _, ok := inventory[item.ParentIndexNumber]; !ok {
-				inventory[item.ParentIndexNumber] = make(map[int]struct{})
-			}
-			end := item.IndexNumberEnd
-			if end <= 0 || end < item.IndexNumber {
-				end = item.IndexNumber
-			}
-			for episode := item.IndexNumber; episode <= end; episode++ {
-				inventory[item.ParentIndexNumber][episode] = struct{}{}
-			}
-		}
-
-		startIndex += len(resp.Items)
-		if resp.TotalRecordCount > 0 && startIndex >= resp.TotalRecordCount {
-			break
-		}
-		if len(resp.Items) < scanPageSize {
-			break
-		}
-	}
-
-	return inventory, nil
 }
 
 func (s *Service) fetchTVDetail(ctx context.Context, tmdbID string, force bool) (*tmdbTVDetailResponse, error) {

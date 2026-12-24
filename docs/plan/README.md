@@ -43,7 +43,7 @@
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
-- [缺集分类与存量工单复核](./media-subscription/media-gap-classification-and-reconciliation.md)（业务口径已确认，待开发）
+- [缺集分类与存量工单复核](./media-subscription/media-gap-classification-and-reconciliation.md)（已实现，待部署验收）
 - [媒体库显示顺序](./media-subscription/emby-library-view-order.md)（第一期已验收。第二期批量应用与新用户默认顺序写入已有运行记录，待核对后台建号、写入结果、失败重试和 Bot 调整后的客户端表现）
 - [用户资源投稿与积分兑换隐藏库](./media-subscription/resource-submission-and-hidden-library-points.md)（口径已确认，待开发；用户投稿 115 链接、管理员确认入库后发分、积分按 30 天兑换/续期隐藏库并与 Emby Policy 权限叠加）
 

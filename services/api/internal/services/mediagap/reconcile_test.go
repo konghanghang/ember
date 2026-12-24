@@ -1,0 +1,144 @@
+package mediagap
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/konghang/ember/backend/internal/common/tmdbcache"
+)
+
+type inventoryClient func(map[string]string) string
+
+func (inventoryClient) IsConfigured() bool { return true }
+func (c inventoryClient) GetWithAPIKey(_ string, q map[string]string) ([]byte, error) {
+	return []byte(c(q)), nil
+}
+
+func TestReconcileEndedWhenContinuingEmpty(t *testing.T) {
+	mock := newGapSQLMock(t)
+	mock.ExpectQuery(`SELECT .*FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"tmdb_id"}).AddRow("9"))
+	mock.ExpectQuery(`SELECT .*FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"id", "tmdb_id", "season", "episode", "status", "emby_series_id"}).AddRow("gap", "9", 1, 3, "MISSING", "old"))
+	mock.ExpectExec(`UPDATE "media_gaps" SET .*"ingested_at"=COALESCE.* WHERE id = .* AND status`).WillReturnResult(sqlmock.NewResult(0, 1))
+	svc := &Service{embyService: inventoryClient(func(q map[string]string) string {
+		if q["AnyProviderIdEquals"] == "Tmdb.9" {
+			return `{"Items":[{"Id":"new","ProviderIds":{"Tmdb":"9"},"Status":"Ended"}],"TotalRecordCount":1}`
+		}
+		if q["ParentId"] == "new" {
+			return `{"Items":[{"Id":"e","Path":"movie","ParentIndexNumber":1,"IndexNumber":2,"IndexNumberEnd":3}],"TotalRecordCount":1}`
+		}
+		return `{"Items":[],"TotalRecordCount":0}`
+	})}
+	result, err := svc.scanLibrary(context.Background(), ScanRequest{}, time.Now(), time.Now())
+	if err != nil || result.Ingested != 1 || result.Created != 0 {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
+func TestIncompleteEmbyPagesCannotProveAbsence(t *testing.T) {
+	for _, page := range []string{`{}`, `{"Items":[],"TotalRecordCount":1}`, `{"Items":null,"TotalRecordCount":0}`, `{"Items":[{"Id":"e"}],"TotalRecordCount":2}`} {
+		client := inventoryClient(func(q map[string]string) string { return page })
+		if _, err := readItems[embyEpisodeItem](context.Background(), client, map[string]string{}); err == nil {
+			t.Fatalf("accepted %s", page)
+		}
+	}
+}
+
+func TestTargetedMissingOnlyMarksMatchingOpenGaps(t *testing.T) {
+	mock := newGapSQLMock(t)
+	mock.ExpectExec(`UPDATE "media_gaps" SET .*"category"=.* WHERE tmdb_id = .* AND status IN`).WillReturnResult(sqlmock.NewResult(0, 2))
+	svc := &Service{embyService: inventoryClient(func(q map[string]string) string {
+		if q["AnyProviderIdEquals"] != "Tmdb.12" {
+			t.Fatalf("unexpected query %v", q)
+		}
+		return `{"Items":[],"TotalRecordCount":0}`
+	})}
+	result, err := svc.scanLibrary(context.Background(), ScanRequest{TMDBID: "12"}, time.Now(), time.Now())
+	if err != nil || result.Updated != 2 || result.Created != 0 {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
+func TestInventoryCombinesSeriesAndContinuesShortPages(t *testing.T) {
+	svc := Service{embyService: inventoryClient(func(q map[string]string) string {
+		if q["ParentId"] == "b" {
+			return `{"Items":[{"Id":"3","Path":"third","ParentIndexNumber":1,"IndexNumber":3}],"TotalRecordCount":1}`
+		}
+		if q["StartIndex"] == "0" {
+			return `{"Items":[{"Id":"1","Path":"first","ParentIndexNumber":1,"IndexNumber":1}],"TotalRecordCount":2}`
+		}
+		return `{"Items":[{"Id":"2","Path":"virtual","LocationType":"Virtual","ParentIndexNumber":1,"IndexNumber":2}],"TotalRecordCount":2}`
+	})}
+	inv, err := svc.fetchEpisodeInventory(context.Background(), []embySeriesItem{{ID: "a"}, {ID: "b"}})
+	if err != nil || !inv.has(1, 1) || inv.has(1, 2) || inv.owners[buildEpisodeKey(1, 3)] != "b" {
+		t.Fatalf("inventory=%v err=%v", inv, err)
+	}
+}
+
+func TestMixedSeriesInventoryIncludesEndedCopy(t *testing.T) {
+	svc := Service{embyService: inventoryClient(func(q map[string]string) string {
+		if q["SeriesStatus"] != "" {
+			t.Fatal("filter excludes other copies")
+		}
+		return `{"Items":[{"Id":"a","Status":"Continuing","ProviderIds":{"Tmdb":"1"}},{"Id":"b","Status":"Ended","ProviderIds":{"Tmdb":"1"}},{"Id":"c","Status":"Ended","ProviderIds":{"Tmdb":"2"}}],"TotalRecordCount":3}`
+	})}
+	items, err := svc.loadSeriesForScan(context.Background(), "")
+	if err != nil || len(items) != 3 {
+		t.Fatalf("items=%v err=%v", items, err)
+	}
+}
+
+// 存量失败重试仅刷新开放工单，已被 webhook 核销的行不能重复计数。
+func TestStockRetryNeverDiscoversEpisodes(t *testing.T) {
+	mock := newGapSQLMock(t)
+	ctx := context.Background()
+	at := time.Now()
+	fail := true
+	svc := Service{embyService: inventoryClient(func(q map[string]string) string {
+		if q["IncludeItemTypes"] == "Series" {
+			return `{"Items":[{"Id":"a","Status":"Ended","ProviderIds":{"Tmdb":"7"}}],"TotalRecordCount":1}`
+		}
+		if fail {
+			return `{"Items":[],"TotalRecordCount":1}`
+		}
+		return `{"Items":[{"Id":"e","Path":"movie","ParentIndexNumber":1,"IndexNumber":3}],"TotalRecordCount":1}`
+	})}
+	mock.ExpectQuery(`SELECT DISTINCT .*FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"tmdb_id"}).AddRow("7"))
+	r, err := svc.scanLibrary(ctx, ScanRequest{}, at, at)
+	if err != nil || len(r.Failures) != 1 || !r.Failures[0].StockOnly {
+		t.Fatalf("missing retry scope %+v %v", r, err)
+	}
+	fail = false
+	mock.ExpectQuery(`SELECT .* FROM "media_gaps" WHERE tmdb_id = .* AND status IN`).WillReturnRows(sqlmock.NewRows([]string{"id", "tmdb_id", "season", "episode", "status"}).AddRow("g", "7", 1, 3, "REQUESTED"))
+	mock.ExpectExec(`UPDATE "media_gaps" SET .* WHERE id = .* AND status IN`).WillReturnResult(sqlmock.NewResult(0, 0))
+	r, err = svc.scanLibrary(ctx, ScanRequest{TMDBID: "7", StockOnly: true, Force: true}, at, at)
+	if err != nil || r.ScannedSeries != 1 || r.Created != 0 || r.Ingested != 0 {
+		t.Fatalf("stock retry %+v %v", r, err)
+	}
+}
+
+func TestMixedInventoryDoesNotCreateDuplicateGaps(t *testing.T) {
+	mock := newGapSQLMock(t)
+	ctx := context.Background()
+	at := time.Now()
+	svc := Service{tmdbCache: tmdbcache.NewStore(), embyService: inventoryClient(func(q map[string]string) string {
+		switch q["ParentId"] {
+		case "a":
+			return `{"Items":[{"Id":"first","Path":"file1","ParentIndexNumber":1,"IndexNumber":1}],"TotalRecordCount":1}`
+		case "b":
+			return `{"Items":[{"Id":"second","Path":"file2","ParentIndexNumber":1,"IndexNumber":2}],"TotalRecordCount":1}`
+		default:
+			return `{"Items":[{"Id":"a","Status":"Continuing","ProviderIds":{"Tmdb":"7"}},{"Id":"b","Status":"Ended","ProviderIds":{"Tmdb":"7"}}],"TotalRecordCount":2}`
+		}
+	})}
+	mock.ExpectQuery(`SELECT DISTINCT .*FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"tmdb_id"}).AddRow("7"))
+	mock.ExpectQuery(`SELECT .* FROM "tmdb_cache"`).WillReturnRows(sqlmock.NewRows([]string{"cache_value"}).AddRow(`{"seasons":[{"season_number":1}]}`))
+	mock.ExpectQuery(`SELECT .* FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"id", "tmdb_id", "season", "episode", "status"}).AddRow("g", "7", 1, 2, "INGESTED"))
+	mock.ExpectQuery(`SELECT .* FROM "tmdb_cache"`).WillReturnRows(sqlmock.NewRows([]string{"cache_value"}).AddRow(`{"episodes":[{"episode_number":1,"air_date":"2010-01-01"},{"episode_number":2,"air_date":"2010-02-01"},{"episode_number":3,"air_date":"2010-03-01"}]}`))
+	mock.ExpectExec(`INSERT INTO "media_gaps"`).WillReturnResult(sqlmock.NewResult(0, 1))
+	r, err := svc.scanLibrary(ctx, ScanRequest{}, at, at)
+	if err != nil || r.ScannedSeries != 1 || r.Created != 1 || r.Ingested != 0 || r.ExaminedEpisodes != 3 {
+		t.Fatalf("mixed series %+v %v", r, err)
+	}
+}

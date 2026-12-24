@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
 import MediaGapsView from './MediaGapsView.vue'
+import MediaGapSeasonSummary from './MediaGapSeasonSummary.vue'
 import type {
   MediaGapGroupedResponse,
   MediaGapItem,
@@ -19,6 +20,7 @@ import {
   getGroupedMediaGaps,
   getMediaGapScanStatus,
   getMediaGaps,
+  reviewMediaGap,
   scanMediaGaps,
   searchMediaGap,
 } from '@/api/admin'
@@ -31,6 +33,7 @@ vi.mock('@/api/admin', () => ({
   getMediaGaps: vi.fn(),
   getGroupedMediaGaps: vi.fn(),
   ignoreMediaGap: vi.fn(),
+  reviewMediaGap: vi.fn(),
   scanMediaGaps: vi.fn(),
   searchMediaGap: vi.fn(),
 }))
@@ -213,6 +216,149 @@ describe('MediaGapsView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('默认中间缺集优先，分类使用服务端总数并跨视图保留，历史查询不受分类限制', async () => {
+    vi.mocked(getGroupedMediaGaps).mockResolvedValueOnce({
+      ...emptyGroupedResponse(), categoryCounts: { ACTIONABLE: 40, UNKNOWN: 6, COMPILATION: 9 }
+    })
+    const wrapper = mountView()
+    await resolvePending()
+    const vm = wrapper.vm as unknown as {
+      category: string
+      queryParams: { page: number; status: string }
+      viewMode: string
+      handleSearch: () => void
+      handleReset: () => void
+    }
+    expect(getGroupedMediaGaps).toHaveBeenCalledWith(expect.objectContaining({ status: 'OPEN', category: 'ACTIONABLE', sort: 'priority' }))
+    const tabs = wrapper.get('[aria-label="缺集分类"]')
+    expect(tabs.text()).toContain('待补 40')
+    expect(tabs.text()).toContain('未分类 6')
+    expect(tabs.text()).toContain('疑似合集 9')
+    vm.queryParams.page = 3
+    vm.category = 'COMPILATION'
+    vm.handleSearch()
+    await resolvePending()
+    expect(getGroupedMediaGaps).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'COMPILATION', page: 1 }))
+    vi.mocked(getMediaGaps).mockResolvedValueOnce({ ...emptyListResponse(), categoryCounts: { REVIEW: 17 } })
+    vm.viewMode = 'table'
+    await resolvePending()
+    expect(getMediaGaps).toHaveBeenLastCalledWith(expect.objectContaining({ category: 'COMPILATION' }))
+    expect(wrapper.get('[aria-label="缺集分类"]').text()).toContain('待复核 17')
+    vm.category = 'ALL'
+    vm.handleSearch()
+    await resolvePending()
+    expect(vi.mocked(getMediaGaps).mock.lastCall?.[0]).not.toHaveProperty('category')
+    vm.category = 'ACTIONABLE'
+    vm.queryParams.status = 'IGNORED'
+    vm.handleSearch()
+    await resolvePending()
+    expect(vi.mocked(getMediaGaps).mock.lastCall?.[0]).not.toHaveProperty('category')
+    expect(wrapper.find('[aria-label="缺集分类"]').exists()).toBe(false)
+    vm.category = 'NUMBERING'
+    vm.handleReset()
+    await resolvePending()
+    expect(getMediaGaps).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'OPEN', category: 'ACTIONABLE', sort: 'priority', page: 1 }))
+    wrapper.unmount()
+  })
+
+  // 构造服务端按季返回的工单，历史记录可能与待补项同时出现。
+  function mockSeason(gaps: MediaGapItem[]) {
+    const res = emptyGroupedResponse()
+    vi.mocked(getGroupedMediaGaps).mockResolvedValueOnce({
+      ...res,
+      data: [{ ...res.summary, key: 'series', seriesName: 'Demo', gaps, seasons: [{ season: 1, gaps }], totalGaps: gaps.length }],
+      total: 1, itemTotal: gaps.length
+    })
+  }
+
+  it('按季分别展示库存、已播进度和非连续缺口，排除终态工单', async () => {
+    mockSeason([
+      buildGap({ id: 'old', status: 'IGNORED', category: 'COMPILATION' }),
+      ...[3, 2, 5, 10, 11].map(episode => buildGap({
+        id: String(episode), episode, category: episode < 9 ? 'MIDDLE' : 'TAIL',
+        inventoryCount: 6, maxEpisode: 9, airedThrough: 11
+      }))
+    ])
+    const wrapper = mountView()
+    await resolvePending()
+    const block = wrapper.get('.season-block').text()
+    expect(block).toContain('已收录 6 集')
+    expect(block).toContain('最大集号 E09')
+    expect(block).toContain('已播至 E11')
+    expect(block).toContain('中间缺集 3 集 · E02–E03、E05')
+    expect(block).toContain('末尾缺集 2 集 · E10–E11')
+    expect(block).not.toContain('确认本季')
+    wrapper.unmount()
+  })
+
+  it('同季多个编号异常时，依据跟随选中的单集切换', async () => {
+    mockSeason([
+      buildGap({ id: 'first', episode: 1, category: 'NUMBERING', categoryReason: '映射 S02E05' }),
+      buildGap({ id: 'second', episode: 2, category: 'NUMBERING', categoryReason: '映射 S03E11' })
+    ])
+    const wrapper = mountView()
+    await resolvePending()
+    const block = wrapper.get('.season-block')
+    expect(block.text()).toContain('E01 · 映射 S02E05')
+    await block.get('[aria-label="S01E02 待处理"]').trigger('click')
+    expect(block.text()).toContain('E02 · 映射 S03E11')
+    expect(block.text()).not.toContain('映射 S02E05')
+    wrapper.unmount()
+  })
+
+  it('明细视图只展示当前工单的复核原因，缺少 TMDB 标识时不允许整季复核', async () => {
+    const wrapper = mount(MediaGapSeasonSummary, {
+      props: { gaps: [buildGap({ category: 'NUMBERING', categoryReason: '分季冲突' })], busy: false, detail: true }
+    })
+    expect(wrapper.text()).toContain('疑似编号异常')
+    expect(wrapper.text()).toContain('分季冲突')
+    expect(wrapper.text()).not.toContain('1 集')
+    expect(wrapper.find('button').exists()).toBe(false)
+    for (const reviewDecision of ['CONFIRM', 'RESTORE'] as const) {
+      await wrapper.setProps({ gaps: [buildGap({
+        category: 'REVIEW', categoryReason: '未找到剧集', reviewDecision,
+        inventoryCount: 1, maxEpisode: 1, airedThrough: 100, runtimeMinutes: 120
+      })] })
+      expect(wrapper.text()).toContain('未找到剧集')
+      expect(wrapper.text()).not.toMatch(/已收录|最大集号|已播至|分钟|已确认|已恢复待补/)
+    }
+    await wrapper.setProps({ gaps: [buildGap({ category: '' })] })
+    expect(wrapper.text()).toContain('未分类')
+    wrapper.unmount()
+  })
+
+  it.each(['CONFIRM', 'RESTORE'] as const)('整季复核 %s 取消不提交，携带版本，成功或冲突后刷新', async (decision) => {
+    const restore = decision === 'RESTORE'
+    const gap = buildGap({
+      tmdbId: '123', category: restore ? 'COMPILATION' : 'NUMBERING', categoryReason: '示例依据',
+      runtimeMinutes: 120, reviewDecision: restore ? 'CONFIRM' : ''
+    })
+    mockSeason([gap])
+    const wrapper = mountView()
+    await resolvePending()
+    const block = wrapper.get('.season-block')
+    expect(block.text()).toContain('示例依据')
+    expect(block.text()).toContain('120 分钟')
+    expect(block.text()).not.toContain('已播至')
+    if (restore) expect(block.text()).toContain('已确认')
+    const button = block.findAll('button').find(btn => btn.text() === (restore ? '恢复本季待补' : '确认本季异常'))!
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await button.trigger('click')
+    await resolvePending()
+    expect(reviewMediaGap).not.toHaveBeenCalled()
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(
+      expect.stringContaining(restore ? 'S01 全部“疑似合集”' : 'S01 全部“疑似编号异常”'), '本季复核', expect.anything()
+    )
+    if (restore) vi.mocked(reviewMediaGap).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    await button.trigger('click')
+    await resolvePending()
+    expect(reviewMediaGap).toHaveBeenCalledWith(gap.id, { decision, expectedUpdatedAt: gap.updatedAt })
+    expect(getGroupedMediaGaps).toHaveBeenCalledTimes(2)
+    expect(ElMessage.success).toHaveBeenCalledTimes(restore ? 0 : 1)
+    expect(wrapper.find('.season-block').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('P1-2: 扫描接口抛错后按钮恢复可点（scanStatus.running 单一事实源驱动 disabled）', async () => {
@@ -489,14 +635,14 @@ describe('MediaGapsView', () => {
     wrapper.unmount()
   })
 
-  it('扫描部分完成显示失败项，支持只重试该剧', async () => {
+  it.each([undefined, true])('扫描部分完成只重试该剧并保留存量复核范围 stockOnly=%s', async (stockOnly) => {
     const wrapper = mountView()
     await resolvePending()
     const vm = wrapper.vm as unknown as { scanStatus: MediaGapScanStatus; refreshScanStatus: (notify: boolean) => Promise<void> }
     vm.scanStatus = { scanId: 'scan-1', status: 'running', running: true }
     vi.mocked(getMediaGapScanStatus).mockResolvedValueOnce({ data: {
       scanId: 'scan-1', status: 'partial', running: false, message: '扫描部分完成',
-      failures: [{ tmdbId: '123', seriesName: '失败剧集', season: 2, reason: '季元数据获取失败' }]
+      failures: [{ stockOnly, tmdbId: '123', seriesName: '失败剧集', season: 2, reason: '季元数据获取失败' }]
     } })
     const before = vi.mocked(getGroupedMediaGaps).mock.calls.length
     await vm.refreshScanStatus(true)
@@ -508,7 +654,9 @@ describe('MediaGapsView', () => {
     vi.mocked(scanMediaGaps).mockResolvedValueOnce({ data: { scanId: 'retry-1', running: true, status: 'running' } })
     await wrapper.findAll('button').find((button) => button.text() === '重试该剧')!.trigger('click')
     await resolvePending()
-    expect(scanMediaGaps).toHaveBeenCalledWith({ tmdbId: '123', force: true })
+    expect(vi.mocked(scanMediaGaps).mock.lastCall?.[0]).toStrictEqual(
+      stockOnly ? { tmdbId: '123', force: true, stockOnly: true } : { tmdbId: '123', force: true }
+    )
     wrapper.unmount()
   })
 

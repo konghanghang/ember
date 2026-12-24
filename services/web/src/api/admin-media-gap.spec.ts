@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { deleteMediaGap, batchDeleteMediaGaps } from './admin'
+import { deleteMediaGap, batchDeleteMediaGaps, reviewMediaGap } from './admin'
 import { request } from './request'
 
 vi.mock('./request', () => ({ request: vi.fn().mockResolvedValue({ data: { deletedCount: 1 } }) }))
@@ -13,4 +13,10 @@ describe('缺集删除接口', () => {
       [{ url: '/admin/media-gaps/batch-delete', method: 'post', data: { ids: ['gap1', 'gap2'] } }],
     ])
   })
+})
+
+it('整季复核提交选中工单的版本与决定', async () => {
+  const data = { decision: 'RESTORE' as const, expectedUpdatedAt: '2026-06-05T12:00:00Z' }
+  await reviewMediaGap('gap/1', data)
+  expect(request).toHaveBeenLastCalledWith({ url: '/admin/media-gaps/gap%2F1/review', method: 'post', data })
 })

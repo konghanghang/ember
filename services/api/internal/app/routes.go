@@ -117,6 +117,7 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	admin.POST("/media-gaps/:id/search", h.mediaGap.SearchMediaGap)
 	admin.POST("/media-gaps/:id/dispatch", h.mediaGap.DispatchMediaGap)
 	admin.POST("/media-gaps/:id/ignore", h.mediaGap.IgnoreMediaGap)
+	admin.POST("/media-gaps/:id/review", h.mediaGap.ReviewMediaGap)
 
 	admin.GET("/devices", h.device.GetDevices)
 	admin.GET("/devices/stats", h.device.GetStats)
