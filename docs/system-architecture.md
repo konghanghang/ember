@@ -542,7 +542,8 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 ### 5.11 MediaGapService (`services/mediagap/service.go`)
 
 - `ScanMediaGaps(tmdbId?)` — 常规扫描对 Emby 连载剧的已激活季发现新增缺集，同轮复核未收口工单，包括已完结剧集。连载列表为空仍复核存量，定向扫描仅处理指定 TMDB ID。后台异步执行，PG advisory lock 保证跨副本扫描互斥。执行入口用 `defer` 覆盖正常、取消和 panic 收尾，以独立上下文写终态和释放锁；解锁失败销毁物理连接，不能把持锁 session 归还连接池。
-- [库存复核与分类](./reference/system-flow-overview.md#12-缺集工单)按 TMDB ID、季号和集号核对 [Emby 库存](./reference/emby-media-gap-contract.md)。只复核存量的剧集复用上次已播摘要和单集 ID，不请求 TMDB 或补建历史工单。整剧查无匹配时保留待复核工单，查询失败不据此判定缺失。重分类不触发下载，也不计入 Bot 新增工单摘要。
+- [库存复核与分类](./reference/system-flow-overview.md#12-缺集工单)按 TMDB ID、季号和集号核对 [Emby 库存](./reference/emby-media-gap-contract.md)。同剧多版本分别完整读取，按 Emby 分集 ID 跨版本去重，优先使用分集自身的组内归属。组外归属或重复分集的核销、分类证据冲突时整剧跳过，不使用局部库存写回工单。
+- 只复核存量的剧集复用上次已播摘要和单集 ID，不请求 TMDB 或补建历史工单。整剧查无匹配时保留待复核工单，查询失败不据此判定缺失。重分类不触发下载，也不计入 Bot 新增工单摘要。
 - 单季 TMDB 元数据失败时该剧扫描失败，不把残缺结果算成功；批次返回失败剧集、季号（已知时）和安全原因。状态接口区分 `succeeded / partial / failed`，全部失败为 `failed`；数据库沿用 `success / failed`，部分失败落 `failed` 并保存计数摘要。Web 展示失败项并支持指定 `tmdbId` 强制重扫；失败清单属于当前进程的最近一次任务状态，不是持久化历史清单。
 - `ListGroupedMediaGaps(query)` — 默认 `status=OPEN`，在查询阶段仅保留 MISSING / SEARCHED / REQUESTED / DISPATCH_FAILED，再分组、排序、统计和分页。全已入库、全已忽略或两种终态混合的剧集退出默认列表。`ALL` 或指定状态可查历史。页码超界回退最后有效页，空结果为第 1 页。明细接口省略状态仍返回全部状态。
 - Web 两种视图默认请求 `status=OPEN` 和 `category=ACTIONABLE`，包含中间、末尾和未分类工单。聚合视图支持 `sort=priority`，优先展示有中间缺集的剧。省略分类可查全部待跟进工单。分类计数按工单计算，列表按剧聚合时同剧只展示一次。

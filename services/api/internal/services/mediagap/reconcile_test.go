@@ -7,6 +7,7 @@ import (
 
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/konghang/ember/backend/internal/common/tmdbcache"
+	"github.com/konghang/ember/backend/internal/models"
 )
 
 type inventoryClient func(map[string]string) string
@@ -73,6 +74,63 @@ func TestInventoryCombinesSeriesAndContinuesShortPages(t *testing.T) {
 	inv, err := svc.fetchEpisodeInventory(context.Background(), []embySeriesItem{{ID: "a"}, {ID: "b"}})
 	if err != nil || !inv.has(1, 1) || inv.has(1, 2) || inv.owners[buildEpisodeKey(1, 3)] != "b" {
 		t.Fatalf("inventory=%v err=%v", inv, err)
+	}
+}
+
+func TestMergedInventoryUsesEpisodeOwnerAndCountsOnce(t *testing.T) {
+	const shared = `{"Id":"e","SeriesId":"b","Path":"video","ParentIndexNumber":1,"IndexNumber":1,"RunTimeTicks":36000000000,"MediaSources":[{}]}`
+	svc := Service{embyService: inventoryClient(func(q map[string]string) string {
+		if q["ParentId"] == "a" {
+			return `{"Items":[` + shared + `,{"Id":"other","SeriesId":"a","Path":"other","ParentIndexNumber":2,"IndexNumber":1}],"TotalRecordCount":2}`
+		}
+		return `{"Items":[` + shared + `,{"Id":"version","SeriesId":"b","Path":"version","ParentIndexNumber":2,"IndexNumber":1}],"TotalRecordCount":2}`
+	})}
+	inv, err := svc.fetchEpisodeInventory(t.Context(), []embySeriesItem{{ID: "a"}, {ID: "b"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gap := models.MediaGap{Season: 1, Episode: 2, AiredCount: 20}
+	inv.classify(&gap)
+	if gap.Category != models.GapCompilation || inv.owners[buildEpisodeKey(1, 1)] != "b" || inv.seasons[1].owner != "b" || inv.seasons[2].videos != 2 {
+		t.Fatalf("category=%s owners=%v seasons=%v", gap.Category, inv.owners, inv.seasons)
+	}
+}
+
+func TestMergedInventoryPrefersExplicitOwner(t *testing.T) {
+	svc := Service{embyService: inventoryClient(func(q map[string]string) string {
+		if q["ParentId"] == "a" {
+			return `{"Items":[{"Id":"e","Path":"video","ParentIndexNumber":1,"IndexNumber":1}],"TotalRecordCount":1}`
+		}
+		return `{"Items":[{"Id":"e","SeriesId":"b","Path":"video","ParentIndexNumber":1,"IndexNumber":1}],"TotalRecordCount":1}`
+	})}
+	inv, err := svc.fetchEpisodeInventory(t.Context(), []embySeriesItem{{ID: "a"}, {ID: "b"}})
+	if err != nil || inv.owners[buildEpisodeKey(1, 1)] != "b" || inv.seasons[1].videos != 1 {
+		t.Fatalf("inventory=%v err=%v", inv, err)
+	}
+}
+
+func TestMergedInventoryRejectsConflictingEvidence(t *testing.T) {
+	const first = `{"Items":[{"Id":"e","SeriesId":"a","ParentIndexNumber":1,"IndexNumber":1,"Path":"video"}],"TotalRecordCount":1}`
+	for name, second := range map[string]string{
+		"outside group":          `{"Items":[{"Id":"e","SeriesId":"z","ParentIndexNumber":1,"IndexNumber":1,"Path":"video"}],"TotalRecordCount":1}`,
+		"owner":                  `{"Items":[{"Id":"e","SeriesId":"b","ParentIndexNumber":1,"IndexNumber":1,"Path":"video"}],"TotalRecordCount":1}`,
+		"range":                  `{"Items":[{"Id":"e","SeriesId":"a","ParentIndexNumber":1,"IndexNumber":1,"IndexNumberEnd":2,"Path":"video"}],"TotalRecordCount":1}`,
+		"virtual":                `{"Items":[{"Id":"e","SeriesId":"a","ParentIndexNumber":1,"IndexNumber":1,"Path":"video","LocationType":"Virtual"}],"TotalRecordCount":1}`,
+		"provider":               `{"Items":[{"Id":"e","SeriesId":"a","ParentIndexNumber":1,"IndexNumber":1,"Path":"video","ProviderIds":{"Tmdb":"42"}}],"TotalRecordCount":1}`,
+		"incomplete":             `{"Items":[],"TotalRecordCount":1}`,
+		"duplicate in one query": `{"Items":[{"Id":"e"},{"Id":"e"}],"TotalRecordCount":2}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := Service{embyService: inventoryClient(func(q map[string]string) string {
+				if q["ParentId"] == "a" {
+					return first
+				}
+				return second
+			})}
+			if inv, err := svc.fetchEpisodeInventory(t.Context(), []embySeriesItem{{ID: "a"}, {ID: "b"}}); err == nil || inv != nil {
+				t.Fatalf("unexpected inventory=%v err=%v", inv, err)
+			}
+		})
 	}
 }
 

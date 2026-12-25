@@ -722,11 +722,16 @@ func (s *Service) scanSingleSeries(ctx context.Context, entries []embySeriesItem
 		return nil, fmt.Errorf("缺少扫描所需的 tmdbId 或 seriesId")
 	}
 
+	// 保留错误传播和前端安全提示，日志只标记失败阶段，不记录请求或数据库参数。
+	failed := func(stage string, err error) (*scanSeriesStats, error) {
+		logging.InfoCtx(ctx, "[MediaGap] 单剧处理失败 tmdbId=%s seriesId=%s stage=%s errorType=%T", tmdbID, seriesID, stage, err)
+		return nil, err
+	}
 	detail := &tmdbTVDetailResponse{}
 	if !stock {
 		loaded, err := s.fetchTVDetail(ctx, tmdbID, force)
 		if err != nil {
-			return nil, err
+			return failed("tmdb_detail", err)
 		}
 		detail = loaded
 		if seriesName == "" {
@@ -741,7 +746,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, entries []embySeriesItem
 
 	existingByKey, err := s.loadExistingGapMap(ctx, tmdbID, stock)
 	if err != nil {
-		return nil, err
+		return failed("load_gaps", err)
 	}
 
 	stats := &scanSeriesStats{}
@@ -767,7 +772,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, entries []embySeriesItem
 	if !stock {
 		cleaned, err := s.cleanupInactiveSeasonGaps(ctx, seriesID, seriesName, scannedAt, existingByKey, activeSeasons)
 		if err != nil {
-			return nil, err
+			return failed("cleanup_inactive_seasons", err)
 		}
 		stats.Updated += cleaned
 	}
@@ -801,7 +806,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, entries []embySeriesItem
 			gap.EpisodeTmdbID = candidate.EpisodeTmdbID
 			inventory.classify(&gap)
 			if err := db.DB.WithContext(ctx).Create(&gap).Error; err != nil {
-				return nil, fmt.Errorf("创建缺集工单失败: %w", err)
+				return failed("create_gap", fmt.Errorf("创建缺集工单失败: %w", err))
 			}
 			stats.Created++
 			continue
@@ -819,7 +824,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, entries []embySeriesItem
 		inventory.classify(existing)
 		updated, err := updateScannedGapMetadata(ctx, existing, previousDecision)
 		if err != nil {
-			return nil, err
+			return failed("update_gap", err)
 		}
 		if relinkedSeries {
 			relinked += updated
@@ -856,7 +861,7 @@ func (s *Service) scanSingleSeries(ctx context.Context, entries []embySeriesItem
 				"last_scanned_at": scannedAt,
 			})
 		if result.Error != nil {
-			return nil, fmt.Errorf("回写已入库缺集工单失败: %w", result.Error)
+			return failed("ingest_gap", fmt.Errorf("回写已入库缺集工单失败: %w", result.Error))
 		}
 		if existing.EmbySeriesID != owner {
 			relinked += int(result.RowsAffected)

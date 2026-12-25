@@ -147,20 +147,68 @@ func (s *Service) scanLibrary(ctx context.Context, req ScanRequest, at, today ti
 // 任一条目库存不完整时整剧失败，避免用局部库存核销或清理。
 func (s *Service) fetchEpisodeInventory(ctx context.Context, series []embySeriesItem) (*inventorySnapshot, error) {
 	inv := newInventory()
+	allowed := make(map[string]bool, len(series))
+	for _, v := range series {
+		allowed[v.ID] = true
+	}
+	// 同组多个父级可能返回同一分集。按首次出现顺序入库，允许后续响应补足归属。
+	type entry struct {
+		item   embyEpisodeItem
+		parent string
+	}
+	var unique []entry
+	seen := make(map[string]int)
 	for _, v := range series {
 		items, err := readItems[embyEpisodeItem](ctx, s.embyService, map[string]string{
 			"ParentId": v.ID, "IncludeItemTypes": "Episode",
 			"Fields": "SeriesId,ParentIndexNumber,IndexNumber,IndexNumberEnd,LocationType,Path,MediaSources,IsMissing,ProviderIds,RunTimeTicks,PartCount",
 		})
 		if err != nil {
+			logging.InfoCtx(ctx, "[MediaGap] 分集库存读取失败 tmdbId=%s seriesId=%s", extractProviderID(v.ProviderIDs, "Tmdb"), v.ID)
 			return nil, err
 		}
 		for _, item := range items {
-			if item.SeriesID != "" && item.SeriesID != v.ID {
+			if item.SeriesID != "" && !allowed[item.SeriesID] {
+				logging.InfoCtx(ctx, "[MediaGap] 分集归属超出剧集组 parentId=%s seriesId=%s itemId=%s", v.ID, item.SeriesID, item.ID)
 				return nil, fmt.Errorf("Emby 分集归属不匹配")
 			}
-			inv.add(item, v.ID)
+			if len(series) == 1 {
+				inv.add(item, v.ID)
+				continue
+			}
+			idx, duplicate := seen[item.ID]
+			if !duplicate {
+				seen[item.ID] = len(unique)
+				unique = append(unique, entry{item, v.ID})
+				continue
+			}
+			first := &unique[idx].item
+			if !sameEpisodeEvidence(*first, item) {
+				logging.InfoCtx(ctx, "[MediaGap] 跨版本分集证据冲突 parentId=%s itemId=%s", v.ID, item.ID)
+				return nil, fmt.Errorf("Emby 分集库存证据冲突")
+			}
+			if first.SeriesID == "" {
+				first.SeriesID = item.SeriesID
+			}
 		}
 	}
+	for _, e := range unique {
+		owner := e.item.SeriesID
+		if owner == "" {
+			owner = e.parent
+		}
+		inv.add(e.item, owner)
+	}
 	return inv, nil
+}
+
+// 重复条目的核销范围或分类依据发生变化时，不能用某一次响应代表整剧库存。
+func sameEpisodeEvidence(a, b embyEpisodeItem) bool {
+	return (a.SeriesID == "" || b.SeriesID == "" || a.SeriesID == b.SeriesID) &&
+		a.ParentIndexNumber == b.ParentIndexNumber && a.IndexNumber == b.IndexNumber &&
+		max(a.IndexNumber, a.IndexNumberEnd) == max(b.IndexNumber, b.IndexNumberEnd) &&
+		hasPhysicalEpisodeMedia(a) == hasPhysicalEpisodeMedia(b) &&
+		extractProviderID(a.ProviderIDs, "Tmdb") == extractProviderID(b.ProviderIDs, "Tmdb") &&
+		a.RunTimeTicks == b.RunTimeTicks && a.PartCount == b.PartCount &&
+		(a.Path == "") == (b.Path == "") && len(a.MediaSources) == len(b.MediaSources)
 }
