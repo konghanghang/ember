@@ -127,7 +127,7 @@
 | 计划 | 方案状态 | 已有基础 | 实施进度或未开发范围 | 下一步 |
 | --- | --- | --- | --- | --- |
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 草稿 | 开放注册、邀请码、邮箱验证 | 容量配置、人数统计、并发拦截和公开状态 | 确认按 `role=user` 统计时是否排除运营账号，再核对所有注册入口 |
-| [115 共享车位](../plan/architecture/p115-shared-seats.md) | 私家车位待验收，公共池待复核 | 两种现有套餐、个人账号配置、租约与按用户计额 | 车队、固定路数、单一来源、运营管理与通知已实现 | 继续[分阶段验收](../plan/architecture/p115-shared-seats.md#分阶段验收)，正式开放前完成关键验证，14 天观察另计 |
+| [115 共享车位](../plan/architecture/p115-shared-seats.md) | 私家车位待实机验收，公共池待复核 | 两种现有套餐、个人账号配置、租约与按用户计额 | 部署、迁移、车主资格保存和车位列表查询已核对 | 按[验收手册](../runbooks/deployment-troubleshooting.md#115-私家车位)跟踪真实车队与播放，14 天观察另计 |
 | [Emby 策略同步任务列表](../plan/console-admin/emby-policy-sync-task-list.md) | 草稿待确认 | 单用户重试、批次详情与重试 | 全局列表、筛选与定期清理 | 核对任务表规模与增长速度，确认入口、运营可见范围和清理规则 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 产品规则已确认 | 观看保号、权益起点修复、Telegram 绑定 | 签到记录、首次日期持久化、迁移、双条件考核 | 核对历史权益和业务日期，验证迁移边界 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 草稿 | 设备查询、黑名单、人工下线与操作审计 | 风险事件、自动判定、告警和处置 | 确认判定阈值、处置条件及运营权限 |

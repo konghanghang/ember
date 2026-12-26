@@ -37,7 +37,7 @@
 截至 2026-12-26，`docs/plan/` 共 7 份现行实施稿，115 私家车位第一期已实现待验收，其余 6 份待开发或待确认。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
-- [115 共享车位](./architecture/p115-shared-seats.md)（第一期私家车位已实现，待部署验收及 14 天观察。两种播放模式均可参与，车主资格按分组授权、默认关闭，按用户保留车队关系，乘客各占一路。第二期公共池与奖励待复核）
+- [115 共享车位](./architecture/p115-shared-seats.md)（第一期部署基础检查通过，待[真实车队验收及 14 天观察](../runbooks/deployment-troubleshooting.md#115-私家车位)。两种播放模式均可参与，车主资格按分组授权、默认关闭，按用户保留车队关系，乘客各占一路。第二期公共池与奖励待复核）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
