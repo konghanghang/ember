@@ -14,11 +14,24 @@ import { ElMessage } from 'element-plus'
 interface RequestInterceptorsOptions {
   /** 请求拦截器读 token，写入 Authorization 头。 */
   getToken: () => string | null
+  onPermissionDenied?: () => Promise<void>
   /** 非 login/logout 端点收到 401 时调用，由调用方负责清理 store + 跳转登录页。 */
   onUnauthorized: () => void | Promise<void>
 }
 
 let handlingUnauthorized = false
+let refreshPermissions: RequestInterceptorsOptions['onPermissionDenied']
+let refreshingPermissions = false
+
+async function handlePermissionDenied() {
+  if (refreshingPermissions || !refreshPermissions) return
+  refreshingPermissions = true
+  try {
+    await refreshPermissions()
+  } finally {
+    refreshingPermissions = false
+  }
+}
 let tokenGetter: () => string | null = () => null
 let unauthorizedHandler: (() => void | Promise<void>) | null = null
 
@@ -84,6 +97,9 @@ service.interceptors.response.use(
         void handleUnauthorized()
       }
     } else {
+      if (status === 403 && error.response?.data?.code === 'permission_denied') {
+        void handlePermissionDenied()
+      }
       if (!silent) {
         ElMessage.error(message)
       }
@@ -98,6 +114,7 @@ service.interceptors.response.use(
  */
 export function setupRequestInterceptors(options: RequestInterceptorsOptions) {
   tokenGetter = options.getToken
+  refreshPermissions = options.onPermissionDenied
   unauthorizedHandler = options.onUnauthorized
 }
 

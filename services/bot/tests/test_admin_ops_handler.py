@@ -87,9 +87,59 @@ def _make_callback(data: str, chat_id: int = 90001, user_id: int = 90001, chat_t
 
 
 class AdminOpsHandlerTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_operator_access_requires_prompt_reply_and_fresh_permission(self) -> None:
+        mod = admin_ops_handler
+        ctx = SimpleNamespace(bot=SimpleNamespace())
+        prompt = SimpleNamespace(message_id=87, text="请回复本条消息，填写禁用原因。")
+        query, update = _make_callback("adm_user:emby_ok:u:1")
+        query.message.reply_text.return_value = prompt
+        reply = _make_message()
+        reply.reply_to_message = prompt
+        reply.text = "  违规共享  "
+        with (
+            patch.object(mod, "is_bot_admin", AsyncMock(return_value=(False, "无权"))),
+            patch.object(mod.api_client, "operator_permissions", AsyncMock(side_effect=[
+                {"user.embyAccess"}, set(), {"user.embyAccess"}, {"user.embyAccess"},
+            ])),
+            patch.object(mod.api_client, "admin_update_user_emby_access", AsyncMock(return_value={"ok": True})) as access,
+        ):
+            await mod.handle_admin_user_callback(update, ctx)
+            access.assert_not_awaited()
+            self.assertTrue(await mod.try_handle_emby_access_reason(SimpleNamespace(message=reply), ctx))
+            access.assert_not_awaited()
+            await mod.handle_admin_user_callback(update, ctx)
+            self.assertTrue(await mod.try_handle_emby_access_reason(SimpleNamespace(message=reply), ctx))
+            access.assert_awaited_once_with(90001, "u", True, reason="违规共享")
+
+    async def test_operator_card_never_exposes_password_or_extension_and_rechecks_access(self) -> None:
+        mod = admin_ops_handler
+        msg = _make_message()
+        ctx = SimpleNamespace(args=["alice"], bot=SimpleNamespace())
+        result = {"data": [{"id": "u", "username": "alice", "role": "user"}]}
+        with (
+            patch.object(mod, "is_bot_admin", AsyncMock(return_value=(False, "无权"))),
+            patch.object(mod.api_client, "operator_permissions", AsyncMock(side_effect=[
+                {"user.read", "user.embyAccess"}, {"user.read", "user.embyAccess"}, set()
+            ])),
+            patch.object(mod.api_client, "admin_search_users", AsyncMock(return_value=result)),
+            patch.object(mod.api_client, "admin_reset_user_password", AsyncMock()) as reset,
+            patch.object(mod.api_client, "admin_update_user_emby_access", AsyncMock()) as access,
+        ):
+            await mod.handle_admin_user(SimpleNamespace(message=msg), ctx)
+            markup = msg.reply_text.await_args.kwargs["reply_markup"]
+            self.assertEqual([b.callback_data for r in markup.inline_keyboard for b in r], ["adm_user:emby_c:u:1"])
+            for callback in ("adm_user:pwd_ok:u", "adm_user:emby_ok:u:1"):
+                q, update = _make_callback(callback)
+                await mod.handle_admin_user_callback(update, ctx)
+                self.assertTrue(q.answer.await_args.kwargs["show_alert"])
+            reset.assert_not_awaited()
+            access.assert_not_awaited()
+
     def setUp(self) -> None:
         admin_ops_handler._user_detail_cache.clear()
         admin_ops_handler._device_risk_tokens.clear()
+        admin_ops_handler._access_prompts.clear()
+        self.denied = self.enterContext(patch.object(admin_ops_handler.api_client, "report_action_denied", AsyncMock()))
 
     async def test_rejects_group_chat_and_non_admin_without_calling_api(self) -> None:
         group_msg = _make_message(chat_id=-1001, user_id=90001, chat_type="supergroup")

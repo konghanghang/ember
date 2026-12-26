@@ -108,13 +108,13 @@ export const routes: RouteRecordRaw[] = [
         {
           path: 'users',
           name: 'console-users',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'user.read' },
           component: () => import('../views/admin/UserCenterView.vue'),
         },
         {
           path: 'playback',
           name: 'console-playback',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'playback.sessions.read' },
           component: () => import('../views/admin/PlaybackCenterView.vue'),
         },
         {
@@ -178,6 +178,12 @@ export const routes: RouteRecordRaw[] = [
           })
         },
         {
+          path: 'operation-logs',
+          name: 'console-operation-logs',
+          meta: adminRouteMeta,
+          component: () => import('../views/admin/OperationLogsView.vue'),
+        },
+        {
           path: 'settings',
           name: 'console-settings',
           meta: adminRouteMeta,
@@ -186,7 +192,7 @@ export const routes: RouteRecordRaw[] = [
         {
           path: 'telegram-moderation',
           name: 'console-telegram-moderation',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'telegram.verification.read' },
           component: () => import('../views/admin/TelegramModerationView.vue'),
         },
         {
@@ -198,7 +204,7 @@ export const routes: RouteRecordRaw[] = [
         {
           path: 'sessions',
           name: 'console-sessions',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'playback.sessions.read' },
           component: () => import('../views/admin/SessionsView.vue'),
         },
         {
@@ -214,25 +220,25 @@ export const routes: RouteRecordRaw[] = [
         {
           path: 'media-quality',
           name: 'console-media-quality',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'mediaQuality.read' },
           component: () => import('../views/admin/MediaQualityView.vue'),
         },
         {
           path: 'media-gaps',
           name: 'console-media-gaps',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'mediaGap.read' },
           component: () => import('../views/admin/MediaGapsView.vue'),
         },
         {
           path: 'devices',
           name: 'console-devices',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'device.read' },
           component: () => import('../views/admin/DevicesView.vue'),
         },
         {
           path: 'billing',
           name: 'console-billing',
-          meta: adminRouteMeta,
+          meta: { ...adminRouteMeta, permission: 'billing.plan.read' },
           component: () => import('../views/admin/PaymentCenterView.vue'),
         },
         {
@@ -364,7 +370,8 @@ export function installAuthGuards(targetRouter: Router) {
       }
       // profile 已就位时无需额外同步：role/passwordResetRequired 已从 userStore.profile 派生。
 
-      if (requiredRole && requiredRole !== authStore.role) {
+      const permitted = typeof to.meta.permission === 'string' && authStore.can(to.meta.permission)
+      if (requiredRole && requiredRole !== authStore.role && !permitted) {
         ElMessage.warning('当前账号无权访问该页面')
         next({ name: 'console-dashboard' })
         return

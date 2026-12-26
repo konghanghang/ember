@@ -3,6 +3,8 @@ import { flushPromises, shallowMount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
+import { createPinia, setActivePinia } from 'pinia'
+import { useUserStore } from '@/store/user'
 import UsersView from './UsersView.vue'
 import UserEntitlementsPanel from '@/components/billing/UserEntitlementsPanel.vue'
 import {
@@ -13,6 +15,7 @@ import {
   getUsers,
   previewPlanGroupMediaLibrarySync,
   resetUserPassword,
+  setUserOperator,
   toggleUserStatus,
   updateAdminUser
 } from '@/api/admin'
@@ -34,6 +37,7 @@ vi.mock('@/api/admin', () => ({
   previewPlanGroupMediaLibrarySync: vi.fn(),
   resetUserPassword: vi.fn(),
   syncAdminUserMediaLibraryPreferences: vi.fn(),
+  setUserOperator: vi.fn(),
   toggleUserStatus: vi.fn(),
   updateAdminUser: vi.fn(),
   updateAdminUserEmbyAccess: vi.fn(),
@@ -152,7 +156,7 @@ async function mountView(renderRowActions = false) {
         EmberSelectField: passthroughStub,
         EmberTableCard: renderRowActions ? rowActionsTableStub : passthroughStub,
         'el-date-picker': emptyStub,
-        'el-dropdown': passthroughStub,
+        'el-dropdown': defineComponent({ setup: (_, { slots }) => () => h('div', slots.dropdown?.()) }),
         'el-dropdown-item': passthroughStub,
         'el-dropdown-menu': passthroughStub,
         'el-form': passthroughStub,
@@ -178,6 +182,8 @@ async function mountView(renderRowActions = false) {
 describe('UsersView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    setActivePinia(createPinia())
+    useUserStore().setProfile(createUser({ role: 'admin', id: 'admin' }))
     vi.mocked(getEntitlements).mockResolvedValue({ data: [], businessTimezone: 'Asia/Shanghai' })
     vi.mocked(getPlanGroups).mockResolvedValue({ data: [] })
     vi.mocked(getAdminMediaLibraries).mockResolvedValue({ data: [] })
@@ -387,6 +393,24 @@ describe('UsersView', () => {
     expect(() => vm.handleOpenEdit(createUser({ expiresAt: 'not-a-date' }))).not.toThrow()
     expect(vm.editForm.expiresAt).toBeNull()
     expect(vm.editExpiryAction).toBe('keep')
+  })
+
+  it('编辑账号状态时在编辑弹窗中填写并提交原因', async () => {
+    vi.mocked(updateAdminUser).mockResolvedValue(createUser({ isActive: false }))
+    const wrapper = await mountView(true)
+    const vm = wrapper.vm as unknown as {
+      editForm: { isActive: boolean }
+      handleOpenEdit: (row: UserInfo) => Promise<void>
+      handleUpdateUser: () => Promise<void>
+    }
+    await vm.handleOpenEdit(createUser({ isActive: true }))
+    vm.editForm.isActive = false
+    await flushPromises()
+    await vm.handleUpdateUser()
+    expect(updateAdminUser).not.toHaveBeenCalled()
+    await wrapper.get('[data-dialog="编辑用户"] input[placeholder="填写账号状态变更原因"]').setValue('违规共享')
+    await vm.handleUpdateUser()
+    expect(updateAdminUser).toHaveBeenCalledWith('user_1', { isActive: false, reason: '违规共享' })
   })
 
   it('编辑用户时只提交实际变更字段', async () => {
@@ -618,8 +642,53 @@ describe('UsersView', () => {
     expect(ElMessageBox.alert).toHaveBeenCalledWith(`已生成随机密码: ${password}`, '提示')
   })
 
+  it('运营仅可对普通用户执行已授权操作，其他身份操作受保护', async () => {
+    useUserStore().setProfile(createUser({ id: 'op', isOperator: true, permissions: ['user.toggle', 'billing.payment.lookup'] }))
+    const data = [createUser(), createUser({ id: 'admin', role: 'admin' }), createUser({ id: 'op2', isOperator: true })]
+    vi.mocked(getUsers).mockResolvedValue({ data, total: 3, page: 1, pageSize: 10 })
+    const wrapper = await mountView(true)
+    expect(wrapper.get('[data-user-id="user_1"]').text()).toContain('禁用账号')
+    for (const id of ['admin', 'op2']) {
+      const row = wrapper.get('[data-user-id="' + id + '"]')
+      expect(row.text()).toContain('支付记录')
+      expect(row.text()).not.toContain('禁用账号')
+    }
+    await wrapper.get('[data-user-id="user_1"] button').trigger('click')
+    expect(wrapper.getComponent(UserEntitlementsPanel).props('readonly')).toBe(true)
+    expect(wrapper.text()).not.toContain('重置密码')
+    expect(wrapper.find('[aria-label="编辑信息"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('运营可以查看管理人员脱敏详情，Emby 已绑定时无需原始标识', async () => {
+    useUserStore().setProfile(createUser({ id: 'op', isOperator: true, permissions: ['user.read'] }))
+    const admin = createUser({ id: 'owner', role: 'admin', email: 'a***@example.com', telegramIdMasked: '123***456', embyId: undefined, embyBound: true })
+    vi.mocked(getUsers).mockResolvedValue({ data: [admin], total: 1, page: 1, pageSize: 10 })
+    const wrapper = await mountView(true)
+    const button = wrapper.findAll('button').find(item => item.text() === '详情')
+    await button!.trigger('click')
+    const details = wrapper.get('[data-dialog="用户详情"]')
+    expect(details.text()).toContain('123***456')
+    expect(details.text()).toContain('a***@example.com')
+    expect(details.text()).not.toContain('未关联')
+    wrapper.unmount()
+  })
+
+  it('超级管理员撤销运营需确认独立审批资格，提交明确的目标状态', async () => {
+    vi.mocked(getUsers).mockResolvedValue({ data: [createUser({ isOperator: true, hasIndependentApproval: true, telegramId: 12 })], total: 1, page: 1, pageSize: 10 })
+    vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as never)
+    const wrapper = await mountView(true)
+    const action = wrapper.findAll('[data-user-id] div').find(el => el.text() === '撤销运营管理员')
+    await action!.trigger('click')
+    await flushPromises()
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('独立审批'), expect.any(String), expect.anything())
+    expect(setUserOperator).toHaveBeenCalledWith('user_1', false)
+    wrapper.unmount()
+  })
+
   it('账号状态切换进行中时忽略同一用户的再次点击', async () => {
     let finish: () => void = () => {}
+    vi.mocked(ElMessageBox.prompt).mockResolvedValue({ value: '  用户申诉  ', action: 'confirm' } as never)
     vi.mocked(toggleUserStatus).mockReset()
       .mockImplementationOnce(() => new Promise<never>((resolve) => { finish = () => resolve(undefined as never) }))
       .mockResolvedValue(undefined as never)
@@ -628,6 +697,8 @@ describe('UsersView', () => {
 
     const first = vm.handleToggle(createUser())
     await vm.handleToggle(createUser())
+    await flushPromises()
+    expect(toggleUserStatus).toHaveBeenCalledWith('user_1', '用户申诉')
     expect(toggleUserStatus).toHaveBeenCalledTimes(1)
 
     finish()

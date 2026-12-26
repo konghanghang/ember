@@ -15,6 +15,8 @@ type User struct {
 	ID                                 string     `json:"id" gorm:"column:id;type:varchar(25);primaryKey"`
 	Username                           string     `json:"username" gorm:"column:username;size:50;not null"`
 	Role                               string     `json:"role" gorm:"column:role;size:10;not null;default:user"`
+	IsOperator                         bool       `json:"isOperator" gorm:"column:is_operator;not null;default:false"`
+	Permissions                        []string   `json:"permissions,omitempty" gorm:"-"`
 	Password                           string     `json:"-" gorm:"column:password"` // bcrypt hash，所有用户通用
 	Email                              string     `json:"email,omitempty" gorm:"column:email;size:255"`
 	EmbyID                             string     `json:"embyId,omitempty" gorm:"column:emby_id;size:50;index"`

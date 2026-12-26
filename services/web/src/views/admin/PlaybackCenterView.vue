@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { DataLine, Document, Monitor } from '@element-plus/icons-vue'
@@ -10,20 +11,20 @@ import SessionsView from './SessionsView.vue'
 
 type PlaybackTab = 'sessions' | 'profiles' | 'history'
 
+const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const tabs: Array<{ key: PlaybackTab; label: string; icon: typeof DataLine }> = [
-  { key: 'sessions', label: '实时会话', icon: Monitor },
+const allTabs: Array<{ key: PlaybackTab; label: string; permission?: string; icon: typeof DataLine }> = [
+  { key: 'sessions', permission: 'playback.sessions.read', label: '实时会话', icon: Monitor },
   { key: 'profiles', label: '用户画像', icon: DataLine },
-  { key: 'history', label: '播放历史', icon: Document }
+  { key: 'history', permission: 'playback.history.lookup', label: '播放历史', icon: Document }
 ]
+const tabs = computed(() => allTabs.filter(tab => authStore.isAdmin || (tab.permission && authStore.can(tab.permission))))
 
 const activeTab = computed<PlaybackTab>(() => {
   const tab = route.query.tab
-  if (tab === 'history') return 'history'
-  if (tab === 'profiles') return 'profiles'
-  return 'sessions'
+  return typeof tab === 'string' && isPlaybackTab(tab) ? tab : tabs.value[0]?.key
 })
 
 const activeComponent = computed(() => (
@@ -32,7 +33,7 @@ const activeComponent = computed(() => (
 
 // EmberSegmentTabs 的 change 事件按 string 发出；这里收窄回已知 tab 集合，非法值直接忽略。
 const isPlaybackTab = (value: string): value is PlaybackTab => {
-  return tabs.some((tab) => tab.key === value)
+  return tabs.value.some((tab) => tab.key === value)
 }
 
 const setTab = async (tab: string) => {
@@ -49,11 +50,11 @@ const setTab = async (tab: string) => {
 watch(
   () => route.query.tab,
   async (tab) => {
-    if (tab === undefined || tab === 'profiles' || tab === 'history' || tab === 'sessions') return
+    if (tab === undefined || (typeof tab === 'string' && isPlaybackTab(tab))) return
     await router.replace({
       query: {
         ...route.query,
-        tab: 'sessions'
+        tab: tabs.value[0]?.key
       }
     })
   },
@@ -74,6 +75,6 @@ watch(
       </template>
     </EmberPageHeaderCard>
 
-    <component :is="activeComponent" embedded />
+    <component v-if="tabs.length" :is="activeComponent" embedded />
   </div>
 </template>

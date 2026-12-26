@@ -60,6 +60,17 @@ describe('request interceptors — DI-driven behavior', () => {
     })
   })
 
+  it('仅功能失权刷新权限，受保护目标的 403 不清理会话', async () => {
+    const onPermissionDenied = vi.fn()
+    setupRequestInterceptors({ getToken: getTokenMock, onUnauthorized: onUnauthorizedMock, onPermissionDenied })
+    for (const code of ['target_protected', 'permission_denied']) {
+      const adapter: AxiosAdapter = async config => { throw { response: { status: 403, data: { code } }, config } }
+      await expect(request({ url: '/admin/users', adapter })).rejects.toBeDefined()
+      expect(onPermissionDenied).toHaveBeenCalledTimes(code === 'permission_denied' ? 1 : 0)
+    }
+    expect(onUnauthorizedMock).not.toHaveBeenCalled()
+  })
+
   it('request interceptor reads token via getToken and attaches Bearer header', async () => {
     getTokenMock.mockImplementation(() => 'tok-xyz')
     const seenHeaders: Record<string, string> = {}

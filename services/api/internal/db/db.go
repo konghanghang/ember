@@ -100,6 +100,7 @@ func VerifySchema() error {
 		model interface{}
 	}{
 		{"users", &models.User{}},
+		{"admin_operation_logs", &models.AdminOperationLog{}},
 		{"user_entitlements", &models.UserEntitlement{}},
 		{"entitlement_events", &models.EntitlementEvent{}},
 		{"watch_retention_checks", &models.WatchRetentionCheck{}},
@@ -208,6 +209,8 @@ type schemaFingerprintIndex struct {
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"在已有表上 ADD COLUMN"
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
+	{"users", "is_operator", "20261226_01_operator_permissions"},
+	{"admin_operation_logs", "trace_id", "20261226_01_operator_permissions"},
 	{"media_gaps", "category", "20261224_01_media_gap_classification"},
 	{"plan_groups", "p115_playback_account_id", "20261213_01_p115_admin_playback_accounts"},
 	{"email_verifications", "failed_attempts", "20261203_01_email_verification_failed_attempts"},
@@ -275,6 +278,7 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"CREATE [UNIQUE] INDEX"
 // 的代表性索引追加到这里；尤其是带业务约束（partial unique / 复合唯一）的索引必须列入。
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
+	{"admin_operation_logs", "idx_admin_operation_logs_created", "20261226_01_operator_permissions"},
 	{"plan_groups", "idx_plan_groups_p115_playback_account", "20261213_01_p115_admin_playback_accounts"},
 	{"p115_accounts", "uq_p115_accounts_enabled_shared_source", "20261213_01_p115_admin_playback_accounts"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_user_id", "20261213_02_playback_transfer_task_user"},

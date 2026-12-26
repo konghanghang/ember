@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import UserEntitlementsPanel from '@/components/billing/UserEntitlementsPanel.vue'
 import { computed, h, onMounted, ref } from 'vue'
+import { useAuthStore } from '@/store/auth'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { MessageBoxInputData } from 'element-plus'
@@ -42,6 +43,8 @@ import {
   getUsers,
   previewPlanGroupMediaLibrarySync,
   resetUserPassword,
+  retryAdminUserPolicySync,
+  setUserOperator,
   syncAdminUserMediaLibraryPreferences,
   toggleUserStatus,
   updateAdminUser,
@@ -61,6 +64,11 @@ import type {
 
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const router = useRouter()
+const auth = useAuthStore()
+const canManage = (row: UserInfo, permission: string) =>
+  auth.isAdmin || (auth.can(permission) && row.role === 'user' && !row.isOperator && row.id !== auth.currentUserId)
+const roleLabel = (row: UserInfo) => row.role === 'admin' ? '超级管理员' : row.isOperator ? '运营管理员' : '普通用户'
+const hasEmby = (row: UserInfo) => row.embyBound ?? Boolean(row.embyId)
 
 const tableData = ref<UserInfo[]>([])
 const planGroups = ref<ManagedPlanGroup[]>([])
@@ -83,6 +91,7 @@ const queryParams = ref<UserListQuery>({
   page: 1,
   pageSize: 10,
   search: '',
+  role: '',
   expiresAfter: undefined,
   embyStatus: '',
   planGroup: '',
@@ -98,6 +107,7 @@ const createForm = ref({
   expiresAt: null as Date | null
 })
 
+const editStatusReason = ref('')
 const editForm = ref({
   id: '',
   email: '',
@@ -180,6 +190,7 @@ const handleFilterChange = () => {
 // 清空所有列表条件，包含独立的当前分组和有效持有权益组。
 const handleResetFilters = () => {
   queryParams.value.search = ''
+  queryParams.value.role = ''
   queryParams.value.expiresAfter = undefined
   queryParams.value.embyStatus = ''
   queryParams.value.planGroup = ''
@@ -354,6 +365,7 @@ const editingAdmin = ref(false)
 /** 打开用户资料表单；普通用户按业务时区回填期限，管理员只编辑资料和分组。 */
 const handleOpenEdit = async (row: UserInfo) => {
   const version = ++editLoadVersion
+  editStatusReason.value = ''
   editExpiryReady.value = false
   editExpiryLoading.value = false
   editBusinessTimezone.value = ''
@@ -410,7 +422,12 @@ const handleUpdateUser = async () => {
     payload.email = email
   }
   if (editForm.value.isActive !== editOriginal.value.isActive) {
+    if (!editStatusReason.value.trim()) {
+      ElMessage.warning('请填写账号状态变更原因')
+      return
+    }
     payload.isActive = editForm.value.isActive
+    payload.reason = editStatusReason.value.trim()
   }
 
   if (editForm.value.planGroup !== editOriginal.value.planGroup) {
@@ -467,13 +484,58 @@ const handleUpdateUser = async () => {
 }
 
 // 状态接口是取反语义，同一用户的请求未完成时再次触发会把状态翻回去。
+async function handleOperator(row: UserInfo) {
+  if (!auth.isAdmin || row.role !== 'user') return
+  const appoint = !row.isOperator
+  const title = appoint ? '设为运营管理员' : '撤销运营管理员'
+  const telegram = !row.telegramId ? '未绑定 Telegram。'
+    : appoint ? '已绑定 Telegram，将同步开通 Bot 运营权限。' : '已绑定 Telegram，Bot 运营权限将同步撤销。'
+  const independent = row.hasIndependentApproval ? '原有独立审批权限仍然有效。' : ''
+  try {
+    await ElMessageBox.confirm(
+      `${appoint ? '确认任命' : '确认撤销'} ${row.username} 的运营管理权限？会员权益不变。${telegram}${independent}`,
+      title,
+      { type: 'warning', confirmButtonText: appoint ? '确认任命' : '确认撤销', cancelButtonText: '取消' }
+    )
+    await setUserOperator(row.id, appoint)
+    ElMessage.success(appoint ? '已任命运营管理员' : '已撤销运营管理员')
+    await fetchData()
+  } catch {
+    // 取消无副作用，接口错误由拦截器提示。
+  }
+}
+
+async function handleRetrySync(row: UserInfo) {
+  if (row.policySyncStatus !== 'failed' || !canManage(row, 'user.syncRetry')) return
+  try {
+    await retryAdminUserPolicySync(row.id)
+    ElMessage.success('已提交重试')
+    await fetchData()
+  } catch {
+    // 接口错误由拦截器提示。
+  }
+}
+
+async function requestReason(row: UserInfo, action: string) {
+  const result = await ElMessageBox.prompt(`${row.username} · 请填写操作原因`, action, {
+    confirmButtonText: '确认',
+    cancelButtonText: '取消',
+    type: 'warning',
+    inputPattern: /\S/,
+    inputErrorMessage: '请填写操作原因'
+  }) as MessageBoxInputData
+  return result.value?.trim()
+}
+
 const togglingUserIDs = new Set<string>()
 
 const handleToggle = async (row: UserInfo) => {
-  if (togglingUserIDs.has(row.id)) return
+  if (!canManage(row, 'user.toggle') || togglingUserIDs.has(row.id)) return
   togglingUserIDs.add(row.id)
   try {
-    await toggleUserStatus(row.id)
+    const reason = await requestReason(row, row.isActive ? '禁用账号' : '启用账号')
+    if (!reason) return
+    await toggleUserStatus(row.id, reason)
     ElMessage.success(row.isActive ? '已禁用' : '已启用')
     await fetchData()
   } catch {
@@ -677,18 +739,12 @@ const handleViewPolicySyncBatch = (row: UserInfo) => {
 }
 
 const handleToggleEmbyAccess = async (row: UserInfo) => {
+  if (!canManage(row, 'user.embyAccess')) return
   const nextDisabled = !row.embyAccessDisabled
   try {
-    await ElMessageBox.confirm(
-      nextDisabled ? `确认禁用 ${row.username} 的 Emby 访问吗？` : `确认恢复 ${row.username} 的 Emby 访问吗？`,
-      nextDisabled ? '禁用 Emby 访问' : '恢复 Emby 访问',
-      {
-        confirmButtonText: nextDisabled ? '禁用' : '恢复',
-        cancelButtonText: '取消',
-        type: 'warning'
-      }
-    )
-    await updateAdminUserEmbyAccess(row.id, nextDisabled)
+    const reason = await requestReason(row, nextDisabled ? '禁用 Emby 访问' : '恢复 Emby 访问')
+    if (!reason) return
+    await updateAdminUserEmbyAccess(row.id, nextDisabled, reason)
     ElMessage.success(nextDisabled ? 'Emby 访问已禁用' : 'Emby 访问已恢复')
     await fetchData()
   } catch (error) {
@@ -750,7 +806,7 @@ const getEmberStatus = (row: UserInfo) => {
 }
 
 const getEmbyStatus = (row: UserInfo) => {
-  if (!row.embyId) {
+  if (!hasEmby(row)) {
     return {
       text: '未关联',
       dotClass: 'bg-gray-400',
@@ -829,7 +885,7 @@ const entitlementUser = ref<UserInfo | null>(null)
       <template #titleSuffix>
         <span class="rounded-full bg-gray-100 px-2 py-1 text-xs font-normal text-gray-500">共 {{ total }} 个用户</span>
       </template>
-      <template #actions>
+      <template v-if="auth.isAdmin" #actions>
         <div class="flex flex-wrap items-center justify-end gap-3">
           <button
             @click="handleSyncHistoryLibraries"
@@ -851,17 +907,24 @@ const entitlementUser = ref<UserInfo | null>(null)
 
       <EmberFilterPanel
         wrapper-class="flex flex-col gap-3"
-        content-class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5"
+        content-class="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-6"
         actions-class="flex items-center justify-end gap-2 self-end"
       >
         <EmberSearchInput
           v-model="queryParams.search"
           label="关键词"
-          aria-label="搜索用户名或邮箱"
-          placeholder="输入用户名或邮箱"
+          :aria-label="auth.isAdmin ? '搜索用户名或邮箱' : '搜索用户名'"
+          :placeholder="auth.isAdmin ? '输入用户名或邮箱' : '输入用户名'"
           :icon="Search"
           @enter="handleSearch"
         />
+
+        <EmberSelectField v-model="queryParams.role" label="角色" placeholder="全部角色" @change="handleFilterChange">
+          <el-option label="全部角色" value="" />
+          <el-option label="超级管理员" value="admin" />
+          <el-option label="运营管理员" value="operator" />
+          <el-option label="普通用户" value="user" />
+        </EmberSelectField>
 
         <EmberSelectField
           v-model="queryParams.embyStatus"
@@ -950,8 +1013,16 @@ const entitlementUser = ref<UserInfo | null>(null)
           </template>
         </el-table-column>
 
+        <el-table-column label="角色" width="124">
+          <template #default="{ row }">
+            <el-tag :type="row.role === 'admin' ? 'danger' : row.isOperator ? 'warning' : 'info'" size="small" round>
+              {{ roleLabel(row) }}
+            </el-tag>
+          </template>
+        </el-table-column>
+
         <!-- Emby ID -->
-        <el-table-column prop="embyId" label="Emby ID" min-width="120" show-overflow-tooltip>
+        <el-table-column v-if="auth.isAdmin" prop="embyId" label="Emby ID" min-width="120" show-overflow-tooltip>
           <template #default="{ row }">
             <span v-if="row.embyId" class="font-mono text-gray-600 bg-gray-50 px-2 py-1 rounded text-xs">{{ row.embyId }}</span>
             <span v-else class="text-xs text-gray-400">-</span>
@@ -1041,11 +1112,11 @@ const entitlementUser = ref<UserInfo | null>(null)
           <template #default="{ row }">
             <div class="flex items-center justify-end gap-2 whitespace-nowrap">
               <button
-                v-if="row.role === 'user'"
+                v-if="row.role === 'user' || auth.isOperator"
                 class="inline-flex h-9 shrink-0 items-center justify-center rounded-lg px-2 text-sm text-ember transition-colors hover:bg-ember/10 cursor-pointer"
                 @click="entitlementUser = row"
-              >权益</button>
-              <el-tooltip content="编辑信息" placement="top">
+              >{{ auth.isOperator ? '详情' : '权益' }}</button>
+              <el-tooltip v-if="auth.isAdmin" content="编辑信息" placement="top">
                 <button 
                   @click="handleOpenEdit(row)"
                   aria-label="编辑信息"
@@ -1065,38 +1136,48 @@ const entitlementUser = ref<UserInfo | null>(null)
                 </button>
                 <template #dropdown>
                   <el-dropdown-menu class="w-52">
-                    <el-dropdown-item :icon="DataLine" @click="handleViewProfile(row)">用户画像</el-dropdown-item>
-                    <el-dropdown-item :icon="CreditCard" @click="handleViewPayments(row)">支付记录</el-dropdown-item>
-                    <el-dropdown-item :icon="Key" @click="handleResetPassword(row)">重置密码</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isAdmin" :icon="DataLine" @click="handleViewProfile(row)">用户画像</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.can('billing.payment.lookup')" :icon="CreditCard" @click="handleViewPayments(row)">支付记录</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isAdmin" :icon="Key" @click="handleResetPassword(row)">重置密码</el-dropdown-item>
                     <el-dropdown-item
-                      v-if="row.role === 'user' && row.embyId"
+                      v-if="auth.isAdmin && row.role === 'user' && row.embyId"
                       :icon="RefreshRight"
                       @click="handleApplyCurrentPolicySync(row)"
                     >
                       同步到 Emby
                     </el-dropdown-item>
                     <el-dropdown-item
-                      v-if="row.policySyncBatchStatus === 'failed' && row.policySyncBatchId"
+                      v-if="auth.isAdmin && row.policySyncBatchStatus === 'failed' && row.policySyncBatchId"
                       :icon="RefreshRight"
                       @click="handleViewPolicySyncBatch(row)"
                     >
                       查看同步批次
                     </el-dropdown-item>
-                    <el-dropdown-item :icon="RefreshRight" @click="handleSyncMediaLibraryPreferencesFromEmby(row)">从 Emby 读取当前偏好</el-dropdown-item>
-                    <el-dropdown-item :icon="RefreshRight" @click="handleClearMediaLibraryPreferences(row)">清除媒体库偏好</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isAdmin" :icon="RefreshRight" @click="handleSyncMediaLibraryPreferencesFromEmby(row)">从 Emby 读取当前偏好</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isAdmin" :icon="RefreshRight" @click="handleClearMediaLibraryPreferences(row)">清除媒体库偏好</el-dropdown-item>
                     <el-dropdown-item
+                      v-if="row.policySyncStatus === 'failed' && canManage(row, 'user.syncRetry')"
+                      :icon="RefreshRight"
+                      @click="handleRetrySync(row)"
+                    >重试失败同步</el-dropdown-item>
+                    <el-dropdown-item
+                      v-if="canManage(row, 'user.embyAccess') && (auth.isAdmin || hasEmby(row))"
                       :icon="row.embyAccessDisabled ? Unlock : Lock"
                       @click="handleToggleEmbyAccess(row)"
                     >
                       {{ row.embyAccessDisabled ? '恢复 Emby 访问' : '禁用 Emby 访问' }}
                     </el-dropdown-item>
                     <el-dropdown-item
+                      v-if="canManage(row, 'user.toggle')"
                       :icon="row.isActive ? Lock : Unlock"
                       @click="handleToggle(row)"
                     >
                       {{ row.isActive ? '禁用账号' : '启用账号' }}
                     </el-dropdown-item>
-                    <el-dropdown-item :icon="Delete" class="text-red-500" divided @click="handleDelete(row)">删除用户</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isAdmin && row.role === 'user'" divided @click="handleOperator(row)">
+                      {{ row.isOperator ? '撤销运营管理员' : '设为运营管理员' }}
+                    </el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isAdmin" :icon="Delete" class="text-red-500" divided @click="handleDelete(row)">删除用户</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
@@ -1403,6 +1484,7 @@ const entitlementUser = ref<UserInfo | null>(null)
                 <span class="block text-sm font-medium text-gray-700">{{ editForm.isActive ? '正常启用' : '已禁用' }}</span>
                 <el-switch v-model="editForm.isActive" />
               </div>
+              <el-input v-if="editForm.isActive !== editOriginal.isActive" v-model="editStatusReason" placeholder="填写账号状态变更原因" />
               <p class="text-xs text-gray-500">关闭后该用户将无法继续登录和使用服务。</p>
             </div>
           </el-form-item>
@@ -1430,7 +1512,16 @@ const entitlementUser = ref<UserInfo | null>(null)
       </template>
     </EmberFormDialog>
   </div>
-  <EmberFormDialog :model-value="!!entitlementUser" title="管理用户权益" width="680px" @update:model-value="value => { if (!value) entitlementUser = null }">
-    <UserEntitlementsPanel v-if="entitlementUser" :user-id="entitlementUser.id" :groups="planGroups" :current-group="entitlementUser.planGroup || undefined" @changed="fetchData" @close="entitlementUser = null" />
+  <EmberFormDialog :model-value="!!entitlementUser" :title="auth.isAdmin ? '管理用户权益' : '用户详情'" width="680px" @update:model-value="value => { if (!value) entitlementUser = null }">
+    <dl v-if="auth.isOperator && entitlementUser" class="mb-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 break-all text-sm">
+      <dt>用户名</dt><dd>{{ entitlementUser.username }} · {{ roleLabel(entitlementUser) }}</dd>
+      <dt>邮箱</dt><dd>{{ entitlementUser.email || '—' }}</dd>
+      <dt>Telegram</dt><dd>{{ entitlementUser.telegramIdMasked || '—' }}</dd>
+      <dt>Ember 状态</dt><dd>{{ getEmberStatus(entitlementUser).text }}</dd>
+      <dt>Emby 状态</dt><dd>{{ getEmbyStatus(entitlementUser).text }}</dd>
+      <dt>套餐组</dt><dd>{{ getPlanGroupDisplay(entitlementUser) }}</dd>
+      <dt>到期时间</dt><dd>{{ formatDate(entitlementUser.expiresAt) }}</dd>
+    </dl>
+    <UserEntitlementsPanel v-if="entitlementUser?.role === 'user'" :readonly="!auth.isAdmin" :user-id="entitlementUser.id" :groups="planGroups" :current-group="entitlementUser.planGroup || undefined" @changed="fetchData" @close="entitlementUser = null" />
   </EmberFormDialog>
 </template>

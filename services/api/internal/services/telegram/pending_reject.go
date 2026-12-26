@@ -9,6 +9,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 )
 
@@ -16,6 +17,16 @@ const pendingRejectTTL = 5 * time.Minute
 
 // EnqueuePendingReject 创建一条待确认拒绝记录
 func EnqueuePendingReject(ctx context.Context, chatID int64, adminUserID, subscriptionID string, messageID *int64, hasPhoto bool, originalText string) error {
+	// 入队前阻止本人创建拒绝上下文，完成时仍须在订阅事务内重验。
+	if actor, _ := permission.Operator(ctx); actor != "" {
+		var sub models.Subscription
+		if err := db.DB.WithContext(ctx).Select("user_id").Where("id = ?", subscriptionID).First(&sub).Error; err != nil {
+			return err
+		}
+		if actor == sub.UserID {
+			return permission.ErrProtectedTarget
+		}
+	}
 	now := time.Now().UTC()
 	record := &models.BotPendingRejectRequest{
 		ChatID:         chatID,

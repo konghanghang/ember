@@ -23,7 +23,9 @@ import (
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -828,6 +830,14 @@ func (s *SubscriptionService) GetAllSubscriptions(status *models.SubscriptionSta
 	}, nil
 }
 
+// 运营本人仍走会员求片流程，不能通过管理入口改变自己的订阅状态。
+func checkReviewTarget(ctx context.Context, ownerID string) error {
+	if actor, _ := permission.Operator(ctx); actor != "" && actor == ownerID {
+		return permission.ErrProtectedTarget
+	}
+	return nil
+}
+
 // ApproveSubscription 批准订阅。原子状态转移：UPDATE WHERE status='PENDING'，
 // RowsAffected=0 视为状态冲突（可能被并发审批 / webhook 抢先收口）→ ErrSubscriptionStateConflict。
 //
@@ -838,6 +848,9 @@ func (s *SubscriptionService) ApproveSubscription(ctx context.Context, subscript
 	var subscription models.Subscription
 	if err := db.DB.Where("id = ?", subscriptionID).First(&subscription).Error; err != nil {
 		return ErrSubscriptionNotFound
+	}
+	if err := checkReviewTarget(ctx, subscription.UserID); err != nil {
+		return err
 	}
 	if subscription.Status != models.SubscriptionPending {
 		return ErrSubscriptionHandled
@@ -876,8 +889,11 @@ func (s *SubscriptionService) ApproveSubscription(ctx context.Context, subscript
 	subscriptionName := subscription.Name
 	tmdbID := subscription.TmdbID
 	season := subscription.Season
+	finish := audit.Async(ctx, "DispatchMoviePilot")
 	async.SafeGoCtx(ctx, "subscription.dispatchMoviePilot", func(ctx context.Context) {
-		s.dispatchMoviePilotAsync(ctx, subscriptionID, subscriptionType, subscriptionName, tmdbID, season)
+		ok := false
+		defer func() { finish(ok) }()
+		ok = s.dispatchMoviePilotAsync(ctx, subscriptionID, subscriptionType, subscriptionName, tmdbID, season)
 	})
 	async.SafeGoCtx(ctx, "subscription.notifyApproved", func(ctx context.Context) { s.notifyApproved(ctx, subscription) })
 	async.SafeGoCtx(ctx, "subscription.syncAdminApproved", func(ctx context.Context) { s.syncAdminNotifications(ctx, subscription) })
@@ -885,13 +901,13 @@ func (s *SubscriptionService) ApproveSubscription(ctx context.Context, subscript
 }
 
 // dispatchMoviePilotAsync 在事务外异步调用 MoviePilot；失败时写 mpError，状态保持 APPROVED。
-func (s *SubscriptionService) dispatchMoviePilotAsync(ctx context.Context, subscriptionID string, mediaType models.MediaType, name, tmdbID string, season int) {
+func (s *SubscriptionService) dispatchMoviePilotAsync(ctx context.Context, subscriptionID string, mediaType models.MediaType, name, tmdbID string, season int) bool {
 	if !s.moviepilot.IsConfigured() {
 		errMsg := "MoviePilot 未配置"
 		logging.InfoCtx(ctx, "[Subscription] 跳过 MoviePilot：未配置 subscriptionId=%s type=%s tmdbId=%s season=%d",
 			subscriptionID, mediaType, tmdbID, season)
 		s.persistMpError(ctx, subscriptionID, &errMsg)
-		return
+		return false
 	}
 
 	mpType := "movie"
@@ -908,10 +924,11 @@ func (s *SubscriptionService) dispatchMoviePilotAsync(ctx context.Context, subsc
 		logging.InfoCtx(ctx, "[Subscription] MoviePilot 调用失败 subscriptionId=%s type=%s tmdbId=%s season=%d err=%v",
 			subscriptionID, mediaType, tmdbID, season, err)
 		s.persistMpError(ctx, subscriptionID, &errMsg)
-		return
+		return false
 	}
 
 	s.persistMpError(ctx, subscriptionID, nil)
+	return true
 }
 
 func (s *SubscriptionService) persistMpError(ctx context.Context, subscriptionID string, mpError *string) {
@@ -931,6 +948,9 @@ func (s *SubscriptionService) RejectSubscription(ctx context.Context, subscripti
 	var subscription models.Subscription
 	if err := db.DB.Where("id = ?", subscriptionID).First(&subscription).Error; err != nil {
 		return ErrSubscriptionNotFound
+	}
+	if err := checkReviewTarget(ctx, subscription.UserID); err != nil {
+		return err
 	}
 	if subscription.Status != models.SubscriptionPending {
 		return ErrSubscriptionHandled
@@ -971,6 +991,9 @@ func (s *SubscriptionService) RedispatchSubscription(ctx context.Context, subscr
 	if err := db.DB.Where("id = ?", subscriptionID).First(&subscription).Error; err != nil {
 		return ErrSubscriptionNotFound
 	}
+	if err := checkReviewTarget(ctx, subscription.UserID); err != nil {
+		return err
+	}
 	if subscription.Status != models.SubscriptionApproved || subscription.MpError == nil || strings.TrimSpace(*subscription.MpError) == "" {
 		return ErrSubscriptionRedispatchSafe
 	}
@@ -1006,11 +1029,31 @@ func (s *SubscriptionService) RedispatchSubscription(ctx context.Context, subscr
 
 // ManualSearchSubscription 按订阅 TMDB ID 搜索 MoviePilot 手动补偿候选。
 func (s *SubscriptionService) ManualSearchSubscription(ctx context.Context, subscriptionID string, req ManualSearchRequest) (*ManualSearchResult, error) {
-	subscription, season, err := s.prepareManualSubscription(subscriptionID, req.Season, true)
+	subscription, season, err := s.prepareManualSubscription(ctx, subscriptionID, req.Season, true)
 	if err != nil {
 		return nil, err
 	}
 
+	searchResp, err := s.searchCandidates(ctx, subscription, season)
+	if err != nil {
+		return nil, err
+	}
+	if actor, _ := permission.Operator(ctx); actor != "" {
+		for i := range searchResp.Candidates {
+			searchResp.Candidates[i].Payload = nil
+		}
+		subscription.MpError = nil
+	}
+	return &ManualSearchResult{
+		Subscription: subscription,
+		Source:       "MoviePilot",
+		Query:        searchResp.Query,
+		MatchMode:    searchResp.MatchMode,
+		Candidates:   searchResp.Candidates,
+	}, nil
+}
+
+func (s *SubscriptionService) searchCandidates(ctx context.Context, subscription models.Subscription, season int) (*moviepilotint.SearchMediaResponse, error) {
 	mediaType := "movie"
 	if subscription.Type == models.MediaTV {
 		mediaType = "tv"
@@ -1031,24 +1074,40 @@ func (s *SubscriptionService) ManualSearchSubscription(ctx context.Context, subs
 
 	logging.InfoCtx(ctx, "[Subscription] 手动补下载搜索完成 subscriptionId=%s tmdbId=%s season=%d candidates=%d",
 		subscription.ID, subscription.TmdbID, season, len(searchResp.Candidates))
-	return &ManualSearchResult{
-		Subscription: subscription,
-		Source:       "MoviePilot",
-		Query:        searchResp.Query,
-		MatchMode:    searchResp.MatchMode,
-		Candidates:   searchResp.Candidates,
-	}, nil
+	return searchResp, nil
+}
+
+// 运营只提交候选 ID。重新查询同一订阅，避免泄露站点凭证或使用客户端伪造的下载参数。
+func (s *SubscriptionService) operatorCandidate(ctx context.Context, sub models.Subscription, season int, candidate *moviepilotint.SearchCandidate) (map[string]any, error) {
+	if candidate == nil || candidate.ID == "" {
+		return nil, ErrSubscriptionManualCandidate
+	}
+	resp, err := s.searchCandidates(ctx, sub, season)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range resp.Candidates {
+		if item.ID == candidate.ID {
+			return item.Payload, nil
+		}
+	}
+	return nil, ErrSubscriptionManualCandidate
 }
 
 // ManualDispatchSubscription 将管理员选定的候选资源直接下发给 MoviePilot 下载。
 func (s *SubscriptionService) ManualDispatchSubscription(ctx context.Context, subscriptionID string, req ManualDispatchRequest) (*ManualDispatchResult, error) {
-	subscription, season, err := s.prepareManualSubscription(subscriptionID, req.Season, true)
+	subscription, season, err := s.prepareManualSubscription(ctx, subscriptionID, req.Season, true)
 	if err != nil {
 		return nil, err
 	}
 
 	payload := req.CandidatePayload
-	if len(payload) == 0 && req.Candidate != nil {
+	if actor, _ := permission.Operator(ctx); actor != "" {
+		payload, err = s.operatorCandidate(ctx, subscription, season, req.Candidate)
+		if err != nil {
+			return nil, err
+		}
+	} else if len(payload) == 0 && req.Candidate != nil {
 		payload = req.Candidate.Payload
 	}
 	if len(payload) == 0 {
@@ -1093,7 +1152,7 @@ func (s *SubscriptionService) ManualDispatchSubscription(ctx context.Context, su
 	}, nil
 }
 
-func (s *SubscriptionService) prepareManualSubscription(subscriptionID string, requestedSeason *int, requireTVSeason bool) (models.Subscription, int, error) {
+func (s *SubscriptionService) prepareManualSubscription(ctx context.Context, subscriptionID string, requestedSeason *int, requireTVSeason bool) (models.Subscription, int, error) {
 	subscription, err := fetchSubscriptionByID(subscriptionID)
 	if err != nil {
 		// 区分"记录不存在（404）"与"DB 故障 / 超时（500）"：前者是合法的用户可见错误，
@@ -1102,6 +1161,9 @@ func (s *SubscriptionService) prepareManualSubscription(subscriptionID string, r
 			return subscription, 0, ErrSubscriptionNotFound
 		}
 		return subscription, 0, fmt.Errorf("查询订阅失败: %w", err)
+	}
+	if err := checkReviewTarget(ctx, subscription.UserID); err != nil {
+		return subscription, 0, err
 	}
 	if subscription.Status != models.SubscriptionApproved {
 		return subscription, 0, ErrSubscriptionNotApproved
@@ -1134,6 +1196,9 @@ func (s *SubscriptionService) MarkSubscriptionIngestedAsAdmin(ctx context.Contex
 			return ErrSubscriptionNotFound
 		}
 		return fmt.Errorf("查询订阅失败: %w", err)
+	}
+	if err := checkReviewTarget(ctx, subscription.UserID); err != nil {
+		return err
 	}
 	if subscription.Status != models.SubscriptionApproved {
 		return ErrSubscriptionNotApproved

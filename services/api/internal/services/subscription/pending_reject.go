@@ -10,6 +10,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -55,6 +56,7 @@ func (s *SubscriptionService) CompletePendingReject(ctx context.Context, pending
 			return fmt.Errorf("查询拒绝待确认记录失败: %w", err)
 		}
 
+		audit.Target(ctx, "subscriptions", pending.SubscriptionID, "")
 		var subscription models.Subscription
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where(`"id" = ?`, pending.SubscriptionID).
@@ -65,6 +67,9 @@ func (s *SubscriptionService) CompletePendingReject(ctx context.Context, pending
 			return fmt.Errorf("查询订阅失败: %w", err)
 		}
 
+		if err := checkReviewTarget(ctx, subscription.UserID); err != nil {
+			return err
+		}
 		now := subscriptionNow()
 		if !pending.ExpiresAt.After(now) {
 			return ErrPendingRejectNotFound

@@ -11,9 +11,11 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"github.com/oklog/ulid/v2"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -23,6 +25,7 @@ const embyAdminPolicyProtectionText = "There must be at least one user in the sy
 
 // AdminUpdateUserRequest 管理员更新用户请求
 type AdminUpdateUserRequest struct {
+	Reason         string  `json:"reason"`
 	ExtendDays     *int    `json:"extendDays" binding:"omitempty,min=1"`
 	OperationID    string  `json:"operationId" binding:"omitempty,max=64"`
 	Email          *string `json:"email"`
@@ -34,6 +37,8 @@ type AdminUpdateUserRequest struct {
 
 // GetUsersRequest 获取用户列表请求
 type GetUsersRequest struct {
+	Role             string `form:"role" binding:"omitempty,oneof=admin user operator"`
+	OperatorView     bool   `form:"-"`
 	Page             int    `form:"page" binding:"omitempty,min=1"`
 	PageSize         int    `form:"pageSize" binding:"omitempty,min=1"`
 	Search           string `form:"search"`
@@ -164,7 +169,16 @@ func (s *UserService) GetUsers(req *GetUsersRequest) (*GetUsersResponse, error) 
 	}
 
 	query := db.DB.Model(&models.User{})
-	if req.Search != "" {
+	if req.Role != "" {
+		if req.Role == "admin" {
+			query = query.Where("users.role = ?", "admin")
+		} else {
+			query = query.Where("users.role = ? AND users.is_operator = ?", "user", req.Role == "operator")
+		}
+	}
+	if req.Search != "" && req.OperatorView {
+		query = query.Where("username LIKE ?", "%"+req.Search+"%")
+	} else if req.Search != "" {
 		query = query.Where("username LIKE ? OR email LIKE ?", "%"+req.Search+"%", "%"+req.Search+"%")
 	}
 	if req.IsActive != nil {
@@ -334,6 +348,8 @@ func (s *UserService) UpdateUserByAdminWithContext(ctx context.Context, userID s
 	}
 
 	if req.IsActive != nil {
+		audit.Target(ctx, "users", user.ID, user.Username)
+		audit.Change(ctx, req.Reason, user.IsActive, *req.IsActive)
 		user.IsActive = *req.IsActive
 	}
 
@@ -543,11 +559,39 @@ func (s *UserService) ToggleUserStatus(userID string) (*UserView, error) {
 // ToggleUserStatusWithContext revokes all historical mappings before both
 // disable and restore transitions so an old Token can never revive on restore.
 func (s *UserService) ToggleUserStatusWithContext(ctx context.Context, userID, operatorID string) (*UserView, error) {
-	user, err := s.findUserByID(userID)
-	if err != nil {
-		return nil, normalizeUserLookupError(err)
+	actor, reasonText := permission.Operator(ctx)
+	if actor != "" {
+		if reasonText == "" {
+			return nil, permission.ErrReasonRequired
+		}
+		err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			user, err := permission.LockTarget(ctx, tx, userID)
+			if err != nil {
+				return normalizeUserLookupError(err)
+			}
+			return s.toggleActive(ctx, user, operatorID, func(id string, active bool) error {
+				return tx.Model(&models.User{}).Where("id = ?", id).Update("is_active", active).Error
+			})
+		})
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		user, err := s.findUserByID(userID)
+		if err != nil {
+			return nil, normalizeUserLookupError(err)
+		}
+		if err := s.toggleActive(ctx, user, operatorID, s.updateUserActive); err != nil {
+			return nil, err
+		}
 	}
+	return s.getUserViewByID(userID)
+}
 
+func (s *UserService) toggleActive(ctx context.Context, user *models.User, operatorID string, update func(string, bool) error) error {
+	_, reasonText := permission.Operator(ctx)
+	audit.Target(ctx, "users", user.ID, user.Username)
+	audit.Change(ctx, reasonText, user.IsActive, !user.IsActive)
 	user.IsActive = !user.IsActive
 	reason := embytokenpkg.RevokeReasonUserDisabled
 	if user.IsActive {
@@ -555,15 +599,11 @@ func (s *UserService) ToggleUserStatusWithContext(ctx context.Context, userID, o
 	}
 	count, err := s.revokeUserTokens(ctx, user.ID, reason, operatorID)
 	if err != nil {
-		return nil, ErrUserTokenRevocation
+		return ErrUserTokenRevocation
 	}
 	logging.InfoCtx(ctx, "[User] 用户状态变更前已撤销登录 userID=%s targetActive=%t reason=%s count=%d",
 		user.ID, user.IsActive, reason, count)
-	if err := s.updateUserActive(user.ID, user.IsActive); err != nil {
-		return nil, err
-	}
-
-	return s.getUserViewByID(userID)
+	return update(user.ID, user.IsActive)
 }
 
 // adminUpdateChangesEmbyPolicy 判断管理员编辑请求是否修改了 Emby Policy 直接依赖的本地字段。

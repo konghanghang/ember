@@ -12,7 +12,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	authpkg "github.com/konghang/ember/backend/internal/services/auth"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	telegrampkg "github.com/konghang/ember/backend/internal/services/telegram"
@@ -366,12 +368,17 @@ type botPollingLockRequest struct {
 // EnqueuePendingReject Internal API: 入队一条拒绝待确认记录
 func (h *TelegramHandler) EnqueuePendingReject(c *gin.Context) {
 	var req pendingRejectEnqueueRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
 
+	audit.Target(c.Request.Context(), "subscriptions", req.SubscriptionID, "")
 	if err := telegrampkg.EnqueuePendingReject(c.Request.Context(), req.ChatID, req.AdminUserID, req.SubscriptionID, req.MessageID, req.HasPhoto, req.OriginalText); err != nil {
+		if errors.Is(err, permission.ErrProtectedTarget) {
+			protectedTarget(c)
+			return
+		}
 		httpx.InternalError(c, err)
 		return
 	}
@@ -382,7 +389,7 @@ func (h *TelegramHandler) EnqueuePendingReject(c *gin.Context) {
 // PopPendingReject Internal API: 弹出并删除最新未过期的拒绝待确认记录
 func (h *TelegramHandler) PopPendingReject(c *gin.Context) {
 	var req pendingRejectPopRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
@@ -412,7 +419,7 @@ func (h *TelegramHandler) PopPendingReject(c *gin.Context) {
 // PeekPendingReject Internal API: 非破坏性读取最新未过期的拒绝待确认记录
 func (h *TelegramHandler) PeekPendingReject(c *gin.Context) {
 	var req pendingRejectPopRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}

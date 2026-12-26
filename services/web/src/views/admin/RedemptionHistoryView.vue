@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { onMounted, ref } from 'vue'
 import { Search, Ticket, UserFilled, RefreshRight, Clock } from '@element-plus/icons-vue'
 import { getAllRedemptions } from '@/api/admin'
@@ -9,6 +10,7 @@ import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.v
 import { formatDateOnly, formatTimeOnly } from '@/utils/date'
 import type { Redemption } from '@/types/api'
 
+const authStore = useAuthStore()
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
 const tableData = ref<Redemption[]>([])
@@ -26,6 +28,12 @@ let listRequestToken = 0
 
 const fetchData = async () => {
   const requestToken = ++listRequestToken
+  if (!authStore.isAdmin && !queryParams.value.username.trim()) {
+    loading.value = false
+    tableData.value = []
+    total.value = 0
+    return
+  }
   loading.value = true
   try {
     const params: { page: number; pageSize: number; username?: string; code?: string } = {
@@ -35,7 +43,7 @@ const fetchData = async () => {
     if (queryParams.value.username) {
       params.username = queryParams.value.username.trim()
     }
-    if (queryParams.value.code) {
+    if (authStore.isAdmin && queryParams.value.code) {
       params.code = queryParams.value.code.trim()
     }
 
@@ -103,12 +111,13 @@ onMounted(() => {
           inputmode="text"
           autocomplete="off"
           aria-label="按用户名筛选"
-          placeholder="输入登录用户名筛选"
+          :placeholder="authStore.isAdmin ? '输入登录用户名筛选' : '输入完整用户名'"
           :icon="UserFilled"
           @enter="handleSearch"
         />
 
         <EmberSearchInput
+          v-if="authStore.isAdmin"
           v-model="queryParams.code"
           label="兑换码"
           type="text"

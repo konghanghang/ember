@@ -134,6 +134,24 @@ describe('router auth guard', () => {
     expect(getProfileMock).not.toHaveBeenCalled()
   })
 
+  it('运营按个人资料授权进入管理页面，撤权后旧会话只能保留个人功能', async () => {
+    const auth = useAuthStore()
+    auth.setAuth('tok-operator')
+    getProfileMock.mockResolvedValue(buildUser({ isOperator: true, permissions: ['user.read'] }))
+    const router = buildTestRouter()
+    await router.push('/console/users')
+    expect(router.currentRoute.value.name).toBe('console-users')
+    expect(auth.isOperator && auth.isUser && !auth.isAdmin).toBe(true)
+    expect(auth.currentUserId).toBe('u1')
+    await router.push('/console/operation-logs')
+    expect(router.currentRoute.value.name).toBe('console-dashboard')
+    useUserStore().setProfile(buildUser())
+    await router.push('/console/users')
+    expect(router.currentRoute.value.name).toBe('console-dashboard')
+    expect(auth.can('user.read')).toBe(false)
+    expect(auth.token).toBe('tok-operator')
+  })
+
   it('blocks admin routes for a regular user after profile loading', async () => {
     getProfileMock.mockResolvedValue(buildUser({ role: 'user' }))
     const authStore = useAuthStore()

@@ -7,6 +7,9 @@ import { getAllPayments, getPlanGroups, getPlans } from '@/api/admin'
 import { resolvePayment } from '@/api/entitlements'
 import type { Payment } from '@/types/api'
 
+const viewer = vi.hoisted(() => ({ isAdmin: true, can: () => true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('@/api/admin', () => ({
   getAllPayments: vi.fn(),
   getPlanGroups: vi.fn(),
@@ -154,4 +157,22 @@ describe('PaymentsView', () => {
     expect(vm.tableData.map(item => item.id)).toEqual(['fresh'])
     expect(vm.loading).toBe(false)
   })
+})
+
+it('运营必须提供用户或订单才能查询，重置后不再请求流水', async () => {
+  viewer.isAdmin = false
+  vi.clearAllMocks()
+  const wrapper = shallowMount(PaymentsView, {
+    global: { stubs: ['el-option', 'el-icon', 'el-table-column', 'el-tag', 'el-pagination', 'el-select', 'el-form-item', 'el-input', 'el-form'] },
+  })
+  await flushPromises()
+  expect(getAllPayments).not.toHaveBeenCalled()
+  const vm = wrapper.vm as unknown as { queryParams: { orderId: string }; fetchData(): Promise<void>; handleReset(): Promise<void> }
+  vm.queryParams.orderId = ' order_1 '
+  await vm.fetchData()
+  expect(getAllPayments).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'order_1' }))
+  await vm.handleReset()
+  expect(getAllPayments).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+  viewer.isAdmin = true
 })

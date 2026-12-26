@@ -733,7 +733,7 @@ Telegram 账号绑定与 Bot 自助能力服务。
 
 **反账号枚举（handler 层）**：`VerifyBind` 命中绑定码无效、Telegram 已绑定或 Ember 用户已绑定时统一返回 400 + 中性绑定失败文案；`GetAccountInfo` / `RedeemByTelegram` / `ResetPassword` / `SubscribeByTelegram` 命中 `ErrTelegramNotBound` 时统一返回 400 + `请求参数错误`，不再透传 sentinel 字面值；攻击者无法借 `/bind`、`/redeem`、`/resetpw` 等命令枚举 Telegram↔Ember 的绑定关系。具体非枚举业务错误（兑换码无效、密码长度不够等）继续按各自 sentinel 返回。
 
-**订阅管理员消息同步**：订阅审批通知接收人来自设置项 `telegram_approval_admin_ids`，语义是显式 Telegram 审批人员 user_id 列表；为空时回退 `TELEGRAM_ADMIN_CHAT_ID`，不会从 Telegram 群管理员或 Ember 后台 `role=admin` 推导。Bot 对每个审批人员私聊发送待审批消息，返回 `adminTelegramId/chatId/messageId/hasPhoto/deliveryStatus`，API 写入 `subscription_admin_notifications`。Web 后台或 Telegram 任一端审批成功后，API 调 `POST /notify/subscription-admin-sync`，Bot 逐条编辑消息为最终结果并移除按钮；编辑失败只写回 `edit_failed/deleted`，不回滚订阅审批状态。
+**订阅管理员消息同步**：订阅审批通知接收人先读取设置项 `telegram_approval_admin_ids`，语义是显式 Telegram 审批人员 user_id 列表；为空时回退 `TELEGRAM_ADMIN_CHAT_ID`，再合并有效且已绑定的运营人员并去重，不从 Telegram 群管理员或 Ember 后台 `role=admin` 推导。Bot 对每个审批人员私聊发送待审批消息，返回 `adminTelegramId/chatId/messageId/hasPhoto/deliveryStatus`，API 写入 `subscription_admin_notifications`。Web 后台或 Telegram 任一端审批成功后，API 调 `POST /notify/subscription-admin-sync`，Bot 逐条编辑消息为最终结果并移除按钮；编辑失败只写回 `edit_failed/deleted`，不回滚订阅审批状态。
 
 **审批拒绝上下文持久化**：Bot 使用 `reject-request/peek` 非破坏读取同一 `chatId + adminUserId` 最近点击对应的未过期记录，再以固定 `pendingRequestId` 调用 `reject-request/complete`。API 在事务中锁上下文和订阅，只对 PENDING 转 REJECTED 的成功提交触发通知；重复提交返回订阅权威状态与原拒绝原因。上下文保留到原五分钟窗口结束再由既有任务清理，已完成的新记录不向旧记录回退；处理其他订阅需重新点击拒绝。旧 `pop` 仅用于 API 先升级、Bot 后升级的过渡，所有旧 Bot 退出且无需回滚后删除。搜索交互 `message_id` 仍保留为 10 分钟 TTL 的私聊会话态边界，只用于校验用户是否在操作最新一条搜索消息。
 
@@ -1033,7 +1033,7 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度
 - **JWT**：HS256，7 天有效期，Claims = {userID, username, role, pwdSig}
 - **Token 传递**：`Authorization: Bearer {token}`
 - **用户 / 统一认证路由中间件链**：`JWTAuth()` → `PasswordResetRequired()` → `UserOnly()`（如需用户角色）
-- **管理员路由中间件链**：`AdminCredentialAuth()` → `AdminOnly()`；其中 JWT 分支仍执行用户状态、角色、密码签名和密码重置闭环校验，Admin API Key 分支只校验 `external_api_key_hash`
+- **管理员路由中间件链**：`AdminCredentialAuth()` → `OperationAudit` → `AdminOnly()` 或逐路由 `RequirePermission`；其中 JWT 分支仍执行用户状态、角色、密码签名和密码重置闭环校验，Admin API Key 分支只校验 `external_api_key_hash`
 - **会话状态收口**：`PasswordResetRequired()`（`middleware/password_reset_required.go`）是 `JWTAuth` 之后每请求必经的数据库回查点，承担会话失效语义：
   - 账号被管理员停用（`is_active=false`）→ 401，旧 token 立即失效
   - JWT 内 `role` 与数据库实际 `role` 不一致（被升/降级）→ 401，强制重新登录换新 token；因此该中间件之后下游可信任 context `role`
@@ -1046,6 +1046,17 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度
 - **Context 变量**：`userID`, `username`, `role`, `pwdSig`, `claims`, `principal`, `authType`
 - **密码存储**：bcrypt（DefaultCost），所有用户统一存本地 hash
 - **后台密码重置**：管理员账号（包括已绑定 Emby 的管理员）只重置 Ember 本地密码并清除强制改密标记，不依赖 Emby 配置；普通用户要求 EmbyID，先同步远端密码再保存本地 hash。密码 hash 变化继续通过 pwdSig 使旧 JWT 失效
+
+#### 运营管理员与操作审计
+
+- 会员身份保持 `role=user`，`users.is_operator` 控制额外运营授权。普通登录、Telegram 登录与 `/profile` 返回 `isOperator`，授权人员同时取得 `permissions`。`validateJWTSessionState` 每次从数据库重读标志，撤销后原 JWT 只能继续个人业务。有效期和观影权益不决定管理权限。
+- 超级管理员本人登录后可通过 `PUT /api/v1/admin/users/:id/operator` 指定 `isOperator`。成功任免与审计同事务，不变更分组、额度或有效期。`GET /api/v1/admin/operation-logs` 支持操作人、动作、目标、结果及业务日期区间筛选。共享 API Key 无法访问这两个新接口。
+- `services/permission` 维护固定动作白名单，前端通过 Pinia、路由、导航、快捷搜索和页面控件消费。功能失权返回 403 和 `permission_denied`，刷新身份后退出无权页面。目标受保护只提示拒绝，401 仍按会话失效处理。
+- 运营查询不同角色时统一脱敏，支付、兑换及播放历史必须限定对象。账号管理仅允许操作普通用户，启停与 Emby 访问变更要求运营填写原因，允许解除其他人的人工限制，仍按权益计算访问权限。设备、群管及同步重试须校验实际关联对象。
+- 个人求片沿用会员额度。运营不得自审或借手动下发绕过审批。运营下发仅提交候选 ID，订阅按当前搜索结果重新核验，缺集按工单快照核验。运营只能查看已有媒体质量报告，缺集复查仅允许单条恢复。
+- `admin_operation_logs` 保存 Web、Bot 和 API Key 的管理写入及越权拒绝，不保存正常查询、个人自助和定时任务。审批与 MoviePilot 下发、本地访问状态与 Emby 策略同步分别记录结果。除任免外，审计失败写入排障日志，不重放已执行的外部操作。审计无手动删除和自动清理入口。
+- 上线先应用[运营权限迁移](../infrastructure/database/20261226_01_operator_permissions.sql)，同步升级 API、Web、Bot。旧 Bot 缺少实际审批人参数，不能与新 API 混用。撤权排查依次核对账号启停、运营标志、Telegram 绑定、独立审批授权及审计结果，参见 [Bot 管理合同](reference/bot-architecture-reference.md)。
+
 - **存量迁移**：`Password == ""` 时降级 Emby 认证，成功后自动补存本地 hash
 
 ---

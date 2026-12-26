@@ -760,7 +760,7 @@ def format_start_menu() -> str:
     )
 
 
-def format_help_message(is_admin: bool = False) -> str:
+def format_help_message(is_admin: bool = False, *, permissions: set[str] | None = None) -> str:
     """格式化私聊 /help 帮助文本；仅配置管理员可见管理员命令段。"""
     lines = [
         "📖 <b>Ember Bot 使用帮助</b>",
@@ -793,6 +793,13 @@ def format_help_message(is_admin: bool = False) -> str:
             "• <code>/refresh_menu</code> — 强制刷新当前群菜单（群聊）",
             "• <code>/refresh_menu_chat chatId userId</code> — 定向清理群成员旧菜单",
         ])
+    elif permissions and permissions.intersection({"user.read", "telegram.ban.manage"}):
+        lines.extend(["", "<b>运营命令</b>"])
+        if "user.read" in permissions:
+            info = "查询用户及管理 Emby 访问" if "user.embyAccess" in permissions else "查询用户"
+            lines.append(f"• <code>/user 用户名</code> — {info}（私聊）")
+        if "telegram.ban.manage" in permissions:
+            lines.append("• <code>/ban</code>、<code>/unban</code> — 封禁或解封群成员（群聊）")
     return "\n".join(lines)
 
 
@@ -1175,6 +1182,8 @@ def format_admin_user_detail(user: dict) -> str:
     username = escape(str(user.get("username") or "未知"))
     email = escape(str(user.get("email") or "未设置"))
     role = "管理员" if str(user.get("role") or "") == "admin" else "普通用户"
+    if user.get("isOperator"):
+        role = "运营管理员"
     active_text = "✅ 启用" if user.get("isActive") else "🚫 已禁用"
     emby_text = "🔒 已禁用" if user.get("embyAccessDisabled") else "✅ 正常"
     tg_text = "✅ 已绑定" if user.get("telegramBound") else "未绑定"

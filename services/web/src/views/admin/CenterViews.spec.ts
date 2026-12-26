@@ -6,6 +6,8 @@ import PaymentCenterView from './PaymentCenterView.vue'
 import PlaybackCenterView from './PlaybackCenterView.vue'
 import RedemptionCodesView from './RedemptionCodesView.vue'
 import RedemptionHistoryView from './RedemptionHistoryView.vue'
+import PlaybackHistoryView from './PlaybackHistoryView.vue'
+import { getAllRedemptions, getPlaybackHistory } from '@/api/admin'
 import UserCenterView from './UserCenterView.vue'
 import PlanGroupsView from './PlanGroupsView.vue'
 import SessionsView from './SessionsView.vue'
@@ -15,6 +17,14 @@ const routeState = vi.hoisted(() => ({
 }))
 const routerPush = vi.hoisted(() => vi.fn())
 const routerReplace = vi.hoisted(() => vi.fn())
+
+const viewer = vi.hoisted(() => ({ isAdmin: true, can: () => true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
+vi.mock('@/api/admin', () => ({
+  getAllRedemptions: vi.fn(),
+  getPlaybackHistory: vi.fn(),
+}))
 
 vi.mock('vue-router', () => ({
   useRoute: () => routeState,
@@ -181,4 +191,49 @@ describe('播放中心默认分段', () => {
       expect(routerReplace).toHaveBeenCalledWith({ query: { tab: 'sessions' } })
     }
   })
+})
+
+it.each([
+  [PaymentCenterView, 'codes', 'plans'],
+  [PlaybackCenterView, 'profiles', 'sessions'],
+] as const)('运营通过深链打开 %s 时不挂载超级管理员专属分段', (component, tab, fallback) => {
+  viewer.isAdmin = false
+  routeState.query = { tab }
+  const wrapper = shallowMount(component, {
+    global: { stubs: { EmberPageHeaderCard: pageHeaderStub, EmberSegmentTabs: segmentTabsStub } },
+  })
+  const tabs = wrapper.findComponent(segmentTabsStub).props()
+  expect(tabs.modelValue).toBe(fallback)
+  expect(tabs.tabs.map((item: { key: string }) => item.key)).not.toContain(tab)
+  expect(wrapper.findComponent(RedemptionCodesView).exists()).toBe(false)
+  wrapper.unmount()
+  viewer.isAdmin = true
+})
+
+it.each([
+  [RedemptionHistoryView, getAllRedemptions],
+  [PlaybackHistoryView, getPlaybackHistory],
+] as const)('运营打开 %s 时不预取全站数据，按完整用户名查询后可清空', async (component, query) => {
+  viewer.isAdmin = false
+  routeState.query = {}
+  vi.mocked(query).mockResolvedValue({ data: [{ username: 'member' }], total: 1 } as never)
+  const wrapper = shallowMount(component, {
+    global: { stubs: ['el-table-column', 'el-icon', 'el-pagination'] },
+  })
+  const vm = wrapper.vm as unknown as {
+    queryParams: { username: string }
+    tableData: unknown[]
+    fetchData(): Promise<void>
+    handleReset(): void
+  }
+  expect(query).not.toHaveBeenCalled()
+  vm.queryParams.username = ' member '
+  await vm.fetchData()
+  expect(query).toHaveBeenCalledWith(expect.objectContaining({ username: 'member' }))
+  expect(vm.tableData).toHaveLength(1)
+  vm.handleReset()
+  expect(query).toHaveBeenCalledOnce()
+  expect(vm.tableData).toEqual([])
+  wrapper.unmount()
+  viewer.isAdmin = true
 })

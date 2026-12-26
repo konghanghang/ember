@@ -25,6 +25,9 @@ import {
   searchMediaGap,
 } from '@/api/admin'
 
+const viewer = vi.hoisted(() => ({ isAdmin: true, can: () => true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('@/api/admin', () => ({
   dispatchMediaGap: vi.fn(),
   deleteMediaGap: vi.fn(),
@@ -204,6 +207,7 @@ async function resolvePending(): Promise<void> {
 
 describe('MediaGapsView', () => {
   beforeEach(() => {
+    viewer.isAdmin = true
     vi.clearAllMocks()
     vi.mocked(deleteMediaGap).mockReset()
     vi.mocked(batchDeleteMediaGaps).mockReset()
@@ -308,9 +312,29 @@ describe('MediaGapsView', () => {
     wrapper.unmount()
   })
 
+  it('运营只恢复当前集，复核提示与工单归属一致', async () => {
+    viewer.isAdmin = false
+    mockSeason([1, 2].map(episode => buildGap({
+      id: String(episode), tmdbId: '123', episode, category: 'NUMBERING'
+    })))
+    const wrapper = mountView()
+    await resolvePending()
+    const block = wrapper.get('.season-block')
+    expect(block.text()).not.toContain('确认本季异常')
+    expect(block.text()).not.toContain('忽略本季缺集')
+    await block.get('[aria-label="S01E02 待处理"]').trigger('click')
+    const restore = block.findAll('button').find(button => button.text() === '恢复 E02 待补')
+    expect(restore).toBeDefined()
+    await restore!.trigger('click')
+    await resolvePending()
+    expect(ElMessageBox.confirm).toHaveBeenCalledWith(expect.stringContaining('S01E02'), '单集复核', expect.anything())
+    expect(reviewMediaGap).toHaveBeenCalledWith('2', expect.objectContaining({ decision: 'RESTORE' }))
+    wrapper.unmount()
+  })
+
   it('明细视图只展示当前工单的复核原因，缺少 TMDB 标识时不允许整季复核', async () => {
     const wrapper = mount(MediaGapSeasonSummary, {
-      props: { gaps: [buildGap({ category: 'NUMBERING', categoryReason: '分季冲突' })], busy: false, detail: true }
+      props: { gaps: [buildGap({ category: 'NUMBERING', categoryReason: '分季冲突' })], reviewScope: 'season', busy: false, detail: true }
     })
     expect(wrapper.text()).toContain('疑似编号异常')
     expect(wrapper.text()).toContain('分季冲突')
@@ -574,6 +598,23 @@ describe('MediaGapsView', () => {
     await vm.handleDispatch()
     expect(dispatchMediaGap).toHaveBeenCalledTimes(previousDispatches)
     wrapper.unmount()
+  })
+
+  it('运营只提交候选 ID、工单版本及重试标识，不提供全库扫描入口', async () => {
+    viewer.isAdmin = false
+    const gap = buildGap()
+    const candidate = { id: 'candidate-1', title: 'Demo' }
+    vi.mocked(searchMediaGap).mockResolvedValue({ data: { mediaGap: gap, candidates: [candidate] } })
+    vi.mocked(dispatchMediaGap).mockResolvedValueOnce({ data: { mediaGap: gap } })
+    const wrapper = mountView()
+    await resolvePending()
+    expect(wrapper.text()).not.toContain('触发全库扫描')
+    const vm = wrapper.vm as unknown as { openSearchDialog: (gap: MediaGapItem) => Promise<void>; handleDispatch: () => Promise<void> }
+    await vm.openSearchDialog(gap)
+    await vm.handleDispatch()
+    expect(dispatchMediaGap).toHaveBeenCalledWith(gap.id, { retry: false, expectedUpdatedAt: gap.updatedAt, candidateId: candidate.id })
+    wrapper.unmount()
+    viewer.isAdmin = true
   })
 
   it('默认查询未收口工单，下发普通失败也刷新列表并保留候选', async () => {

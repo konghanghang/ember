@@ -140,7 +140,7 @@ func (s *AuthService) LoginWithTelegramWebApp(ctx context.Context, initData stri
 	logging.InfoCtx(ctx, "[TelegramWebAppLogin] outcome=ok telegramId=%d userId=%s role=%s", tgUser.ID, user.ID, user.Role)
 	return &LoginResponse{
 		Token:                 token,
-		User:                  user,
+		User:                  loginUserView(user),
 		IsExpired:             user.IsAccessExpired(),
 		PasswordResetRequired: user.PasswordResetRequired,
 	}, nil

@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	userpkg "github.com/konghang/ember/backend/internal/services/user"
 	"gorm.io/gorm"
@@ -30,7 +31,8 @@ type telegramMediaLibrariesRequest struct {
 }
 
 type updateUserEmbyAccessRequest struct {
-	Disabled bool `json:"disabled"`
+	Disabled bool   `json:"disabled"`
+	Reason   string `json:"reason"`
 }
 
 func newPolicyService() *policypkg.Service {
@@ -48,7 +50,9 @@ func currentUserIDPtr(c *gin.Context) *string {
 
 func handlePolicyError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, policypkg.ErrPlanGroupInvalid),
+	case errors.Is(err, permission.ErrProtectedTarget):
+		protectedTarget(c)
+	case errors.Is(err, permission.ErrReasonRequired), errors.Is(err, policypkg.ErrNoFailedPolicyTask), errors.Is(err, policypkg.ErrPlanGroupInvalid),
 		errors.Is(err, policypkg.ErrLibraryIDInvalid),
 		errors.Is(err, policypkg.ErrLibraryOutsideTemplate),
 		errors.Is(err, policypkg.ErrPolicyTemplateInvalid),
@@ -312,7 +316,7 @@ func (h *UserHandler) ApplyAdminUserCurrentPolicy(c *gin.Context) {
 
 // RetryAdminUserPolicySync 由管理员手动重试单个用户当前有效 Emby Policy 同步。
 func (h *UserHandler) RetryAdminUserPolicySync(c *gin.Context) {
-	if err := newPolicyService().RetryUserPolicySyncFailure(c.Request.Context(), c.Param("id")); err != nil {
+	if err := newPolicyService().RetryUserPolicySyncFailure(managementContext(c, ""), c.Param("id")); err != nil {
 		handlePolicyError(c, err)
 		return
 	}
@@ -321,7 +325,7 @@ func (h *UserHandler) RetryAdminUserPolicySync(c *gin.Context) {
 		handlePolicyError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": user})
+	c.JSON(http.StatusOK, gin.H{"data": managedUser(c, user)})
 }
 
 func (h *UserHandler) UpdateAdminUserEmbyAccess(c *gin.Context) {
@@ -334,7 +338,7 @@ func (h *UserHandler) UpdateAdminUserEmbyAccess(c *gin.Context) {
 	if current := currentUserIDPtr(c); current != nil {
 		operatorID = *current
 	}
-	if err := newPolicyService().UpdateUserEmbyAccessWithContext(c.Request.Context(), c.Param("id"), req.Disabled, operatorID); err != nil {
+	if err := newPolicyService().UpdateUserEmbyAccessWithContext(managementContext(c, req.Reason), c.Param("id"), req.Disabled, operatorID); err != nil {
 		handlePolicyError(c, err)
 		return
 	}
@@ -343,7 +347,7 @@ func (h *UserHandler) UpdateAdminUserEmbyAccess(c *gin.Context) {
 		handlePolicyError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": user})
+	c.JSON(http.StatusOK, gin.H{"data": managedUser(c, user)})
 }
 
 func (h *TelegramHandler) GetMediaLibraries(c *gin.Context) {

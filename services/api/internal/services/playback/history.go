@@ -31,6 +31,7 @@ type PlaybackHistoryService struct {
 }
 
 type PlaybackHistoryRequest struct {
+	Operator  bool   `form:"-" json:"-"`
 	UserID    string `form:"userId" json:"userId"`
 	Username  string `form:"username" json:"username"`
 	Keyword   string `form:"keyword" json:"keyword"`
@@ -298,6 +299,9 @@ func (s *PlaybackHistoryService) normalizeRequest(ctx context.Context, req Playb
 		},
 	}
 
+	if req.Operator && query.Username == "" && query.UserID == "" {
+		return nil, nil, ErrPlaybackHistoryInvalidUserID
+	}
 	if query.Page <= 0 {
 		query.Page = defaultPlaybackHistoryPage
 	}
@@ -355,7 +359,7 @@ func (s *PlaybackHistoryService) normalizeRequest(ctx context.Context, req Playb
 	}
 
 	if query.Username != "" {
-		playbackUserIDs, err := s.resolvePlaybackUserIDsByUsername(ctx, query.Username)
+		playbackUserIDs, err := s.resolvePlaybackUserIDsByUsername(ctx, query.Username, req.Operator)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -384,11 +388,15 @@ func (s *PlaybackHistoryService) resolvePlaybackUserIDByUserID(ctx context.Conte
 	return userID, nil
 }
 
-func (s *PlaybackHistoryService) resolvePlaybackUserIDsByUsername(ctx context.Context, username string) ([]string, error) {
+func (s *PlaybackHistoryService) resolvePlaybackUserIDsByUsername(ctx context.Context, username string, exact bool) ([]string, error) {
+	filter, value := "username ILIKE ?", "%"+username+"%"
+	if exact {
+		filter, value = "LOWER(username) = LOWER(?)", username
+	}
 	var users []models.User
 	if err := db.DB.WithContext(ctx).
 		Select("id", "username", "\"emby_id\"").
-		Where("username ILIKE ?", "%"+username+"%").
+		Where(filter, value).
 		Order("username ASC").
 		Find(&users).Error; err != nil {
 		return nil, fmt.Errorf("查询用户失败: %w", err)

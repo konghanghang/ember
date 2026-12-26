@@ -11,6 +11,8 @@ import (
 	moviepilotint "github.com/konghang/ember/backend/internal/integrations/moviepilot"
 	"github.com/konghang/ember/backend/internal/middleware"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 )
 
@@ -331,6 +333,16 @@ func (h *SubscriptionHandler) GetAllSubscriptions(c *gin.Context) {
 		return
 	}
 
+	if middleware.IsOperator(c) {
+		for i := range result.Data {
+			item := &result.Data[i]
+			item.User.Email = permission.MaskEmail(item.User.Email)
+			if item.MpError != nil && *item.MpError != "" {
+				msg := "下发失败"
+				item.MpError = &msg
+			}
+		}
+	}
 	c.JSON(http.StatusOK, result)
 }
 
@@ -347,6 +359,8 @@ func (h *SubscriptionHandler) ApproveSubscription(c *gin.Context) {
 	// 批准订阅
 	if err := h.service.ApproveSubscription(c.Request.Context(), subscriptionID); err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionStateConflict):
@@ -379,8 +393,11 @@ func (h *SubscriptionHandler) RejectSubscription(c *gin.Context) {
 	}
 
 	// 拒绝订阅
+	audit.Reason(c.Request.Context(), req.Reason)
 	if err := h.service.RejectSubscription(c.Request.Context(), subscriptionID, req.Reason); err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionStateConflict):
@@ -400,14 +417,16 @@ func (h *SubscriptionHandler) RejectSubscription(c *gin.Context) {
 // CompletePendingReject 完成 Bot 拒绝原因提交，按 pending request 固定记录重试。
 func (h *SubscriptionHandler) CompletePendingReject(c *gin.Context) {
 	var req pendingRejectCompleteRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-
+	audit.Reason(c.Request.Context(), req.Reason)
 	result, err := h.service.CompletePendingReject(c.Request.Context(), req.PendingRequestID, req.ChatID, req.AdminUserID, req.Reason)
 	if err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, subscriptionpkg.ErrPendingRejectNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionRejectReason):
@@ -435,6 +454,10 @@ func (h *SubscriptionHandler) MarkSubscriptionIngested(c *gin.Context) {
 	}
 
 	if err := h.service.MarkSubscriptionIngestedAsAdmin(c.Request.Context(), subscriptionID); err != nil {
+		if errors.Is(err, permission.ErrProtectedTarget) {
+			protectedTarget(c)
+			return
+		}
 		if errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 			return
@@ -465,6 +488,8 @@ func (h *SubscriptionHandler) RedispatchSubscription(c *gin.Context) {
 
 	if err := h.service.RedispatchSubscription(c.Request.Context(), subscriptionID); err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionRedispatchSafe):
@@ -498,6 +523,8 @@ func (h *SubscriptionHandler) ManualSearchSubscription(c *gin.Context) {
 	result, err := h.service.ManualSearchSubscription(c.Request.Context(), subscriptionID, req)
 	if err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotApproved):
@@ -532,6 +559,8 @@ func (h *SubscriptionHandler) ManualDispatchSubscription(c *gin.Context) {
 	result, err := h.service.ManualDispatchSubscription(c.Request.Context(), subscriptionID, req)
 	if err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, subscriptionpkg.ErrSubscriptionNotApproved):

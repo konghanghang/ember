@@ -103,7 +103,7 @@ type ManualSearchResult struct {
 
 // ManualDispatchRequest 管理员手动补偿下发请求。
 //
-// service 优先使用 CandidatePayload，也兼容读取 Candidate.Payload，
+// 运营按 Candidate.ID 重查候选，管理员优先使用 CandidatePayload，也兼容读取 Candidate.Payload，
 // 整剧订阅还必须携带搜索时使用的 Season。
 // 不保留 candidateId：MoviePilot 候选 ID 是本地派生的 SHA1 摘要，
 // 无法回查上游，service 层从不读取它。

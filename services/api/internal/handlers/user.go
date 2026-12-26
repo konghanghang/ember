@@ -10,9 +10,12 @@ import (
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/logging"
+	"github.com/konghang/ember/backend/internal/middleware"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	emailpkg "github.com/konghang/ember/backend/internal/services/email"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 	userpkg "github.com/konghang/ember/backend/internal/services/user"
 )
@@ -76,6 +79,7 @@ func (h *UserHandler) CreateUserByAdmin(c *gin.Context) {
 		return
 	}
 
+	audit.Target(c.Request.Context(), "users", user.ID, user.Username)
 	c.JSON(http.StatusOK, user)
 }
 
@@ -104,6 +108,7 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 		return
 	}
 
+	req.OperatorView = middleware.IsOperator(c)
 	resp, err := h.userService.GetUsers(&req)
 	if err != nil {
 		if errors.Is(err, userpkg.ErrInvalidExpiresAfter) || errors.Is(err, userpkg.ErrInvalidEmbyStatus) || errors.Is(err, userpkg.ErrInvalidPlanGroup) || errors.Is(err, paymentpkg.ErrDefaultPlanGroupNotFound) {
@@ -114,7 +119,7 @@ func (h *UserHandler) GetUsers(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, resp)
+	writeManagedUsers(c, resp)
 }
 
 // GetUserByID 获取用户详情
@@ -145,7 +150,7 @@ func (h *UserHandler) GetUserByID(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, user)
+	c.JSON(http.StatusOK, managedUser(c, user))
 }
 
 // UpdateUserByAdmin 管理员更新用户信息
@@ -249,7 +254,22 @@ func (h *UserHandler) ToggleUserStatus(c *gin.Context) {
 		operatorID = *current
 	}
 
-	user, err := h.userService.ToggleUserStatusWithContext(c.Request.Context(), userID, operatorID)
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if c.Request.ContentLength != 0 && c.ShouldBindJSON(&req) != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
+		return
+	}
+	user, err := h.userService.ToggleUserStatusWithContext(managementContext(c, req.Reason), userID, operatorID)
+	if errors.Is(err, permission.ErrProtectedTarget) {
+		protectedTarget(c)
+		return
+	}
+	if errors.Is(err, permission.ErrReasonRequired) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		if errors.Is(err, userpkg.ErrUserNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -259,7 +279,7 @@ func (h *UserHandler) ToggleUserStatus(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, user)
+	c.JSON(http.StatusOK, managedUser(c, user))
 }
 
 // DeleteUser 删除用户
@@ -352,6 +372,7 @@ func (h *UserHandler) GetProfile(c *gin.Context) {
 		return
 	}
 
+	user.Permissions = permission.List(user.Role, user.IsOperator)
 	c.JSON(http.StatusOK, user)
 }
 
@@ -587,7 +608,12 @@ func (h *UserHandler) GetAllRedemptions(c *gin.Context) {
 		return
 	}
 
+	req.Operator = middleware.IsOperator(c)
 	resp, err := h.redemptionService.GetAllRedemptions(&req)
+	if errors.Is(err, redemptionpkg.ErrOperatorRedemptionScope) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		httpx.InternalError(c, err)
 		return

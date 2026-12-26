@@ -202,6 +202,7 @@ def _load_json(
 async def _call_subscription_action(
     subscription_id: str,
     action: str,
+    admin_telegram_id: int,
     payload: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     endpoint = f"subscription_{action}"
@@ -213,6 +214,7 @@ async def _call_subscription_action(
         timeout=_DEFAULT_TIMEOUT,
         headers=_INTERNAL_HEADERS,
         json=payload,
+        params={"adminTelegramId": admin_telegram_id},
         log_fields={"subscriptionId": subscription_id},
     )
     if response is None:
@@ -228,14 +230,15 @@ async def _call_subscription_action(
     return {"error": "操作失败，请重试", "status": response.status_code}
 
 
-async def approve_subscription(subscription_id: str) -> dict[str, Any] | None:
-    return await _call_subscription_action(subscription_id, "approve")
+async def approve_subscription(subscription_id: str, admin_telegram_id: int) -> dict[str, Any] | None:
+    return await _call_subscription_action(subscription_id, "approve", admin_telegram_id)
 
 
-async def reject_subscription(subscription_id: str, reason: str) -> dict[str, Any] | None:
+async def reject_subscription(subscription_id: str, reason: str, admin_telegram_id: int) -> dict[str, Any] | None:
     return await _call_subscription_action(
         subscription_id,
         "reject",
+        admin_telegram_id,
         payload={"reason": reason},
     )
 
@@ -769,11 +772,11 @@ async def enqueue_pending_reject(
     message_id: int | None = None,
     has_photo: bool = False,
     original_text: str = "",
-) -> bool:
-    """入队拒绝待确认记录"""
+) -> int | None:
+    """返回入队状态码，区分无权审批与请求失败。"""
     endpoint = "enqueue_pending_reject"
     url = f"{API_URL}/api/v1/internal/telegram/reject-request/enqueue"
-    response, elapsed_ms = await _request(
+    response, _ = await _request(
         endpoint,
         "POST",
         url,
@@ -789,7 +792,7 @@ async def enqueue_pending_reject(
         },
         log_fields={"chatId": chat_id, "subscriptionId": subscription_id},
     )
-    return response is not None and response.status_code == 200
+    return response.status_code if response is not None else None
 
 
 async def peek_pending_reject(chat_id: int, admin_user_id: str) -> Optional[dict]:
@@ -1014,6 +1017,29 @@ async def _call_internal_admin(
     return {"error": body.get("error", default_error), "status": response.status_code}
 
 
+async def operator_permissions(admin_telegram_id: int, target_telegram_id: int | None = None) -> set[str]:
+    """按本次操作人和目标读取运营授权，失联或返回格式异常时拒绝。"""
+    params = {"adminTelegramId": admin_telegram_id}
+    if target_telegram_id is not None:
+        params["targetTelegramId"] = target_telegram_id
+    result = await _call_internal_admin(
+        "operator_permissions", "GET", "/api/v1/internal/admin/permissions", "查询运营权限失败", params=params,
+    )
+    if not result or result.get("isOperator") is not True or not isinstance(result.get("data"), list):
+        return set()
+    return {key for key in result["data"] if isinstance(key, str)}
+
+
+async def approval_recipients() -> tuple[int, ...] | None:
+    """读取 API 合并后的审批人员，区分空名单与读取失败。"""
+    result = await _call_internal_admin(
+        "approval_recipients", "GET", "/api/v1/internal/admin/approval-recipients", "读取审批名单失败",
+    )
+    if not result or not isinstance(result.get("data"), list):
+        return None
+    return tuple(dict.fromkeys(uid for uid in result["data"] if type(uid) is int and uid > 0))
+
+
 async def admin_get_sessions(admin_telegram_id: int) -> Optional[dict]:
     """管理员查询当前在线播放会话。"""
     return await _call_internal_admin(
@@ -1059,7 +1085,9 @@ async def admin_extend_user(admin_telegram_id: int, user_id: str, days: int) -> 
     )
 
 
-async def admin_update_user_emby_access(admin_telegram_id: int, user_id: str, disabled: bool) -> Optional[dict]:
+async def admin_update_user_emby_access(
+    admin_telegram_id: int, user_id: str, disabled: bool, *, reason: str,
+) -> Optional[dict]:
     """管理员禁用或恢复指定用户 Emby 访问权限。"""
     encoded_id = quote(user_id, safe="")
     return await _call_internal_admin(
@@ -1067,7 +1095,7 @@ async def admin_update_user_emby_access(admin_telegram_id: int, user_id: str, di
         "PUT",
         f"/api/v1/internal/admin/users/{encoded_id}/emby-access",
         "更新 Emby 访问状态失败",
-        payload={"adminTelegramId": admin_telegram_id, "disabled": disabled},
+        payload={"adminTelegramId": admin_telegram_id, "disabled": disabled, "reason": reason},
     )
 
 
@@ -1204,6 +1232,7 @@ async def resolve_group_verification(
     chat_id: int = 0,
     telegram_user_id: int = 0,
     resolved_by_telegram_id: Optional[int] = None,
+    operator_only: bool = False,
 ) -> Optional[dict]:
     """回写管理员放行或退群等终态。"""
     payload: dict = {"status": status}
@@ -1215,6 +1244,8 @@ async def resolve_group_verification(
         payload["telegramUserId"] = telegram_user_id
     if resolved_by_telegram_id is not None:
         payload["resolvedByTelegramId"] = resolved_by_telegram_id
+        payload["adminTelegramId"] = resolved_by_telegram_id
+        payload["operatorOnly"] = operator_only
     return await _call_internal_moderation(
         "resolve_group_verification",
         "POST",
@@ -1243,6 +1274,7 @@ async def record_group_ban(
     source: str,
     reason: str = "",
     operator_telegram_id: Optional[int] = None,
+    operator_only: bool = False,
     operator_name: str = "",
     expires_at: Optional[str] = None,
 ) -> Optional[dict]:
@@ -1258,6 +1290,8 @@ async def record_group_ban(
     }
     if operator_telegram_id is not None:
         payload["operatorTelegramId"] = operator_telegram_id
+        payload["adminTelegramId"] = operator_telegram_id
+        payload["operatorOnly"] = operator_only
     if expires_at is not None:
         payload["expiresAt"] = expires_at
     return await _call_internal_moderation(
@@ -1286,9 +1320,14 @@ async def mark_group_unbanned(
     chat_id: int = 0,
     telegram_user_id: int = 0,
     unbanned_by: str = "",
+    admin_telegram_id: int | None = None,
+    operator_only: bool = False,
 ) -> Optional[dict]:
     """回写群成员解封状态。"""
     payload: dict = {"unbannedBy": unbanned_by}
+    if admin_telegram_id is not None:
+        payload["adminTelegramId"] = admin_telegram_id
+        payload["operatorOnly"] = operator_only
     if ban_id:
         payload["banId"] = ban_id
     if chat_id:
@@ -1302,3 +1341,24 @@ async def mark_group_unbanned(
         "记录解封失败",
         payload=payload,
     )
+
+
+async def report_action_denied(admin_telegram_id: int, action: str, target_id: str = "") -> None:
+    """只上报 Bot 前置拒绝，避免与 API 已处理的失败重复记账。"""
+    result = await _call_internal_admin(
+        "report_action_denied", "POST", "/api/v1/internal/admin/action-denied", "记录越权操作失败",
+        payload={"adminTelegramId": admin_telegram_id, "action": action, "targetId": target_id},
+    )
+    if result is None or "error" in result:
+        logger.warning("越权审计写入失败 action=%s", action)
+
+
+async def report_group_action_failure(admin_telegram_id: int, target_telegram_id: int, action: str) -> None:
+    """记录 Telegram 执行失败，不提交原始异常或回写成功状态。"""
+    result = await _call_internal_admin(
+        "report_group_action_failure", "POST", "/api/v1/internal/admin/group-action-failure",
+        "记录群管操作失败",
+        payload={"adminTelegramId": admin_telegram_id, "targetTelegramId": target_telegram_id, "action": action},
+    )
+    if result is None or "error" in result:
+        logger.warning("群管失败审计写入失败 action=%s", action)

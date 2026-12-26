@@ -232,7 +232,12 @@ export interface RegisterRequest {
 }
 
 export interface UserInfo {
- resourceAccessGranted?: boolean
+  resourceAccessGranted?: boolean
+  isOperator?: boolean
+  permissions?: string[]
+  hasIndependentApproval?: boolean
+  telegramIdMasked?: string
+  embyBound?: boolean
   id: string
   username: string
   role: UserRole
@@ -306,7 +311,36 @@ export interface PaginationQuery {
   pageSize?: number
 }
 
+export interface OperationLog {
+  id: number
+  operatorId: string
+  operatorName: string
+  operatorRole: string
+  source: 'web' | 'bot' | 'api_key'
+  action: string
+  targetType: string
+  targetId: string
+  targetName: string
+  beforeData?: Record<string, unknown>
+  afterData?: Record<string, unknown>
+  reason?: string
+  result: 'success' | 'failed' | 'denied' | 'accepted'
+  errorMessage?: string
+  traceId: string
+  createdAt: string
+}
+
+export interface OperationLogQuery extends PaginationQuery {
+  operator?: string
+  action?: string
+  target?: string
+  from?: string
+  to?: string
+  result?: OperationLog['result'] | ''
+}
+
 export interface UserListQuery extends PaginationQuery {
+  role?: UserRole | 'operator' | ''
   search?: string
   expiresAfter?: string
   embyStatus?: 'available' | 'disabled' | 'unlinked' | ''
@@ -322,6 +356,7 @@ export interface UserListResponse {
 }
 
 export interface UpdateAdminUserRequest {
+  reason?: string
   extendDays?: number
   operationId?: string
   email?: string
@@ -1471,6 +1506,7 @@ export interface PaymentListResponse {
 }
 
 export interface AdminPaymentQuery extends PaginationQuery {
+  orderId?: string
   userId?: string
   planId?: string
   status?: PaymentStatus | ''
@@ -1677,6 +1713,7 @@ export interface ActiveSession {
 
 // ==================== 设备管理 ====================
 export interface DeviceItem {
+  canLogout?: boolean
   deviceId: string
   deviceName: string
   clientName: string
@@ -1780,7 +1817,8 @@ export interface UpsertTelegramKeywordRulePayload {
 export interface TelegramGroupVerification {
   id: string
   chatId: number
-  telegramUserId: number
+  telegramUserId: number | null
+  telegramUserIdMasked?: string
   telegramUsername: string
   telegramDisplayName: string
   promptMessageId?: number | null
@@ -1792,9 +1830,11 @@ export interface TelegramGroupVerification {
 }
 
 export interface TelegramGroupBan {
+  canUnban?: boolean
   id: string
   chatId: number
-  telegramUserId: number
+  telegramUserId: number | null
+  telegramUserIdMasked?: string
   telegramUsername: string
   telegramDisplayName: string
   source: string

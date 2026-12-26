@@ -110,6 +110,7 @@ class _ScopeBase:
 
 
 telegram_stub.InputMediaPhoto = getattr(telegram_stub, "InputMediaPhoto", InputMediaPhoto)
+telegram_stub.WebAppInfo = getattr(telegram_stub, "WebAppInfo", _ScopeBase)
 telegram_stub.LinkPreviewOptions = getattr(telegram_stub, "LinkPreviewOptions", _ScopeBase)
 telegram_stub.Update = getattr(telegram_stub, "Update", Update)
 telegram_stub.InlineKeyboardButton = getattr(telegram_stub, "InlineKeyboardButton", InlineKeyboardButton)
@@ -564,6 +565,45 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(results, [{"id": "notif_1", "deliveryStatus": "sent"}])
         exception_log.assert_not_called()
 
+    async def test_operator_approval_rechecks_recipients_and_forwards_actor(self) -> None:
+        message = _StubMessage(chat_id=2002, user_id=1001, message_id=77, text="待审批")
+        query = _StubQuery(data="approve:sub_123", user_id=1001, message=message)
+        update = _StubUpdate(callback_query=query)
+        with (
+            patch.object(telegram_handler.api_client, "approval_recipients", AsyncMock(side_effect=[(1001,), ()])),
+            patch.object(telegram_handler.api_client, "report_action_denied", AsyncMock()) as denied,
+            patch.object(telegram_handler.api_client, "approve_subscription", AsyncMock(return_value={"error": "本人不可审批"})) as approve,
+        ):
+            await telegram_handler.handle_callback(update, None)
+            await telegram_handler.handle_callback(update, None)
+        approve.assert_awaited_once_with("sub_123", 1001)
+        denied.assert_awaited_once_with(1001, "subscription.approve", "sub_123")
+        query.answer.assert_awaited_with("你没有权限操作", show_alert=True)
+
+    async def test_approval_lookup_failure_does_not_cache_operators(self) -> None:
+        settings = SimpleNamespace(admin_chat_id=1, approval_admin_ids=(2,))
+        service = bot_admin.runtime_settings_service
+        with (
+            patch.object(telegram_handler.api_client, "approval_recipients", AsyncMock(side_effect=[(2, 3), None, ()])),
+            patch.object(service, "get", AsyncMock(return_value=settings)),
+        ):
+            self.assertEqual(await service.get_approval_admin_ids(), (2, 3))
+            self.assertEqual(await service.get_approval_admin_ids(), (2,))
+            self.assertEqual(await service.get_approval_admin_ids(), ())
+
+    async def test_reject_on_protected_subscription_never_prompts_for_reason(self) -> None:
+        message = _StubMessage(chat_id=2002, user_id=1001, text="待审批")
+        query = _StubQuery(data="reject:sub_123", user_id=1001, message=message)
+        with (
+            patch.object(telegram_handler.api_client, "approval_recipients", AsyncMock(return_value=(1001,))),
+            patch.object(telegram_handler.api_client, "enqueue_pending_reject", AsyncMock(return_value=403)),
+            patch.object(telegram_handler.api_client, "report_action_denied", AsyncMock()) as denied,
+        ):
+            await telegram_handler.handle_callback(_StubUpdate(callback_query=query), None)
+        message.reply_text.assert_not_awaited()
+        query.answer.assert_awaited_once_with("你无权拒绝该订阅", show_alert=True)
+        denied.assert_not_awaited()
+
     async def test_handle_callback_reject_enqueues_api_record_and_prompts(self) -> None:
         message = _StubMessage(
             chat_id=2002,
@@ -584,7 +624,7 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 telegram_handler.api_client,
                 "enqueue_pending_reject",
-                AsyncMock(return_value=True),
+                AsyncMock(return_value=200),
             ) as enqueue_mock,
         ):
             await telegram_handler.handle_callback(update, None)
@@ -618,6 +658,7 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         ]
 
         with (
+            patch.object(telegram_handler.api_client, "report_action_denied", AsyncMock()),
             patch.object(
                 bot_admin.runtime_settings_service,
                 "get_approval_admin_ids",
@@ -626,7 +667,7 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
             patch.object(
                 telegram_handler.api_client,
                 "enqueue_pending_reject",
-                AsyncMock(return_value=True),
+                AsyncMock(return_value=200),
             ) as enqueue_mock,
         ):
             await telegram_handler.handle_callback(update, types.SimpleNamespace(bot=message.get_bot()))
@@ -1437,12 +1478,16 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def test_handle_help_hides_admin_commands_for_regular_user_and_shows_for_admin(self) -> None:
         user_msg = _StubMessage(chat_id=1001, user_id=1001, chat_type="private")
-        with patch.object(
-            telegram_handler,
-            "is_bot_admin",
-            AsyncMock(return_value=(False, "not admin")),
+        with (
+            patch.object(telegram_handler, "is_bot_admin", AsyncMock(return_value=(False, "not admin"))),
+            patch.object(telegram_handler.api_client, "operator_permissions", AsyncMock(side_effect=[set(), {"user.read", "telegram.ban.manage"}])),
         ):
             await telegram_handler.handle_help(_StubUpdate(message=user_msg), SimpleNamespace(bot=SimpleNamespace()))
+            self.assertNotIn("/user ", user_msg.reply_text.await_args.args[0])
+            await telegram_handler.handle_help(_StubUpdate(message=user_msg), SimpleNamespace(bot=SimpleNamespace()))
+        self.assertIn("/user ", user_msg.reply_text.await_args.args[0])
+        self.assertIn("/unban", user_msg.reply_text.await_args.args[0])
+        self.assertNotIn("/gencode", user_msg.reply_text.await_args.args[0])
         self.assertNotIn("/refresh_menu", user_msg.reply_text.await_args.args[0])
 
         admin_msg = _StubMessage(chat_id=1002, user_id=1002, chat_type="private")

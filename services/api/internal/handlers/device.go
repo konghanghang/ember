@@ -6,7 +6,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	"github.com/konghang/ember/backend/internal/middleware"
 	devicepkg "github.com/konghang/ember/backend/internal/services/device"
+	"github.com/konghang/ember/backend/internal/services/permission"
 )
 
 type DeviceHandler struct {
@@ -31,6 +33,7 @@ func (h *DeviceHandler) GetDevices(c *gin.Context) {
 		return
 	}
 
+	req.Operator = middleware.IsOperator(c)
 	resp, err := h.service.GetDevices(req)
 	if err != nil {
 		httpx.InternalError(c, err)
@@ -93,6 +96,8 @@ func (h *DeviceHandler) LogoutDevice(c *gin.Context) {
 	operatorID, _ := c.Get("userID")
 	if err := h.service.LogoutDeviceWithContext(c.Request.Context(), deviceID, operatorID.(string)); err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, devicepkg.ErrDeviceIDRequired):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		default:
@@ -151,5 +156,8 @@ func (h *DeviceHandler) GetActions(c *gin.Context) {
 		return
 	}
 
+	if middleware.IsOperator(c) {
+		actions.RedactBotActors()
+	}
 	c.JSON(http.StatusOK, actions)
 }

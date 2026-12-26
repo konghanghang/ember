@@ -31,6 +31,9 @@ const routeState = vi.hoisted(() => ({
   },
 }))
 
+const viewer = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('@/api/admin', () => ({
   createPlanGroup: vi.fn(),
   deletePlanGroup: vi.fn(),
@@ -319,6 +322,21 @@ describe('PlanGroupsView', () => {
     } finally {
       wrapper.unmount()
     }
+  })
+
+  it('只读分组不恢复同步批次、不预取 115 账号或媒体库排序', async () => {
+    viewer.isAdmin = false
+    routeState.route.query = { syncBatchId: 'batch_1' }
+    const wrapper = mountView()
+    await flushPromises()
+    viewer.isAdmin = true
+    expect(wrapper.text()).not.toContain('新建分组')
+    expect(wrapper.find('[data-test="default-order-entry"]').exists()).toBe(false)
+    expect(getPlanGroups).toHaveBeenCalled()
+    expect(getEmbyPolicySyncBatch).not.toHaveBeenCalled()
+    expect(getP115Accounts).not.toHaveBeenCalled()
+    expect(getDefaultMediaLibraryOrderApplyStatus).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('未启用保号时空门槛按接口约定提交为零', async () => {

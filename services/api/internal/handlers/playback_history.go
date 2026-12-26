@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	"github.com/konghang/ember/backend/internal/middleware"
 	playbackpkg "github.com/konghang/ember/backend/internal/services/playback"
 )
 
@@ -51,6 +52,7 @@ func (h *PlaybackHistoryHandler) GetPlaybackHistory(c *gin.Context) {
 		return
 	}
 
+	req.Operator = middleware.IsOperator(c)
 	resp, err := h.query(c.Request.Context(), req)
 	if err != nil {
 		writePlaybackHistoryError(c, err)

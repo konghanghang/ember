@@ -45,6 +45,7 @@ from app.formatters.message_formatter import (
     make_tv_confirm_keyboard,
     make_tv_season_keyboard,
 )
+from app.handlers.admin_ops_handler import try_handle_emby_access_reason
 from app.handlers.search_cache import (
     SearchSession,
     delete_session,
@@ -983,10 +984,6 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await query.answer("你没有权限操作", show_alert=True)
         return
 
-    if not await is_subscription_approval_admin(query.from_user.id):
-        await query.answer("你没有权限操作", show_alert=True)
-        return
-
     parts = query.data.split(":", 1)
     if len(parts) != 2:
         await query.answer("操作无效", show_alert=True)
@@ -995,6 +992,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     action, subscription_id = parts
     if action not in ("approve", "reject"):
         await query.answer("操作无效", show_alert=True)
+        return
+    if not await is_subscription_approval_admin(query.from_user.id):
+        await api_client.report_action_denied(query.from_user.id, f"subscription.{action}", subscription_id)
+        await query.answer("你没有权限操作", show_alert=True)
         return
 
     message = query.message
@@ -1007,9 +1008,9 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.answer("消息上下文缺失，无法拒绝", show_alert=True)
             return
 
-        # 获取 admin 的 Ember 用户 ID 来记录 operatorId（使用 telegram_id 作为标识）
+        # 拒绝上下文按消息发起人的 Telegram ID 隔离。
         admin_user_id = str(query.from_user.id)
-        enqueued = await api_client.enqueue_pending_reject(
+        status = await api_client.enqueue_pending_reject(
             message.chat_id,
             admin_user_id,
             subscription_id,
@@ -1017,7 +1018,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             has_photo=bool(message.photo),
             original_text=original_text,
         )
-        if not enqueued:
+        if status == 403:
+            await query.answer("你无权拒绝该订阅", show_alert=True)
+            return
+        if status != 200:
             await query.answer("系统错误，无法创建待确认记录", show_alert=True)
             return
 
@@ -1027,7 +1031,7 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await query.answer("请发送拒绝原因")
         return
 
-    result = await api_client.approve_subscription(subscription_id)
+    result = await api_client.approve_subscription(subscription_id, query.from_user.id)
     if result is None:
         await query.answer("操作失败，请重试", show_alert=True)
         return
@@ -1051,6 +1055,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def handle_pending_reject_reason(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """保留待输入上下文直到过期，按服务端最终状态安全重试并回写审批消息。"""
+    if await try_handle_emby_access_reason(update, context):
+        return
     if await try_handle_pending_resubmit(update, context):
         return
 
@@ -1058,6 +1064,11 @@ async def handle_pending_reject_reason(update: Update, context: ContextTypes.DEF
     if message is None or message.from_user is None or message.text is None:
         return
 
+    # 运营审批仅发往私聊，普通群消息无需逐条请求跨端审批名单。
+    if message.chat_id < 0:
+        settings = await runtime_settings_service.get()
+        if message.from_user.id not in settings.approval_admin_ids:
+            return
     if not await is_subscription_approval_admin(message.from_user.id):
         return
 
@@ -1247,6 +1258,12 @@ async def handle_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     )
 
 
+async def _help_text(bot, chat_id: int, user_id: int) -> str:
+    is_admin, _ = await is_bot_admin(bot, chat_id=chat_id, user_id=user_id, allow_group_admin=False)
+    permissions = set() if is_admin else await api_client.operator_permissions(user_id)
+    return format_help_message(is_admin=is_admin, permissions=permissions)
+
+
 async def handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """处理 /help 私聊命令，按角色展示可用命令说明。"""
     message = update.message
@@ -1257,14 +1274,8 @@ async def handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await message.reply_text(_private_only_tip())
         return
 
-    is_admin, _ = await is_bot_admin(
-        context.bot,
-        chat_id=message.chat_id,
-        user_id=message.from_user.id,
-        allow_group_admin=False,
-    )
     await message.reply_text(
-        format_help_message(is_admin=is_admin),
+        await _help_text(context.bot, message.chat_id, message.from_user.id),
         parse_mode="HTML",
         reply_markup=make_menu_back_keyboard(),
     )
@@ -1314,15 +1325,9 @@ async def handle_menu_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
     if action == "menu:help":
         chat_id = query.message.chat_id if query.message is not None else query.from_user.id
-        is_admin, _ = await is_bot_admin(
-            context.bot,
-            chat_id=chat_id,
-            user_id=query.from_user.id,
-            allow_group_admin=False,
-        )
         await _edit_or_reply_menu(
             query,
-            format_help_message(is_admin=is_admin),
+            await _help_text(context.bot, chat_id, query.from_user.id),
             make_menu_back_keyboard(),
         )
         return
@@ -1696,6 +1701,7 @@ async def handle_refresh_menu(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     allowed, reason = await is_menu_refresh_allowed(context.bot, message.chat.id, message.from_user.id)
     if not allowed:
+        await api_client.report_action_denied(message.from_user.id, "telegram.menu.refresh")
         await message.reply_text(f"❌ {escape(reason or '只有群管理员或配置的管理员账号可以刷新菜单')}", parse_mode="HTML")
         return
 
@@ -1722,6 +1728,7 @@ async def handle_refresh_menu_chat(update: Update, context: ContextTypes.DEFAULT
         user_id=message.from_user.id,
     )
     if not allowed:
+        await api_client.report_action_denied(message.from_user.id, "telegram.menu.cleanup")
         await message.reply_text("❌ 只有配置的管理员账号可以执行此命令", parse_mode="HTML")
         return
 

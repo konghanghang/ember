@@ -10,6 +10,9 @@ import {
   getDeviceStats,
 } from '@/api/admin'
 
+const viewer = vi.hoisted(() => ({ isAdmin: true, can: () => true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('@/api/admin', () => ({
   addDeviceBlacklist: vi.fn(),
   getDeviceActions: vi.fn(),
@@ -175,6 +178,18 @@ describe('DevicesView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockDeviceResponses()
+  })
+
+  it('运营查看黑名单时不提供修改及批量下线操作', async () => {
+    viewer.isAdmin = false
+    const wrapper = mountView()
+    await flushPromises()
+    expect(getDeviceBlacklist).toHaveBeenCalledOnce()
+    expect(wrapper.text()).toContain('客户端黑名单')
+    expect(wrapper.text()).not.toContain('一键注销黑名单设备')
+    expect(wrapper.text()).not.toContain('加入黑名单')
+    wrapper.unmount()
+    viewer.isAdmin = true
   })
 
   it('keeps search scoped to device list and exposes a full refresh action for all panels', async () => {

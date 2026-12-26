@@ -8,7 +8,7 @@ import { adjustEntitlement, getEntitlements } from '@/api/entitlements'
 import type { ManagedPlanGroup, UserEntitlement } from '@/types/api'
 import { formatDateTimeInTimezone } from '@/utils/date'
 
-const props = defineProps<{ userId?: string; groups?: ManagedPlanGroup[]; currentGroup?: string }>()
+const props = defineProps<{ readonly?: boolean; userId?: string; groups?: ManagedPlanGroup[]; currentGroup?: string }>()
 const emit = defineEmits<{ changed: []; close: [] }>()
 const rows = ref<UserEntitlement[]>([])
 const loading = ref(false)
@@ -36,7 +36,7 @@ async function load() {
 
 /** 同一失败请求重试复用操作号，编辑操作内容后才生成新号。 */
 async function save(revokeGroup?: string) {
-  if (!props.userId || saving.value) return
+  if (props.readonly || !props.userId || saving.value) return
   const payload: Omit<EntitlementAdjustment, 'operationId'> = revokeGroup
     ? { planGroup: revokeGroup, action: 'revoke' }
     : action.value === 'extend'
@@ -75,9 +75,9 @@ watch(() => props.userId, () => { operationId = ''; void load() }, { immediate: 
         <p class="mt-1 text-sm text-gray-500">{{ row.watchRetentionInvalidatedAt ? '观看要求未达标，权益已失效' : row.validityType === 'permanent' ? '永久有效' : `到期时间：${formatDateTimeInTimezone(row.expiresAt || '', businessTimezone)}` }}</p>
         <p v-if="row.watchRetention" class="mt-1 text-sm text-gray-500">{{ watchRetentionText(row.watchRetention, businessTimezone) }}</p>
       </div>
-      <button v-if="userId" :disabled="saving" class="cursor-pointer rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600 disabled:opacity-50" @click="save(row.planGroup)">撤销</button>
+      <button v-if="userId && !readonly" :disabled="saving" class="cursor-pointer rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-600 disabled:opacity-50" @click="save(row.planGroup)">撤销</button>
     </div>
-    <el-form v-if="userId" label-position="top" class="border-t border-gray-100 pt-4" @submit.prevent="save()">
+    <el-form v-if="userId && !readonly" label-position="top" class="border-t border-gray-100 pt-4" @submit.prevent="save()">
       <el-form-item label="目标权益分组"><el-select v-model="group" class="form-select w-full"><el-option v-for="item in groups" :key="item.key" :label="item.name" :value="item.key" /></el-select></el-form-item>
       <el-form-item label="操作">
         <EmberSegmentTabs v-model="action" :tabs="operationOptions" ariaLabel="权益调整方式" />

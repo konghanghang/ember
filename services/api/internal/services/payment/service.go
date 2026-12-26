@@ -126,7 +126,11 @@ type PaymentWithMeta struct {
 	PlanName string `json:"planName,omitempty"`
 }
 
+var ErrOperatorPaymentScope = errors.New("请指定用户或订单号")
+
 type GetPaymentsRequest struct {
+	Operator bool   `form:"-"`
+	OrderID  string `form:"orderId"`
 	Page     int    `form:"page" binding:"omitempty,min=1"`
 	PageSize int    `form:"pageSize" binding:"omitempty,min=1"`
 	UserID   string `form:"userId"`
@@ -1569,6 +1573,13 @@ func (s *PaymentService) GetUserPayments(ctx context.Context, userID string, req
 }
 
 func (s *PaymentService) GetAllPayments(ctx context.Context, req *GetPaymentsRequest) (*GetPaymentsResponse, error) {
+	if req.Operator {
+		req.UserID = strings.TrimSpace(req.UserID)
+		req.OrderID = strings.TrimSpace(req.OrderID)
+		if req.UserID == "" && req.OrderID == "" {
+			return nil, ErrOperatorPaymentScope
+		}
+	}
 	return s.getPayments(ctx, "", req, true)
 }
 
@@ -1577,7 +1588,8 @@ func (s *PaymentService) getPayments(ctx context.Context, userID string, req *Ge
 		if err := s.expirePendingPayments(ctx, userID, "", time.Now().UTC()); err != nil {
 			return nil, err
 		}
-	} else {
+	} else if !req.Operator {
+		// 运营查询只读取订单状态，禁止触发批量过期或关闭支付会话。
 		if err := s.expirePendingPayments(ctx, strings.TrimSpace(req.UserID), strings.TrimSpace(req.PlanID), time.Now().UTC()); err != nil {
 			return nil, err
 		}
@@ -1594,6 +1606,12 @@ func (s *PaymentService) getPayments(ctx context.Context, userID string, req *Ge
 
 	query := db.DB.Model(&models.Payment{})
 	if isAdmin {
+		if req.Operator {
+			query = query.Select("id", "user_id", "plan_id", "benefits", "amount", "currency", "days", "status", "expires_at", "paid_at", "created_at", "updated_at")
+			if req.OrderID != "" {
+				query = query.Where("id = ?", req.OrderID)
+			}
+		}
 		if strings.TrimSpace(req.UserID) != "" {
 			query = query.Where("\"user_id\" = ?", req.UserID)
 		}

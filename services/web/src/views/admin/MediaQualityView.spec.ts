@@ -8,6 +8,9 @@ import {
   getMediaQualityReport,
 } from '@/api/admin'
 
+const viewer = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('@/api/admin', () => ({
   getMediaQualityLibraries: vi.fn(),
   getMediaQualityReport: vi.fn(),
@@ -82,7 +85,8 @@ describe('MediaQualityView', () => {
     } as never)
   })
 
-  it('挂载后加载媒体库列表并默认请求首个媒体库质量报告，切换选项后重新请求', async () => {
+  it.each([true, false])('管理员和运营均可查询媒体质量，仅管理员可重扫 isAdmin=%s', async (isAdmin) => {
+    viewer.isAdmin = isAdmin
     const wrapper = mount(MediaQualityView, {
       global: {
         directives: {
@@ -107,6 +111,9 @@ describe('MediaQualityView', () => {
 
     await flushPromises()
 
+    expect(wrapper.text()).toContain('查询')
+    expect(wrapper.text().includes('手动重扫')).toBe(isAdmin)
+    expect(wrapper.text().includes('强制刷新')).toBe(isAdmin)
     expect(getMediaQualityLibraries).toHaveBeenCalledTimes(1)
     expect(getMediaQualityReport).toHaveBeenCalledWith('lib-1', { force: false, page: 1, pageSize: 20 })
 

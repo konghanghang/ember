@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { computed, watch } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -13,16 +14,18 @@ import RedemptionHistoryView from './RedemptionHistoryView.vue'
 
 type PaymentTab = 'plans' | 'payments' | 'codes' | 'history' | 'groups'
 
+const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const tabs: Array<{ key: PaymentTab; label: string; icon: typeof Goods }> = [
-  { key: 'plans', label: '付费方案', icon: Goods },
-  { key: 'payments', label: '支付记录', icon: CreditCard },
+const allTabs: Array<{ key: PaymentTab; label: string; permission?: string; icon: typeof Goods }> = [
+  { key: 'plans', permission: 'billing.plan.read', label: '付费方案', icon: Goods },
+  { key: 'payments', permission: 'billing.payment.lookup', label: '支付记录', icon: CreditCard },
   { key: 'codes', label: '兑换码', icon: Ticket },
-  { key: 'history', label: '兑换记录', icon: Document },
-  { key: 'groups', label: '套餐分组', icon: CollectionTag }
+  { key: 'history', permission: 'billing.redemption.lookup', label: '兑换记录', icon: Document },
+  { key: 'groups', permission: 'billing.group.read', label: '套餐分组', icon: CollectionTag }
 ]
+const tabs = computed(() => allTabs.filter(tab => authStore.isAdmin || (tab.permission && authStore.can(tab.permission))))
 
 const components: Record<PaymentTab, Component> = {
   plans: PlansView,
@@ -34,11 +37,11 @@ const components: Record<PaymentTab, Component> = {
 
 /** 校验 URL 与分段事件的 tab，避免非法值选中不存在的页面。 */
 const isPaymentTab = (value: unknown): value is PaymentTab => {
-  return typeof value === 'string' && tabs.some(tab => tab.key === value)
+  return typeof value === 'string' && tabs.value.some(tab => tab.key === value)
 }
 
 const activeTab = computed<PaymentTab>(() => (
-  isPaymentTab(route.query.tab) ? route.query.tab : 'plans'
+  isPaymentTab(route.query.tab) ? route.query.tab : tabs.value[0]?.key
 ))
 const activeComponent = computed(() => components[activeTab.value])
 
@@ -61,7 +64,7 @@ watch(
     await router.replace({
       query: {
         ...route.query,
-        tab: 'plans'
+        tab: tabs.value[0]?.key
       }
     })
   },
@@ -82,6 +85,6 @@ watch(
       </template>
     </EmberPageHeaderCard>
 
-    <component :is="activeComponent" embedded />
+    <component v-if="tabs.length" :is="activeComponent" embedded />
   </div>
 </template>

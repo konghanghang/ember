@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 )
 
@@ -88,7 +89,12 @@ func TestP115AccountHandlerCreateBindsWriteOnlyCookie(t *testing.T) {
 	}}
 	body := []byte(`{"role":"playback","alias":"playback","cookie":"UID=100_F1_1700000000","userAgent":"agent"}`)
 	ctx, recorder := newTestConfigContext(http.MethodPost, "/api/v1/admin/p115-accounts", body)
+	ctx.Request = ctx.Request.WithContext(audit.Begin(ctx.Request.Context(), "web", "Create", "p115-accounts", ""))
 	handler.Create(ctx)
+	entry := audit.Entry(ctx.Request.Context())
+	if entry.TargetID != "account_1" || entry.TargetName != "" {
+		t.Fatal("expected account ID only")
+	}
 	if recorder.Code != http.StatusCreated || strings.Contains(recorder.Body.String(), "UID=100_F1_1700000000") {
 		t.Fatalf("unexpected response: status=%d body=%s", recorder.Code, recorder.Body.String())
 	}

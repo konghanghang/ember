@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { isAxiosError } from 'axios'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { Component } from 'vue'
@@ -67,6 +68,11 @@ import type {
 type MediaGapViewMode = 'grouped' | 'table'
 type MediaGapSortMode = MediaGapGroupedSortMode
 
+const authStore = useAuthStore()
+const reviewScope = computed(() => {
+  if (authStore.isAdmin) return 'season'
+  return authStore.can('mediaGap.review') ? 'episode' : null
+})
 const loading = ref(false)
 const loadError = ref('')
 const deleting = ref(false)
@@ -826,8 +832,7 @@ const handleDispatch = async () => {
       retry: gap.status === 'REQUESTED',
       expectedUpdatedAt: gap.updatedAt,
       candidateId: candidate.id,
-      candidate,
-      candidatePayload: candidate.payload
+      ...(authStore.isAdmin ? { candidate, candidatePayload: candidate.payload } : {})
     })
     patchGap(res.data?.mediaGap ?? currentGap.value)
     dialogVisible.value = false
@@ -890,16 +895,20 @@ const handleDeleteGaps = async (gaps: MediaGapItem[]) => {
   }
 }
 
-// 按工单版本提交同季同类复核，冲突后刷新权威库存和操作入口。
+// 管理员按季复核同类工单，运营只能恢复单集。
 const handleReview = async (gap: MediaGapItem, decision: MediaGapReviewRequest['decision']) => {
   if (reviewing.value || loading.value || !gap.tmdbId || isTerminalStatus(gap.status)) return
   if (gap.category !== 'COMPILATION' && gap.category !== 'NUMBERING') return
+  if (!reviewScope.value || (reviewScope.value === 'episode' && decision !== 'RESTORE')) return
+  const bySeason = reviewScope.value === 'season'
   const action = decision === 'CONFIRM' ? '确认异常' : '恢复待补'
-  const scope = `《${gap.seriesName}》${formatSeasonCode(gap.season)} 全部“${gapCategoryLabels[gap.category]}”待跟进工单`
+  const message = bySeason
+    ? `将对《${gap.seriesName}》${formatSeasonCode(gap.season)} 全部“${gapCategoryLabels[gap.category]}”待跟进工单执行“${action}”，包括当前筛选外的记录。`
+    : `确定恢复《${gap.seriesName}》${formatEpisodeCode(gap)} 待补？`
   reviewing.value = true
   try {
     try {
-      await ElMessageBox.confirm(`将对${scope}执行“${action}”，包括当前筛选外的记录。`, '本季复核', {
+      await ElMessageBox.confirm(message, bySeason ? '本季复核' : '单集复核', {
         confirmButtonText: action, cancelButtonText: '取消', type: 'warning'
       })
     } catch (error) {
@@ -910,7 +919,7 @@ const handleReview = async (gap: MediaGapItem, decision: MediaGapReviewRequest['
       await reviewMediaGap(gap.id, { decision, expectedUpdatedAt: gap.updatedAt })
       ElMessage.success(`已${action}`)
     } catch {
-      // 错误由请求层提示，不自动重试整季操作。
+      // 错误由请求层提示，不自动重试复核操作。
     }
     await fetchData()
   } finally {
@@ -1038,6 +1047,7 @@ watch(sortMode, () => {
           />
 
           <button
+            v-if="authStore.isAdmin"
             @click="handleScan()"
             :disabled="scanStatus.running || scanSubmitting"
             class="btn-ember inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
@@ -1053,7 +1063,7 @@ watch(sortMode, () => {
         <ul v-if="scanStatus.failures?.length" class="mt-2 space-y-2">
           <li v-for="failure in scanStatus.failures" :key="`${failure.tmdbId}-${failure.season ?? 0}`" class="flex items-center justify-between gap-3">
             <span>{{ failure.seriesName }}{{ failure.season ? ` S${failure.season}` : '' }}：{{ failure.reason }}</span>
-            <button v-if="failure.tmdbId" class="shrink-0 cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-gray-700 disabled:opacity-50" :disabled="scanStatus.running || scanSubmitting" @click="handleScan(failure.tmdbId, failure.stockOnly)">重试该剧</button>
+            <button v-if="authStore.isAdmin && failure.tmdbId" class="shrink-0 cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-gray-700 disabled:opacity-50" :disabled="scanStatus.running || scanSubmitting" @click="handleScan(failure.tmdbId, failure.stockOnly)">重试该剧</button>
           </li>
         </ul>
       </div>
@@ -1210,7 +1220,7 @@ watch(sortMode, () => {
                     已下发 {{ seasonGroup.gaps.filter((gap) => gap.status === 'REQUESTED').length }}
                   </span>
                   <button
-                    v-if="seasonGroup.gaps.some((gap) => !isTerminalStatus(gap.status))"
+                    v-if="authStore.isAdmin && seasonGroup.gaps.some((gap) => !isTerminalStatus(gap.status))"
                     @click="ignoreSeasonGroup(series, seasonGroup)"
                     class="season-action-btn season-action-btn-muted"
                   >
@@ -1220,6 +1230,7 @@ watch(sortMode, () => {
               </div>
 
               <MediaGapSeasonSummary
+                :review-scope="reviewScope"
                 class="mt-2"
                 :gaps="seasonGroup.gaps"
                 :selected-id="selectedGapId"
@@ -1331,6 +1342,7 @@ watch(sortMode, () => {
 
             <div class="flex flex-wrap items-center justify-end gap-2">
               <button
+                v-if="authStore.can('mediaGap.dispatch')"
                 @click="openGroupedSearch(series)"
                 :disabled="isTerminalStatus(resolveActiveGap(series)!.status)"
                 class="series-action-btn"
@@ -1340,6 +1352,7 @@ watch(sortMode, () => {
                 搜索当前集
               </button>
               <button
+                v-if="authStore.can('mediaGap.review')"
                 @click="ignoreGroupedGap(series)"
                 :disabled="resolveActiveGap(series)!.status === 'INGESTED' || resolveActiveGap(series)!.status === 'IGNORED'"
                 class="series-action-btn series-action-btn-muted"
@@ -1358,7 +1371,7 @@ watch(sortMode, () => {
         :icon="Grid"
         tone="neutral"
         title="当前没有可展示的缺集剧集"
-        description="可以先触发全库扫描，或者调整筛选条件后再看。"
+        :description="authStore.isAdmin ? '可以先触发全库扫描，或者调整筛选条件后再看。' : '请调整筛选条件后重试。'"
       />
 
       <div class="flex flex-wrap justify-end rounded-2xl border border-gray-100 bg-white px-4 py-3.5 shadow-sm sm:px-5 sm:py-4">
@@ -1383,7 +1396,7 @@ watch(sortMode, () => {
       empty-text="暂无缺集工单"
       @selection-change="handleDeleteSelection"
     >
-      <template #header>
+      <template v-if="authStore.isAdmin" #header>
         <div class="flex items-center justify-between gap-3">
           <span class="text-sm text-gray-600">已选择 {{ selectedDeleteGaps.length }} 条</span>
           <button
@@ -1393,7 +1406,7 @@ watch(sortMode, () => {
           >{{ deleting ? '删除中...' : '删除所选' }}</button>
         </div>
       </template>
-      <el-table-column type="selection" width="48" :selectable="canSelectForDelete" />
+      <el-table-column v-if="authStore.isAdmin" type="selection" width="48" :selectable="canSelectForDelete" />
       <el-table-column prop="seriesName" label="剧集" min-width="280">
         <template #default="{ row }">
           <div class="space-y-1">
@@ -1409,7 +1422,7 @@ watch(sortMode, () => {
 
       <el-table-column label="缺集分类" min-width="210">
         <template #default="{ row }: { row: MediaGapItem }">
-          <MediaGapSeasonSummary :gaps="[row]" :busy="reviewing || loading" detail @review="handleReview" />
+          <MediaGapSeasonSummary :review-scope="reviewScope" :gaps="[row]" :busy="reviewing || loading" detail @review="handleReview" />
         </template>
       </el-table-column>
 
@@ -1463,6 +1476,7 @@ watch(sortMode, () => {
         <template #default="{ row }">
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
             <button
+              v-if="authStore.can('mediaGap.dispatch')"
               @click="openSearchDialog(row)"
               :disabled="isTerminalStatus(row.status)"
               class="action-link"
@@ -1471,6 +1485,7 @@ watch(sortMode, () => {
               搜索
             </button>
             <button
+              v-if="authStore.can('mediaGap.review')"
               @click="handleIgnore(row)"
               :disabled="row.status === 'INGESTED' || row.status === 'IGNORED'"
               class="action-link action-link--muted"
@@ -1481,6 +1496,7 @@ watch(sortMode, () => {
             <button
               :disabled="!isTerminalStatus(row.status) || deleting || loading"
               class="cursor-pointer rounded-lg border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-600 disabled:cursor-not-allowed disabled:opacity-50"
+              v-if="authStore.isAdmin"
               @click="handleDeleteGaps([row])"
             >删除</button>
           </div>

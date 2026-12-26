@@ -390,6 +390,7 @@ def test_handle_ban_and_unban_protect_admins_and_execute_api(monkeypatch):
 
 def _run_quick_unban(monkeypatch, *, unban_side_effect=None):
     async def run():
+        monkeypatch.setattr(mod.api_client, "report_group_action_failure", AsyncMock())
         calls: list[str] = []
         lookup = AsyncMock(
             side_effect=lambda ban_id: calls.append("lookup") or {"data": {"id": ban_id, "telegramUserId": 4242}}
@@ -418,6 +419,31 @@ def _run_quick_unban(monkeypatch, *, unban_side_effect=None):
     return asyncio.run(run())
 
 
+def test_operator_verification_rechecks_actor_and_reports_telegram_failure(monkeypatch):
+    async def run():
+        actor, target = 500, 555
+        monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
+        monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
+        monkeypatch.setattr(mod.api_client, "operator_permissions", AsyncMock(return_value={"telegram.ban.manage"}))
+        resolve = AsyncMock(return_value={"data": {"telegramUserId": target}})
+        report = AsyncMock()
+        monkeypatch.setattr(mod.api_client, "resolve_group_verification", resolve)
+        monkeypatch.setattr(mod.api_client, "report_group_action_failure", report)
+        query = SimpleNamespace(
+            data=f"{mod.GROUP_VERIFY_APPROVE_PREFIX}v",
+            message=SimpleNamespace(chat_id=-100123456, delete=AsyncMock()),
+            from_user=SimpleNamespace(id=actor), answer=AsyncMock(),
+        )
+        bot = SimpleNamespace(restrict_chat_member=AsyncMock(side_effect=RuntimeError("permission denied")))
+        await mod.handle_group_verify_approve_callback(SimpleNamespace(callback_query=query), SimpleNamespace(bot=bot))
+        resolve.assert_awaited_once_with(
+            status="manual_passed", verification_id="v", resolved_by_telegram_id=actor, operator_only=True,
+        )
+        report.assert_awaited_once_with(actor, target, "verify")
+
+    asyncio.run(run())
+
+
 def test_quick_unban_marks_record_only_after_telegram_unban_succeeds(monkeypatch):
     calls, bot, query, mark = _run_quick_unban(monkeypatch)
 
@@ -438,6 +464,8 @@ def test_quick_unban_keeps_record_active_when_telegram_unban_fails(monkeypatch):
 
 def test_ban_permission_uses_group_admin_status_for_non_config_admin(monkeypatch):
     async def run():
+        monkeypatch.setattr(mod.api_client, "operator_permissions", AsyncMock(return_value=set()))
+        monkeypatch.setattr(mod.api_client, "report_action_denied", AsyncMock())
         monkeypatch.setattr(
             mod.runtime_settings_service,
             "get",
@@ -482,5 +510,16 @@ def test_ban_permission_uses_group_admin_status_for_non_config_admin(monkeypatch
         admin_reply = AsyncMock(return_value=SimpleNamespace(chat_id=-100123456, message_id=201))
         await mod.handle_ban_command(make_update(500, admin_reply), SimpleNamespace(bot=bot, args=[]))
         bot.ban_chat_member.assert_awaited_once()
+
+        # 运营授权必须覆盖实际目标，不能沿用另一次查询的权限。
+        permissions = AsyncMock(side_effect=[set(), {"telegram.ban.manage"}])
+        monkeypatch.setattr(mod.api_client, "operator_permissions", permissions)
+        await mod.handle_ban_command(make_update(600, member_reply), SimpleNamespace(bot=bot, args=[]))
+        bot.ban_chat_member.assert_awaited_once()
+        await mod.handle_ban_command(make_update(600, admin_reply), SimpleNamespace(bot=bot, args=[]))
+        permissions.assert_awaited_with(600, 300)
+        assert bot.ban_chat_member.await_count == 2
+        assert "300" not in admin_reply.await_args.args[0]
+        assert mod.api_client.record_group_ban.await_args.kwargs["operator_only"] is True
 
     asyncio.run(run())

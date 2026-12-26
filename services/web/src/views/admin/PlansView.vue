@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { computed, onMounted, ref } from 'vue'
 import { planEntitlementText, validateSinglePlan } from '@/utils/entitlements'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -11,6 +12,7 @@ import EmberFilterPanel from '@/components/ember/layout/EmberFilterPanel.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import type { CreatePlanRequest, ManagedPlanGroup, Plan, PlanGroup, UpdatePlanRequest } from '@/types/api'
 
+const authStore = useAuthStore()
 const props = withDefaults(defineProps<{
   embedded?: boolean
 }>(), {
@@ -272,7 +274,7 @@ onMounted(async () => {
         </span>
       </template>
 
-      <template #actions>
+      <template v-if="authStore.isAdmin" #actions>
         <div class="flex flex-wrap items-center gap-3">
           <button
             type="button"
@@ -378,7 +380,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column v-if="authStore.isAdmin" label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <button
               @click="openEditDialog(row)"
@@ -413,6 +415,7 @@ onMounted(async () => {
     </EmberTableCard>
 
     <EmberFormDialog
+      v-if="authStore.isAdmin"
       v-model="dialogVisible"
       title="新建付费方案"
       width="520px"
@@ -485,6 +488,7 @@ onMounted(async () => {
     </EmberFormDialog>
 
     <EmberFormDialog
+      v-if="authStore.isAdmin"
       v-model="editDialogVisible"
       title="编辑付费方案"
       width="520px"

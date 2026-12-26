@@ -41,6 +41,7 @@ const routeMeta: Record<string, { title: string }> = {
   'console-my-playback': { title: '播放记录' },
   'console-tv-calendar': { title: '追剧日历' },
   'console-renewal': { title: '续费中心' },
+  'console-operation-logs': { title: '操作审计' },
   'console-users': { title: '用户中心' },
   'console-user-profile': { title: '用户画像' },
   'console-playback': { title: '播放中心' },
@@ -87,7 +88,8 @@ const isExpired = computed(() => {
   return new Date(profile.value.expiresAt) < new Date()
 })
 const membershipLabel = computed(() => {
-  if (authStore.isAdmin) return '管理员'
+  if (authStore.isAdmin) return '超级管理员'
+  if (authStore.isOperator) return isExpired.value ? '运营管理员 · 已过期' : '运营管理员'
   return isExpired.value ? '已过期' : '有效会员'
 })
 

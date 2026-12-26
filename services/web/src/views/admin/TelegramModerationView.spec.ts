@@ -8,6 +8,9 @@ const routerReplaceMock = vi.fn(async (target: { query?: Record<string, any> }) 
   routeState.query = { ...(target.query || {}) }
 })
 
+const viewer = vi.hoisted(() => ({ isAdmin: true, can: () => true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('vue-router', () => ({
   useRoute: () => routeState,
   useRouter: () => ({ replace: routerReplaceMock })
@@ -114,6 +117,19 @@ describe('TelegramModerationView', () => {
   afterEach(() => {
     activeWrapper?.unmount()
     activeWrapper = null
+  })
+
+  it('运营从设置深链进入时仅加载关键词', async () => {
+    viewer.isAdmin = false
+    routeState.query = { tab: 'settings' }
+    activeWrapper = mount(TelegramModerationView, {
+      global: { directives: { loading: () => {} }, stubs: globalStubs }
+    })
+    await flushPromises()
+    expect(activeWrapper.find('[data-testid="group-settings-panel"]').exists()).toBe(false)
+    expect(activeWrapper.find('[data-tab="settings"]').exists()).toBe(false)
+    expect(getTelegramKeywordRulesMock).toHaveBeenCalledOnce()
+    viewer.isAdmin = true
   })
 
   it('defaults to group settings tab without loading moderation lists', async () => {

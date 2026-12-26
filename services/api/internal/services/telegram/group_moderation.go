@@ -19,6 +19,7 @@ import (
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	authpkg "github.com/konghang/ember/backend/internal/services/auth"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 )
 
@@ -423,7 +424,7 @@ type ResolveGroupVerificationResult struct {
 }
 
 // ResolveGroupVerification 供 Bot 管理员快捷放行或捕获退群时幂等结束 pending 验证单。
-func (s *GroupModerationService) ResolveGroupVerification(req ResolveGroupVerificationRequest) (*ResolveGroupVerificationResult, error) {
+func (s *GroupModerationService) ResolveGroupVerification(ctx context.Context, req ResolveGroupVerificationRequest) (*ResolveGroupVerificationResult, error) {
 	switch req.Status {
 	case models.TelegramGroupVerifyStatusManualPassed,
 		models.TelegramGroupVerifyStatusLeft,
@@ -451,6 +452,9 @@ func (s *GroupModerationService) ResolveGroupVerification(req ResolveGroupVerifi
 		return nil, err
 	}
 
+	if err := permission.CheckTelegramTarget(ctx, s.getDB(), record.TelegramUserID); err != nil {
+		return nil, err
+	}
 	now := s.nowFn().UTC()
 	updateRes := s.getDB().Model(&models.TelegramGroupVerification{}).
 		Where("id = ? AND status = ?", record.ID, models.TelegramGroupVerifyStatusPending).
@@ -545,7 +549,7 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(ctx context.Co
 				t := now.Add(time.Duration(banSeconds) * time.Second)
 				expiresAt = &t
 			}
-			_, _ = s.RecordGroupBan(RecordGroupBanRequest{
+			_, _ = s.RecordGroupBan(ctx, RecordGroupBanRequest{
 				ChatID:              item.ChatID,
 				TelegramUserID:      item.TelegramUserID,
 				TelegramUsername:    item.TelegramUsername,
@@ -588,6 +592,7 @@ func (s *GroupModerationService) revertVerificationToPending(ctx context.Context
 
 // ListGroupVerificationsRequest 是管理后台分页查询验证记录的筛选参数。
 type ListGroupVerificationsRequest struct {
+	Operator bool
 	Page     int
 	PageSize int
 	Status   string
@@ -603,10 +608,11 @@ func (s *GroupModerationService) ListGroupVerifications(req ListGroupVerificatio
 	}
 	if kw := strings.TrimSpace(req.Keyword); kw != "" {
 		like := "%" + kw + "%"
-		query = query.Where(
-			"telegram_username ILIKE ? OR telegram_display_name ILIKE ? OR CAST(telegram_user_id AS TEXT) LIKE ?",
-			like, like, like,
-		)
+		if req.Operator {
+			query = query.Where("telegram_username ILIKE ? OR NULLIF(telegram_display_name, CAST(telegram_user_id AS TEXT)) ILIKE ?", like, like)
+		} else {
+			query = query.Where("telegram_username ILIKE ? OR telegram_display_name ILIKE ? OR CAST(telegram_user_id AS TEXT) LIKE ?", like, like, like)
+		}
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -851,7 +857,10 @@ type RecordGroupBanRequest struct {
 }
 
 // RecordGroupBan 写入或刷新同群同用户的活跃封禁记录。
-func (s *GroupModerationService) RecordGroupBan(req RecordGroupBanRequest) (*models.TelegramGroupBan, error) {
+func (s *GroupModerationService) RecordGroupBan(ctx context.Context, req RecordGroupBanRequest) (*models.TelegramGroupBan, error) {
+	if err := permission.CheckTelegramTarget(ctx, s.getDB(), req.TelegramUserID); err != nil {
+		return nil, err
+	}
 	now := s.nowFn().UTC()
 	source := strings.TrimSpace(req.Source)
 	switch source {
@@ -941,7 +950,7 @@ type MarkGroupUnbannedRequest struct {
 }
 
 // MarkGroupUnbanned 将目标活跃封禁记录标记为已解封。
-func (s *GroupModerationService) MarkGroupUnbanned(req MarkGroupUnbannedRequest) (*models.TelegramGroupBan, error) {
+func (s *GroupModerationService) MarkGroupUnbanned(ctx context.Context, req MarkGroupUnbannedRequest) (*models.TelegramGroupBan, error) {
 	now := s.nowFn().UTC()
 	var record models.TelegramGroupBan
 	query := s.getDB().Model(&models.TelegramGroupBan{})
@@ -961,6 +970,9 @@ func (s *GroupModerationService) MarkGroupUnbanned(req MarkGroupUnbannedRequest)
 		return nil, err
 	}
 
+	if err := permission.CheckTelegramTarget(ctx, s.getDB(), record.TelegramUserID); err != nil {
+		return nil, err
+	}
 	unbannedBy := strings.TrimSpace(req.UnbannedBy)
 	if err := s.getDB().Model(&models.TelegramGroupBan{}).
 		Where("chat_id = ? AND telegram_user_id = ? AND status = ?",
@@ -982,6 +994,7 @@ func (s *GroupModerationService) MarkGroupUnbanned(req MarkGroupUnbannedRequest)
 
 // ListGroupBansRequest 是管理后台分页查询封禁名单的筛选参数。
 type ListGroupBansRequest struct {
+	Operator bool
 	Page     int
 	PageSize int
 	Status   string
@@ -1005,10 +1018,11 @@ func (s *GroupModerationService) ListGroupBans(req ListGroupBansRequest) ([]mode
 	}
 	if kw := strings.TrimSpace(req.Keyword); kw != "" {
 		like := "%" + kw + "%"
-		query = query.Where(
-			"telegram_username ILIKE ? OR telegram_display_name ILIKE ? OR reason ILIKE ? OR CAST(telegram_user_id AS TEXT) LIKE ?",
-			like, like, like, like,
-		)
+		if req.Operator {
+			query = query.Where("telegram_username ILIKE ? OR NULLIF(telegram_display_name, CAST(telegram_user_id AS TEXT)) ILIKE ? OR reason ILIKE ?", like, like, like)
+		} else {
+			query = query.Where("telegram_username ILIKE ? OR telegram_display_name ILIKE ? OR reason ILIKE ? OR CAST(telegram_user_id AS TEXT) LIKE ?", like, like, like, like)
+		}
 	}
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
@@ -1030,6 +1044,9 @@ func (s *GroupModerationService) AdminUnbanGroupMember(ctx context.Context, id s
 		}
 		return nil, err
 	}
+	if err := permission.CheckTelegramTarget(ctx, s.getDB(), record.TelegramUserID); err != nil {
+		return nil, err
+	}
 	if record.Status != models.TelegramGroupBanStatusActive {
 		return nil, ErrGroupBanNotActive
 	}
@@ -1044,7 +1061,7 @@ func (s *GroupModerationService) AdminUnbanGroupMember(ctx context.Context, id s
 		}
 	}
 
-	return s.MarkGroupUnbanned(MarkGroupUnbannedRequest{
+	return s.MarkGroupUnbanned(ctx, MarkGroupUnbannedRequest{
 		BanID:          record.ID,
 		ChatID:         record.ChatID,
 		TelegramUserID: record.TelegramUserID,

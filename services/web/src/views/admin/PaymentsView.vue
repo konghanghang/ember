@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { ElMessage } from 'element-plus'
 import { resolvePayment } from '@/api/entitlements'
 import { getPlanGroups } from '@/api/admin'
@@ -18,6 +19,7 @@ import EmberFilterPanel from '@/components/ember/layout/EmberFilterPanel.vue'
 import { formatDate } from '@/utils/date'
 import type { Payment, PaymentStatus, Plan } from '@/types/api'
 
+const authStore = useAuthStore()
 const props = withDefaults(defineProps<{
   embedded?: boolean
 }>(), {
@@ -35,6 +37,7 @@ const queryParams = ref({
   page: 1,
   pageSize: 20,
   userId: '',
+  orderId: '',
   planId: '',
   status: '' as PaymentStatus | ''
 })
@@ -83,12 +86,19 @@ let listRequestToken = 0
 
 const fetchData = async () => {
   const requestToken = ++listRequestToken
+  if (!authStore.isAdmin && !activeUserId.value && !queryParams.value.orderId.trim()) {
+    loading.value = false
+    tableData.value = []
+    total.value = 0
+    return
+  }
   loading.value = true
   try {
     const res = await getAllPayments({
       page: queryParams.value.page,
       pageSize: queryParams.value.pageSize,
       userId: activeUserId.value || undefined,
+      ...(!authStore.isAdmin && queryParams.value.orderId.trim() ? { orderId: queryParams.value.orderId.trim() } : {}),
       planId: activePlanId.value || undefined,
       status: activeStatus.value || undefined
     })
@@ -157,6 +167,7 @@ const handleReset = async () => {
   queryParams.value.page = 1
   queryParams.value.pageSize = 20
   queryParams.value.userId = ''
+  queryParams.value.orderId = ''
   queryParams.value.planId = ''
   queryParams.value.status = ''
   await syncRouteUserID()
@@ -231,7 +242,7 @@ async function submitReview() {
 
       <EmberFilterPanel
         wrapper-class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]"
-        content-class="grid grid-cols-1 gap-3 lg:grid-cols-3"
+        :content-class="authStore.isAdmin ? 'grid grid-cols-1 gap-3 lg:grid-cols-3' : 'grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-4'"
       >
         <EmberSearchInput
           v-model="queryParams.userId"
@@ -241,6 +252,17 @@ async function submitReview() {
           aria-label="按用户 ID 筛选"
           placeholder="输入完整用户 ID"
           :icon="UserFilled"
+          @enter="handleSearch"
+        />
+
+        <EmberSearchInput
+          v-if="!authStore.isAdmin"
+          v-model="queryParams.orderId"
+          label="订单号"
+          type="text"
+          aria-label="按订单号筛选"
+          placeholder="输入完整订单号"
+          :icon="CreditCard"
           @enter="handleSearch"
         />
 
@@ -312,6 +334,7 @@ async function submitReview() {
         </template>
       </el-table-column>
 
+      <el-table-column v-if="!authStore.isAdmin" prop="id" label="订单号" min-width="180" />
       <el-table-column label="方案" min-width="150">
         <template #default="{ row }">
           <span class="font-medium text-gray-900">{{ row.planName || '未知方案' }}</span>
@@ -334,13 +357,13 @@ async function submitReview() {
         </template>
       </el-table-column>
 
-      <el-table-column prop="stripeSessionId" label="Session ID" min-width="180" show-overflow-tooltip>
+      <el-table-column v-if="authStore.isAdmin" prop="stripeSessionId" label="Session ID" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <code class="text-xs text-gray-600">{{ row.stripeSessionId || '-' }}</code>
         </template>
       </el-table-column>
 
-      <el-table-column prop="stripePaymentIntentId" label="Payment Intent" min-width="180" show-overflow-tooltip>
+      <el-table-column v-if="authStore.isAdmin" prop="stripePaymentIntentId" label="Payment Intent" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <code class="text-xs text-gray-600">{{ row.stripePaymentIntentId || '-' }}</code>
         </template>
@@ -352,7 +375,7 @@ async function submitReview() {
         </template>
       </el-table-column>
 
-      <el-table-column label="人工处理" min-width="150" fixed="right"><template #default="{ row }">
+      <el-table-column v-if="authStore.isAdmin" label="人工处理" min-width="150" fixed="right"><template #default="{ row }">
         <button v-if="row.status === 'paid_review'" class="btn-ember cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold" @click="openReview(row)">处理订单</button>
         <span v-else>{{ row.resolutionNote || '—' }}</span>
       </template></el-table-column>
@@ -371,7 +394,7 @@ async function submitReview() {
       </template>
     </EmberTableCard>
   </div>
-  <EmberFormDialog :model-value="!!reviewPayment" title="处理已付款订单" width="680px" @update:model-value="value => { if (!value) reviewPayment = null }">
+  <EmberFormDialog v-if="authStore.isAdmin" :model-value="!!reviewPayment" title="处理已付款订单" width="680px" @update:model-value="value => { if (!value) reviewPayment = null }">
     <el-form label-position="top" class="space-y-4">
       <p class="text-sm text-gray-600">{{ reviewPayment?.manualReviewReason === 'already_owned' ? '付款时已拥有对应永久权益' : '订单权益信息无法确定，需要人工核对' }}</p>
       <el-form-item label="处理方式"><el-select v-model="resolution" class="form-select w-full"><el-option label="记录线下已退款" value="external_refund" /><el-option label="发放补偿权益" value="compensation" /></el-select></el-form-item>

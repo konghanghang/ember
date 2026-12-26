@@ -1,12 +1,12 @@
-import { createApp } from 'vue'
+import { createApp, watch } from 'vue'
 import { createPinia } from 'pinia'
 import { ElMessage } from 'element-plus'
 import App from './App.vue'
 import { registerElementPlus } from './plugins/element-plus'
 import router from './router'
+import { getProfile } from './api/console'
 import { setupRequestInterceptors } from './api/request'
 import { useAuthStore } from './store/auth'
-import { useConsoleStore } from './store/console'
 import { useUserStore } from './store/user'
 import { resetAllStores } from './store/reset'
 import { ensureTelegramWebAppReady, syncTelegramBackButton } from './utils/telegram-webapp'
@@ -21,7 +21,6 @@ app.use(router)
 registerElementPlus(app)
 
 const authStore = useAuthStore(pinia)
-const consoleStore = useConsoleStore(pinia)
 const userStore = useUserStore(pinia)
 
 // 计算未授权时的跳转目标：保留当前 fullPath 供登录后返回；
@@ -42,6 +41,19 @@ function getUnauthorizedRedirectTarget() {
  */
 setupRequestInterceptors({
   getToken: () => authStore.token,
+  onPermissionDenied: async () => {
+    const token = authStore.token
+    if (!token || !authStore.isOperator) return
+    try {
+      const profile = await getProfile()
+      if (authStore.token === token) userStore.setProfile(profile)
+    } catch {
+      // 无法复核运营身份时清除管理能力，保留正常的个人会话。
+      if (authStore.token === token && userStore.profile) {
+        userStore.setProfile({ ...userStore.profile, isOperator: false, permissions: [] })
+      }
+    }
+  },
   onUnauthorized: async () => {
     const redirect = getUnauthorizedRedirectTarget()
     resetAllStores()
@@ -53,10 +65,13 @@ setupRequestInterceptors({
   }
 })
 
-// consoleStore/userStore 在 setupRequestInterceptors 闭包内通过 resetAllStores 间接使用；
-// 显式列出引用以保留语义可见性，并防止 tree-shaking 在未来误删 store 装配。
-void consoleStore
-void userStore
+// 身份刷新后卸载已失权的管理页面，避免旧列表和弹窗继续展示。
+watch(() => userStore.profile, (profile) => {
+  const permission = router.currentRoute.value.meta.permission
+  if (profile && typeof permission === 'string' && !authStore.can(permission)) {
+    void router.replace({ name: 'console-dashboard' })
+  }
+})
 
 authStore.restoreAuth()
 ensureTelegramWebAppReady()

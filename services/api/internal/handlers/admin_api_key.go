@@ -6,6 +6,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	"github.com/konghang/ember/backend/internal/services/accessauth"
+	"github.com/konghang/ember/backend/internal/services/audit"
 )
 
 type adminAPIKeyService interface {
@@ -51,6 +52,7 @@ func (h *AdminAPIKeyHandler) Generate(c *gin.Context) {
 		return
 	}
 
+	audit.Target(c.Request.Context(), "external-api-key", "global", "")
 	c.JSON(http.StatusOK, gin.H{"data": result})
 }
 
@@ -66,6 +68,7 @@ func (h *AdminAPIKeyHandler) Disable(c *gin.Context) {
 		return
 	}
 
+	audit.Target(c.Request.Context(), "external-api-key", "global", "")
 	c.JSON(http.StatusOK, gin.H{"data": status})
 }
 

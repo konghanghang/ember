@@ -36,6 +36,15 @@ describe('consoleNavigation', () => {
     expect(matchNavItem('/console/playback-history')).toBeNull()
   })
 
+  it('运营保留个人续费并按权限显示管理菜单和快捷入口', () => {
+    const viewer = { role: 'user', isAdmin: false, can: (p: string) => ['user.read', 'billing.payment.lookup', 'billing.plan.read'].includes(p) }
+    const items = paths(visibleNavSections(viewer))
+    expect(items).toEqual(expect.arrayContaining(['/console/renewal', '/console/users', '/console/billing']))
+    expect(items).not.toContain('/console/settings')
+    expect(items).not.toContain('/console/operation-logs')
+    expect(visibleShortcuts(viewer).filter(item => item.section === 'admin').map(item => item.title)).toEqual(['付费方案', '支付记录'])
+  })
+
   it('过滤后不留下空分组', () => {
     const sections = visibleNavSections({ isAdmin: true, role: 'admin' })
     for (const section of sections) {

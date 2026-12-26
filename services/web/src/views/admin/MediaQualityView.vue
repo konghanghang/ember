@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Film, RefreshRight, Search, Cpu } from '@element-plus/icons-vue'
@@ -12,6 +13,7 @@ import { formatDate } from '@/utils/date'
 import { emberPosterPlaceholder } from '@/utils/posterPlaceholder'
 import type { MediaQualityFailedLibrary, MediaQualityLibrary, MediaQualityLowDetailItem, MediaQualityLowItem, MediaQualityReport } from '@/types/api'
 
+const authStore = useAuthStore()
 const loadingLibraries = ref(false)
 const loadingReport = ref(false)
 const scanning = ref(false)
@@ -280,7 +282,7 @@ onBeforeUnmount(() => {
         </span>
       </template>
 
-      <template #actions>
+      <template v-if="authStore.isAdmin" #actions>
         <div class="flex flex-wrap items-center gap-2">
           <button
             type="button"

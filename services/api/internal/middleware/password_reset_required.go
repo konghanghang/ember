@@ -25,7 +25,7 @@ func newPasswordResetAllowedPathSet() map[string]struct{} {
 
 var loadPasswordResetUser = func(userID string) (*models.User, error) {
 	var user models.User
-	if err := db.DB.Select("id", "is_active", "role", "password", "password_reset_required").Where("id = ?", userID).First(&user).Error; err != nil {
+	if err := db.DB.Select("id", "is_active", "role", "is_operator", "password", "password_reset_required").Where("id = ?", userID).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -94,9 +94,10 @@ func validateJWTSessionState(c *gin.Context, enforcePasswordReset bool) bool {
 	}
 
 	principal := AuthPrincipal{
-		UserID:   user.ID,
-		Role:     user.Role,
-		IsActive: user.IsActive,
+		UserID:     user.ID,
+		Role:       user.Role,
+		IsActive:   user.IsActive,
+		IsOperator: user.IsOperator,
 	}
 	c.Set("principal", principal)
 	c.Set("role", user.Role)

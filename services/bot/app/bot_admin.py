@@ -45,6 +45,6 @@ async def is_bot_admin(
 
 
 async def is_subscription_approval_admin(user_id: int) -> bool:
-    """判断用户是否是订阅审批消息的显式审批人员。"""
+    """检查当前审批资格，提交时仍由 API 核对操作者和订阅归属。"""
     approval_admin_ids = await runtime_settings_service.get_approval_admin_ids()
     return user_id in approval_admin_ids

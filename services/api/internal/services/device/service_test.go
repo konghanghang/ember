@@ -8,6 +8,7 @@ import (
 
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	"gorm.io/gorm"
 )
@@ -23,6 +24,7 @@ func TestAddClientToBlacklistCreatesNormalizedEntryAndRecordsAction(t *testing.T
 			return nil, gorm.ErrRecordNotFound
 		},
 		createClientBlacklist: func(blacklist *models.ClientBlacklist) error {
+			blacklist.ID = "row-id"
 			copy := *blacklist
 			created = &copy
 			return nil
@@ -38,7 +40,11 @@ func TestAddClientToBlacklistCreatesNormalizedEntryAndRecordsAction(t *testing.T
 		},
 	}
 
-	err := service.AddClientToBlacklist(context.Background(), " Infuse 7.8.1 ", "  blocked client  ", "admin_1")
+	ctx := audit.Begin(context.Background(), "web", "AddToBlacklist", "devices", "")
+	err := service.AddClientToBlacklist(ctx, " Infuse 7.8.1 ", "  blocked client  ", "admin_1")
+	if e := audit.Entry(ctx); e.TargetID != "row-id" || e.Reason != "blocked client" {
+		t.Fatal("expected blacklist ID and reason")
+	}
 
 	if err != nil {
 		t.Fatalf("expected blacklist create success, got %v", err)

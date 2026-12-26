@@ -39,6 +39,17 @@ describe('用户权益管理', () => {
     expect(wrapper.text()).not.toContain('永久')
     expect(wrapper.find('form').exists()).toBe(false)
   })
+  it('运营查看指定用户权益时无调整、撤销入口', async () => {
+    api.getEntitlements.mockResolvedValue({ data: [{ planGroup: 'B', planGroupName: '全资源', validityType: 'permanent' }], businessTimezone: 'Asia/Shanghai' })
+    const wrapper = mountPanel(true)
+    await wrapper.setProps({ readonly: true })
+    await flushPromises()
+    expect(wrapper.text()).toContain('全资源')
+    expect(wrapper.text()).not.toContain('撤销')
+    expect(wrapper.find('form').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('管理员只延长选定分组，失败重试沿用操作号', async () => {
     api.adjustEntitlement.mockRejectedValueOnce(new Error('response lost'))
     const wrapper = mountPanel(true)

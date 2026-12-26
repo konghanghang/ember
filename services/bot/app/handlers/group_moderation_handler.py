@@ -181,6 +181,21 @@ async def _is_group_or_bot_admin(bot: Any, chat_id: int, user_id: int) -> bool:
         return False
 
 
+async def _operator_can_moderate(chat_id: int, actor: int, target: int | None = None) -> bool:
+    """运营在本站配置群内按目标授权，不获得群管理员身份或免验证资格。"""
+    settings = await runtime_settings_service.get()
+    if settings.group_chat_id != chat_id or actor == target:
+        return False
+    return "telegram.ban.manage" in await api_client.operator_permissions(actor, target)
+
+
+def _visible_target_id(target: int, operator_only: bool) -> str:
+    value = str(target)
+    if not operator_only:
+        return value
+    return f"{value[:3]}***{value[-3:]}" if len(value) > 6 else "***"
+
+
 async def _is_protected_group_member(bot: Any, chat_id: int, user_id: int) -> bool:
     """保护群主、群管理员和 Bot 自身不被 /ban 误封。"""
     bot_id = getattr(bot, "id", None)
@@ -305,6 +320,7 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
             await api_client.mark_group_unbanned(
                 chat_id=chat_id,
                 telegram_user_id=target.id,
+                admin_telegram_id=actor.id if actor else None,
                 unbanned_by=_display_name(actor) if actor else "群管理员",
             )
         return
@@ -453,7 +469,9 @@ async def handle_group_verify_approve_callback(update: Update, context: ContextT
         return
 
     chat_id = query.message.chat_id
-    if not await _is_group_or_bot_admin(context.bot, chat_id, query.from_user.id):
+    operator_only = not await _is_group_or_bot_admin(context.bot, chat_id, query.from_user.id)
+    if operator_only and not await _operator_can_moderate(chat_id, query.from_user.id):
+        await api_client.report_action_denied(query.from_user.id, "telegram.verification.approve")
         await query.answer("仅群管理员可执行此操作", show_alert=True)
         return
 
@@ -466,6 +484,7 @@ async def handle_group_verify_approve_callback(update: Update, context: ContextT
         status="manual_passed",
         verification_id=verification_id,
         resolved_by_telegram_id=query.from_user.id,
+        operator_only=operator_only,
     )
     data = (res or {}).get("data") if isinstance(res, dict) else None
     if not isinstance(data, dict):
@@ -481,7 +500,8 @@ async def handle_group_verify_approve_callback(update: Update, context: ContextT
                 permissions=_restored_permissions,
             )
         except Exception as err:
-            logger.warning("管理员放行解禁失败 chatId=%s userId=%s err=%s", chat_id, target_user_id, err)
+            logger.warning("管理员放行解禁失败 errorType=%s", type(err).__name__)
+            await api_client.report_group_action_failure(query.from_user.id, target_user_id, "verify")
 
     try:
         await query.message.delete()
@@ -562,10 +582,6 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
     chat_id = message.chat_id
-    if not await _is_group_or_bot_admin(context.bot, chat_id, message.from_user.id):
-        await message.reply_text("⚠️ 仅群管理员可执行此命令")
-        return
-
     args = list(context.args or [])
     target_user_id: Optional[int] = None
     target_username = ""
@@ -583,7 +599,13 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await message.reply_text("用法：回复违规消息发送 <code>/ban [时长] [原因]</code>，或 <code>/ban &lt;user_id&gt; [时长] [原因]</code>", parse_mode="HTML")
         return
 
+    operator_only = not await _is_group_or_bot_admin(context.bot, chat_id, message.from_user.id)
+    if operator_only and not await _operator_can_moderate(chat_id, message.from_user.id, target_user_id):
+        await api_client.report_action_denied(message.from_user.id, "telegram.ban")
+        await message.reply_text("⚠️ 仅群管理员或获授权的运营可执行此操作")
+        return
     if await _is_protected_group_member(context.bot, chat_id, target_user_id):
+        await api_client.report_action_denied(message.from_user.id, "telegram.ban")
         await message.reply_text("⚠️ 不能封禁群主、群管理员或 Bot 自身")
         return
 
@@ -608,7 +630,8 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
             until_date=until_date,
         )
     except Exception as err:
-        logger.warning("执行 /ban 失败 chatId=%s userId=%s err=%s", chat_id, target_user_id, err)
+        logger.warning("执行 /ban 失败 errorType=%s", type(err).__name__)
+        await api_client.report_group_action_failure(message.from_user.id, target_user_id, "ban")
         await message.reply_text("❌ 封禁失败，请确认 Bot 具备「封禁用户」权限")
         return
 
@@ -618,6 +641,9 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         except Exception:
             pass
 
+    visible_id = _visible_target_id(target_user_id, operator_only)
+    if target_display_name == str(target_user_id):
+        target_display_name = visible_id
     rec = await api_client.record_group_ban(
         chat_id=chat_id,
         telegram_user_id=target_user_id,
@@ -626,6 +652,7 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         source="command",
         reason=reason,
         operator_telegram_id=message.from_user.id,
+        operator_only=operator_only,
         operator_name=_display_name(message.from_user),
         expires_at=expires_at_iso,
     )
@@ -640,7 +667,7 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         )
 
     sent = await message.reply_text(
-        f"🚫 已封禁 <b>{escape(target_display_name)}</b>（<code>{target_user_id}</code>）\n时长：{duration_label}{reason_line}",
+        f"🚫 已封禁 <b>{escape(target_display_name)}</b>（<code>{visible_id}</code>）\n时长：{duration_label}{reason_line}",
         parse_mode="HTML",
         reply_markup=reply_markup,
     )
@@ -662,10 +689,6 @@ async def handle_unban_command(update: Update, context: ContextTypes.DEFAULT_TYP
         return
 
     chat_id = message.chat_id
-    if not await _is_group_or_bot_admin(context.bot, chat_id, message.from_user.id):
-        await message.reply_text("⚠️ 仅群管理员可执行此命令")
-        return
-
     args = list(context.args or [])
     target_user_id: Optional[int] = None
     if message.reply_to_message is not None and message.reply_to_message.from_user is not None:
@@ -676,6 +699,11 @@ async def handle_unban_command(update: Update, context: ContextTypes.DEFAULT_TYP
         await message.reply_text("用法：回复消息发送 <code>/unban</code> 或 <code>/unban &lt;user_id&gt;</code>", parse_mode="HTML")
         return
 
+    operator_only = not await _is_group_or_bot_admin(context.bot, chat_id, message.from_user.id)
+    if operator_only and not await _operator_can_moderate(chat_id, message.from_user.id, target_user_id):
+        await api_client.report_action_denied(message.from_user.id, "telegram.unban")
+        await message.reply_text("⚠️ 仅群管理员或获授权的运营可执行此操作")
+        return
     try:
         await context.bot.unban_chat_member(
             chat_id=chat_id,
@@ -683,7 +711,8 @@ async def handle_unban_command(update: Update, context: ContextTypes.DEFAULT_TYP
             only_if_banned=True,
         )
     except Exception as err:
-        logger.warning("执行 /unban 失败 chatId=%s userId=%s err=%s", chat_id, target_user_id, err)
+        logger.warning("执行 /unban 失败 errorType=%s", type(err).__name__)
+        await api_client.report_group_action_failure(message.from_user.id, target_user_id, "unban")
         await message.reply_text("❌ 解封失败，请确认 Bot 具备管理员权限")
         return
 
@@ -691,8 +720,11 @@ async def handle_unban_command(update: Update, context: ContextTypes.DEFAULT_TYP
         chat_id=chat_id,
         telegram_user_id=target_user_id,
         unbanned_by=_display_name(message.from_user),
+        admin_telegram_id=message.from_user.id,
+        operator_only=operator_only,
     )
-    sent = await message.reply_text(f"✅ 已将 <code>{target_user_id}</code> 移出群黑名单", parse_mode="HTML")
+    visible_id = _visible_target_id(target_user_id, operator_only)
+    sent = await message.reply_text(f"✅ 已将 <code>{visible_id}</code> 移出群黑名单", parse_mode="HTML")
     asyncio.create_task(_delete_later(context.bot, chat_id, message.message_id, 15))
     asyncio.create_task(_delete_later(context.bot, sent.chat_id, sent.message_id, 30))
 
@@ -704,7 +736,9 @@ async def handle_group_ban_unban_callback(update: Update, context: ContextTypes.
         return
 
     chat_id = query.message.chat_id
-    if not await _is_group_or_bot_admin(context.bot, chat_id, query.from_user.id):
+    operator_only = not await _is_group_or_bot_admin(context.bot, chat_id, query.from_user.id)
+    if operator_only and not await _operator_can_moderate(chat_id, query.from_user.id):
+        await api_client.report_action_denied(query.from_user.id, "telegram.unban")
         await query.answer("仅群管理员可执行此操作", show_alert=True)
         return
 
@@ -720,6 +754,10 @@ async def handle_group_ban_unban_callback(update: Update, context: ContextTypes.
         return
 
     target_user_id = int(data["telegramUserId"])
+    if operator_only and not await _operator_can_moderate(chat_id, query.from_user.id, target_user_id):
+        await api_client.report_action_denied(query.from_user.id, "telegram.unban", ban_id)
+        await query.answer("无权解除该封禁", show_alert=True)
+        return
     try:
         await context.bot.unban_chat_member(
             chat_id=chat_id,
@@ -727,18 +765,23 @@ async def handle_group_ban_unban_callback(update: Update, context: ContextTypes.
             only_if_banned=True,
         )
     except Exception as err:
-        logger.warning("快捷解封失败 chatId=%s userId=%s err=%s", chat_id, target_user_id, err)
+        logger.warning("快捷解封失败 errorType=%s", type(err).__name__)
+        await api_client.report_group_action_failure(query.from_user.id, target_user_id, "unban")
         await query.answer("解封失败，请检查 Bot 权限", show_alert=True)
         return
 
     # Telegram 解封成功后才回写记录，失败时名单保持生效中，可再次点击或从后台解封。
-    marked = await api_client.mark_group_unbanned(ban_id=ban_id, unbanned_by=_display_name(query.from_user))
+    marked = await api_client.mark_group_unbanned(
+        ban_id=ban_id, unbanned_by=_display_name(query.from_user),
+        admin_telegram_id=query.from_user.id, operator_only=operator_only,
+    )
     if not isinstance(marked, dict) or not isinstance(marked.get("data"), dict):
         logger.warning("快捷解封已生效但回写记录失败 chatId=%s userId=%s banId=%s", chat_id, target_user_id, ban_id)
 
     try:
+        visible_id = _visible_target_id(target_user_id, operator_only)
         await query.edit_message_text(
-            f"✅ 管理员已解除对 <code>{target_user_id}</code> 的封禁",
+            f"✅ 管理员已解除对 <code>{visible_id}</code> 的封禁",
             parse_mode="HTML",
         )
     except Exception:

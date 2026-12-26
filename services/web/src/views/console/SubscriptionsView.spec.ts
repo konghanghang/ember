@@ -1,10 +1,11 @@
 import { defineComponent, h, reactive } from 'vue'
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SubscriptionsView from './SubscriptionsView.vue'
 import type { Subscription, SubscriptionManualCandidate, SubscriptionManualSearchResult } from '@/types/api'
 import {
+  getAdminSubscriptions,
   manualDispatchSubscription,
   manualSearchSubscription
 } from '@/api/admin'
@@ -12,6 +13,7 @@ import { deleteSubscription, getSubscriptions, resubmitSubscription } from '@/ap
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 vi.mock('@/api/admin', () => ({
+  getAdminSubscriptions: vi.fn(),
   approveSubscription: vi.fn(),
   rejectSubscription: vi.fn(),
   markSubscriptionIngested: vi.fn(),
@@ -48,12 +50,18 @@ vi.mock('element-plus', () => ({
   },
 }))
 
+enableAutoUnmount(afterEach)
+
 const authStoreState = reactive({
   isAdmin: true,
+  isOperator: false,
 })
 
 vi.mock('@/store/auth', () => ({
   useAuthStore: vi.fn(() => ({
+    currentUserId: 'u1',
+    get isOperator() { return authStoreState.isOperator },
+    can: () => authStoreState.isOperator || authStoreState.isAdmin,
     get isAdmin() {
       return authStoreState.isAdmin
     },
@@ -602,4 +610,32 @@ describe('SubscriptionsView 取消订阅', () => {
     expect(getSubscriptions).toHaveBeenCalledTimes(2)
     expect(ElMessage.success).toHaveBeenCalledWith('已取消订阅')
   })
+})
+
+it('运营仅能审批他人求片，自己的求片只展示个人操作', async () => {
+  authStoreState.isAdmin = false
+  authStoreState.isOperator = true
+  vi.mocked(getAdminSubscriptions).mockResolvedValue({
+    data: [
+      buildSubscription({ id: '1', status: 'PENDING' }),
+      buildSubscription({ id: '2', userId: 'u2', status: 'PENDING' }),
+      buildSubscription({ id: '3', status: 'APPROVED', mpError: 'failed' }),
+      buildSubscription({ id: '4', userId: 'u2', status: 'REJECTED' }),
+    ],
+    total: 4,
+  })
+  const wrapper = mountView()
+  await flushPromises()
+  const labels = wrapper.findAll('button').map(button => button.text())
+  expect(labels.filter(label => label === '批准')).toHaveLength(1)
+  expect(labels.filter(label => label === '取消订阅')).toHaveLength(1)
+  expect(labels).not.toContain('再次提交')
+  expect(labels).not.toContain('手动下载')
+  expect(labels).not.toContain('重试 MoviePilot')
+  expect(labels).not.toContain('删除记录')
+  vi.mocked(getSubscriptions).mockResolvedValueOnce({ data: [], total: 0 })
+  authStoreState.isOperator = false
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('Demo Show')
+  wrapper.unmount()
 })

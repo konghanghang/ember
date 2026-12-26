@@ -6,15 +6,18 @@ import PlanBenefitsEditor from '@/components/billing/PlanBenefitsEditor.vue'
 import { createPlan, getPlanGroups, getPlans, updatePlan } from '@/api/admin'
 import type { Plan } from '@/types/api'
 
+const viewer = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('@/api/admin', () => ({ createPlan: vi.fn(), deletePlan: vi.fn(), getPlanGroups: vi.fn(), getPlans: vi.fn(), updatePlan: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() }, ElMessageBox: { confirm: vi.fn() } }))
 const passthrough = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.()) } })
-const headerStub = defineComponent({ setup(_, { slots }) { return () => h('div', [h('header', { 'data-test': 'title-suffix' }, slots.titleSuffix?.()), slots.default?.()]) } })
+const headerStub = defineComponent({ setup(_, { slots }) { return () => h('div', [h('header', { 'data-test': 'title-suffix' }, slots.titleSuffix?.()), slots.actions?.(), slots.default?.()]) } })
 
 /** Mount the real page with fake API and form containers, without backend or payment traffic. */
 async function mountView() {
  const wrapper = shallowMount(PlansView, { global: { directives: { loading: () => {} }, stubs: {
- EmberFormDialog: passthrough, EmberTableCard: passthrough, EmberPageHeaderCard: headerStub,
+ EmberFilterPanel: headerStub, EmberFormDialog: passthrough, EmberTableCard: passthrough, EmberPageHeaderCard: headerStub,
  'el-form': passthrough, 'el-form-item': passthrough,
  ...Object.fromEntries(['icon','option','switch','table-column','tag','pagination','input','input-number','select'].map(name => [`el-${name}`, true]))
  } } })
@@ -27,9 +30,18 @@ type Page = { form: Form; editForm: Form; handleCreate: () => Promise<void>; han
 
 describe('单分组套餐管理', () => {
  beforeEach(() => {
+  viewer.isAdmin = true
   vi.clearAllMocks()
   vi.mocked(getPlanGroups).mockResolvedValue({ data: [{ key: 'BASE', name: '基础组', isDefault: true, sortOrder: 0, p115PlaybackMode: 'system', p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10 }] })
   vi.mocked(getPlans).mockResolvedValue({ data: [], total: 0, page: 1, pageSize: 10, totalPages: 0 })
+ })
+ it('运营可筛选方案，不能新建或编辑', async () => {
+  viewer.isAdmin = false
+  const w = await mountView()
+  expect(w.text()).toContain('查询')
+  expect(w.text()).not.toContain('新建方案')
+  expect(w.text()).not.toContain('创建方案')
+  w.unmount()
  })
  it('默认选组并只提交一组限时字段，不展示组合编辑器', async () => {
   const w = await mountView(); const vm = w.vm as unknown as Page

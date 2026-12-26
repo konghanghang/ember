@@ -11,7 +11,9 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	"github.com/konghang/ember/backend/internal/middleware"
 	mediagappkg "github.com/konghang/ember/backend/internal/services/mediagap"
+	"github.com/konghang/ember/backend/internal/services/permission"
 )
 
 type MediaGapHandler struct {
@@ -255,6 +257,9 @@ func (h *MediaGapHandler) SearchMediaGapCandidates(c *gin.Context) {
 		return
 	}
 
+	if middleware.IsOperator(c) {
+		resp.RedactOperatorSnapshots()
+	}
 	searchResult := gin.H{
 		"mediaGap": resp,
 		"candidates": func() []MediaGapSearchCandidate {
@@ -314,19 +319,29 @@ func (h *MediaGapHandler) DispatchMediaGap(c *gin.Context) {
 		return
 	}
 
+	operator := middleware.IsOperator(c)
+	candidate := mediagappkg.SearchCandidate{
+		Title:   extractMapString(req.Candidate, "title"),
+		Site:    extractMapString(req.Candidate, "site", "source"),
+		Payload: candidatePayload,
+	}
+	if operator {
+		candidate = mediagappkg.SearchCandidate{ID: strings.TrimSpace(req.CandidateID)}
+	}
 	resp, err := h.service.DispatchGap(c.Request.Context(), gapID, mediagappkg.DispatchRequest{
-		Retry: req.Retry, ExpectedUpdatedAt: req.ExpectedUpdatedAt,
-		Candidate: mediagappkg.SearchCandidate{
-			Title:   extractMapString(req.Candidate, "title"),
-			Site:    extractMapString(req.Candidate, "site", "source"),
-			Payload: candidatePayload,
-		},
+		Operator:          operator,
+		Retry:             req.Retry,
+		ExpectedUpdatedAt: req.ExpectedUpdatedAt,
+		Candidate:         candidate,
 	})
 	if err != nil {
 		writeMediaGapError(c, err)
 		return
 	}
 
+	if operator {
+		resp.RedactOperatorSnapshots()
+	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{
 		"mediaGap": resp,
 		"message":  "候选资源已下发",
@@ -372,6 +387,11 @@ func (h *MediaGapHandler) IgnoreMediaGap(c *gin.Context) {
 		return
 	}
 
+	if middleware.IsOperator(c) {
+		resp.SearchSnapshot = ""
+		resp.DispatchSnapshot = ""
+		resp.LastDispatchError = nil
+	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{
 		"mediaGap": resp,
 		"message":  "缺集工单已忽略",
@@ -396,6 +416,9 @@ func normalizeDispatchPayload(req mediaGapDispatchRequest) map[string]interface{
 
 func writeMediaGapError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, permission.ErrProtectedTarget):
+		protectedTarget(c)
+		return
 	case errors.Is(err, mediagappkg.ErrMediaGapStateConflict), errors.Is(err, mediagappkg.ErrMediaGapDeleteState):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return

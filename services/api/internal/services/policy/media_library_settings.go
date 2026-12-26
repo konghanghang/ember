@@ -12,7 +12,9 @@ import (
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -587,12 +589,57 @@ func (s *Service) UpdateUserEmbyAccess(userID string, disabled bool) error {
 // restore transitions, then persists the policy intent and applies Emby Policy.
 func (s *Service) UpdateUserEmbyAccessWithContext(ctx context.Context, userID string, disabled bool, actor string) error {
 	var user models.User
-	if err := s.db.Where("id = ?", userID).First(&user).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+	operatorID, reasonText := permission.Operator(ctx)
+	if operatorID != "" {
+		if reasonText == "" {
+			return permission.ErrReasonRequired
+		}
+		// 只在本地修改期间持锁，提交后按当前权益重算 Emby 策略。
+		if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			locked, err := permission.LockTarget(ctx, tx, userID)
+			if err != nil {
+				return err
+			}
+			user = *locked
+			return s.updateAccessIntent(ctx, tx, &user, disabled, actor, reasonText)
+		}); err != nil {
 			return err
 		}
-		return normalizePolicyError("读取用户失败", err)
+	} else {
+		if err := s.db.Where("id = ?", userID).First(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return err
+			}
+			return normalizePolicyError("读取用户失败", err)
+		}
+
+		if err := s.updateAccessIntent(ctx, s.db, &user, disabled, actor, reasonText); err != nil {
+			return err
+		}
 	}
+	if user.EmbyID == "" {
+		return nil
+	}
+	planGroupKey, err := resolveEffectivePlanGroupKey(s.db, user.PlanGroup)
+	if err != nil {
+		return normalizePolicyError("解析用户有效分组失败", err)
+	}
+	// 本地意图已提交，单独记录外部同步结果，保留原有失败任务与响应语义。
+	finish := audit.Async(ctx, "ApplyEmbyPolicy")
+	err = s.ApplyEffectiveUserPolicy(ctx, user.ID, "admin_emby_access_update")
+	finish(err == nil)
+	if err != nil {
+		if recordErr := s.recordUserPolicySyncFailure(&user, planGroupKey, "admin_emby_access_update", err); recordErr != nil {
+			return recordErr
+		}
+		logging.InfoCtx(ctx, "[Policy] Emby 访问禁用意图已更新但 Policy 同步失败: userID=%s disabled=%t err=%v", user.ID, disabled, err)
+	}
+	return nil
+}
+
+func (s *Service) updateAccessIntent(ctx context.Context, store *gorm.DB, user *models.User, disabled bool, actor, reasonText string) error {
+	audit.Target(ctx, "users", user.ID, user.Username)
+	audit.Change(ctx, reasonText, user.EmbyAccessDisabled, disabled)
 	reason := embytokenpkg.RevokeReasonEmbyAccessDisabled
 	if !disabled {
 		reason = embytokenpkg.RevokeReasonSecurityRevoke
@@ -603,26 +650,16 @@ func (s *Service) UpdateUserEmbyAccessWithContext(ctx context.Context, userID st
 	}
 	logging.InfoCtx(ctx, "[Policy] Emby 访问状态变更前已撤销登录 userID=%s disabled=%t reason=%s count=%d",
 		user.ID, disabled, reason, count)
-	if err := s.db.Model(&models.User{}).
+	if err := store.Model(&models.User{}).
 		Where("id = ?", user.ID).
 		Update("emby_access_disabled", disabled).Error; err != nil {
 		return normalizePolicyError("更新 Emby 访问禁用意图失败", err)
 	}
-	if user.EmbyID == "" {
-		return nil
-	}
-	planGroupKey, err := resolveEffectivePlanGroupKey(s.db, user.PlanGroup)
-	if err != nil {
-		return normalizePolicyError("解析用户有效分组失败", err)
-	}
-	if err := s.ApplyEffectiveUserPolicy(ctx, user.ID, "admin_emby_access_update"); err != nil {
-		if recordErr := s.recordUserPolicySyncFailure(&user, planGroupKey, "admin_emby_access_update", err); recordErr != nil {
-			return recordErr
-		}
-		logging.InfoCtx(ctx, "[Policy] Emby 访问禁用意图已更新但 Policy 同步失败: userID=%s disabled=%t err=%v", user.ID, disabled, err)
-	}
+
 	return nil
 }
+
+var ErrNoFailedPolicyTask = errors.New("没有可重试的失败任务")
 
 // RetryUserPolicySyncFailure 由管理员手动重试用户当前有效 Emby Policy 同步。
 // 失败任务保留为 failed 供后台识别；重试成功后由 ApplyEffectiveUserPolicy 统一收口旧失败任务。
@@ -630,6 +667,18 @@ func (s *Service) RetryUserPolicySyncFailure(ctx context.Context, userID string)
 	var user models.User
 	if err := s.db.Where("id = ?", userID).First(&user).Error; err != nil {
 		return normalizePolicyError("读取用户失败", err)
+	}
+	if operatorID, _ := permission.Operator(ctx); operatorID != "" {
+		if !permission.CanManageUser(operatorID, &user) {
+			return permission.ErrProtectedTarget
+		}
+		var failed int64
+		if err := s.db.Model(&models.EmbyPolicySyncTask{}).Where("user_id = ? AND status = ? AND batch_id IS NULL", user.ID, SyncStatusFailed).Where("COALESCE(last_error,'') NOT LIKE ?", "%"+embyAdminPolicyProtectionText+"%").Count(&failed).Error; err != nil {
+			return err
+		}
+		if failed == 0 {
+			return ErrNoFailedPolicyTask
+		}
 	}
 	if user.EmbyID == "" {
 		return ErrUserEmbyNotBound
@@ -643,6 +692,9 @@ func (s *Service) RetryUserPolicySyncFailure(ctx context.Context, userID string)
 	}
 	reason := "admin_user_policy_sync_retry"
 	if err := s.ApplyEffectiveUserPolicy(ctx, user.ID, reason); err != nil {
+		if errors.Is(err, permission.ErrProtectedTarget) {
+			return err
+		}
 		if recordErr := s.recordUserPolicySyncFailure(&user, planGroupKey, reason, err); recordErr != nil {
 			return recordErr
 		}

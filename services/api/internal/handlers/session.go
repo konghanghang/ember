@@ -7,7 +7,9 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	"github.com/konghang/ember/backend/internal/logging"
+	"github.com/konghang/ember/backend/internal/middleware"
 	"github.com/konghang/ember/backend/internal/services/nowplaying"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 )
 
@@ -82,8 +84,13 @@ func (h *SessionHandler) GetActiveSessions(c *gin.Context) {
 	}
 
 	out := make([]ActiveSession, 0, len(sessions))
+	operator := middleware.IsOperator(c)
 	for _, s := range sessions {
-		out = append(out, toActiveSession(s))
+		item := toActiveSession(s)
+		if operator {
+			item.RemoteEndpoint = permission.MaskIP(item.RemoteEndpoint)
+		}
+		out = append(out, item)
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
 }

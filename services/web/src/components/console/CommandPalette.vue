@@ -32,7 +32,7 @@ const inputRef = ref<HTMLInputElement | null>(null)
 let returnFocusTo: HTMLElement | null = null
 
 const entries = computed<PaletteEntry[]>(() => {
-  const viewer = { isAdmin: authStore.isAdmin, role: authStore.role }
+  const viewer = authStore
   const navEntries = visibleNavSections(viewer).flatMap((section) =>
     section.groups.flatMap((group) =>
       group.items.map((item) => ({

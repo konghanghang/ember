@@ -20,6 +20,7 @@ import (
 	notifierint "github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	"gorm.io/gorm"
 )
@@ -194,6 +195,9 @@ func (s *Service) buildListBaseQuery(ctx context.Context, req ListRequest) (*gor
 		query = query.Where("\"air_date\" <= ?", normalizeDateUTC(*req.AirDateTo))
 	}
 
+	if id, _ := permission.Operator(ctx); id != "" {
+		query = query.Omit("search_snapshot", "dispatch_snapshot", "last_dispatch_error")
+	}
 	return query, keyword, status, nil
 }
 
@@ -547,6 +551,12 @@ func (s *Service) DispatchGap(ctx context.Context, id string, req DispatchReques
 	if gap.Status == models.MediaGapStatusRequested && (!req.Retry || req.ExpectedUpdatedAt.IsZero() || !req.ExpectedUpdatedAt.Equal(gap.UpdatedAt)) {
 		return nil, ErrMediaGapStateConflict
 	}
+	if req.Operator {
+		req.Candidate, err = operatorCandidate(gap.SearchSnapshot, req.Candidate.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if len(req.Candidate.Payload) == 0 {
 		return nil, ErrMediaGapCandidate
 	}
@@ -558,8 +568,11 @@ func (s *Service) DispatchGap(ctx context.Context, id string, req DispatchReques
 	// 进程中断、HTTP 取消或结果写回失败时，仍有可审计的意图；管理员需核对上游后显式重发。
 	unknownMessage := "下发结果待确认，请先核对 MoviePilot 任务"
 	claim := db.DB.WithContext(ctx).Model(&models.MediaGap{}).
-		Where("id = ? AND status = ? AND dispatch_snapshot = ?", gap.ID, gap.Status, gap.DispatchSnapshot).
-		Updates(map[string]interface{}{"status": models.MediaGapStatusRequested, "dispatch_snapshot": string(snapshot), "requested_at": now, "last_dispatch_error": unknownMessage})
+		Where("id = ? AND status = ? AND dispatch_snapshot = ?", gap.ID, gap.Status, gap.DispatchSnapshot)
+	if req.Operator {
+		claim = claim.Where("updated_at = ?", gap.UpdatedAt)
+	}
+	claim = claim.Updates(map[string]interface{}{"status": models.MediaGapStatusRequested, "dispatch_snapshot": string(snapshot), "requested_at": now, "last_dispatch_error": unknownMessage})
 	if claim.Error != nil {
 		return nil, fmt.Errorf("记录下发意图失败: %w", claim.Error)
 	}

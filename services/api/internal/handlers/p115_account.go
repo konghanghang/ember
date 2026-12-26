@@ -9,6 +9,7 @@ import (
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 )
 
@@ -114,6 +115,7 @@ func (h *P115AccountHandler) Create(c *gin.Context) {
 		handleP115AccountError(c, err)
 		return
 	}
+	audit.Target(c.Request.Context(), "p115-accounts", account.ID, "")
 	c.JSON(http.StatusCreated, account)
 }
 

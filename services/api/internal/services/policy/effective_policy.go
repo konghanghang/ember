@@ -14,6 +14,7 @@ import (
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 )
 
@@ -68,8 +69,12 @@ func (s *Service) ApplyEffectiveUserPolicy(ctx context.Context, userID, reason s
 	if reason == "" {
 		reason = "unspecified"
 	}
+	operatorID, _ := permission.Operator(ctx)
 	ctx, cancel := policySyncOperationContext(ctx, s.db)
 	defer cancel()
+	if operatorID != "" && reason == "admin_user_policy_sync_retry" {
+		ctx = permission.WithOperator(ctx, operatorID, "")
+	}
 	var disableEvent *notifierint.UserDisabledNotification
 	err := locker.WithUserLock(ctx, s.db, userID, reason, func(lockedDB *gorm.DB) error {
 		scoped := *s
@@ -95,6 +100,10 @@ func (s *Service) applyEffectiveUserPolicyLocked(ctx context.Context, userID, re
 	var user models.User
 	if err := s.db.Where("id = ?", userID).First(&user).Error; err != nil {
 		return nil, normalizePolicyError("读取用户失败", err)
+	}
+	// 等待同步锁期间目标可能被任命为运营，重试前按最新身份复核。
+	if actor, _ := permission.Operator(ctx); actor != "" && !permission.CanManageUser(actor, &user) {
+		return nil, permission.ErrProtectedTarget
 	}
 	if user.IsAdmin() {
 		logging.InfoCtx(ctx, "[Policy] 跳过 Emby Policy 同步：管理员不接管普通用户权益模板 userID=%s reason=%s", user.ID, reason)

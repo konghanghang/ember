@@ -9,6 +9,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 )
 
@@ -18,6 +19,11 @@ type LoginRequest struct {
 	Password       string `json:"password" binding:"required"`
 	TurnstileToken string `json:"turnstileToken"`
 	ClientIP       string `json:"-" swaggerignore:"true"`
+}
+
+func loginUserView(user *models.User) *models.User {
+	user.Permissions = permission.List(user.Role, user.IsOperator)
+	return user
 }
 
 // LoginResponse 统一登录响应
@@ -49,7 +55,7 @@ func (s *AuthService) Login(ctx context.Context, req *LoginRequest) (*LoginRespo
 
 	return &LoginResponse{
 		Token:                 token,
-		User:                  user,
+		User:                  loginUserView(user),
 		IsExpired:             user.IsAccessExpired(),
 		PasswordResetRequired: user.PasswordResetRequired,
 	}, nil

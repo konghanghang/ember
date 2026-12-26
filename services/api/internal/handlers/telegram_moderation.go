@@ -7,6 +7,9 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/konghang/ember/backend/internal/middleware"
+	"github.com/konghang/ember/backend/internal/services/audit"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	telegrampkg "github.com/konghang/ember/backend/internal/services/telegram"
 )
 
@@ -100,6 +103,7 @@ func (h *TelegramModerationHandler) CreateAdminKeywordRule(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "创建关键词规则失败"})
 		return
 	}
+	audit.Target(c.Request.Context(), "keyword-rules", rule.ID, "")
 	c.JSON(http.StatusCreated, gin.H{"data": rule})
 }
 
@@ -146,13 +150,18 @@ func (h *TelegramModerationHandler) ListAdminGroupVerifications(c *gin.Context) 
 		PageSize: pageSize,
 		Status:   c.Query("status"),
 		Keyword:  c.Query("keyword"),
+		Operator: middleware.IsOperator(c),
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询验证记录失败"})
 		return
 	}
+	var data any = rows
+	if middleware.IsOperator(c) {
+		data = telegrampkg.OperatorVerificationViews(rows)
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"data":     rows,
+		"data":     data,
 		"total":    total,
 		"page":     page,
 		"pageSize": pageSize,
@@ -167,13 +176,22 @@ func (h *TelegramModerationHandler) ListAdminGroupBans(c *gin.Context) {
 		PageSize: pageSize,
 		Status:   c.Query("status"),
 		Keyword:  c.Query("keyword"),
+		Operator: middleware.IsOperator(c),
 	})
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "查询封禁名单失败"})
 		return
 	}
+	var data any = rows
+	if middleware.IsOperator(c) {
+		data, err = h.service.OperatorBanViews(rows)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "查询封禁名单失败"})
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{
-		"data":     rows,
+		"data":     data,
 		"total":    total,
 		"page":     page,
 		"pageSize": pageSize,
@@ -191,6 +209,8 @@ func (h *TelegramModerationHandler) AdminUnbanGroupMember(c *gin.Context) {
 	record, err := h.service.AdminUnbanGroupMember(c.Request.Context(), c.Param("id"), operatorName)
 	if err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
 		case errors.Is(err, telegrampkg.ErrGroupBanNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, telegrampkg.ErrGroupBanNotActive):
@@ -198,6 +218,10 @@ func (h *TelegramModerationHandler) AdminUnbanGroupMember(c *gin.Context) {
 		default:
 			c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
 		}
+		return
+	}
+	if middleware.IsOperator(c) {
+		c.JSON(http.StatusOK, gin.H{"data": telegrampkg.OperatorBanView(*record, false)})
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": record})
@@ -260,14 +284,53 @@ func (h *TelegramModerationHandler) InternalLookupGroupVerification(c *gin.Conte
 	c.JSON(http.StatusOK, gin.H{"data": res})
 }
 
+// GroupActor 区分 Ember 运营授权、Telegram 原生管理事件和自动验证任务。
+type GroupActor struct {
+	AdminTelegramID int64 `json:"adminTelegramId"`
+	OperatorOnly    bool  `json:"operatorOnly"`
+}
+
+func (actor GroupActor) authorize(c *gin.Context) bool {
+	ctx := c.Request.Context()
+	if actor.AdminTelegramID > 0 {
+		audit.Bot(ctx, actor.AdminTelegramID)
+	}
+	if !actor.OperatorOnly {
+		return true
+	}
+	if actor.AdminTelegramID <= 0 {
+		protectedTarget(c)
+		return false
+	}
+	id, err := telegrampkg.LookupOperator(ctx, actor.AdminTelegramID)
+	if err != nil || id == "" {
+		protectedTarget(c)
+		return false
+	}
+	c.Request = c.Request.WithContext(permission.WithOperator(ctx, id, ""))
+	return true
+}
+
 // InternalResolveGroupVerification 供 Bot 回写管理员放行或退群终态。
 func (h *TelegramModerationHandler) InternalResolveGroupVerification(c *gin.Context) {
-	var req telegrampkg.ResolveGroupVerificationRequest
+	var req struct {
+		GroupActor
+		telegrampkg.ResolveGroupVerificationRequest
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
 		return
 	}
-	res, err := h.service.ResolveGroupVerification(req)
+	if !req.authorize(c) {
+		return
+	}
+
+	audit.Target(c.Request.Context(), "group-verifications", req.ID, "")
+	res, err := h.service.ResolveGroupVerification(c.Request.Context(), req.ResolveGroupVerificationRequest)
+	if errors.Is(err, permission.ErrProtectedTarget) {
+		protectedTarget(c)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, telegrampkg.ErrGroupVerificationNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -276,6 +339,7 @@ func (h *TelegramModerationHandler) InternalResolveGroupVerification(c *gin.Cont
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
+	audit.Target(c.Request.Context(), "group-verifications", res.ID, "")
 	c.JSON(http.StatusOK, gin.H{"data": res})
 }
 
@@ -291,16 +355,28 @@ func (h *TelegramModerationHandler) InternalListKeywordRules(c *gin.Context) {
 
 // InternalRecordGroupBan 供 Bot 同步群成员封禁记录。
 func (h *TelegramModerationHandler) InternalRecordGroupBan(c *gin.Context) {
-	var req telegrampkg.RecordGroupBanRequest
+	var req struct {
+		GroupActor
+		telegrampkg.RecordGroupBanRequest
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
 		return
 	}
-	record, err := h.service.RecordGroupBan(req)
+	if !req.authorize(c) {
+		return
+	}
+	audit.Reason(c.Request.Context(), req.Reason)
+	record, err := h.service.RecordGroupBan(c.Request.Context(), req.RecordGroupBanRequest)
+	if errors.Is(err, permission.ErrProtectedTarget) {
+		protectedTarget(c)
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "写入封禁记录失败"})
 		return
 	}
+	audit.Target(c.Request.Context(), "group-bans", record.ID, "")
 	c.JSON(http.StatusOK, gin.H{"data": record})
 }
 
@@ -327,12 +403,24 @@ func (h *TelegramModerationHandler) InternalLookupGroupBan(c *gin.Context) {
 
 // InternalMarkGroupUnbanned 供 Bot 同步群成员解封记录。
 func (h *TelegramModerationHandler) InternalMarkGroupUnbanned(c *gin.Context) {
-	var req telegrampkg.MarkGroupUnbannedRequest
+	var req struct {
+		GroupActor
+		telegrampkg.MarkGroupUnbannedRequest
+	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
 		return
 	}
-	record, err := h.service.MarkGroupUnbanned(req)
+	if !req.authorize(c) {
+		return
+	}
+
+	audit.Target(c.Request.Context(), "group-bans", req.BanID, "")
+	record, err := h.service.MarkGroupUnbanned(c.Request.Context(), req.MarkGroupUnbannedRequest)
+	if errors.Is(err, permission.ErrProtectedTarget) {
+		protectedTarget(c)
+		return
+	}
 	if err != nil {
 		if errors.Is(err, telegrampkg.ErrGroupBanNotFound) {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
@@ -341,6 +429,7 @@ func (h *TelegramModerationHandler) InternalMarkGroupUnbanned(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "更新解封记录失败"})
 		return
 	}
+	audit.Target(c.Request.Context(), "group-bans", record.ID, "")
 	c.JSON(http.StatusOK, gin.H{"data": record})
 }
 

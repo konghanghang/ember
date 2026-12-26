@@ -13,7 +13,9 @@ import (
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"golang.org/x/text/unicode/norm"
 	"gorm.io/gorm"
 )
@@ -89,6 +91,7 @@ func (s *DeviceService) applyDefaults() {
 }
 
 type GetDevicesRequest struct {
+	Operator      bool   `form:"-"`
 	UserID        string `form:"userId"`
 	ClientName    string `form:"clientName"`
 	IsBlacklisted *bool  `form:"isBlacklisted"`
@@ -97,6 +100,9 @@ type GetDevicesRequest struct {
 }
 
 type DeviceItem struct {
+	ownerConflict      bool
+	operatorTarget     bool
+	CanLogout          *bool  `json:"canLogout,omitempty"`
 	DeviceID           string `json:"deviceId"`
 	DeviceName         string `json:"deviceName"`
 	ClientName         string `json:"clientName"`
@@ -157,6 +163,10 @@ func (s *DeviceService) GetDevices(req GetDevicesRequest) (*DeviceListResponse, 
 		}
 		if req.IsBlacklisted != nil && item.IsBlacklisted != *req.IsBlacklisted {
 			continue
+		}
+		if req.Operator {
+			item.RemoteEndpoint = permission.MaskIP(item.RemoteEndpoint)
+			item.CanLogout = &item.operatorTarget
 		}
 		filtered = append(filtered, item)
 	}
@@ -235,6 +245,8 @@ func (s *DeviceService) AddClientToBlacklist(ctx context.Context, clientName, re
 		return errors.New("添加黑名单失败")
 	}
 
+	audit.Target(ctx, "client-blacklist", blacklist.ID, "")
+	audit.Reason(ctx, reason)
 	s.recordDeviceAction(ctx, "", "", clientName, "blacklist", reason, operatorID)
 	return nil
 }
@@ -259,6 +271,7 @@ func (s *DeviceService) RemoveClientFromBlacklist(ctx context.Context, clientNam
 		return errors.New("移除黑名单失败")
 	}
 
+	audit.Target(ctx, "client-blacklist", blacklist.ID, "")
 	s.recordDeviceAction(ctx, "", "", blacklist.ClientName, "unblacklist", "", operatorID)
 	return nil
 }
@@ -287,6 +300,23 @@ func (s *DeviceService) LogoutDeviceWithContext(ctx context.Context, deviceID, o
 	if !ok {
 		return ErrDeviceOwnerUnavailable
 	}
+	if actor, _ := permission.Operator(ctx); actor != "" {
+		for _, item := range items {
+			if item.DeviceID == deviceID && item.ownerConflict {
+				return permission.ErrProtectedTarget
+			}
+		}
+		return db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+			if _, err := permission.LockTarget(ctx, tx, actionUserID); err != nil {
+				return err
+			}
+			return s.logoutResolvedDevice(ctx, deviceID, actionUserID, actionClientName, operatorID)
+		})
+	}
+	return s.logoutResolvedDevice(ctx, deviceID, actionUserID, actionClientName, operatorID)
+}
+
+func (s *DeviceService) logoutResolvedDevice(ctx context.Context, deviceID, actionUserID, actionClientName, operatorID string) error {
 	count, err := s.revokeDeviceTokensFn(ctx, actionUserID, deviceID, embytokenpkg.RevokeReasonManualDeviceLogout, operatorID)
 	if err != nil {
 		return ErrDeviceTokenRevocation
@@ -467,6 +497,17 @@ func (s *DeviceService) GetStats() (*DeviceStats, error) {
 	}, nil
 }
 
+// RedactBotActors 运营查看设备日志时只展示 Bot 来源，隐藏历史记录中的 Telegram ID。
+func (r *DeviceActionsResponse) RedactBotActors() {
+	for i := range r.Data {
+		id := r.Data[i].OperatorID
+		if id != nil && strings.HasPrefix(*id, "telegram_bot:") {
+			source := "telegram_bot"
+			r.Data[i].OperatorID = &source
+		}
+	}
+}
+
 func (s *DeviceService) GetDeviceActions(limit int) (*DeviceActionsResponse, error) {
 	if limit < 1 {
 		limit = 20
@@ -527,6 +568,10 @@ func (s *DeviceService) buildDeviceItemsFromSources() ([]DeviceItem, error) {
 		if entry.UserName == "" && device.LastUserName != "" {
 			entry.UserName = device.LastUserName
 		}
+		// 同一设备的多个账号仍按原规则展示，运营无权注销归属不明的设备。
+		if device.LastUserID != "" && entry.EmbyUserID != "" && entry.EmbyUserID != device.LastUserID {
+			entry.ownerConflict = true
+		}
 		if entry.EmbyUserID == "" && device.LastUserID != "" {
 			entry.EmbyUserID = device.LastUserID
 		}
@@ -555,6 +600,9 @@ func (s *DeviceService) buildDeviceItemsFromSources() ([]DeviceItem, error) {
 			entry.UserName = session.UserName
 		}
 		if session.UserID != "" {
+			if entry.EmbyUserID != "" && entry.EmbyUserID != session.UserID {
+				entry.ownerConflict = true
+			}
 			entry.EmbyUserID = session.UserID
 		}
 		if session.LastActivityDate != "" {
@@ -607,6 +655,7 @@ func (s *DeviceService) buildDeviceItemsFromSources() ([]DeviceItem, error) {
 		if entry.EmbyUserID != "" {
 			if user, ok := localUserByEmbyID[entry.EmbyUserID]; ok {
 				entry.UserID = user.ID
+				entry.operatorTarget = !entry.ownerConflict && user.Role == "user" && !user.IsOperator
 				if entry.UserName == "" {
 					entry.UserName = user.Username
 				}

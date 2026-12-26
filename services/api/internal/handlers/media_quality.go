@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	mediapkg "github.com/konghang/ember/backend/internal/services/media"
+	"github.com/konghang/ember/backend/internal/services/permission"
 )
 
 type MediaQualityHandler struct {
@@ -47,6 +48,10 @@ func (h *MediaQualityHandler) GetLibraryQuality(c *gin.Context) {
 	report, err := h.service.GetLibraryQuality(c.Request.Context(), libraryID, force)
 	if err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
+		case errors.Is(err, mediapkg.ErrMediaQualityUnavailable):
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, mediapkg.ErrMediaQualityLibraryIDRequired):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		case errors.Is(err, mediapkg.ErrMediaQualityScanInProgress):
@@ -100,6 +105,10 @@ func (h *MediaQualityHandler) GetLibraryQualityGroupDetails(c *gin.Context) {
 	details, err := h.service.GetGroupLowQualityDetails(c.Request.Context(), libraryID, groupID, force)
 	if err != nil {
 		switch {
+		case errors.Is(err, permission.ErrProtectedTarget):
+			protectedTarget(c)
+		case errors.Is(err, mediapkg.ErrMediaQualityUnavailable):
+			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, mediapkg.ErrMediaQualityLibraryIDRequired),
 			errors.Is(err, mediapkg.ErrMediaQualityGroupIDRequired):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

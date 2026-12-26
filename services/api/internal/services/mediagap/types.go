@@ -168,6 +168,7 @@ type DispatchSnapshot struct {
 }
 
 type DispatchRequest struct {
+	Operator          bool
 	Retry             bool
 	ExpectedUpdatedAt time.Time
 	Candidate         SearchCandidate `json:"candidate"`

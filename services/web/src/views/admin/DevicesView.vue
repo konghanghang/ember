@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Iphone, Plus, RefreshRight, Search, WarningFilled, SwitchButton } from '@element-plus/icons-vue'
@@ -22,6 +23,7 @@ import {
 } from '@/api/admin'
 import type { ClientBlacklist, DeviceAction, DeviceItem, DeviceStats } from '@/types/api'
 
+const authStore = useAuthStore()
 const loading = ref(false)
 const blacklistsLoading = ref(false)
 const statsLoading = ref(false)
@@ -358,6 +360,7 @@ onMounted(refreshAll)
               <h2 class="text-lg font-bold text-gray-900">客户端黑名单</h2>
               <button
                 type="button"
+                v-if="authStore.isAdmin"
                 @click="handleLogoutBlacklistedDevices"
                 :disabled="batchProcessing"
                 class="inline-flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-600 transition-colors hover:bg-red-100 disabled:opacity-60 cursor-pointer"
@@ -367,7 +370,7 @@ onMounted(refreshAll)
               </button>
             </div>
 
-            <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div v-if="authStore.isAdmin" class="grid grid-cols-1 gap-3 md:grid-cols-3">
               <div class="space-y-1.5">
                 <label class="text-xs font-semibold tracking-wide text-gray-500">客户端名称</label>
                 <el-input
@@ -406,7 +409,7 @@ onMounted(refreshAll)
         <el-table-column label="创建时间" min-width="170">
           <template #default="{ row }">{{ formatTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column v-if="authStore.isAdmin" label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <button
               type="button"
@@ -472,6 +475,7 @@ onMounted(refreshAll)
           <button
             type="button"
             class="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-sm font-semibold text-red-600 transition-colors hover:bg-red-100 cursor-pointer"
+            v-if="authStore.isAdmin || (authStore.can('device.logout') && row.canLogout)"
             @click="handleLogoutDevice(row)"
           >
             强制注销

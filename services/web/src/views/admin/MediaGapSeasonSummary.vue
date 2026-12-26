@@ -18,6 +18,7 @@ import type { MediaGapItem, MediaGapReviewRequest } from '@/types/api'
 const props = defineProps<{
   gaps: MediaGapItem[]
   busy: boolean
+  reviewScope: 'season' | 'episode' | null
   detail?: boolean
   selectedId?: string
 }>()
@@ -80,9 +81,9 @@ const groups = computed(() => {
       <div v-if="gap.categoryReason">
         <span v-if="category === 'NUMBERING' && !detail">{{ episodeCode(gap.episode) }} · </span>{{ gap.categoryReason }}
       </div>
-      <div v-if="reviewable && gap.tmdbId" class="flex flex-wrap gap-x-4">
+      <div v-if="reviewScope && reviewable && gap.tmdbId" class="flex flex-wrap gap-x-4">
         <button
-          v-if="gap.reviewDecision !== 'CONFIRM'"
+          v-if="reviewScope === 'season' && gap.reviewDecision !== 'CONFIRM'"
           type="button"
           class="cursor-pointer py-1 font-medium text-ember hover:underline disabled:opacity-50"
           :disabled="busy"
@@ -93,7 +94,7 @@ const groups = computed(() => {
           class="cursor-pointer py-1 font-medium text-gray-700 hover:underline disabled:opacity-50"
           :disabled="busy"
           @click="$emit('review', gap, 'RESTORE')"
-        >恢复本季待补</button>
+        >{{ reviewScope === 'season' ? '恢复本季待补' : `恢复 ${episodeCode(gap.episode)} 待补` }}</button>
       </div>
     </div>
   </div>

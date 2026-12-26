@@ -5,6 +5,7 @@ import "github.com/konghang/ember/backend/internal/models"
 // UserView 承载用户查询中的派生展示字段，避免污染持久化模型。
 type UserView struct {
 	models.User
+	HasIndependentApproval  bool    `json:"hasIndependentApproval,omitempty" gorm:"-"`
 	PlanGroupName           *string `json:"planGroupName,omitempty" gorm:"column:planGroupName"`
 	EffectivePlanGroup      string  `json:"effectivePlanGroup,omitempty" gorm:"column:effectivePlanGroup"`
 	EffectivePlanGroupName  string  `json:"effectivePlanGroupName,omitempty" gorm:"column:effectivePlanGroupName"`

@@ -746,7 +746,7 @@ func TestPrepareManualSubscriptionReturnsNotFoundForMissing(t *testing.T) {
 	defer restore()
 
 	service := newPrepareManualTestService()
-	_, _, err := service.prepareManualSubscription("sub_missing", nil, true)
+	_, _, err := service.prepareManualSubscription(context.Background(), "sub_missing", nil, true)
 	if !errors.Is(err, ErrSubscriptionNotFound) {
 		t.Fatalf("expected ErrSubscriptionNotFound, got %v", err)
 	}
@@ -759,7 +759,7 @@ func TestPrepareManualSubscriptionWrapsNonNotFoundDBError(t *testing.T) {
 	defer restore()
 
 	service := newPrepareManualTestService()
-	_, _, err := service.prepareManualSubscription("sub_db", nil, true)
+	_, _, err := service.prepareManualSubscription(context.Background(), "sub_db", nil, true)
 	if err == nil {
 		t.Fatal("expected wrapped db error, got nil")
 	}
@@ -781,7 +781,7 @@ func TestPrepareManualSubscriptionRejectsNonApprovedStatus(t *testing.T) {
 	defer restore()
 
 	service := newPrepareManualTestService()
-	_, _, err := service.prepareManualSubscription("sub_pending", nil, true)
+	_, _, err := service.prepareManualSubscription(context.Background(), "sub_pending", nil, true)
 	if !errors.Is(err, ErrSubscriptionNotApproved) {
 		t.Fatalf("expected ErrSubscriptionNotApproved, got %v", err)
 	}
@@ -796,7 +796,7 @@ func TestPrepareManualSubscriptionRejectsEmptyTMDBID(t *testing.T) {
 	defer restore()
 
 	service := newPrepareManualTestService()
-	_, _, err := service.prepareManualSubscription("sub_empty", nil, false)
+	_, _, err := service.prepareManualSubscription(context.Background(), "sub_empty", nil, false)
 	if !errors.Is(err, ErrSubscriptionInvalidTMDBID) {
 		t.Fatalf("expected ErrSubscriptionInvalidTMDBID for empty tmdbId, got %v", err)
 	}
@@ -811,7 +811,7 @@ func TestPrepareManualSubscriptionRejectsNonNumericTMDBID(t *testing.T) {
 	defer restore()
 
 	service := newPrepareManualTestService()
-	_, _, err := service.prepareManualSubscription("sub_bad", nil, false)
+	_, _, err := service.prepareManualSubscription(context.Background(), "sub_bad", nil, false)
 	if !errors.Is(err, ErrSubscriptionInvalidTMDBID) {
 		t.Fatalf("expected ErrSubscriptionInvalidTMDBID for non-numeric tmdbId, got %v", err)
 	}
@@ -825,7 +825,7 @@ func TestPrepareManualSubscriptionMoviePassesWithSeasonZero(t *testing.T) {
 	defer restore()
 
 	service := newPrepareManualTestService()
-	sub, season, err := service.prepareManualSubscription("sub_movie", nil, false)
+	sub, season, err := service.prepareManualSubscription(context.Background(), "sub_movie", nil, false)
 	if err != nil {
 		t.Fatalf("expected movie to pass, got %v", err)
 	}
@@ -845,7 +845,7 @@ func TestPrepareManualSubscriptionSingleSeasonTVPassesWithStoredSeason(t *testin
 	defer restore()
 
 	service := newPrepareManualTestService()
-	_, season, err := service.prepareManualSubscription("sub_season3", nil, true)
+	_, season, err := service.prepareManualSubscription(context.Background(), "sub_season3", nil, true)
 	if err != nil {
 		t.Fatalf("expected single season tv to pass, got %v", err)
 	}
@@ -863,7 +863,7 @@ func TestPrepareManualSubscriptionWholeShowRequiresSeasonForSearch(t *testing.T)
 	defer restore()
 
 	service := newPrepareManualTestService()
-	_, _, err := service.prepareManualSubscription("sub_whole", nil, true)
+	_, _, err := service.prepareManualSubscription(context.Background(), "sub_whole", nil, true)
 	if !errors.Is(err, ErrSubscriptionManualSeason) {
 		t.Fatalf("expected ErrSubscriptionManualSeason for whole show without season, got %v", err)
 	}
@@ -879,7 +879,7 @@ func TestPrepareManualSubscriptionWholeShowUsesProvidedSeasonForSearch(t *testin
 
 	requested := 2
 	service := newPrepareManualTestService()
-	_, season, err := service.prepareManualSubscription("sub_whole2", &requested, true)
+	_, season, err := service.prepareManualSubscription(context.Background(), "sub_whole2", &requested, true)
 	if err != nil {
 		t.Fatalf("expected whole show with requested season to pass, got %v", err)
 	}
@@ -898,7 +898,7 @@ func TestPrepareManualSubscriptionRejectsNonPositiveRequestedSeason(t *testing.T
 
 	zero := 0
 	service := newPrepareManualTestService()
-	_, _, err := service.prepareManualSubscription("sub_whole_zero", &zero, true)
+	_, _, err := service.prepareManualSubscription(context.Background(), "sub_whole_zero", &zero, true)
 	if !errors.Is(err, ErrSubscriptionManualSeason) {
 		t.Fatalf("expected ErrSubscriptionManualSeason for non-positive requested season, got %v", err)
 	}

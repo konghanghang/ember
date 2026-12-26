@@ -64,9 +64,10 @@ func setJWTClaims(c *gin.Context, claims *common.Claims) {
 
 // AuthPrincipal 表示已由 PasswordResetRequired 回查 DB 并校验过的真实会话主体。
 type AuthPrincipal struct {
-	UserID   string
-	Role     string
-	IsActive bool
+	UserID     string
+	Role       string
+	IsActive   bool
+	IsOperator bool
 }
 
 func (p AuthPrincipal) IsAdmin() bool {
@@ -116,7 +117,7 @@ func AdminOnly() gin.HandlerFunc {
 
 		if role != "admin" {
 			c.JSON(http.StatusForbidden, gin.H{
-				"error": "需要管理员权限",
+				"error": "需要管理员权限", "code": "permission_denied",
 			})
 			c.Abort()
 			return

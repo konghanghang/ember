@@ -213,6 +213,11 @@ class RuntimeSettingsService:
         return settings.admin_chat_id, settings.group_chat_id
 
     async def get_approval_admin_ids(self) -> tuple[int, ...]:
+        # 运营身份可随时撤销，合并名单不进入运行期配置缓存。
+        recipients = await api_client.approval_recipients()
+        if recipients is not None:
+            return recipients
+        logger.warning("审批人员名单读取失败，仅使用显式配置")
         settings = await self.get()
         if settings.approval_admin_ids:
             return settings.approval_admin_ids

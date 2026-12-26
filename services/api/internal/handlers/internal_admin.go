@@ -18,12 +18,15 @@ import (
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	devicepkg "github.com/konghang/ember/backend/internal/services/device"
 	mediapkg "github.com/konghang/ember/backend/internal/services/media"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 	systempkg "github.com/konghang/ember/backend/internal/services/system"
+	telegrampkg "github.com/konghang/ember/backend/internal/services/telegram"
 	userpkg "github.com/konghang/ember/backend/internal/services/user"
 	"gorm.io/gorm"
 )
@@ -32,6 +35,7 @@ const tempPasswordAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz234
 
 type internalAdminConfigReader interface {
 	GetString(key string) string
+	ResolveString(key string) (string, string, error)
 }
 
 type internalAdminSessionReader interface {
@@ -71,6 +75,7 @@ type internalAdminDeviceService interface {
 
 // InternalAdminHandler 提供供 Telegram Bot 管理员私聊调用的双层鉴权运维接口。
 type InternalAdminHandler struct {
+	lookupOperator func(context.Context, int64) (string, error)
 	config         internalAdminConfigReader
 	sessions       internalAdminSessionReader
 	system         internalAdminSystemService
@@ -88,15 +93,16 @@ type InternalAdminHandler struct {
 func NewInternalAdminHandler() *InternalAdminHandler {
 	embySvc := embyint.GetSharedService()
 	return &InternalAdminHandler{
-		config:     configpkg.NewConfigService(),
-		sessions:   embySvc,
-		system:     systempkg.NewSystemService(),
-		media:      mediapkg.NewMediaService(),
-		user:       userpkg.NewUserService(),
-		policy:     policypkg.NewService(embySvc),
-		payment:    paymentpkg.NewPaymentService(),
-		redemption: &redemptionpkg.RedemptionCodeService{},
-		device:     devicepkg.NewDeviceService(),
+		lookupOperator: telegrampkg.LookupOperator,
+		config:         configpkg.NewConfigService(),
+		sessions:       embySvc,
+		system:         systempkg.NewSystemService(),
+		media:          mediapkg.NewMediaService(),
+		user:           userpkg.NewUserService(),
+		policy:         policypkg.NewService(embySvc),
+		payment:        paymentpkg.NewPaymentService(),
+		redemption:     &redemptionpkg.RedemptionCodeService{},
+		device:         devicepkg.NewDeviceService(),
 		countPendingFn: func(ctx context.Context) (int64, error) {
 			var count int64
 			err := db.DB.WithContext(ctx).Model(&models.Subscription{}).
@@ -115,6 +121,7 @@ func NewInternalAdminHandler() *InternalAdminHandler {
 }
 
 func (h *InternalAdminHandler) authorizeAdminTelegramID(c *gin.Context, adminTelegramID int64) bool {
+	audit.Bot(c.Request.Context(), adminTelegramID)
 	if adminTelegramID <= 0 {
 		c.JSON(http.StatusForbidden, gin.H{"error": "无权执行管理员操作"})
 		return false
@@ -268,7 +275,8 @@ func (h *InternalAdminHandler) SearchUsers(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	if !h.authorizeAdminTelegramID(c, req.AdminTelegramID) {
+	actor, allowed := h.authorizeUserAction(c, req.AdminTelegramID, "user.read")
+	if !allowed {
 		return
 	}
 
@@ -283,9 +291,10 @@ func (h *InternalAdminHandler) SearchUsers(c *gin.Context) {
 	}
 
 	resp, err := h.user.GetUsers(&userpkg.GetUsersRequest{
-		Page:     1,
-		PageSize: limit,
-		Search:   keyword,
+		Page:         1,
+		PageSize:     limit,
+		Search:       keyword,
+		OperatorView: actor != "",
 	})
 	if err != nil {
 		httpx.InternalError(c, err)
@@ -300,6 +309,7 @@ func (h *InternalAdminHandler) SearchUsers(c *gin.Context) {
 		IsActive               bool       `json:"isActive"`
 		IsExpired              bool       `json:"isExpired"`
 		EmbyAccessDisabled     bool       `json:"embyAccessDisabled"`
+		IsOperator             bool       `json:"isOperator"`
 		TelegramBound          bool       `json:"telegramBound"`
 		EffectivePlanGroup     string     `json:"effectivePlanGroup"`
 		EffectivePlanGroupName string     `json:"effectivePlanGroupName"`
@@ -308,7 +318,11 @@ func (h *InternalAdminHandler) SearchUsers(c *gin.Context) {
 
 	items := make([]userSummary, 0, len(resp.Data))
 	for _, u := range resp.Data {
+		if actor != "" {
+			u.Email = permission.MaskEmail(u.Email)
+		}
 		items = append(items, userSummary{
+			IsOperator:             u.IsOperator,
 			ID:                     u.ID,
 			Username:               u.Username,
 			Email:                  u.Email,
@@ -374,20 +388,36 @@ func (h *InternalAdminHandler) ExtendUserExpiry(c *gin.Context) {
 // PUT /api/v1/internal/admin/users/:id/emby-access
 func (h *InternalAdminHandler) UpdateUserEmbyAccess(c *gin.Context) {
 	var req struct {
-		AdminTelegramID int64 `json:"adminTelegramId" binding:"required"`
-		Disabled        bool  `json:"disabled"`
+		AdminTelegramID int64  `json:"adminTelegramId" binding:"required"`
+		Reason          string `json:"reason"`
+		Disabled        bool   `json:"disabled"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	if !h.authorizeAdminTelegramID(c, req.AdminTelegramID) {
+	actor, allowed := h.authorizeUserAction(c, req.AdminTelegramID, "user.embyAccess")
+	if !allowed {
 		return
 	}
 
 	userID := strings.TrimSpace(c.Param("id"))
 	operator := fmt.Sprintf("telegram_bot:%d", req.AdminTelegramID)
-	if err := h.policy.UpdateUserEmbyAccessWithContext(c.Request.Context(), userID, req.Disabled, operator); err != nil {
+	ctx := c.Request.Context()
+	if actor != "" {
+		if strings.TrimSpace(req.Reason) == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": permission.ErrReasonRequired.Error()})
+			return
+		}
+		operator = actor
+	}
+	ctx = permission.WithOperator(ctx, actor, req.Reason)
+	audit.Reason(ctx, req.Reason)
+	if err := h.policy.UpdateUserEmbyAccessWithContext(ctx, userID, req.Disabled, operator); err != nil {
+		if errors.Is(err, permission.ErrProtectedTarget) {
+			protectedTarget(c)
+			return
+		}
 		handlePolicyError(c, err)
 		return
 	}
@@ -511,6 +541,7 @@ func (h *InternalAdminHandler) CreateRedemptionCode(c *gin.Context) {
 		return
 	}
 
+	audit.Target(c.Request.Context(), "redemption-codes", created.ID, "")
 	logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=create_redemption_code source=telegram_bot adminTelegramId=%d group=%s validityType=%s days=%d",
 		req.AdminTelegramID, created.RegistrationPlanGroup, created.ValidityType, created.DefaultDays)
 	c.JSON(http.StatusOK, gin.H{

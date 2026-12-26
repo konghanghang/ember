@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -42,21 +43,23 @@ import type {
 
 type ModerationTab = 'settings' | 'keywords' | 'verifications' | 'bans'
 
+const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const tabs: Array<{ key: ModerationTab; label: string; icon: typeof ChatDotRound }> = [
+const allTabs: Array<{ key: ModerationTab; label: string; permission?: string; icon: typeof ChatDotRound }> = [
   { key: 'settings', label: '入群设置', icon: Setting },
-  { key: 'keywords', label: '关键词回复', icon: ChatDotRound },
-  { key: 'verifications', label: '验证记录', icon: Checked },
-  { key: 'bans', label: '封禁名单', icon: CircleClose }
+  { key: 'keywords', permission: 'telegram.keyword.manage', label: '关键词回复', icon: ChatDotRound },
+  { key: 'verifications', permission: 'telegram.verification.read', label: '验证记录', icon: Checked },
+  { key: 'bans', permission: 'telegram.ban.manage', label: '封禁名单', icon: CircleClose }
 ]
+const tabs = computed(() => allTabs.filter(tab => authStore.isAdmin || (tab.permission && authStore.can(tab.permission))))
 
 const isModerationTab = (value: unknown): value is ModerationTab =>
-  typeof value === 'string' && tabs.some((tab) => tab.key === value)
+  typeof value === 'string' && tabs.value.some((tab) => tab.key === value)
 
 const activeTab = computed<ModerationTab>(() =>
-  isModerationTab(route.query.tab) ? route.query.tab : 'settings'
+  isModerationTab(route.query.tab) ? route.query.tab : tabs.value[0]?.key
 )
 
 const keywordsLoading = ref(false)
@@ -191,6 +194,7 @@ const handleBanSizeChange = (size: number) => {
 
 // 入群设置由面板自行加载配置
 const loadTabData = (tab: ModerationTab) => {
+  if (!tab) return
   if (tab === 'settings') return
   if (tab === 'keywords') return void fetchKeywordRules()
   if (tab === 'verifications') return void fetchVerifications(1)
@@ -214,7 +218,7 @@ watch(
       await router.replace({
         query: {
           ...route.query,
-          tab: 'settings'
+          tab: tabs.value[0]?.key
         }
       })
       return
@@ -305,7 +309,7 @@ const handleDeleteRule = async (row: TelegramKeywordRule) => {
 
 const handleUnban = async (row: TelegramGroupBan) => {
   try {
-    await ElMessageBox.confirm(`确认将 ${row.telegramDisplayName || row.telegramUserId} 移出群黑名单？`, '解封确认', {
+    await ElMessageBox.confirm(`确认将 ${row.telegramDisplayName || row.telegramUserIdMasked || row.telegramUserId} 移出群黑名单？`, '解封确认', {
       confirmButtonText: '确认解封',
       cancelButtonText: '取消',
       type: 'warning'
@@ -473,7 +477,7 @@ onMounted(() => {
             v-model="verifyFilter.keyword"
             label="成员检索"
             aria-label="按成员关键词筛选验证记录"
-            placeholder="搜索用户名 / 昵称 / Telegram ID"
+            :placeholder="authStore.isAdmin ? '搜索用户名 / 昵称 / Telegram ID' : '搜索用户名 / 昵称'"
             :icon="Search"
             @enter="fetchVerifications(1)"
           />
@@ -529,7 +533,7 @@ onMounted(() => {
               <div class="font-semibold text-gray-900">{{ row.telegramDisplayName || '-' }}</div>
               <div class="text-xs text-gray-500">
                 <span>{{ row.telegramUsername ? `@${row.telegramUsername} · ` : '' }}</span>
-                <code>{{ row.telegramUserId }}</code>
+                <code>{{ row.telegramUserIdMasked || row.telegramUserId }}</code>
               </div>
             </div>
           </template>
@@ -576,7 +580,7 @@ onMounted(() => {
       </EmberTableCard>
     </template>
 
-    <template v-else>
+    <template v-else-if="activeTab === 'bans'">
       <EmberPageHeaderCard hide-title title="封禁名单">
         <template #titleSuffix>
           <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-normal text-gray-500">
@@ -592,7 +596,7 @@ onMounted(() => {
             v-model="banFilter.keyword"
             label="成员 / 原因"
             aria-label="按成员或原因筛选封禁名单"
-            placeholder="搜索用户名 / 原因 / Telegram ID"
+            :placeholder="authStore.isAdmin ? '搜索用户名 / 原因 / Telegram ID' : '搜索用户名 / 原因'"
             :icon="Search"
             @enter="fetchBans(1)"
           />
@@ -645,7 +649,7 @@ onMounted(() => {
               <div class="font-semibold text-gray-900">{{ row.telegramDisplayName || '-' }}</div>
               <div class="text-xs text-gray-500">
                 <span>{{ row.telegramUsername ? `@${row.telegramUsername} · ` : '' }}</span>
-                <code>{{ row.telegramUserId }}</code>
+                <code>{{ row.telegramUserIdMasked || row.telegramUserId }}</code>
               </div>
             </div>
           </template>
@@ -686,7 +690,7 @@ onMounted(() => {
         <el-table-column label="操作" width="110" fixed="right" align="center">
           <template #default="{ row }">
             <button
-              v-if="row.status === 'active'"
+              v-if="row.status === 'active' && (authStore.isAdmin || row.canUnban)"
               type="button"
               :disabled="unbanningId === row.id"
               class="cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-xs font-medium text-gray-700 transition-colors hover:border-ember/30 hover:bg-ember/5 hover:text-ember disabled:cursor-not-allowed disabled:opacity-60"

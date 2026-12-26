@@ -99,6 +99,10 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = computed(() => !!token.value)
   const isAdmin = computed(() => role.value === 'admin')
   const isUser = computed(() => role.value === 'user')
+  const currentUserId = computed(() => userStore.profile?.id)
+  const isOperator = computed(() => isUser.value && userStore.profile?.isOperator === true)
+  const can = (permission: string) =>
+    isAdmin.value || (isOperator.value && userStore.profile?.permissions?.includes(permission) === true)
 
   const protectionConfig = ref<LoginProtectionConfig | null>(null)
   // protectionConfig 的写入时间戳；0 表示当前为「未加载或已失效」状态。
@@ -399,6 +403,9 @@ export const useAuthStore = defineStore('auth', () => {
     crossTabSyncEnabled,
     isAuthenticated,
     isAdmin,
+    isOperator,
+    currentUserId,
+    can,
     isUser,
     passwordResetRequired,
     login,

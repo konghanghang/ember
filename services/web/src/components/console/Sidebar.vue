@@ -20,7 +20,7 @@ import {
 const route = useRoute()
 const authStore = useAuthStore()
 
-const sections = computed(() => visibleNavSections({ isAdmin: authStore.isAdmin, role: authStore.role }))
+const sections = computed(() => visibleNavSections(authStore))
 const showSectionSwitch = computed(() => sections.value.length > 1)
 
 /** 由当前路由推断所属分区：先按导航条目匹配，未收录的后台页面按路由 meta 归入管理 */

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Search, RefreshRight, UserFilled, Calendar } from '@element-plus/icons-vue'
@@ -12,6 +13,7 @@ import { emberRangePickerPopperClass, rangePickerDefaultTime } from '@/constants
 import { formatPlaybackDate } from '@/utils/date'
 import type { PlaybackHistoryItem, PlaybackHistoryQuery } from '@/types/api'
 
+const authStore = useAuthStore()
 const props = withDefaults(defineProps<{
   embedded?: boolean
 }>(), {
@@ -36,6 +38,12 @@ const queryParams = ref<PlaybackHistoryQuery>({
 
 const fetchData = async () => {
   const requestToken = ++fetchRequestToken
+  if (!authStore.isAdmin && !queryParams.value.username?.trim() && !queryParams.value.userId?.trim()) {
+    loading.value = false
+    tableData.value = []
+    total.value = 0
+    return
+  }
   loading.value = true
   try {
     const params: PlaybackHistoryQuery = {
@@ -138,7 +146,7 @@ onMounted(() => {
           v-model="queryParams.username"
           label="用户名"
           aria-label="按用户名筛选"
-          placeholder="输入用户名筛选"
+          :placeholder="authStore.isAdmin ? '输入用户名筛选' : '输入完整用户名'"
           :icon="UserFilled"
           type="text"
           inputmode="text"
@@ -205,7 +213,7 @@ onMounted(() => {
             <code class="text-xs text-gray-600">{{ row.userId || '-' }}</code>
           </template>
         </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column v-if="authStore.isAdmin" label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <button
               @click="handleViewProfile(row)"

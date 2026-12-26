@@ -1,0 +1,23 @@
+package permission
+
+import "slices"
+
+// 运营权限按动作开放，新增管理接口默认由管理员独占。
+var operatorActions = []string{
+	"user.read", "user.toggle", "user.embyAccess", "user.syncRetry",
+	"subscription.read", "subscription.approve", "subscription.dispatch", "subscription.ingest",
+	"billing.plan.read", "billing.payment.lookup", "billing.redemption.lookup", "billing.group.read",
+	"playback.sessions.read", "playback.history.lookup", "mediaQuality.read",
+	"mediaGap.read", "mediaGap.dispatch", "mediaGap.review", "device.read", "device.logout",
+	"telegram.keyword.manage", "telegram.verification.read", "telegram.ban.manage",
+}
+
+func List(role string, operator bool) []string {
+	if role == "admin" || (role == "user" && operator) {
+		return slices.Clone(operatorActions)
+	}
+	return []string{}
+}
+func Allows(role string, operator bool, action string) bool {
+	return role == "admin" || (role == "user" && operator && slices.Contains(operatorActions, action))
+}

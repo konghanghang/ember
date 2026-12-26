@@ -3,11 +3,13 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 )
@@ -47,6 +49,7 @@ func (h *RedemptionCodeHandler) CreateRedemptionCode(c *gin.Context) {
 		return
 	}
 
+	audit.Target(c.Request.Context(), "redemption-codes", code.ID, "")
 	c.JSON(http.StatusOK, code)
 }
 
@@ -67,6 +70,10 @@ func (h *RedemptionCodeHandler) CreateRedemptionCodesBatch(c *gin.Context) {
 		return
 	}
 
+	// 批量创建没有独立批次 ID，仅记录首条内部 ID 和实际生成数量。
+	if len(resp.Data) > 0 {
+		audit.Target(c.Request.Context(), "redemption-codes", resp.Data[0].ID, fmt.Sprintf("批量生成 %d 张", resp.Count))
+	}
 	c.JSON(http.StatusOK, resp)
 }
 

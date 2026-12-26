@@ -1,6 +1,8 @@
 import { request } from './request'
 import type {
   ActiveSession,
+  OperationLog,
+  OperationLogQuery,
   AdminEmbyBindingRequest,
   AdminEmbyBindingResponse,
   AdminExternalApiKeyCreatedResponse,
@@ -81,6 +83,8 @@ import type {
   RankingPeriod,
   RedemptionCodeListQuery,
   SystemInfoResponse,
+  Subscription,
+  SubscriptionListQuery,
   SubscriptionManualDispatchRequest,
   SubscriptionManualDispatchResult,
   SubscriptionManualSearchRequest,
@@ -135,9 +139,18 @@ export function extendUserExpiry(id: string, days: number) {
   })
 }
 
-export function toggleUserStatus(id: string) {
+export function getOperationLogs(params: OperationLogQuery): Promise<{ data: OperationLog[]; total: number }> {
+  return request({ url: '/admin/operation-logs', method: 'get', params })
+}
+
+export function setUserOperator(id: string, isOperator: boolean) {
+  return request({ url: `/admin/users/${encodeURIComponent(id)}/operator`, method: 'put', data: { isOperator } })
+}
+
+export function toggleUserStatus(id: string, reason: string) {
   return request({
-    url: `/admin/users/${id}/toggle`,
+    url: `/admin/users/${encodeURIComponent(id)}/toggle`,
+    data: { reason },
     method: 'put'
   })
 }
@@ -578,11 +591,11 @@ export function applyAdminUserCurrentPolicySync(id: string): Promise<{ data: Use
   })
 }
 
-export function updateAdminUserEmbyAccess(id: string, disabled: boolean): Promise<{ data: UserInfo }> {
+export function updateAdminUserEmbyAccess(id: string, disabled: boolean, reason: string): Promise<{ data: UserInfo }> {
   return request({
     url: `/admin/users/${encodeURIComponent(id)}/emby-access`,
     method: 'put',
-    data: { disabled }
+    data: { disabled, reason }
   })
 }
 
@@ -623,6 +636,10 @@ export function getAllPayments(params?: AdminPaymentQuery): Promise<PaymentListR
     method: 'get',
     params
   })
+}
+
+export function getAdminSubscriptions(params: SubscriptionListQuery): Promise<{ data: Subscription[]; total: number }> {
+  return request({ url: '/admin/subscriptions', method: 'get', params })
 }
 
 export function approveSubscription(id: string) {

@@ -6,6 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	"github.com/konghang/ember/backend/internal/middleware"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 )
@@ -144,6 +146,12 @@ func (h *PaymentHandler) GetPlanGroups(c *gin.Context) {
 		httpx.InternalError(c, err)
 		return
 	}
+	if middleware.IsOperator(c) {
+		for i := range resp.Data {
+			resp.Data[i].P115PlaybackAccountID = nil
+			resp.Data[i].P115PlaybackAccountAlias = ""
+		}
+	}
 	c.JSON(http.StatusOK, resp)
 }
 
@@ -173,6 +181,7 @@ func (h *PaymentHandler) CreatePlanGroup(c *gin.Context) {
 		}
 		return
 	}
+	audit.Target(c.Request.Context(), "plan-groups", group.Key, group.Name)
 	c.JSON(http.StatusOK, group)
 }
 
@@ -247,6 +256,7 @@ func (h *PaymentHandler) CreatePlan(c *gin.Context) {
 		return
 	}
 
+	audit.Target(c.Request.Context(), "plans", plan.ID, plan.Name)
 	c.JSON(http.StatusOK, plan)
 }
 
@@ -299,7 +309,12 @@ func (h *PaymentHandler) GetAllPayments(c *gin.Context) {
 		return
 	}
 
+	req.Operator = middleware.IsOperator(c)
 	resp, err := h.service.GetAllPayments(c.Request.Context(), &req)
+	if errors.Is(err, paymentpkg.ErrOperatorPaymentScope) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
 	if err != nil {
 		httpx.InternalError(c, err)
 		return

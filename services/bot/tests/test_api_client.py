@@ -35,6 +35,40 @@ class _StubClient:
 
 
 class ApiClientRetryTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_group_audit_identifies_operator_but_never_forwards_raw_error(self) -> None:
+        client = _StubClient([httpx.Response(200, json={"message": "ok"}) for _ in range(4)])
+        with patch.object(api_client, "_client", client):
+            await api_client.mark_group_unbanned(ban_id="ban", admin_telegram_id=11, operator_only=True)
+            await api_client.resolve_group_verification(
+                status="manual_passed", verification_id="v", resolved_by_telegram_id=11, operator_only=True,
+            )
+            await api_client.report_group_action_failure(11, 12, "unban")
+            await api_client.report_action_denied(11, "user.extend", "u")
+        unban, verify, failed, denied = client.request.await_args_list
+        for request in (unban, verify):
+            self.assertEqual(request.kwargs["json"]["adminTelegramId"], 11)
+            self.assertIs(request.kwargs["json"]["operatorOnly"], True)
+        self.assertEqual(failed.kwargs["json"], {"adminTelegramId": 11, "targetTelegramId": 12, "action": "unban"})
+        self.assertEqual(denied.kwargs["json"], {"adminTelegramId": 11, "action": "user.extend", "targetId": "u"})
+
+    async def test_operator_authorization_and_approval_use_actual_actor(self) -> None:
+        client = _StubClient([
+            httpx.Response(200, json={"isOperator": True, "data": ["user.read"]}),
+            httpx.Response(200, json={"data": [11, 12, 12]}),
+            httpx.Response(403, json={"error": "本人求片不可审批"}),
+            httpx.Response(200, json={"ok": True}),
+        ])
+        with patch.object(api_client, "_client", client):
+            self.assertEqual(await api_client.operator_permissions(11, 22), {"user.read"})
+            self.assertEqual(await api_client.approval_recipients(), (11, 12))
+            self.assertEqual((await api_client.approve_subscription("sub", 11))["status"], 403)
+            await api_client.admin_update_user_emby_access(11, "u", False, reason="申诉通过")
+        calls = client.request.await_args_list
+        self.assertEqual(calls[0].kwargs["params"], {"adminTelegramId": 11, "targetTelegramId": 22})
+        self.assertTrue(calls[1].args[1].endswith("/internal/admin/approval-recipients"))
+        self.assertEqual(calls[2].kwargs["params"], {"adminTelegramId": 11})
+        self.assertEqual(calls[3].kwargs["json"], {"adminTelegramId": 11, "disabled": False, "reason": "申诉通过"})
+
     async def test_request_retries_get_on_5xx(self) -> None:
         request = httpx.Request("GET", "https://example.com")
         first = httpx.Response(503, request=request, json={"error": "temporary"})

@@ -11,6 +11,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -69,10 +70,14 @@ func filterGapCategory(query *gorm.DB, status, category string) (*gorm.DB, map[s
 	return query, counts, counts[category], nil
 }
 
-// ReviewGap 按同剧同季同异常分类批量复核，工单状态、下发信息与已收口记录不参与变更。
+// ReviewGap 管理员按同季同类复核，运营仅能恢复指定的单条工单。
 func (s *Service) ReviewGap(ctx context.Context, id, decision string, expected time.Time) (int64, error) {
 	if strings.TrimSpace(id) == "" || expected.IsZero() || (decision != "CONFIRM" && decision != "RESTORE") {
 		return 0, ErrInvalidGapReview
+	}
+	operator, _ := permission.Operator(ctx)
+	if operator != "" && decision != "RESTORE" {
+		return 0, permission.ErrProtectedTarget
 	}
 	gap, err := loadGapByIDFunc(ctx, id)
 	if err != nil {
@@ -85,9 +90,12 @@ func (s *Service) ReviewGap(ctx context.Context, id, decision string, expected t
 	err = db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// 按固定顺序锁定，再校验操作者看到的版本。并发核销的工单不参与更新。
 		var rows []models.MediaGap
-		if err := tx.Select("id", "updated_at").Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("tmdb_id = ? AND season = ? AND category = ? AND status IN ?", gap.TmdbID, gap.Season, gap.Category, openGapStatuses).
-			Order("id ASC").Find(&rows).Error; err != nil {
+		query := tx.Select("id", "updated_at").Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tmdb_id = ? AND season = ? AND category = ? AND status IN ?", gap.TmdbID, gap.Season, gap.Category, openGapStatuses)
+		if operator != "" {
+			query = query.Where("id = ?", gap.ID)
+		}
+		if err := query.Order("id ASC").Find(&rows).Error; err != nil {
 			return fmt.Errorf("锁定待复核工单失败: %w", err)
 		}
 		ids := make([]string, 0, len(rows))

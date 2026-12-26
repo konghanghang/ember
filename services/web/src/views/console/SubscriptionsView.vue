@@ -24,6 +24,7 @@ import { formatCompactDateTime, formatDateTime, formatDottedDate } from '@/utils
 import { formatSubscriptionCandidateSize } from '@/utils/format'
 import { useAuthStore } from '@/store/auth'
 import {
+  getAdminSubscriptions,
   approveSubscription,
   rejectSubscription,
   markSubscriptionIngested,
@@ -67,6 +68,12 @@ const queryParams = ref({
 let fetchRequestToken = 0
 
 const isAdmin = computed(() => authStore.isAdmin)
+const operatorList = computed(() => authStore.isOperator && authStore.can('subscription.read'))
+const showReviewerInfo = computed(() => isAdmin.value || operatorList.value)
+const isOwn = (sub: Subscription) => !!authStore.currentUserId && authStore.currentUserId === sub.userId
+const canUsePersonalActions = (sub: Subscription) => !isAdmin.value && (!operatorList.value || isOwn(sub))
+const canManage = (sub: Subscription, permission: string) =>
+  isAdmin.value || (operatorList.value && !!authStore.currentUserId && !!sub.userId && !isOwn(sub) && authStore.can(permission))
 
 // needsManualSeason 判断该订阅是否需要管理员手动填季号：
 // 仅整剧订阅（type==='TV' && season===0）需要，因为这类订阅本身没季号，搜候选时得人工指定。
@@ -114,7 +121,7 @@ const fetchData = async () => {
     if (queryParams.value.status) {
       params.status = queryParams.value.status
     }
-    const res = await getSubscriptions(params)
+    const res = await (operatorList.value ? getAdminSubscriptions(params) : getSubscriptions(params))
     if (requestToken !== fetchRequestToken) {
       return
     }
@@ -146,10 +153,17 @@ const formatSubscriptionTitle = (sub: Subscription) => {
   return sub.name
 }
 
-const canRunAdminAction = () => authStore.isAdmin
+// 订阅管理与个人订阅共用页面，授权切换时必须清除上一身份的列表和候选。
+watch(operatorList, () => {
+  subscriptions.value = []
+  total.value = 0
+  queryParams.value.page = 1
+  resetManualDialog()
+  void fetchData()
+})
 
 const handleApprove = async (sub: Subscription) => {
-  if (!canRunAdminAction()) return
+  if (!canManage(sub, 'subscription.approve')) return
 
   try {
     await approveSubscription(sub.id)
@@ -161,7 +175,7 @@ const handleApprove = async (sub: Subscription) => {
 }
 
 const handleReject = async (sub: Subscription) => {
-  if (!canRunAdminAction()) return
+  if (!canManage(sub, 'subscription.approve')) return
 
   try {
     const result = await ElMessageBox.prompt(`请输入拒绝 "${formatSubscriptionTitle(sub)}" 的原因`, '拒绝订阅', {
@@ -197,7 +211,7 @@ const handleDelete = async (sub: Subscription) => {
     )
 
     if (isAdminDelete) {
-      if (!canRunAdminAction()) return
+      if (!isAdmin.value) return
 
       await deleteSubscriptionAsAdmin(sub.id)
       ElMessage.success('已删除订阅记录')
@@ -216,7 +230,7 @@ const handleDelete = async (sub: Subscription) => {
 }
 
 const handleMarkIngested = async (sub: Subscription) => {
-  if (!canRunAdminAction()) return
+  if (!canManage(sub, 'subscription.ingest')) return
 
   try {
     await ElMessageBox.confirm(
@@ -238,7 +252,7 @@ const handleMarkIngested = async (sub: Subscription) => {
 }
 
 const handleRedispatch = async (sub: Subscription) => {
-  if (!canRunAdminAction()) return
+  if (!canManage(sub, 'subscription.dispatch')) return
 
   try {
     await ElMessageBox.confirm(
@@ -260,7 +274,7 @@ const handleRedispatch = async (sub: Subscription) => {
 }
 
 const openManualDialog = async (sub: Subscription) => {
-  if (!canRunAdminAction()) return
+  if (!canManage(sub, 'subscription.dispatch')) return
 
   manualTarget.value = sub
   manualSeason.value = sub.type === 'TV' && sub.season > 0 ? sub.season : null
@@ -292,7 +306,7 @@ const closeManualDialog = () => {
 
 const handleManualSearch = async () => {
   const target = manualTarget.value
-  if (!target || !canRunAdminAction()) return
+  if (!target || !canManage(target, 'subscription.dispatch')) return
 
   const requestedSeason = Number(manualSeason.value)
   if (needsManualSeason(target) && (!Number.isInteger(requestedSeason) || requestedSeason <= 0)) {
@@ -308,6 +322,7 @@ const handleManualSearch = async () => {
   manualResultSource.value = ''
   try {
     const res = await manualSearchSubscription(target.id, needsManualSeason(target) ? { season: requestedSeason } : {})
+    if (manualTarget.value !== target || !canManage(target, 'subscription.dispatch')) return
     manualCandidates.value = res.data?.candidates || []
     manualResultSource.value = res.data?.source || ''
     selectedManualCandidateId.value = manualCandidates.value[0]?.id || ''
@@ -347,7 +362,7 @@ watch(() => manualSeason.value, (next, prev) => {
 const handleManualDispatch = async () => {
   const target = manualTarget.value
   const candidate = selectedManualCandidate.value
-  if (!target || !candidate || !canDispatchManual.value || !canRunAdminAction()) {
+  if (!target || !candidate || !canDispatchManual.value || !canManage(target, 'subscription.dispatch')) {
     return
   }
 
@@ -545,7 +560,7 @@ const cardActionButtons = (sub: Subscription) => {
     action: () => Promise<void> | void
   }> = []
 
-  if (isAdmin.value && sub.status === 'PENDING') {
+  if (canManage(sub, 'subscription.approve') && sub.status === 'PENDING') {
     buttons.push(
       {
         key: 'approve',
@@ -564,8 +579,8 @@ const cardActionButtons = (sub: Subscription) => {
     )
   }
 
-  if (isAdmin.value && sub.status !== 'PENDING') {
-    if (sub.status === 'APPROVED') {
+  if (sub.status === 'APPROVED') {
+    if (canManage(sub, 'subscription.dispatch')) {
       buttons.push({
         key: 'manual-dispatch',
         label: '手动下载',
@@ -582,6 +597,8 @@ const cardActionButtons = (sub: Subscription) => {
           action: () => handleRedispatch(sub)
         })
       }
+    }
+    if (canManage(sub, 'subscription.ingest')) {
       buttons.push({
         key: 'ingest',
         label: '校验入库',
@@ -590,7 +607,9 @@ const cardActionButtons = (sub: Subscription) => {
         action: () => handleMarkIngested(sub)
       })
     }
+  }
 
+  if (isAdmin.value && sub.status !== 'PENDING') {
     buttons.push({
       key: 'delete',
       label: '删除记录',
@@ -600,7 +619,7 @@ const cardActionButtons = (sub: Subscription) => {
     })
   }
 
-  if (!isAdmin.value && sub.status === 'PENDING') {
+  if (canUsePersonalActions(sub) && sub.status === 'PENDING') {
     buttons.push({
       key: 'delete',
       label: '取消订阅',
@@ -610,7 +629,7 @@ const cardActionButtons = (sub: Subscription) => {
     })
   }
 
-  if (!isAdmin.value && sub.status === 'REJECTED') {
+  if (canUsePersonalActions(sub) && sub.status === 'REJECTED') {
     buttons.push({
       key: 'resubmit',
       label: '再次提交',
@@ -730,7 +749,7 @@ onMounted(fetchData)
               </h3>
               <div class="mt-0.5 flex items-center gap-1.5 text-[10px] text-white/75">
                 <span>{{ formatDottedDate(sub.createdAt) }}</span>
-                <span v-if="isAdmin && sub.user" class="max-w-[80px] truncate" :title="sub.user.username">
+                <span v-if="showReviewerInfo && sub.user" class="max-w-[80px] truncate" :title="sub.user.username">
                   {{ sub.user.username }}
                 </span>
               </div>
@@ -744,7 +763,7 @@ onMounted(fetchData)
                   审核 {{ formatCompactDateTime(sub.reviewedAt) }}
                 </span>
                 <span
-                  v-if="isAdmin && sub.reviewSource"
+                  v-if="showReviewerInfo && sub.reviewSource"
                   class="inline-flex items-center rounded-full bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-white backdrop-blur-sm"
                 >
                   {{ getReviewSourceText(sub.reviewSource) }}

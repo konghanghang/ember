@@ -13,6 +13,7 @@ import (
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -114,10 +115,23 @@ func (s *MediaQualityService) GetLibraryQuality(ctx context.Context, libraryID s
 	}
 	cacheKey := normalizeMediaQualityCacheKey(libraryID)
 
+	// 报告和下钻都走这里，运营在缓存缺失时也不能隐式触发扫描。
+	operator, _ := permission.Operator(ctx)
+	if operator != "" && force {
+		return nil, permission.ErrProtectedTarget
+	}
 	if !force {
 		cached, err := s.getCachedReport(ctx, cacheKey)
 		if err != nil {
 			return nil, err
+		}
+		if operator != "" {
+			if cached == nil {
+				return nil, ErrMediaQualityUnavailable
+			}
+			for i := range cached.FailedLibraries {
+				cached.FailedLibraries[i].Error = ErrMediaQualityScanFailed.Error()
+			}
 		}
 		if cached != nil {
 			return cached, nil

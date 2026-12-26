@@ -78,7 +78,7 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 - **群关键词回复**：仅目标群普通文本消息按优先级匹配，只回复首条命中规则；`cooldownSeconds` 按「群 × 用户 × 规则」计时，冷却中的用户本条消息不回复、也不再尝试低优先级规则，其他用户不受影响；`deleteAfterSeconds` 大于 0 时，到期同时删除用户触发消息与 Bot 回复（需 Bot 在群内具备删除消息权限，删除失败静默忽略）
 - **Commands**：`/start`（私聊欢迎引导、主菜单面板，并支持 `/start bind_<code>` Deep-Link 一键绑定；启用 `TELEGRAM_MINI_APP_ENABLED` 且配置合法 HTTPS `TELEGRAM_MINI_APP_URL` 时，主菜单顶部与提醒卡片挂载 `web_app` 按钮，启动同步菜单时同步切换左下角按钮为 `MenuButtonWebApp`，关闭时恢复 `MenuButtonCommands`）、`/help`（按角色展示命令说明，仅配置管理员可见管理员命令）、`/search`（搜索影视并订阅；电影直接确认，电视剧先选季再确认）、`/mysubs`（查看我的求片、取消待审核、被拒补备注重提）、`/latest`（最近入库）、`/stats`（个人观看画像）、`/rank`（主动查榜）、`/buy`（快捷续费）、`/server`（Emby 地址与个人 115 配额摘要）、`/bind`（绑定账号）、`/count`（媒体库统计）、`/info`（查看账号信息）、`/libraries`（媒体库显示偏好；「调整顺序」面板逐项上移/下移，回调 `lib:order*` 携带位置与顺序指纹，顺序已变化时只刷新不写入）、`/redeem`（兑换续期码）、`/resetpw`（重置密码）、管理员私聊专属 `/sessions`（实时播放）、`/status`（系统与 Emby 连通状态）、`/user`（用户查询与二次确认处置）、`/gencode`（快捷生成单张兑换码），以及群聊管理员 `/refresh_menu`（强制刷新当前群菜单）
 - **群菜单策略**：仅私聊作用域写入命令菜单；default/group scope 保持为空，群聊默认不展示命令菜单，首次收到群消息时按群清理旧作用域菜单，并在当前 Bot 进程内缓存已同步群；`/refresh_menu` 强刷会额外重试清理 default / all-group 作用域。唯一例外是配置的目标群（`TELEGRAM_GROUP_CHAT_ID`）：启动同步和每次按群清理后都会向该群的管理员作用域写回 `/ban`、`/unban`，仅群管理员可见，写回失败时不缓存、下次群消息重试
-- **Bot 管理员判定**：统一由 `app.bot_admin.is_bot_admin` 收口；订阅审批、拒绝原因提交和跨群菜单清理只认配置管理员，当前群 `/refresh_menu` 显式允许群管理员
+- **Bot 管理员判定**。通用管理继续使用 `app.bot_admin.is_bot_admin`，当前群 `/refresh_menu` 允许群管理员。业务授权通过 Internal API 校验，运营身份不授予 Telegram 群管理员或 Bot 全局管理权限。
 - **通知格式化**：`message_formatter.py` 统一格式化 Telegram 消息（HTML 模式）；`format_payment_message` 不再渲染 `email` / `stripeSessionId`，admin 通知载荷已在 API 侧脱敏（详见 `docs/system-architecture.md` §5.14）
 - **长度与重试**：HTML 标签和实体保持完整，按解析后文本长度分别限制 caption/text，审批状态优先保留；搜索文本降级重新使用 text 预算。读取审批上下文失败时，仅对明确回复本 Bot 审批提示的消息反馈错误，无法确认意图的普通聊天只记日志；已读取上下文后的提交失败明确提示重试
 
@@ -106,3 +106,19 @@ Bot 的环境变量清单、敏感性和回退规则统一维护在 [配置参�
 ## 分组权益展示（2026-10-04）
 
 Internal 账号信息增加 `entitlements/currentPlanGroup/resourceAccessGranted/businessTimezone`。Bot 按 API 已重算状态展示当前访问与各组期限，明确区分无权益和永久，不自行到期切组；期限按 API 的 `CRON_TIMEZONE` 展示。兑换沿用 API 统一发放，只向码指定组授予限时或永久权益，永久已拥有时不消耗次数。Internal 兑换结果透传 `validityType`，Bot 永久兑换显示“权益有效期：永久”，不将 `days=0/expiresAt=null` 显示成零天或未知到期时间。支付通知携带订单 benefits 与业务时区，组合或永久权益逐项展示，不输出“延长 0 天”。
+
+## 运营授权与审计
+
+以下路径以前缀 `/api/v1/internal` 和服务认证为前提。API 与 Bot 必须同步升级。
+
+| 接口 | 合同 |
+|---|---|
+| `GET /admin/permissions` | 按实际发送者 `adminTelegramId` 查询 `isOperator` 和 `data` 权限列表。群管预检可传 `targetTelegramId` 核对目标 |
+| `GET /admin/approval-recipients` | `data` 合并独立审批名单和已绑定、启用且无需强制改密的运营。仅当显式名单为空时先回退到配置管理员 |
+| `PUT /subscriptions/:id/approve`、`reject` | 传 `adminTelegramId`。拒绝原因交互各步按 `adminUserId` 核对真实操作者，最终按当前权限和订阅归属执行 |
+| `POST /admin/action-denied` | Bot 本地拒绝使用 `adminTelegramId`、`action` 和可选 `targetId` 上报，已由 API 拒绝的动作不重复上报 |
+| `POST /admin/group-action-failure` | 群管外部调用失败时上报 `adminTelegramId`、`targetTelegramId` 和 `action`（`ban`、`unban`、`verify`），不触发重试 |
+
+运营在私聊查询用户时使用脱敏数据，修改 Emby 访问需回复指定原因提示。提示有效期 10 分钟，进程重启或超时后重新发起。关键词在 Web 维护。群管手动操作传 `adminTelegramId`，依赖运营身份时传 `operatorOnly` 供 API 重验资格，自动任务不冒用管理员身份。
+
+撤销运营、解绑或禁用账号后，旧按钮及未完成的原因回复均需重新鉴权。显式配置的独立审批资格继续有效。故障排查时分别检查通知接收、审批授权及消息同步，通知失败不会撤销已提交的审批。

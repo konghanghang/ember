@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useAuthStore } from '@/store/auth'
 import { validateWatchRetention } from '@/utils/watch-retention'
 import { setEntitlementRanks } from '@/api/entitlements'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -51,6 +52,7 @@ import type {
   UpdatePlanGroupRequest
 } from '@/types/api'
 
+const authStore = useAuthStore()
 const props = withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 const route = useRoute()
 const loading = ref(false)
@@ -67,7 +69,7 @@ const editDialogVisible = ref(false)
 const mediaDialogVisible = ref(false)
 const defaultOrderDialogVisible = ref(false)
 /** 默认顺序批量应用由页面持有，弹窗关闭后仍继续轮询并在页头按钮展示进度。 */
-const defaultOrderApply = useDefaultOrderApply()
+const defaultOrderApply = authStore.isAdmin ? useDefaultOrderApply() : null
 const policyDialogVisible = ref(false)
 const selectedGroup = ref<ManagedPlanGroup | null>(null)
 const allLibraries = ref<MediaLibraryOption[]>([])
@@ -515,17 +517,18 @@ watch(
   () => route.query.syncBatchId,
   () => {
     const batchId = syncBatchIdFromRoute()
-    if (batchId) void syncBatches.track(batchId)
+    if (authStore.isAdmin && batchId) void syncBatches.track(batchId)
   }
 )
 
 watch([dialogVisible, editDialogVisible], ([create, edit]) => {
-  if (create || edit) void fetchP115Accounts()
+  if (authStore.isAdmin && (create || edit)) void fetchP115Accounts()
 })
 
 onMounted(async () => {
-  void fetchP115Accounts()
+  if (authStore.isAdmin) void fetchP115Accounts()
   await fetchData()
+  if (!authStore.isAdmin) return
   const batchId = syncBatchIdFromRoute()
   await Promise.all([syncBatches.restore(), batchId ? syncBatches.track(batchId) : Promise.resolve()])
 })
@@ -567,6 +570,7 @@ async function saveRanks() {
           </button>
           <button
             type="button"
+            v-if="authStore.isAdmin"
             @click="openRanks"
             class="inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 cursor-pointer"
           >
@@ -576,16 +580,18 @@ async function saveRanks() {
           <button
             type="button"
             data-test="default-order-entry"
+            v-if="authStore.isAdmin"
             @click="defaultOrderDialogVisible = true"
             class="inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl border border-gray-200 bg-white px-4 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-100 hover:text-gray-900 cursor-pointer"
           >
             <el-icon><Sort /></el-icon>
             <span>默认顺序</span>
-            <span v-if="defaultOrderApply.progressLabel" class="text-xs font-medium tabular-nums text-ember">
+            <span v-if="defaultOrderApply?.progressLabel" class="text-xs font-medium tabular-nums text-ember">
               · {{ defaultOrderApply.progressLabel }}
             </span>
           </button>
           <button
+            v-if="authStore.isAdmin"
             @click="dialogVisible = true"
             class="btn-ember inline-flex h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99] cursor-pointer"
           >
@@ -770,7 +776,7 @@ async function saveRanks() {
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="220" fixed="right">
+      <el-table-column v-if="authStore.isAdmin" label="操作" width="220" fixed="right">
         <template #default="{ row }">
           <div class="flex items-center justify-end gap-1">
             <el-tooltip content="媒体库模板" placement="top">
@@ -815,6 +821,7 @@ async function saveRanks() {
     </EmberTableCard>
 
     <EmberFormDialog
+      v-if="authStore.isAdmin"
       v-model="dialogVisible"
       title="新建用户分组"
       width="680px"
@@ -941,6 +948,7 @@ async function saveRanks() {
     </EmberFormDialog>
 
     <EmberFormDialog
+      v-if="authStore.isAdmin"
       v-model="editDialogVisible"
       title="编辑用户分组"
       width="680px"
@@ -1066,6 +1074,7 @@ async function saveRanks() {
     </EmberFormDialog>
 
     <EmberFormDialog
+      v-if="authStore.isAdmin"
       v-model="mediaDialogVisible"
       title="媒体库模板"
       width="680px"
@@ -1139,6 +1148,7 @@ async function saveRanks() {
     </EmberFormDialog>
 
     <EmberFormDialog
+      v-if="authStore.isAdmin"
       v-model="policyDialogVisible"
       title="Emby 权益模板"
       width="680px"
@@ -1211,7 +1221,7 @@ async function saveRanks() {
       </template>
     </EmberFormDialog>
   </div>
-  <EmberFormDialog v-model="rankDialog" title="配置权益等级" width="520px">
+  <EmberFormDialog v-if="authStore.isAdmin" v-model="rankDialog" title="配置权益等级" width="520px">
     <div>
       <p class="mb-4 text-sm text-gray-500">等级越高越优先生效。</p>
       <el-form label-position="top" class="grid grid-cols-1 gap-x-6 sm:grid-cols-2">
@@ -1237,7 +1247,7 @@ async function saveRanks() {
       </div>
     </template>
   </EmberFormDialog>
-  <EmberFormDialog v-model="defaultOrderDialogVisible" title="默认媒体库顺序" width="760px">
-    <DefaultLibraryOrderCard :apply="defaultOrderApply" />
+  <EmberFormDialog v-if="authStore.isAdmin" v-model="defaultOrderDialogVisible" title="默认媒体库顺序" width="760px">
+    <DefaultLibraryOrderCard v-if="defaultOrderApply" :apply="defaultOrderApply" />
   </EmberFormDialog>
 </template>
