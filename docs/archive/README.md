@@ -19,6 +19,8 @@
   - [分组观看保号](./plan/billing-redemption/watch-activity-renewal.md)（2026-12-01：代码、迁移、专用 PostgreSQL 与管理端复验收口并上线；线上观察由[观看保号运行手册](../runbooks/watch-retention.md)承接）
   - [套餐与分组权益改版](./plan/billing-redemption/plan-group-entitlements.md)（2026-10-25：实施与本地/沙盒验收收尾；剩余业务验收和种子用户操作由[升级手册](../runbooks/entitlements-upgrade.md)承接）
 - `media-subscription/`：追剧日历、媒体质量、播放历史、分季订阅、排行榜、最近入库、用户侧媒体库入口收口、订阅拒绝后重提、用户媒体库管理
+  - [媒体库显示顺序](./plan/media-subscription/emby-library-view-order.md)（2026-12-26，两类建号请求均已关联默认顺序写入，服务端配置与视图抽样一致。[剩余验收](../runbooks/deployment-troubleshooting.md#媒体库显示顺序)）
+  - [缺集分类与存量工单复核](./plan/media-subscription/media-gap-classification-and-reconciliation.md)（2026-12-26，存量分类、人工确认记录及连续扫描结果已核对。[剩余验收](../runbooks/deployment-troubleshooting.md#缺集分类与存量工单复核)）
   - [每日播放总结分步修复](./plan/media-subscription/playback-summary-improvements.md)（五步本地实施完成；SQL 合并经评估暂缓，真实外部验收与部署未执行）
   - [支付与媒体状态问题修复计划](./plan/media-subscription/open-issue-followup.md)（#21–#25，本地代码与验证收口，未推送）
   - 例如：[订阅手动补偿下载实现方案](./plan/media-subscription/subscription-manual-moviepilot-dispatch.md)
@@ -39,6 +41,8 @@
   - 例如：[Bot 通知与信息泄露加固方案](./plan/bot-telegram/bot-notification-and-info-leak-hardening.md)
   - 例如：[多管理员订阅通知消息同步方案](./plan/bot-telegram/subscription-admin-message-sync.md)
 - `console-admin/`：活跃会话、统一控制台、设备管理、头像、权限模板、后台创建用户、管理员 Emby 账号绑定、后台组件基建收口、后台 UI 一致性收口、播放观察与设备链路加固、播放分析菜单合并、控制台概览与账号中心布局改造、用户端播放记录与正在播放
+  - [运营管理员与管理操作审计](./plan/console-admin/operator-permissions-and-audit.md)（2026-12-26，任免、菜单与脱敏、旧会话失权及审计已实测。[剩余验收](../runbooks/deployment-troubleshooting.md#运营管理员与操作审计)）
+  - [Telegram 配置按职责重新归位](./plan/console-admin/telegram-settings-regroup.md)（2026-12-26，浏览器已核对设置归属、搜索和只读刷新。[剩余验收](../runbooks/deployment-troubleshooting.md#telegram-配置归位)）
   - [用户端播放记录与正在播放](./plan/console-admin/user-playback-records.md)（2026-12-09：`/console/my-playback` 正在播放与个人播放历史、共享 5 秒会话缓存、画像入口调整的代码、测试与参考文档收口；真实 Emby 账号三项手工验收保留为验收边界）
   - 例如：[前端页面布局与设计收口方案](./plan/console-admin/web-layout-design-improvement.md)
   - 例如：[PlanGroup 媒体库延迟同步与单用户手动下发实现方案](./plan/console-admin/plan-group-media-library-deferred-sync.md)

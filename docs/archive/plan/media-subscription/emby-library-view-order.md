@@ -1,8 +1,8 @@
 # 媒体库显示顺序实现方案
 
-> 状态：第一期已部署验收。第二期已部署，默认顺序保存、新用户写入和批量处理已有运行证据，剩余验收见手工验证
+> 状态：已归档（两期均已部署，创建链路和配置回读已核对，剩余客户端验收移交排障手册）
 > 负责人：Ember
-> 更新时间：2026-12-13
+> 更新时间：2026-12-26
 
 ## 背景（实施前）
 
@@ -25,14 +25,14 @@
 - 不调整「可见媒体库」（Policy `EnabledFolders`）的现有语义与入口。
 - 不承诺第三方客户端一定遵守 `OrderedViews`，客户端兼容性按验收结论记录。
 
-## 当前事实
+## 实施基线与协议核对
 
-- Emby 协议基线：Server `4.9.3.0`，固定 SDK OpenAPI（提交 `6ee0155063bc85578196489926359a8f37419502`）。2026-12-11 只读核对 SDK 文档，未调用真实 Emby：
+- Emby 协议基线：Server `4.9.3.0`，固定 SDK OpenAPI（提交 `6ee0155063bc85578196489926359a8f37419502`）。2026-12-11 以下为 SDK 声明，真实实例观测另列：
   - `UserConfiguration.OrderedViews` 为 string 数组；`UserDto.Configuration` 引用同一 schema。
   - `POST /Users/{Id}/Configuration` 请求体为完整 `UserConfiguration`（JSON），声明 `apikeyauth` / `embyauth`，响应 `200/400/401/403/404/500`，无条件写声明。
   - `POST /Users/{Id}/Configuration/Partial` 请求体仅声明为二进制流，语义不明，本方案不使用。
-  - `GET /Users/{UserId}/Views` 已在 [Playback Reporting 合同](../../reference/playback-reporting-api-contract.md) 中使用；其返回顺序是否等同客户端首页顺序**未证实**。
-- 现行 Configuration 接口及完整对象写回约束见[用户与条目路由合同补充](../../reference/emby-user-policy-and-item-route-contract.md)。
+  - `GET /Users/{UserId}/Views` 已在 [Playback Reporting 合同](../../../reference/playback-reporting-api-contract.md) 中使用；客户端是否遵循该顺序需按客户端验证，已验证范围见下文。
+- 现行 Configuration 接口及完整对象写回约束见[用户与条目路由合同补充](../../../reference/emby-user-policy-and-item-route-contract.md)。
 - 用户创建链路：
   - 后台创建 `services/user/create.go`：`CreateEmbyUser` → 本地落库 → `syncEmbyPolicy`，失败时清理 Emby 与本地用户。
   - 自助注册 `services/auth/register.go`：`CreateEmbyUserWithInitialDisabled` → `persistRegisteredUser`（含 Policy 同步状态）→ 通知。
@@ -43,12 +43,12 @@
 - 配置存储：`settings` 表为键值结构（`key`、`value text`）。
 - 媒体库 ID 统一口径（2026-12-11 Emby `4.9.3.0` 只读实测确认）：
   - `VirtualFolders[].ItemId` 与 `Views.Items[].Id` 为同一数字型条目 ID；`VirtualFolders[].Guid` 与 `Views.Items[].Guid` 为同一 32 位 GUID（与 `Policy.EnabledFolders` 及勾选卡片 ID 同源）。
-  - Emby Web 原生保存 `UserConfiguration.OrderedViews` 时整组按 32 位 `Guid` 覆盖（不残留旧 `ItemId`），且 `Views` 返回顺序与 `OrderedViews` 中的 `Guid` 顺序严格一致，未列入的视图排在末尾；整体回写后原有其他配置完整保留。详见 [用户与条目路由合同补充](../../reference/emby-user-policy-and-item-route-contract.md)。
+  - Emby Web 原生保存 `UserConfiguration.OrderedViews` 时整组按 32 位 `Guid` 覆盖（不残留旧 `ItemId`），且 `Views` 返回顺序与 `OrderedViews` 中的 `Guid` 顺序严格一致，未列入的视图排在末尾；整体回写后原有其他配置完整保留。详见 [用户与条目路由合同补充](../../../reference/emby-user-policy-and-item-route-contract.md)。
 - 现有入口：Web 账户中心「媒体库偏好」页签（`AccountCenterView.vue`）；Bot `/libraries` 面板（`telegram_handler.py` 的 `handle_libraries` / `handle_libraries_callback`）；管理端媒体库模板位于计费中心「套餐分组」。
 
 ## 方案设计
 
-本方案涉及前端页面与交互，遵守 Ember 风格及 [web-design-guide.md](../../reference/web-design-guide.md) 基线，无特例。
+本方案涉及前端页面与交互，遵守 Ember 风格及 [web-design-guide.md](../../../reference/web-design-guide.md) 基线，无特例。
 
 ### 1. 用户可见行为
 
@@ -101,7 +101,7 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 
 批量应用到现有用户：
 
-1. 管理员确认后，快照当前默认顺序与目标用户列表（`role=user` 且已绑定 `emby_id`，含禁用与过期用户），以 `async.SafeGo` 启动后台执行；进程内互斥保证同一时间只有一个批量。
+1. 管理员确认后，快照当前默认顺序与目标用户列表（`role=user` 且已绑定 `emby_id`，含禁用与过期用户），以 `async.SafeGoCtx` 启动后台执行；进程内互斥保证同一时间只有一个批量。
 2. 逐个用户按快照顺序与当前可见库计算结果后写入 Emby，串行执行，不并发压 Emby。
 3. 内存状态记录总数、完成数、失败数及失败用户（`userId`、用户名、错误摘要）；管理端轮询状态接口展示进度。
 4. 开始、结束（含耗时与成功/失败数）及每个失败用户记日志，字段含 `userId`、`embyId`、错误原因。
@@ -133,7 +133,7 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 - 排序模式：点击「调整顺序」进入，只显示已启用的库，勾选禁用，通过卡片手柄拖拽排序；底部为「保存顺序 / 取消」，保存成功或取消后回到勾选模式。
 - 拖拽使用 SortableJS（支持触屏），仅手柄可拖，点击卡片不触发排序；撤销本方案原「不引入拖拽依赖」的约束，第二期管理端默认顺序卡片复用同一依赖。
 - 后端：顺序服务改用 `Views` 的 32 位 `Guid` 作为库 ID，与勾选卡片及 `EnabledFolders` 保持同一套 ID；`Views` 解析补充 `Guid` 字段，`Id` 语义不变，管理端媒体浏览链路不受影响；媒体库偏好接口不变，前端以顺序接口结果排列勾选卡片；保存仍走 `PUT /api/v1/user/media-libraries/order`，集合校验不变。合并 `OrderedViews` 时，先把本次提交的库对应的旧条目（无论 `Guid` 还是历史 `ItemId` 形式）清掉，再将原 `OrderedViews` 中未在本次提交里的条目按原相对顺序追加，不丢弃。排序模式以顺序接口（即 `Views`）返回的库为准展示与提交，对不上勾选卡片的库同样展示（仅名称），保证通过集合校验。第一期已保存过 `ItemId` 的测试账号上线后在 Ember 重新保存一次顺序即可，不写迁移脚本。
-- 前置验证（已通过，2026-12-11）：已在 Emby `4.9.3.0` 只读验证 `VirtualFolders`、`Users/{Id}` 与 `Users/{UserId}/Views?IncludeExternalContent=false`——确认 `ItemId == Views.Items[].Id`、`Guid == Views.Items[].Guid`，且 Emby Web 原生保存会将 `OrderedViews` 整组覆盖为 32 位 `Guid`、`Views` 返回顺序与其严格一致、其他配置完整保留；结论已补入 [用户与条目路由合同补充](../../reference/emby-user-policy-and-item-route-contract.md)，按统一 `Guid` 方案（方案 B）实施。
+- 前置验证（已通过，2026-12-11）：已在 Emby `4.9.3.0` 只读验证 `VirtualFolders`、`Users/{Id}` 与 `Users/{UserId}/Views?IncludeExternalContent=false`——确认 `ItemId == Views.Items[].Id`、`Guid == Views.Items[].Guid`，且 Emby Web 原生保存会将 `OrderedViews` 整组覆盖为 32 位 `Guid`、`Views` 返回顺序与其严格一致、其他配置完整保留；结论已补入 [用户与条目路由合同补充](../../../reference/emby-user-policy-and-item-route-contract.md)，按统一 `Guid` 方案（方案 B）实施。
 - 保持不变：可见库勾选、Policy 同步与保存失败语义，顺序保存接口与校验。
 
 ### 7. 分期交付
@@ -155,10 +155,9 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 - 新用户在两条创建链路写入默认顺序。
 - 批量应用到现有用户（进程内执行）。
 - Bot 顺序面板与 Internal API。
-- 以上四项已随 `v2.6.3` 发布并部署。默认顺序不进设置中心，新用户写入在 `async.SafeGo` 中异步执行。保存默认顺序须为当前全部库的完整排列，未列入默认顺序的库按现有媒体库接口的名称排序追加。批量状态 `completed` 为已处理数（含失败）。Bot 回调用位置下标加顺序指纹，不携带 Guid。
+- 以上四项已随 `v2.6.3` 发布并部署。默认顺序不进设置中心，新用户写入在 `async.SafeGoCtx` 中异步执行。保存默认顺序须为当前全部库的完整排列，未列入默认顺序的库按现有媒体库接口的名称排序追加。批量状态 `completed` 为已处理数（含失败）。Bot 回调用位置下标加顺序指纹，不携带 Guid。
 - 自动化验证已通过 API 测试、静态检查和构建，Web 测试和构建，以及 Bot 测试。注册时触发写入的自动化用例使用注入钩子，真实写入的证据范围见下文。
 
-第一期出口条件不满足时停止第二期，本方案按实际结论收口；第一期的用户自助排序在遵守 `OrderedViews` 的客户端上保留。
 
 ## 影响范围
 
@@ -190,14 +189,10 @@ Ember API（列表与字段遵守 `data` / camelCase 规范）：
 
 第二期：
 
-- [x] 默认顺序保存、批量预览和应用接口调用成功。批量结束日志同时核对目标数、处理数与成功数一致。尚未回读目标用户的配置。
-- [x] 已观察到可见库非空的新用户默认顺序写入成功。写入时间与自助注册请求成功时间相符，日志仅按时间关联，无法逐一确认用户来源。
-- [ ] 单独验证后台创建用户写入。分别核对自助注册和后台创建用户的可见库、`OrderedViews` 与客户端首页顺序。
-- [ ] 批量应用后抽查用户配置与客户端顺序，验证失败项可单独重试。
-- [ ] 通过 Bot 调整顺序后刷新客户端，核对首页变化。
+- [x] 默认顺序保存、批量预览和应用接口调用成功。批量结束日志同时核对目标数、处理数与成功数一致。
+- [x] 2026-12-26 按相同 `traceId` 分别关联自助注册与后台建号请求及其默认顺序写入日志，两类请求均有非空可见库写入成功记录。
+- [x] 在 Emby 4.9.3.0 上只读抽查两类新用户及存量用户，默认顺序按可见库过滤后与 `OrderedViews` 的可见部分及 `Views` 返回的普通媒体库 GUID 顺序一致。存量用户的当前配置无法单独归因于某次批量应用。
 
-## 落地后文档处理
+## 归档说明
 
-- Configuration 合同与客户端兼容结论沉淀到 `docs/reference/`。
-- 配置项、接口与批量应用同步到 `docs/system-architecture.md` 与接口目录。
-- 代码、测试、文档收口并完成部署后验收后，移入 `docs/archive/plan/media-subscription/`。
+两期实现与服务端抽样核对已完成。现行规则见[系统架构](../../../system-architecture.md)及[用户配置合同](../../../reference/emby-user-policy-and-item-route-contract.md)。客户端首页、批次归属与失败重试、Bot 调序后的实际效果继续由[排障手册](../../../runbooks/deployment-troubleshooting.md#媒体库显示顺序)跟踪，本方案仅供追溯。

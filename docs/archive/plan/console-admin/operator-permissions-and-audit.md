@@ -1,6 +1,6 @@
 # 运营管理员与管理操作审计
 
-> 状态：已实现，待部署验收
+> 状态：已归档。实施完成，Web 核心权限与任免审计已实测，剩余外部验收由运行手册跟踪。
 > 负责人：Ember
 > 更新时间：2026-12-26
 
@@ -14,9 +14,9 @@
 
 ## 实施前基线（a7b07dbe）
 
-- [用户模型](../../../services/api/internal/models/user.go)以 `role` 区分 `admin` 和 `user`。[登录服务](../../../services/api/internal/services/auth/login.go)按身份选择密码校验路径。[会话校验](../../../services/api/internal/middleware/password_reset_required.go)核对账号状态和角色，单独变更运营标志不会触发原有角色变化检查。
-- [管理路由](../../../services/api/internal/app/routes.go)统一使用 `AdminCredentialAuth` 和 `AdminOnly`，涵盖管理员 JWT 与 Admin API Key。[导航](../../../services/web/src/constants/consoleNavigation.ts)由侧边栏、面包屑和快捷搜索共享，[路由](../../../services/web/src/router/index.ts)按管理员身份限制管理页面。
-- [Bot 身份判断](../../../services/bot/app/bot_admin.py)区分通用管理和订阅审批。[管理 Internal API](../../../services/api/internal/handlers/internal_admin.go)另行核对配置的管理员 ID。[审批处理](../../../services/bot/app/handlers/telegram_handler.py)分别校验按钮点击和拒绝原因回复。接收人、消息同步及拒绝上下文见[系统架构](../../system-architecture.md)。
+- [用户模型](../../../../services/api/internal/models/user.go)以 `role` 区分 `admin` 和 `user`。[登录服务](../../../../services/api/internal/services/auth/login.go)按身份选择密码校验路径。[会话校验](../../../../services/api/internal/middleware/password_reset_required.go)核对账号状态和角色，单独变更运营标志不会触发原有角色变化检查。
+- [管理路由](../../../../services/api/internal/app/routes.go)统一使用 `AdminCredentialAuth` 和 `AdminOnly`，涵盖管理员 JWT 与 Admin API Key。[导航](../../../../services/web/src/constants/consoleNavigation.ts)由侧边栏、面包屑和快捷搜索共享，[路由](../../../../services/web/src/router/index.ts)按管理员身份限制管理页面。
+- [Bot 身份判断](../../../../services/bot/app/bot_admin.py)区分通用管理和订阅审批。[管理 Internal API](../../../../services/api/internal/handlers/internal_admin.go)另行核对配置的管理员 ID。[审批处理](../../../../services/bot/app/handlers/telegram_handler.py)分别校验按钮点击和拒绝原因回复。接收人、消息同步及拒绝上下文见[系统架构](../../../system-architecture.md)。
 
 ## 方案设计
 
@@ -39,7 +39,7 @@
 
 ### Web 菜单与操作矩阵
 
-遵守 Ember 风格及[前端设计规范](../../reference/web-design-guide.md)。复用现有页面、表格、标签和确认框。普通用户保留个人入口，超级管理员保留原有权限。下表限定运营新增能力，未列出的管理操作默认拒绝。
+遵守 Ember 风格及[前端设计规范](../../../reference/web-design-guide.md)。复用现有页面、表格、标签和确认框。普通用户保留个人入口，超级管理员保留原有权限。下表限定运营新增能力，未列出的管理操作默认拒绝。
 
 | 入口 | 运营可用 | 运营禁止或限制 |
 |---|---|---|
@@ -63,9 +63,9 @@
 
 ### 前端权限与会话
 
-- [Pinia 身份状态](../../../services/web/src/store/auth.ts)从 `/profile` 派生 `isOperator` 和 `can(permission)`，保留 `isAdmin`、`isUser` 现有语义。[订阅页面](../../../services/web/src/views/console/SubscriptionsView.vue)按本人归属和权限点分别展示个人与管理动作，管理删除仍仅限超级管理员。
+- [Pinia 身份状态](../../../../services/web/src/store/auth.ts)从 `/profile` 派生 `isOperator` 和 `can(permission)`，保留 `isAdmin`、`isUser` 现有语义。[订阅页面](../../../../services/web/src/views/console/SubscriptionsView.vue)按本人归属和权限点分别展示个人与管理动作，管理删除仍仅限超级管理员。
 - 侧边栏、面包屑、快捷搜索、直达路由、旧链接、Tab、按钮和数据请求使用一致授权。无权 Tab 不预取数据，失权后清理页面中的管理数据并刷新身份。
-- [请求处理](../../../services/web/src/api/request.ts)保留原有 401 登录失效流程。403 区分功能失权和目标受保护，前者刷新身份并在当前页不可访问时返回概览，后者仅提示并保留会话。
+- [请求处理](../../../../services/web/src/api/request.ts)保留原有 401 登录失效流程。403 区分功能失权和目标受保护，前者刷新身份并在当前页不可访问时返回概览，后者仅提示并保留会话。
 
 ### API 与数据边界
 
@@ -73,13 +73,13 @@
 2. 当前用户响应保留 `role`，增加 `isOperator` 和 `permissions`。用户管理列表与详情返回展示身份所需字段。任免使用独立的超级管理员操作，显式传目标状态，普通资料更新不得写入该字段。列表仍使用 `data`，对外字段使用 camelCase。
 3. 在 `internal/services/permission` 集中维护固定权限点、运营白名单及目标判断，不建动态角色关联表。权限点按动作区分，如 `user.read`、`user.toggle`、`billing.payment.lookup`、`subscription.approve`、`subscription.dispatch`。保留管理 URL、`AdminCredentialAuth` 及原有 Admin API Key 授权范围。逐条为开放路由挂载 `RequirePermission`，其余继续由 `AdminOnly` 保护，新增管理接口默认仅超级管理员可用。
 4. 复用 `validateJWTSessionState` 每请求已有的账号查询，补选 `is_operator` 并写入 `AuthPrincipal`，不改变 JWT 结构，不新增权限缓存或单独的身份查询。中间件检查动作，业务服务在写入前核对实际目标，防止并发任命导致越权。无法确认运营资格时拒绝授权，不产生业务副作用。
-5. [用户视图](../../../services/api/internal/services/user/view.go)内嵌用户模型，[用户搜索](../../../services/api/internal/services/user/admin.go)支持邮箱模糊匹配。运营响应按字段白名单组装，限制可反推完整邮箱的模糊搜索。服务端限制查询条件、统计范围及响应字段，列表、详情、关联数据和 Bot 回复一致脱敏。禁止借通用更新接口、关联 ID 或直接请求绕过限制。
+5. [用户视图](../../../../services/api/internal/services/user/view.go)内嵌用户模型，[用户搜索](../../../../services/api/internal/services/user/admin.go)支持邮箱模糊匹配。运营响应按字段白名单组装，限制可反推完整邮箱的模糊搜索。服务端限制查询条件、统计范围及响应字段，列表、详情、关联数据和 Bot 回复一致脱敏。禁止借通用更新接口、关联 ID 或直接请求绕过限制。
 
 ### Telegram 授权与消息流转
 
 - 通知接收人先按原规则取 `telegram_approval_admin_ids`，为空时回退 `TELEGRAM_ADMIN_CHAT_ID`，再合并有效且已绑定的运营人员并去重。保留各接收人的消息记录及跨端审批结果同步。
 - 运营可接收和处理求片审批、按统一脱敏规则查询用户、禁止或恢复普通用户的 Emby 访问、处理群验证与封禁、维护关键词回复。禁止续期、重置密码、发码和修改系统配置。不扩展为通用 Bot 管理员，不改变 Telegram 群权限。
-- [审批入口](../../../services/api/internal/handlers/subscription.go)需将实际操作者传至业务授权与审计。通过当前绑定识别求片提交人，运营不能借重复的审批授权跳过本人求片限制。
+- [审批入口](../../../../services/api/internal/handlers/subscription.go)将实际操作者传至业务授权与审计。通过当前绑定识别求片提交人，运营不能借重复的审批授权跳过本人求片限制。
 - Bot 从实际发送者取得操作者 ID。Internal API 保留服务认证并校验操作者当前绑定、授权来源、动作及目标。审批回调、拒绝原因提交和多步命令在最终执行时重新校验，不能凭旧消息或已创建的上下文放行。
 - 撤销、禁用或解绑只移除运营来源的授权。若仍有独立审批资格，保留其原范围并在撤销时提示。历史消息即使未能移除按钮，也不能凭失效的运营身份操作。保留重复审批冲突处理与通知失败不回滚审批的语义。
 
@@ -105,8 +105,8 @@
 - [x] 确认本人求片限制、人工解封、统一脱敏及审计记录与保留规则。
 
 - [x] 阶段 1–5 已实现。迁移与任免、审计、前端入口、业务模块、Bot 和 Internal API 均已接入。
-- [x] 阶段 6 已完成本地专项回归与系统性审查，已同步[系统架构](../../system-architecture.md)、[数据库迁移说明](../../../infrastructure/database/README.md)及 [Bot 接口合同](../../reference/bot-architecture-reference.md)。
-- [ ] 部署后验收下列真实客户端和外部链路，未验收项继续由本计划跟踪。
+- [x] 阶段 6 已完成本地专项回归与系统性审查，已同步[系统架构](../../../system-architecture.md)、[数据库迁移说明](../../../../infrastructure/database/README.md)及 [Bot 接口合同](../../../reference/bot-architecture-reference.md)。
+- [x] 完成 Web 核心权限验收，其他场景已交接至运行手册。
 
 | 阶段 | 交付范围 | 阶段验收 |
 |---|---|---|
@@ -124,11 +124,11 @@
 - Telegram 群封禁由 Bot 执行，Web 可查询、解封和维护关键词。Bot 私聊修改 Emby 访问需在 10 分钟内回复指定提示，超时或进程重启后重新发起。
 - 审计独立记录审批和 MoviePilot 下发、本地访问状态和 Emby 同步结果。批量生成兑换码使用首条内部记录 ID 与数量定位，不写入兑换码明文。
 
-部署先应用[运营权限迁移](../../../infrastructure/database/20261226_01_operator_permissions.sql)，同步升级 API、Web、Bot 后再任命人员。旧 Bot 直接审批缺少操作者 ID，新 API 会拒绝。无需新增运营名单配置。回退时保留审计数据，避免恢复旧版本后遗留授权在再次升级时意外生效。
+部署先应用[运营权限迁移](../../../../infrastructure/database/20261226_01_operator_permissions.sql)，同步升级 API、Web、Bot 后再任命人员。旧 Bot 直接审批缺少操作者 ID，新 API 会拒绝。无需新增运营名单配置。回退时保留审计数据，避免恢复旧版本后遗留授权在再次升级时意外生效。
 
 ## 验证方式
 
-按[测试手册](../../runbooks/testing.md)在各服务目录执行。行为变更先补失败用例，外部服务全部 mock，前端不连接真实后端。
+按[测试手册](../../../runbooks/testing.md)在各服务目录执行。行为变更先补失败用例，外部服务全部 mock，前端不连接真实后端。
 
 | 目录 | 本地检查 |
 |---|---|
@@ -138,26 +138,17 @@
 
 ### 已完成的本地验证
 
-- [x] [隔离 PostgreSQL 集成测试](../../../services/api/internal/app/integration_operator_test.go)重放迁移，验证非法角色组合受约束、过期会员持同一 JWT 任免前后的即时权限、受保护目标、跨操作者解封、响应脱敏及审计筛选。
+- [x] [隔离 PostgreSQL 集成测试](../../../../services/api/internal/app/integration_operator_test.go)重放迁移，验证非法角色组合受约束、过期会员持同一 JWT 任免前后的即时权限、受保护目标、跨操作者解封、响应脱敏及审计筛选。
 - [x] Go 单测与定向竞态检查覆盖任免和审计回滚、设备归属冲突、同步锁后重验、本人求片、候选校验及审批名单合并。
-- [x] Web 组件和路由测试、生产构建及 Bot 离线测试覆盖管理入口、查询条件、原因提示和权限变更。真实浏览器和第三方系统效果未证实。
+- [x] Web 组件和路由测试、生产构建及 Bot 离线测试覆盖管理入口、查询条件、原因提示和权限变更。真实浏览器验证见下节。
 
-### 部署后回归与验收清单
+### 部署后实测（2026-12-26）
 
-- [ ] 迁移可重复执行，历史账号权限不变。任免重复提交一致，通用资料更新不可提权，管理员及 API Key 既有调用正常。
-- [ ] 三类身份逐项核对菜单、快捷搜索、深链及直接 API 请求。普通用户无管理权限，运营无法进入专属功能或批量操作。
-- [ ] 任免前后核对会员数据、登录、续费、兑换、保号及配额。过期和 Emby 停用不撤销运营身份，禁用 Ember 后旧会话不可管理。
-- [ ] 三类目标账号在运营查询中字段与脱敏一致，验证本人、其他运营、超级管理员、设备关联目标和并发任命的写入保护。目标受保护返回 403 时保留个人会话。
-- [ ] 分别解除本人、其他运营、超级管理员和来源未知的历史人工限制。Ember 启停及 Emby 禁止和恢复均拒绝空原因，记录前后状态，解封不能绕过过期、保号及权益限制。
-- [ ] 运营提交求片仍按个人额度自动审批，可按原条件取消或重提。本人待审求片经 Web、直接 API、Bot 按钮和拒绝回复均无法自审，尝试手动下发、重新下发或标记入库不能绕过审批，不改变状态或触发下载。其他运营或超级管理员可正常审批。
-- [ ] 支付及播放查询无条件时不返回全量数据，检查响应正文、统计、详情和 Bot 消息均不泄露敏感字段。
-- [ ] 撤销后使用旧 JWT、历史审批按钮和已开始的拒绝流程均不能继续依赖运营授权。覆盖绑定变更、独立审批权限保留、回退名单及去重。
-- [ ] 验证 Web 与 Bot 并发审批只生效一次，失败通知不改变审批结果。
-- [ ] 覆盖 Web、Bot 和 Admin API Key 的管理写入成功、失败、越权拒绝及异步结果，核对操作者、目标、原因、脱敏和筛选。正常查询、自助操作和定时任务不新增审计记录，运营不能查询审计，无修改、删除入口或自动清理任务。
-- [ ] 部署后分别核对真实浏览器权限刷新、Telegram 私聊通知与旧按钮、Emby 访问恢复和 MoviePilot 下发。未取得实证的项目保持未验收。
+- [x] 核对迁移已执行、角色约束与审计索引生效。普通用户访问用户中心被拦截。超级管理员任命后，测试账号可见运营菜单，列表邮箱已脱敏，本人菜单不提供管理写操作。
+- [x] 从用户中心查看测试账号支付记录时请求限定到该账号，空条件不加载全站流水。直达兑换码分段回到付费方案，直达系统设置、115 账号与审计页回到个人概览，未预取对应管理数据。
+- [x] 保留运营原登录会话，在另一浏览器撤销后再次查询用户，实际得到 `403`，随后 `/profile` 返回成功，页面退出用户中心且个人会话仍可用。测试账号恢复普通身份，抽查的分组、期限及资源访问状态与任命前一致。
+- [x] 审计记录能按同一测试对象串联任命、撤销以及失权后查询被拒，任免记录含前后值、操作来源、身份与追踪标识。
 
-## 落地后文档处理
+## 归档说明
 
-实现时同步[系统架构](../../system-architecture.md)、权限矩阵与 Internal API 合同、迁移部署及撤权排查说明。仅通用视觉基线发生变化时更新前端设计规范。
-
-实现、迁移、回归和稳定文档完成后，按[归档规范](../../reference/archive-governance.md)收口。外部验收未完成时先将未勾选项移交现行运行手册跟踪，再迁入 `docs/archive/plan/console-admin/` 并同步计划索引及引用。
+实施和核心 Web 验证已完成。现行规则见[系统架构](../../../system-architecture.md#运营管理员与操作审计)、[接口目录](../../../reference/api-endpoint-catalog.md)、[数据模型](../../../reference/data-model-reference.md)、[Web 信息架构](../../../reference/web-information-architecture.md)和 [Bot 接口合同](../../../reference/bot-architecture-reference.md)。Telegram 历史按钮、跨端并发审批、真实账号处置与外部同步等尚未完整实测，已转交[部署排障手册](../../../runbooks/deployment-troubleshooting.md#运营管理员与操作审计)。本文件仅保留实施历史。

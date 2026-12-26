@@ -34,22 +34,22 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-26，`docs/plan/` 共 11 份现行实施稿，7 份待开发或待确认，4 份待部署或补验收。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
+截至 2026-12-26，`docs/plan/` 共 7 份现行实施稿，均待开发或待确认。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
 
-- [运营管理员与管理操作审计](./console-admin/operator-permissions-and-audit.md)（已实现，待部署验收）
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 共享车位](./architecture/p115-shared-seats.md)（口径已确认，待开发；分两期：第一期私家车位，乘客路由到车主个人账号、两侧保留期；第二期公共车位，排队分配、达标最低公共车位数按健康天数逐日顺延免续费、无空位限售保护与车主账号故障换车）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
-- [Telegram 配置按职责重新归位](./console-admin/telegram-settings-regroup.md)（已部署，入群验证配置保存及读取有接口记录，待浏览器确认页面归属与刷新结果）
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
-- [缺集分类与存量工单复核](./media-subscription/media-gap-classification-and-reconciliation.md)（已实现，待部署验收）
-- [媒体库显示顺序](./media-subscription/emby-library-view-order.md)（第一期已验收。第二期批量应用与新用户默认顺序写入已有运行记录，待核对后台建号、写入结果、失败重试和 Bot 调整后的客户端表现）
 - [用户资源投稿与积分兑换隐藏库](./media-subscription/resource-submission-and-hidden-library-points.md)（口径已确认，待开发；用户投稿 115 链接、管理员确认入库后发分、积分按 30 天兑换/续期隐藏库并与 Emby Policy 权限叠加）
 
 最近已完成归档的实施稿包括：
 
+- [运营管理员与管理操作审计](../archive/plan/console-admin/operator-permissions-and-audit.md)（2026-12-26，任免、菜单与脱敏、旧会话失权及审计已实测。[剩余验收](../runbooks/deployment-troubleshooting.md#运营管理员与操作审计)）
+- [Telegram 配置按职责重新归位](../archive/plan/console-admin/telegram-settings-regroup.md)（2026-12-26，浏览器已核对设置归属、搜索和只读刷新。[剩余验收](../runbooks/deployment-troubleshooting.md#telegram-配置归位)）
+- [媒体库显示顺序](../archive/plan/media-subscription/emby-library-view-order.md)（2026-12-26，两类建号请求均已关联默认顺序写入，服务端配置与视图抽样一致。[剩余验收](../runbooks/deployment-troubleshooting.md#媒体库显示顺序)）
+- [缺集分类与存量工单复核](../archive/plan/media-subscription/media-gap-classification-and-reconciliation.md)（2026-12-26，存量分类、人工确认记录及连续扫描结果已核对。[剩余验收](../runbooks/deployment-troubleshooting.md#缺集分类与存量工单复核)）
 - [日志链路 traceId](../archive/plan/architecture/request-trace-id.md)（2026-12-13，第 1–9 批已部署，四项[实机验收](../runbooks/deployment-troubleshooting.md#traceid-实机验收)由排障手册跟踪）
 - [管理员多播放账号与套餐分组绑定](../archive/plan/architecture/p115-admin-playback-accounts.md)（2026-12-13，v2.7.0 已发布，存量回填与共享账号合计并发已有证据。双账号改绑、并发隔离与停用回退见[端到端参考 §12.1](../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)）
 - [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md)（2026-12-13，v2.6.3 已发布，任务查询、容量清理及告警分发已有运行记录。清理范围、管理端展示和消息送达见[端到端参考 §12.2](../reference/p115-playback-end-to-end-flow.md#122-直连运维验收)）

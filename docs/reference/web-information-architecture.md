@@ -26,7 +26,7 @@
   - `BrandMark`：品牌图形 + 字标，首页导航与控制台侧边栏共用
 - 控制台外框（`views/console/Layout.vue` + `components/console/`）
   - 导航数据单一来源 `constants/consoleNavigation.ts`：分区（我的 / 管理）、分组、条目、中心页子 tab 快捷项，以及按身份过滤和最长前缀匹配
-  - `Sidebar`：管理员通过分区切换在“我的 / 管理”间切换；普通用户只有“我的”
+  - `Sidebar`：超级管理员和运营管理员可在“我的 / 管理”间切换，普通用户只有“我的”
   - `TopBar`：面包屑（分区 › 父级页面）、页面标题、快速跳转入口、账号菜单
   - `CommandPalette`：`Ctrl / ⌘ + K` 快速跳转，候选来自导航数据源
 - 首页（`views/HomeView.vue` + `components/home/`）
@@ -81,9 +81,9 @@
 
 - `store/auth.ts`：Token 持久化；`role / passwordResetRequired` 只接受登录响应或 `/profile` 返回的服务端事实，不再从 localStorage 恢复
   - State: `token`, `role`, `passwordResetRequired`, `protectionConfig`, `crossTabSyncEnabled`
-  - Computed: `isAuthenticated`, `isAdmin`, `isUser`
+  - Computed: `isAuthenticated`, `isAdmin`, `isUser`, `isOperator`
   - Actions: `login`, `register`, `logout`, `setAuth`, `setSessionFromProfile`, `clearAuth`, `restoreAuth`, `initCrossTabSync`, `loadProtectionConfig`
-- `store/user.ts`：用户状态管理
+- `store/user.ts` 的 `profile` 提供 `isOperator` 和 `permissions`。运营仍满足 `isUser`，仅超级管理员满足 `isAdmin`。`authStore.can(permission)` 对超级管理员放行，对运营逐项检查权限列表。
 
 ### 2.2 API 层
 
@@ -102,7 +102,8 @@
 - 角色不匹配 → 重定向 `/console/dashboard` 并提示“当前账号无权访问该页面”
 - 守卫遍历 `to.matched` 收集 `requiresAuth / role`，不再只看最后一层 `meta`
 - 多标签页登录态通过 `storage` 事件同步：其他窗口登出后，当前窗口会清空本地状态并跳回登录页
-- meta: `{requiresAuth: boolean, role: 'admin' | 'user'}`
+- `role: 'admin'` 的路由默认仅限超级管理员，声明 `meta.permission` 后允许持有该权限的运营进入。侧栏、快捷搜索、直达路由、Tab、按钮和数据请求均按权限过滤，计费和播放中心的无权 Tab 回落到首个可用项。
+- 收到 `403 permission_denied` 时刷新身份并重新判断页面权限。`TARGET_PROTECTED` 只表示本次操作的目标受保护。详见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。
 
 ### 2.4 设计系统
 
@@ -136,20 +137,32 @@
 
 ### 3.2.1 管理端用户中心
 
-- 路由：`/console/users`（admin）
+- 路由：`/console/users`（`user.read`）
+- 可按普通用户、运营管理员、超级管理员筛选。超级管理员在“更多操作”任免运营，撤销时留意独立的 Telegram 审批授权。
+- 运营只能按用户名搜索，查看脱敏资料。账号操作仅限普通用户，切换账号状态或 Emby 访问必须填写原因，不能编辑资料或调整权益。
 - 视图：`views/admin/UserCenterView.vue`
 - 子视图：`views/admin/UsersView.vue`
 - 容器统一承载“用户中心”页头，用户管理子视图以嵌入模式复用原有统计、操作、筛选和数据主体
 - 主筛选区显示关键词、Emby 状态、当前分组、持有权益组；“更多筛选”收纳到期晚于，折叠时显示其已选数量。持有权益组只查询永久或未到期权益，允许查找非当前组的权益；两个分组条件同时选择时取交集，重置清空全部条件并回到第一页。
 - 历史媒体库同步仍以所选“当前分组”为范围，不按持有权益组或列表的其他条件缩小同步范围。
 
+### 3.2.2 管理操作审计
+
+仅超级管理员可进入 `/console/operation-logs`（`views/admin/OperationLogsView.vue`）。页面只读，支持按操作者、目标、动作、结果和日期筛选，展示[审计记录](./data-model-reference.md#211-adminoperationlog)。
+
+### 3.2.3 运营的订阅、群管和缺集入口
+
+- `/console/subscriptions` 保留个人订阅，运营可查看全部订阅，不能审批或代为下发本人的求片。
+- `/console/telegram-moderation` 开放关键词维护、入群验证记录、封禁列表和解封，群组配置仅限超级管理员。
+- `/console/media-gaps` 开放查询、搜索、下发、忽略和单条恢复，运营不能扫描、批量处理或删除。
+
 ### 3.3 管理端兑换码与兑换记录
 
-- 主入口：计费中心 `/console/billing`（admin），与付费方案、支付记录、套餐分组同级，不再提供独立兑换中心容器或侧边栏菜单。
+- 主入口：计费中心 `/console/billing`。兑换码仅限超级管理员，运营可按用户 ID 或完整用户名查询兑换记录。
 - 分段与视图：
   - `codes`（兑换码）：`views/admin/RedemptionCodesView.vue`，管理注册/续期兑换码
   - `history`（兑换记录）：`views/admin/RedemptionHistoryView.vue`
-- 旧链接保留为书签兼容入口，统一重定向至 `/console/billing`，保留其他查询参数，最终路由仍执行管理员鉴权：
+- 旧链接保留为书签兼容入口，统一重定向至 `/console/billing`，保留其他查询参数，按目标 Tab 校验权限：
   - `/console/redemptions?tab=history` → `?tab=history`；无 tab 或非法 tab → `?tab=codes`
   - `/console/redemption-codes`、`/admin/redemption-codes` → `?tab=codes`
   - `/console/redemption-history`、`/admin/redemption-history` → `?tab=history`
@@ -164,7 +177,7 @@
 
 ### 3.4 管理端计费中心
 
-- 路由：`/console/billing`（admin）
+- 路由：`/console/billing`（`billing.plan.read`）。运营只读付费方案和套餐分组，支付记录须按用户 ID 或本地订单 ID 查询。
 - 兼容路由：
   - `/console/plans` → `?tab=plans`
   - `/console/payments` → `?tab=payments`
@@ -185,7 +198,7 @@
 
 ### 3.4.1 管理端用户分组 / 权益模板
 
-- 主入口：`/console/billing?tab=groups`（admin）
+- 主入口：`/console/billing?tab=groups`（`billing.group.read`，仅超级管理员可编辑）
 - 不注册 `/console/plan-groups` 或 `/admin/plan-groups` 页面及兼容重定向
 - 视图：`views/admin/PlanGroupsView.vue`
 - 页面职责：
@@ -207,7 +220,7 @@
 
 ### 3.5 管理端设备管理
 
-- 新增路由：`/console/devices`（admin）
+- 路由：`/console/devices`（`device.read`）。运营只读黑名单，仅可下线服务端标记 `canLogout` 的单台设备。
 - 新增视图：`views/admin/DevicesView.vue`
 - 数据源：
   - `GET /api/v1/admin/devices`
@@ -260,10 +273,10 @@
 
 ### 3.6 管理端播放中心
 
-- 主路由：`/console/playback`（admin），分段 Tab 切换
-  - `?tab=sessions`：实时会话
-  - `?tab=profiles`（默认）：用户画像总览
-  - `?tab=history`：播放历史
+- 主路由：`/console/playback`（`playback.sessions.read`），分段 Tab 切换
+  - `?tab=sessions`（默认）：实时会话
+  - `?tab=profiles`：用户画像总览，仅超级管理员可见
+  - `?tab=history`：播放历史，运营须按用户 ID 或完整用户名查询
 - 容器视图：`views/admin/PlaybackCenterView.vue`
 - 子视图：
   - `views/admin/SessionsView.vue`（实时会话）
@@ -325,7 +338,7 @@
 
 ### 3.9 管理端媒体质量盘点
 
-- 新增路由：`/console/media-quality`（admin）
+- 路由：`/console/media-quality`（`mediaQuality.read`）。运营只读有效缓存，不能触发扫描或强制刷新。
 - 新增视图：`views/admin/MediaQualityView.vue`
 - 数据源：
   - `GET /api/v1/admin/media-quality/libraries`

@@ -16,8 +16,10 @@
 
 `docs/plan/` 经过整理后，当前主要剩余内容为：
 
-- 8 份现行实施稿，6 份待开发或待确认，2 份已部署待补验收
+- 7 份现行实施稿，均待开发或待确认
 - 功能方案模板与后续新增实施稿入口
+
+2026-12-26 归档运营权限与审计、Telegram 配置归位、媒体库显示顺序、缺集分类与存量复核四份实施计划。详见[计划盘点 C 节](./plan-inventory.md#c-已完成的归档记录)，未完成的实机验证保留在[排障手册](../runbooks/deployment-troubleshooting.md#部署后专项验收)。
 
 2026-12-13 归档四份架构计划，其中日志链路 traceId 的[实机验收](../runbooks/deployment-troubleshooting.md#traceid-实机验收)由排障手册跟踪，详见[计划盘点 C 节](./plan-inventory.md#c-已完成的归档记录)。
 

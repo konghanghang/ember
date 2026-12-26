@@ -31,7 +31,7 @@
 | DELETE | `/api/v1/subscriptions/:id` | 原子取消本人 PENDING 订阅；本人已审核返回 409，不存在/非本人返回 404 |
 | GET | `/api/v1/tmdb/search?query=&type=` | TMDB 搜索（需 JWT，服务端缓存；响应 `{data,total}`） |
 | GET | `/api/v1/tmdb/tv/:id/seasons` | TMDB 剧集季列表（需 JWT，服务端缓存） |
-| GET | `/api/v1/profile` | 个人信息 |
+| GET | `/api/v1/profile` | 个人信息，与登录响应的 `user` 一样返回 `role`、`isOperator` 及非空时的 `permissions` |
 | GET | `/api/v1/profile/analytics` | 当前登录用户画像（支持 `range` 或 `startDate/endDate`） |
 | GET | `/api/v1/profile/now-playing` | 当前登录用户自己的正在播放会话（`{data}`，按最近活跃倒序；未绑定 Emby 返回空列表，Emby 不可用返回 503） |
 | GET | `/api/v1/profile/playback-history` | 当前登录用户播放历史（`keyword/startDate/endDate/page/pageSize`，忽略 `userId/username`；响应 `{data,total,page,pageSize}`） |
@@ -96,9 +96,20 @@
 | POST | `/api/v1/user/subscriptions/:id/resubmit` | 基于自己的 `REJECTED` 订阅重新发起，必须提交本次 `note`；命中套餐分组当日额度时会直接自动通过 |
 | DELETE | `/api/v1/user/subscriptions/:id` | 同统一入口：原子取消本人 PENDING，已审核 409，不存在/非本人 404 |
 
-## 4. 管理员路由（需认证 + role=admin）
+## 4. 管理路由与运营授权
 
-管理员路由支持两类 Bearer 凭证：管理员 JWT，或设置中心生成的全局 Admin API Key。API Key 没有真实用户身份语义，不能访问统一认证路由、用户路由或 Internal API。涉及凭证本身的 `external-api-key`、`p115-accounts` 管理接口及 `p115/transfer-tasks` 运维查询只允许管理员 JWT，Admin API Key 调用时返回 `403`。
+管理端按[路由注册](../../services/api/internal/app/routes.go)鉴权。默认 `AdminOnly` 接受超级管理员 JWT 或全局 Admin API Key。运营管理员保留 `role=user`，仅可凭本人 JWT 访问挂载 `RequirePermission` 且命中[动作白名单](../../services/api/internal/services/permission/policy.go)的接口。撤权后旧会话下一次管理请求即受限，功能失权返回 `403 permission_denied`。
+
+全局 Admin API Key 没有个人身份，不能访问统一认证路由、用户路由或 Internal API。运营任免、审计查询、`external-api-key`、`p115-accounts` 及 `p115/transfer-tasks` 只允许超级管理员 JWT，使用 API Key 返回 `403`。
+
+### 运营数据与动作边界
+
+- 用户查询按相同规则脱敏，搜索仅匹配用户名。账号管理只允许操作普通用户，不能操作本人或其他管理人员。设备下线和群管按关联目标核验，策略同步仅允许重试已有失败任务。
+- 付费方案和套餐分组只读。支付查询须指定 `userId` 或本地 `orderId`，兑换与播放历史须指定 `userId` 或完整 `username`，缺少范围返回 `400`。运营无权管理兑换码、调整权益或处理订单。
+- 可查看全部订阅，不能自审或通过重试、手动下发、标记入库改变本人订阅状态。手动下发只采用服务端按候选 ID 核验的资源，订阅重新搜索，缺集读取工单快照。
+- 媒体质量报告仅允许读取有效缓存。缺集允许查询、搜索、下发、忽略及单条恢复，禁止扫描、批量操作和删除。Telegram 群管开放关键词维护、验证与封禁列表、解封，接入和入群配置仍限超级管理员管理。
+
+### 管理接口清单
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
@@ -106,19 +117,21 @@
 | GET | `/api/v1/admin/emby-users` | Emby 用户候选列表（查询参数 `query` 必填且至少 2 个字符，`limit` 可选；返回 `data`） |
 | PUT | `/api/v1/admin/current/emby-binding` | 管理员自助绑定 Emby 账号（请求体 `{embyId}`，404/409/502 错误语义见 `docs/system-architecture.md` §5.1） |
 | DELETE | `/api/v1/admin/current/emby-binding` | 管理员解除 Emby 关联（仅清本地 `emby_id`，不动 Emby 用户） |
-| GET | `/api/v1/admin/users` | 用户列表（支持按有效 `planGroup` 过滤；历史空分组兼容归入默认分组） |
+| GET | `/api/v1/admin/users` | 用户列表，`role=admin/operator/user` 按展示身份筛选。支持按有效 `planGroup` 过滤，历史空分组兼容归入默认分组 |
+| PUT | `/api/v1/admin/users/:id/operator` | 超级管理员本人任免运营。必传布尔值 `isOperator`，按目标状态设置，返回 `{message,isOperator}`。仅可修改 `role=user`，目标受保护返回 `403 TARGET_PROTECTED` |
+| GET | `/api/v1/admin/operation-logs` | 超级管理员本人查询[管理审计](./data-model-reference.md#211-adminoperationlog)。支持 `operator/target/action/result`、`from/to`（按 `CRON_TIMEZONE` 的自然日，含首尾日）和 `page/pageSize`（默认 1/20，单页上限 100），返回 `{data,total}` |
 | POST | `/api/v1/admin/users` | 后台创建普通用户（显式指定 `planGroup` 与 `expiresAt` / `neverExpire`） |
 | GET | `/api/v1/admin/users/:id` | 用户详情 |
 | GET | `/api/v1/admin/users/:id/profile` | 用户画像（支持 `range` 或 `startDate/endDate`） |
 | PUT | `/api/v1/admin/users/:id` | 更新用户 |
 | PUT | `/api/v1/admin/users/:id/extend` | 延长有效期 |
-| PUT | `/api/v1/admin/users/:id/toggle` | 切换激活状态 |
+| PUT | `/api/v1/admin/users/:id/toggle` | 切换激活状态，运营须提交非空 `reason` |
 | PUT | `/api/v1/admin/users/:id/reset-password` | 重置密码 |
 | DELETE | `/api/v1/admin/users/:id` | 删除用户 |
 | DELETE | `/api/v1/admin/users/:id/media-libraries/preferences` | 清除单个用户媒体库偏好 |
 | POST | `/api/v1/admin/users/:id/media-libraries/sync` | 从 Emby 当前 Policy 同步为用户偏好 |
 | POST | `/api/v1/admin/users/:id/emby-policy-sync/retry` | 管理员重试单个用户当前有效 Emby Policy 同步 |
-| PUT | `/api/v1/admin/users/:id/emby-access` | 管理员显式禁用或恢复用户 Emby 访问（请求体 `{disabled}`，不改变 `isActive`） |
+| PUT | `/api/v1/admin/users/:id/emby-access` | 禁用或恢复 Emby 访问，提交 `disabled`，运营还须提交非空 `reason`。不改变 `isActive`，解除人工限制仍受会员权益约束 |
 | GET | `/api/v1/admin/redemption-codes` | 兑换码列表（支持 `code` / `status` / `registrationPlanGroup` / `showAll` 过滤） |
 | POST | `/api/v1/admin/redemption-codes` | 创建兑换码（必须提交 `registrationPlanGroup`） |
 | POST | `/api/v1/admin/redemption-codes/batch` | 批量创建兑换码（必须提交 `registrationPlanGroup`） |
@@ -150,6 +163,11 @@
 | POST | `/api/v1/admin/subscriptions/:id/manual-search` | 手动补偿下载候选搜索；整剧订阅必须提交 `season` |
 | POST | `/api/v1/admin/subscriptions/:id/manual-dispatch` | 下发管理员选定的 MoviePilot 候选资源；整剧订阅必须提交搜索时使用的 `season`，订阅继续等待入库 webhook 收口 |
 | DELETE | `/api/v1/admin/subscriptions/:id` | 删除订阅 |
+| GET / POST | `/api/v1/admin/telegram/keyword-rules` | 查询或新增关键词规则 |
+| PUT / DELETE | `/api/v1/admin/telegram/keyword-rules/:id` | 修改或删除关键词规则 |
+| GET | `/api/v1/admin/telegram/verifications` | 查询入群验证记录 |
+| GET | `/api/v1/admin/telegram/group-bans` | 查询群封禁名单 |
+| POST | `/api/v1/admin/telegram/group-bans/:id/unban` | 按封禁记录解封群成员 |
 | GET | `/api/v1/admin/sessions` | 活跃会话（与用户端正在播放共用 5 秒 Emby 会话缓存） |
 | GET | `/api/v1/admin/playback-history` | 播放历史查询 |
 | GET | `/api/v1/admin/playback-profiles` | 用户画像总览（支持 `range` 或 `startDate/endDate`，以及 `keyword/sortBy/sortOrder/page/pageSize`） |
@@ -229,7 +247,7 @@
 - 两种列表顶层的 `categoryCounts` 先应用状态、关键词和播出日期等条件，再统计未收口工单，不受当前分类或分页限制。`ACTIONABLE` 是合计项，不能与组成项重复累加。列表 `data` 和总数按所选分类返回。
 - 工单包含 `category`、`categoryReason`、`reviewDecision` 和库存信息 `inventoryCount`、`maxEpisode`、`airedThrough`、`runtimeMinutes`。[字段语义](./data-model-reference.md#2181-mediagap缺集工单)区分收录数量、最大集号和已播进度。
 - `POST /api/v1/admin/media-gaps/:id/review` 传入 `decision` 和所选工单的 `expectedUpdatedAt`（RFC3339）。`CONFIRM` 确认疑似合集或编号异常，`RESTORE` 按最大收录集号恢复为中间或末尾缺集，缺少最大集号时恢复为未分类。操作仅涉及同 TMDB ID、同季、同类的未收口工单，范围不限于页面上可见的集数，不改变搜索和下发状态。
-- 复核成功返回 `data.updatedCount`。分类或复核参数无效返回 400，工单不存在返回 404，状态或版本冲突返回 409，刷新后再复核。
+- 运营仅可对当前工单执行 `RESTORE`，不联动同季其他工单。复核成功返回 `data.updatedCount`。分类或复核参数无效返回 400，工单不存在返回 404，状态或版本冲突返回 409，刷新后再复核。
 
 ## 5. 内部服务路由（InternalAuth 中间件，Bot 调用）
 
@@ -237,8 +255,12 @@
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
-| PUT | `/api/v1/internal/subscriptions/:id/approve` | 审批通过 |
-| PUT | `/api/v1/internal/subscriptions/:id/reject` | 审批拒绝（请求体必须携带 `reason`） |
+| GET | `/api/v1/internal/admin/permissions` | 按 `adminTelegramId` 查询当前授权，可传 `targetTelegramId` 预检群管目标，见 [Bot 管理合同](./bot-architecture-reference.md) |
+| GET | `/api/v1/internal/admin/approval-recipients` | 合并独立审批名单与有效运营绑定，去重后返回 `data` |
+| POST | `/api/v1/internal/admin/action-denied` | 上报 Bot 本地拒绝的管理操作 |
+| POST | `/api/v1/internal/admin/group-action-failure` | 上报群管外部调用失败，不触发重试 |
+| PUT | `/api/v1/internal/subscriptions/:id/approve` | 审批通过，查询参数 `adminTelegramId` 指定实际操作者 |
+| PUT | `/api/v1/internal/subscriptions/:id/reject` | 审批拒绝，查询参数 `adminTelegramId` 指定实际操作者，请求体必须携带 `reason` |
 | GET | `/api/v1/internal/settings/:key` | 读取内部配置（仅允许访问统一配置层中已注册的非敏感 key；未知 key 返回 404） |
 | GET | `/api/v1/internal/media/stats` | 读取内部媒体统计（Bot 复用；`data` 字段使用 `movieCount/seriesCount/episodeCount`） |
 | GET | `/api/v1/internal/tmdb/search?query=&type=` | Bot 使用的 TMDB 搜索代理（InternalAuth，服务端缓存；响应 `{data,total}`） |
@@ -268,9 +290,9 @@
 | POST | `/api/v1/internal/telegram/reject-request/pop` | 旧 Bot 升级过渡入口，仍弹出并删除记录；所有旧 Bot 退出且无需回滚后移除，新 Bot 禁止调用 |
 | GET | `/api/v1/internal/admin/sessions` | Bot 管理员查询当前 Emby 实时播放会话（校验 `adminTelegramId`） |
 | GET | `/api/v1/internal/admin/status` | Bot 管理员查询系统概览、待审核订阅与 Emby 连通性（校验 `adminTelegramId`） |
-| POST | `/api/v1/internal/admin/users/search` | Bot 管理员按关键词查询用户脱敏摘要（最多 5 条） |
+| POST | `/api/v1/internal/admin/users/search` | Bot 管理员或获授权的运营查询用户脱敏摘要（最多 5 条），运营只按用户名搜索 |
 | POST | `/api/v1/internal/admin/users/:id/extend` | Bot 管理员延长指定用户有效期并记录审计日志 |
-| PUT | `/api/v1/internal/admin/users/:id/emby-access` | Bot 管理员禁用或恢复指定用户 Emby 访问权限 |
+| PUT | `/api/v1/internal/admin/users/:id/emby-access` | Bot 管理员或获授权的运营禁用或恢复普通用户 Emby 访问，运营须提交 `reason` |
 | POST | `/api/v1/internal/admin/users/:id/reset-password` | Bot 管理员重置普通用户密码并返回一次性临时密码（禁止重置管理员） |
 | GET | `/api/v1/internal/admin/plan-groups` | Bot 管理员查询可选套餐分组列表（供 `/gencode` 使用） |
 | POST | `/api/v1/internal/admin/redemption-codes` | Bot 管理员生成单张兑换码（`maxUses=1`） |

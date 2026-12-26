@@ -1,8 +1,8 @@
 # Telegram 配置按职责重新归位实现方案
 
-> 状态：已部署，配置保存与后续读取已有接口记录，待浏览器手工验收
+> 状态：已归档（页面归属与只读刷新已验收，配置写入验收由排障手册跟踪）
 > 负责人：Ember
-> 更新时间：2026-12-13
+> 更新时间：2026-12-26
 
 ## 背景（调整前）
 
@@ -23,10 +23,10 @@
 - 不调整 `主动预警`、`登录安全 → Telegram 一键登录` 的归属。
 - 不新增接口、数据表或 migration。
 
-## 当前事实
+## 归档时的实现
 
 - `settings-center.layout.ts` 单独定义群管配置，设置中心排除已迁出的配置项。两页共用 `AdminConfigItemField` 与 `useAdminConfigEditor`。
-- `TelegramModerationView.vue` 通过 `?tab=` 同步分段，默认进入 `settings`。
+- `TelegramModerationView.vue` 通过 `?tab=` 同步分段，超级管理员默认进入 `settings`，运营管理员无权访问入群设置。
 - 配置读写接口为 `GET /api/v1/admin/configs`、`PATCH /api/v1/admin/configs/:key`（`getConfigs` / `updateConfig`）。
 
 ## 方案设计
@@ -41,7 +41,7 @@
 | 群管 `入群设置 / 入群验证` | `telegram_group_verify_enabled`、`telegram_group_verify_timeout_seconds`、`telegram_group_verify_timeout_action`、`telegram_group_verify_ban_seconds`、`telegram_group_verify_skip_premium` |
 | 群管 `入群设置 / 欢迎语` | `telegram_welcome_message_template`、`notify_group_link` |
 
-- 群管分段顺序为 `入群设置 / 关键词回复 / 验证记录 / 封禁名单`，无 `tab` 或非法 `tab` 时进入 `入群设置`；既有 `?tab=keywords|verifications|bans` 链接保持可用。
+- 群管分段顺序为 `入群设置 / 关键词回复 / 验证记录 / 封禁名单`，超级管理员无 `tab` 或非法 `tab` 时进入 `入群设置`；既有 `?tab=keywords|verifications|bans` 链接保持可用。
 - `入群设置` 保留设置中心的控件、从属项弱化、未保存标记、按组保存 / 重置和部分失败提示；存在未保存修改时切换分段或离开页面需确认。
 - 设置中心搜索不再命中已搬走的配置项。
 
@@ -71,8 +71,8 @@
 - 在 `services/web` 执行 `npm run test`、`npm run build` 均通过。
 - 测试覆盖：布局排除与群管分区映射；群管 `入群设置` 加载、保存、未保存切换确认；设置中心既有用例迁移到保留项。
 - 已观察到入群验证配置更新成功及后续配置列表读取成功。访问日志无法识别操作来自哪个页面，也无法确认重读值与提交值是否一致。
-- 浏览器待验收：设置中心 `Telegram 接入` 及搜索结果不再出现入群验证和欢迎语。在群管 `入群设置` 修改并保存，刷新后核对两类配置的实际值。
+- [x] 2026-12-26 以超级管理员身份只读核对「Telegram 接入」，全局搜索「入群验证」「欢迎语」均无命中，对照搜索「Bot 用户名」可命中。两组配置出现在「Telegram 群管 → 入群设置」，刷新后重新读取成功，控件值一致。
 
-## 落地后文档处理
+## 归档说明
 
-- 稳定结论同步 `docs/system-architecture.md`；手工验收完成后本方案移入 `docs/archive/plan/console-admin/`。
+配置归属已落地，现行说明见[系统架构](../../../system-architecture.md)。本轮没有执行线上配置写入。实际保存、刷新后逐项比对与恢复测试前配置的步骤保留在[排障手册](../../../runbooks/deployment-troubleshooting.md#telegram-配置归位)，本方案仅供追溯。

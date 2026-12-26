@@ -1,6 +1,6 @@
 # `docs/plan` 盘点清单
 
-> 更新时间：2026-12-13（归档日志链路 traceId、两份 115 实施方案和运行期配置缓存评估）
+> 更新时间：2026-12-26（四份实施计划归档，补录资源投稿与积分计划）
 
 本清单只回答三件事：
 
@@ -100,7 +100,7 @@
 
 ## B. 当前 `docs/plan/` 状态复核
 
-以下为分批历史记录，数量及未验收边界只描述当时版本；当前 8 份现行实施稿以本节末表格为准。
+以下为分批历史记录，数量及未验收边界只描述当时版本；当前 7 份现行实施稿以本节末表格为准。
 
 2026-09-05 继续核对代码、测试和稳定文档；115 用户自有账号、套餐来源、Redis 播放租约与转存配额已完成阶段 0–3 代码、fake/race/全量验证和稳定文档同步。新增 PostgreSQL migration 已在专用 `EMBER_INTEGRATION_DATABASE_URL` 环境实际执行并通过；本机也已使用占位配置完成包含 `gateway`、`bot` profile 的 `docker compose config --quiet`，但这不替代目标部署环境的实际 `.env` 验证。未获真实外部验证授权，因此个人 Cookie/Redis/客户端链路仍未验收。Gateway 本地媒体直出已按产品边界撤销并归档，不再列为现行计划。
 
@@ -122,11 +122,10 @@
 |------|----------|------------------|----------|
 | [自助注册人数上限](../plan/access-auth/registration-user-capacity.md) | 待开发 | 当前未发现容量配置、人数统计、满员门控和公开容量字段 | 继续保留实施计划 |
 | [115 共享车位](../plan/architecture/p115-shared-seats.md) | 待开发 | 多账号分组绑定已交付，个人路由、租约与配额实机验收尚未完成 | 先核对端到端参考 §12.1，再推进私家车位 |
-| [Telegram 配置按职责重新归位](../plan/console-admin/telegram-settings-regroup.md) | 已部署待补验收 | 有配置写入与后续读取记录 | 浏览器核对设置归属和保存后刷新 |
 | [Emby 策略同步任务列表](../plan/console-admin/emby-policy-sync-task-list.md) | 草稿待确认 | 页面位置与任务清理规则未确定 | 保留实施计划 |
-| [媒体库显示顺序](../plan/media-subscription/emby-library-view-order.md) | 已部署待补验收 | 第一期已验收，第二期批量应用和新用户写入已有记录 | 核对后台建号、最终顺序、失败重试与 Bot 操作 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 规则已确认，待实施 | 已同步10/18起点边界；签到、首次日期持久化、迁移及双条件考核仍未实现 | 保留实施计划，不能把前置修复算成签到完成 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 待开发 | 已有人工设备处置，未发现风险记录、自动判定和告警闭环 | 继续保留实施计划 |
+| [用户资源投稿与积分兑换隐藏库](../plan/media-subscription/resource-submission-and-hidden-library-points.md) | 口径已确认，待开发 | 资源投稿、确认入库发分、积分兑换与隐藏库授权尚未落地 | 保留实施计划 |
 | [媒体去重与质量治理](../plan/media-subscription/media-dedupe-and-quality-governance.md) | 待开发 | 已有质量报告，未发现重复版本组、评分、保留建议和忽略能力 | 继续保留实施计划 |
 
 历史快照（2026-10-04）：当时新增分组观看保号后为 11 份实施稿，观看保号当时仅完成规则记录；当前实现与验收状态以本节表格为准，不沿用该历史判断。
@@ -137,7 +136,11 @@
 
 | 文档 | 盘点结论 | 主要证据 | 建议动作 |
 |------|----------|----------|----------|
-| [日志链路 traceId](../archive/plan/architecture/request-trace-id.md) | 2026-12-13 已归档 | 第 1–9 批已部署，已核对 API 访问日志与单次日历同步的标识 | 浏览器、Bot 双向链路和任务跨轮隔离见[排障手册](../runbooks/deployment-troubleshooting.md#traceid-实机验收) |
+| [运营管理员与管理操作审计](../archive/plan/console-admin/operator-permissions-and-audit.md) | 2026-12-26 已归档 | 任免、菜单与脱敏、旧会话失权及审计已实测 | [继续跟踪外部验收](../runbooks/deployment-troubleshooting.md#运营管理员与操作审计) |
+| [Telegram 配置按职责重新归位](../archive/plan/console-admin/telegram-settings-regroup.md) | 2026-12-26 已归档 | 浏览器已核对设置归属、搜索和只读刷新 | [继续跟踪外部验收](../runbooks/deployment-troubleshooting.md#telegram-配置归位) |
+| [媒体库显示顺序](../archive/plan/media-subscription/emby-library-view-order.md) | 2026-12-26 已归档 | 两类建号请求均已关联默认顺序写入，服务端配置与视图抽样一致 | [继续跟踪外部验收](../runbooks/deployment-troubleshooting.md#媒体库显示顺序) |
+| [缺集分类与存量工单复核](../archive/plan/media-subscription/media-gap-classification-and-reconciliation.md) | 2026-12-26 已归档 | 存量分类、人工确认记录及连续扫描结果已核对 | [继续跟踪外部验收](../runbooks/deployment-troubleshooting.md#缺集分类与存量工单复核) |
+| [日志链路 traceId](../archive/plan/architecture/request-trace-id.md) | 2026-12-13 已归档 | 第 1–9 批已部署，已核对 API 访问日志与单次日历同步的标识 | 任务跨轮隔离已验证，浏览器与 Bot 双向链路见[排障手册](../runbooks/deployment-troubleshooting.md#traceid-实机验收) |
 | [管理员多播放账号与套餐分组绑定](../archive/plan/architecture/p115-admin-playback-accounts.md) | 2026-12-13 已归档 | v2.7.0 已发布，存量回填与共享账号合计并发已有证据 | 双账号改绑、并发隔离与停用回退见[端到端参考 §12.1](../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单) |
 | [115 直连播放运维与稳定性（阶段二）](../archive/plan/architecture/p115-direct-play-operations.md) | 2026-12-13 已归档 | v2.6.3 已发布，任务查询、容量清理及告警分发已有运行记录 | 清理范围、管理端展示和消息送达见[端到端参考 §12.2](../reference/p115-playback-end-to-end-flow.md#122-直连运维验收) |
 | [运行期配置缓存演进](../archive/plan/architecture/runtime-settings-cache-evolution.md) | 2026-12-13 已归档 | 观察结束，现有负载下未见持续的配置查询热点 | 保留现有缓存，重新评估条件见[配置参考](../reference/configuration-reference.md) |
@@ -249,14 +252,14 @@
 
 ## 当前结论
 
-截至 2026-12-13，`docs/plan/` 共 8 份现行实施稿，6 份待开发或待确认，2 份已部署待补验收。逐项状态见 B 节，归档记录见 A、C 节。实施归档不代表未完成的实机验收通过。
+截至 2026-12-26，`docs/plan/` 共 7 份现行实施稿，均待开发或待确认。逐项状态见 B 节，归档记录见 A、C 节。实施归档不代表未完成的实机验收通过。
 
 10 月 23 日历史部署记录确认 hz 四个应用容器的镜像 revision 为 `b1f524f5a81b5507d505b272b96355c82ce7da38`；本轮本地 Git 祖先核对确认其包含套餐迁组、观看保号起点修复与 SenPlayer MKV 适配。这是历史部署事实，不是本轮线上版本或业务验收；10 月 25 日首次 [CI 40187234649](https://github.com/konghanghang/ember/actions/runs/40187234649) 对应 95269111，除 Python 3.9 在安装环境阶段失败外其余测试 job 成功；后续 e78d8f80 的 [CI 40188457875](https://github.com/konghanghang/ember/actions/runs/40188457875) 全部通过，三镜像构建成功并已部署 hz，四容器健康且稳定 4 分钟，Bot polling 租约持续有效。真实客户端与性能仍无新验收证据，明细见[主计划第 10 节](../archive/plan/architecture/gateway-client-compatibility.md#10-ci-复验与-hz-部署2026-10-25)。
 
 当前剩余事项：
 
-1. Gateway 兼容主计划承接旧起播/SenPlayer取证，CI 与最新部署已记录通过，剩余真实客户端/性能证据单独补齐，不能用 fake、Tag 或 302 代替完整播放。
+1. Gateway 兼容主计划已归档。客户端与性能取证由[播放全链路参考](../reference/p115-playback-end-to-end-flow.md)继续跟踪。
 2. 个人 Cookie、单 Gateway Redis、配额及故障回退按端到端参考清单等待授权验证；套餐业务验收与种子用户操作状态按升级手册跟踪。
-3. 分组观看保号保留用户端页面、真实考核与远端权限同步验收；群签到及另五份功能计划待开发或待确认。
+3. 分组观看保号保留用户端页面、真实考核与远端权限同步验收；群签到及另六份功能计划待开发或待确认。
 4. DirectPlay 总计划只保留当前单 Gateway 的运维与合同取证欠账；多实例能力不作为本次推进或归档门槛。
 5. 后续状态变动同时同步计划、归档、提案索引和直接引用；历史测试、数据库与部署结果始终限定到对应日期和版本。

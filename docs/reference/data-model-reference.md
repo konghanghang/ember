@@ -20,7 +20,9 @@
 |------|------|------|------|
 | ID | string(25) | id | CUID 主键 |
 | Username | string(50) | username | 大小写不敏感唯一；SQL 层由 `uq_users_username_lower` 维护 |
-| Role | string(10) | role | `"admin"` 或 `"user"` |
+| Role | string(10) | role | `admin` 为超级管理员，`user` 包含普通用户和运营管理员 |
+| IsOperator | bool | is_operator | 非空，默认 false。`chk_users_operator_role` 只允许 `role=user` 被任命为运营 |
+| ResourceAccessGranted | bool | resource_access_granted | 当前会员资源访问授权，独立于运营身份 |
 | Password | string | password | bcrypt hash（JSON 隐藏） |
 | Email | string(255) | email | 非空邮箱大小写不敏感唯一；SQL 层由 `uq_users_email_lower` 维护 |
 | EmbyID | string(50) | embyId | Emby 用户 ID |
@@ -40,10 +42,20 @@
 
 **设计要点**：
 - `IsActive` 是 Ember Web 登录账号开关，不参与 Emby `Policy.IsDisabled` 计算
-- Emby `Policy.IsDisabled` 由 `User.IsExpired() || EmbyAccessDisabled` 计算
+- 会员的 `IsAccessExpired()` 取 `!ResourceAccessGranted`，Emby `Policy.IsDisabled` 取 `!ResourceAccessGranted || EmbyAccessDisabled`
 - `EmbyDisabled` 是同步缓存，不是业务意图字段
-- `User` 只承载 `users` 表真实列；`planGroupName`、`effectivePlanGroup` 等展示态字段只存在于 `services/user` 查询 DTO，不再混入持久化模型
+- `User.Permissions` 是服务端计算的权限点列表，GORM 忽略该字段，空列表在 JSON 中省略。`planGroupName`、`effectivePlanGroup` 等展示字段由查询 DTO 提供。
 - `Username` / `Email` 的唯一性以 `infrastructure/database/` SQL 为准；GORM tag 不表达 `lower(...)` 函数唯一索引，避免误导 AutoMigrate 语义
+
+### 2.1.1 AdminOperationLog
+
+[`admin_operation_logs` 表与运营身份迁移](../../infrastructure/database/20261226_01_operator_permissions.sql)无需回填历史审计。[审计模型](../../services/api/internal/models/admin_operation_log.go)按 `created_at DESC, id DESC` 分页，`id` 为自增主键。
+
+- `operator_id / operator_name / operator_role` 保存操作者快照，`source` 区分 `web / bot / api_key`。通过 API Key 执行的操作不归到个人账号。
+- `action` 记录动作，`target_type / target_id / target_name` 标识目标。`before_data / after_data` 保存脱敏的 JSONB 变更摘要，可为空。
+- `reason / error_message / trace_id` 用于追溯。`result` 为 `success / failed / denied / accepted`，受理异步任务后仍需另查执行结果。
+
+记录管理写操作与越权拒绝，正常查询、个人自助和定时任务不记入此表。运营任免与成功审计在同一事务提交，其他操作写审计失败时记录错误日志。详见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。
 
 ### 2.2 RedemptionCode
 
@@ -648,6 +660,7 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 | 字段 | 类型 | 列名 | 说明 |
 |---|---|---|---|
 | ID | string(25) | id | CUID 主键 |
+| UserID | string(25) 可空 | user_id | 发起转存的用户 ID（JSON `userId`），历史任务允许为空，复用文件不改变归属 |
 | SourceAccountID | string(25) | sourceAccountId | 本次解析和 Range 使用的 source 账号 |
 | PlaybackAccountID | string(25) | playbackAccountId | 接收文件并签发直链的 playback 账号 |
 | SHA1 | string(40) | sha1 | 大写内容 SHA1；模型 JSON 永不序列化 |

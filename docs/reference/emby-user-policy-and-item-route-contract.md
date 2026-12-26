@@ -49,7 +49,7 @@
 
 ## 用户配置与媒体库显示顺序
 
-2026-12-11 为[媒体库显示顺序方案](../plan/media-subscription/emby-library-view-order.md)读取同一固定 OpenAPI，并于同日在 Emby `4.9.3.0` 上完成只读实测比对（`VirtualFolders`、`Users/{Id}` 与 `Users/{UserId}/Views`）。
+2026-12-11 为[媒体库显示顺序方案](../archive/plan/media-subscription/emby-library-view-order.md)读取同一固定 OpenAPI，并于同日在 Emby `4.9.3.0` 上完成只读实测比对（`VirtualFolders`、`Users/{Id}` 与 `Users/{UserId}/Views`）。
 
 | Method / path | 请求 | 成功响应 |
 | --- | --- | --- |
@@ -69,6 +69,7 @@
   - 通过 `POST /Users/{Id}/Configuration` 整体回写仅替换 `OrderedViews`（纯 32 位 `Guid`）后，实测用户原有其他配置（字幕模式、音轨记忆、自动连播、快退秒数等）均完整保留，未被清空，未在勾选面板展示的 `boxsets` 也保留在末尾；客户端侧已确认 SenPlayer 首页按新顺序生效。
 - Ember 统一采用 32 位 `Guid` 作为媒体库顺序接口与 `OrderedViews` 的库 ID（与 `VirtualFolders` 勾选卡片、`EnabledFolders` 保持同一套 ID）。`Views` 解析补充读取 `Items[].Guid`，`Id` 语义不变：管理端媒体浏览（`GetAdminLibraryContext` → `GetLibraryItems`）继续以 `Id` 作为条目 ID，只有顺序服务改用 `Guid`。合并写回原 `OrderedViews` 时，先同时移除本次提交库对应的旧条目（兼容 `Guid` 与历史 `ItemId` 两种形式），再将原 `OrderedViews` 中未在本次提交里的条目按原相对顺序追加，避免丢弃 Ember 未展示的视图位置或残留历史重复项。
 - 写入后 Ember 直接以 `Views` 返回顺序作为用户当前顺序。除已验证的 SenPlayer 外，更多第三方客户端的首页同步兼容范围仍**未证实**，后续按实测补充记录。
+- 2026-12-26 只读回查自助注册、后台建号和存量用户。以 `Views?IncludeExternalContent=false` 排除系统合集后的 GUID 集合分别过滤默认顺序和 `Configuration.OrderedViews`，样本中两者与视图返回顺序逐项一致。仅据此确认当前服务端顺序，批次归属及客户端表现见[排障手册](../runbooks/deployment-troubleshooting.md#媒体库显示顺序)。
 - Ember 列表沿用 `GetUserViews` 的过滤（`IncludeExternalContent=false`，排除系统合集类型）。
 
 ## 回归要求与证据边界
