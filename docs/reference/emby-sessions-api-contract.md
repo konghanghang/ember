@@ -1,7 +1,7 @@
 # Emby 4.9.3.0 会话列表 API 合同
 
-> 核对日期：2026-12-09
-> 证据等级：固定版本 SDK OpenAPI；本轮没有调用真实 Emby
+> 协议基线核对于 2026-12-09，播放来源判定复核于 2026-12-26。
+> 接口字段依据固定版本 SDK OpenAPI，路径表现另有真实会话只读观测。
 
 ## 适用范围
 
@@ -40,7 +40,19 @@
 - `PlayMethod` 枚举为 `Transcode`、`DirectStream`、`DirectPlay`；其他值按未知处理，不报错。
 - Ticks 单位为 100 纳秒（`10,000,000` ticks = 1 秒）。
 - `SessionInfo` 另有 `AdditionalUsers`（`SessionUserInfo[]`）表示共享会话的附加用户。Ember 只按主 `UserId` 归属，不把附加用户视为会话所有者；附加用户场景在目标实例的实际出现方式未证实。
-- `NowPlayingItem.Path` 只用于后端兜底推断来源（如 `.strm` 后缀），不得返回给普通用户。
+- `NowPlayingItem.Path` 仅用于后端判断播放来源，不向客户端返回原始路径。
+
+## Ember 播放来源判定
+
+Gateway 回退到 Emby 时，媒体路径可能为空，也可能是 PlaybackInfo 展开后的目标路径。两者都可能被标记为 `emby_direct`。实测同一播放会话可同时出现该标记和以 `.strm` 结尾的 `NowPlayingItem.Path`。所有客户端和播放方式是否都返回原始路径仍未证实。
+
+| Gateway 来源标记 | 会话条目路径以 `.strm` 结尾 | 其他路径或路径缺失 |
+| --- | --- | --- |
+| 未命中、来源为空或 Redis 不可用 | `emby_strm` | `emby_direct` |
+| `emby_direct` | `emby_strm` | `emby_direct` |
+| `emby_strm`、`local`、`p115_transfer`、`p115_reuse` | 保留标记 | 保留标记 |
+
+排查「STRM 显示为 Emby 原服」时，在播放期间按 `UserId`、`DeviceId` 和 `NowPlayingItem.Id` 关联同一条 Redis 标记，对照会话路径后缀与管理端 `playbackSource.type`。API 只校正返回值，不回写 Redis。仅凭 `PlayMethod` 或 Gateway 的媒体路径无法确认条目类型。
 
 ## 测试约束
 

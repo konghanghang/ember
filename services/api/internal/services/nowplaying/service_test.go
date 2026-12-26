@@ -261,6 +261,46 @@ func TestActiveSessionsResolvesGatewayRecordAndFallback(t *testing.T) {
 	}
 }
 
+func TestActiveSessionsRefinesEmbyDirectFallbackUsingSTRMItemPath(t *testing.T) {
+	store := fakeSourceStore{records: map[playbacksource.Key]playbacksource.Record{
+		{EmbyUserID: "emby-a", DeviceID: "dev-1", ItemID: "item-1"}: {Source: playbacksource.SourceEmbyDirect},
+		{EmbyUserID: "emby-b", DeviceID: "dev-2", ItemID: "item-2"}: {Source: playbacksource.SourceEmbyDirect},
+		{EmbyUserID: "emby-c", DeviceID: "dev-3", ItemID: "item-3"}: {Source: playbacksource.SourceP115Transfer, AccountOwner: "system"},
+		{EmbyUserID: "emby-d", DeviceID: "dev-4", ItemID: "item-4"}: {Source: playbacksource.SourceLocal},
+	}}
+	svc := newTestService(func() ([]embyint.EmbySession, error) {
+		return []embyint.EmbySession{
+			playingSession("s1", "emby-a", "dev-1", "item-1", "/mnt/storage/strm/show/ep1.strm", ""),
+			playingSession("s2", "emby-b", "dev-2", "item-2", "/mnt/media/movie.mkv", ""),
+			playingSession("s3", "emby-c", "dev-3", "item-3", "/mnt/storage/strm/show/ep3.strm", ""),
+			playingSession("s4", "emby-d", "dev-4", "item-4", "/mnt/storage/strm/show/ep4.strm", ""),
+		}, nil
+	}, store, nil)
+
+	got, err := svc.ActiveSessions(context.Background())
+	if err != nil {
+		t.Fatalf("ActiveSessions error: %v", err)
+	}
+	byID := map[string]playbacksource.Record{}
+	for _, sess := range got {
+		if sess.Source != nil {
+			byID[sess.ID] = *sess.Source
+		}
+	}
+	if byID["s1"].Source != playbacksource.SourceEmbySTRM {
+		t.Fatalf("emby_direct fallback on .strm item should resolve to emby_strm, got %+v", byID["s1"])
+	}
+	if byID["s2"].Source != playbacksource.SourceEmbyDirect {
+		t.Fatalf("emby_direct fallback on non-strm item must stay emby_direct, got %+v", byID["s2"])
+	}
+	if byID["s3"].Source != playbacksource.SourceP115Transfer {
+		t.Fatalf("p115 source on .strm item must not be overridden, got %+v", byID["s3"])
+	}
+	if byID["s4"].Source != playbacksource.SourceLocal {
+		t.Fatalf("local source on .strm item must not be overridden, got %+v", byID["s4"])
+	}
+}
+
 func TestActiveSessionsSortsByStableKeys(t *testing.T) {
 	named := func(sess embyint.EmbySession, userName, deviceName string) embyint.EmbySession {
 		sess.UserName = userName

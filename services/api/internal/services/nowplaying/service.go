@@ -152,7 +152,7 @@ func (s *Service) loadSessions(ctx context.Context) ([]embyint.EmbySession, erro
 	return sessions, nil
 }
 
-// resolveSources 批量读取 Gateway 来源标记；未命中或 Redis 失败时按条目路径兜底推断。
+// resolveSources 批量读取 Gateway 来源标记，按条目路径补全缺失来源或校正 Emby 原服标签。
 func (s *Service) resolveSources(ctx context.Context, sessions []embyint.EmbySession) []Session {
 	keys := make([]playbacksource.Key, 0, len(sessions))
 	for _, sess := range sessions {
@@ -178,6 +178,10 @@ func (s *Service) resolveSources(ctx context.Context, sessions []embyint.EmbySes
 			record, ok := records[sourceKey(sess)]
 			if !ok || record.Source == "" {
 				record = playbacksource.Record{Source: inferFallbackSource(sess.NowPlayingItem.Path)}
+			} else if record.Source == playbacksource.SourceEmbyDirect &&
+				inferFallbackSource(sess.NowPlayingItem.Path) == playbacksource.SourceEmbySTRM {
+				// Gateway 回退时媒体路径可能为空或已展开为目标路径，使用 Emby 条目原始路径补判 STRM。
+				record.Source = playbacksource.SourceEmbySTRM
 			}
 			resolved.Source = &record
 		}
@@ -194,7 +198,7 @@ func sourceKey(sess embyint.EmbySession) playbacksource.Key {
 	}
 }
 
-// inferFallbackSource 在没有 Gateway 标记（直连原服或 Redis 不可用）时按 .strm 后缀区分来源。
+// inferFallbackSource 按条目路径的 .strm 后缀识别 STRM，路径为空时默认归为 Emby 原服。
 func inferFallbackSource(itemPath string) string {
 	if strings.HasSuffix(strings.ToLower(strings.TrimSpace(itemPath)), ".strm") {
 		return playbacksource.SourceEmbySTRM
