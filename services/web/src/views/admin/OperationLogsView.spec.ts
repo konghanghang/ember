@@ -8,6 +8,49 @@ import type { OperationLog, OperationLogQuery } from '@/types/api'
 vi.mock('@/api/admin', () => ({ getOperationLogs: vi.fn() }))
 
 describe('操作审计', () => {
+  it('展开签发记录仅展示必要字段和全部内部 ID，兼容历史记录及失败摘要', async () => {
+    const details = {
+      count: 2, registrationPlanGroup: 'VIP', validityType: 'duration', defaultDays: 30,
+      maxUses: 3, expiresAt: '2026-08-01T01:02:03+08:00', codeIds: ['id-first', 'id-last'],
+      code: 'private-value', note: 'private-note'
+    }
+    const rows = [
+      { action: 'CreateRedemptionCodesBatch', issueDetails: details },
+      { action: 'CreateRedemptionCode', issueDetails: {
+        ...details, count: 1, validityType: 'permanent', defaultDays: 0, expiresAt: null, codeIds: ['id-one']
+      } },
+      { action: 'CreateRedemptionCode', result: 'denied', errorMessage: '权限不足' },
+      { action: 'CreateRedemptionCode', result: 'failed', errorMessage: '生成失败' },
+      { action: 'SetOperator', afterData: { value: true } }
+    ]
+    vi.mocked(getOperationLogs).mockResolvedValueOnce({ data: [], total: 0 })
+    const wrapper = shallowMount(OperationLogsView, {
+      global: { stubs: {
+        EmberTableCard: { template: '<div><slot /></div>' },
+        'el-table-column': {
+          props: ['type'],
+          setup: () => ({ rows }),
+          template: '<template v-if="type === \'expand\'"><slot v-for="row in rows" :row="row" /></template>'
+        },
+        'el-option': true, 'el-tag': true, 'el-pagination': true
+      } }
+    })
+    await flushPromises()
+    const [batch, single, denied, failed, legacy] = wrapper.findAll('dl')
+    expect(batch!.findAll('dd').map(item => item.text())).toEqual(expect.arrayContaining([
+      '2 个', 'VIP', '按天 · 30 天', '3 次', '2026-08-01 01:02:03'
+    ]))
+    expect(batch!.findAll('li').map(item => item.text())).toEqual(details.codeIds)
+    expect(single!.text()).toContain('永久')
+    expect(single!.text()).toContain('不限制')
+    expect(single!.text()).toContain('id-one')
+    expect(denied!.text()).toContain('权限不足')
+    expect(failed!.text()).toContain('生成失败')
+    expect(legacy!.text()).toContain('运营管理员')
+    expect(wrapper.text()).not.toContain('private-')
+    wrapper.unmount()
+  })
+
   it('筛选后回到首页，旧响应不覆盖结果，按服务端业务时间展示', async () => {
     let finish = (_: { data: OperationLog[]; total: number }) => {}
     const row = { createdAt: '2026-07-21T01:23:45.000+08:00', result: 'denied', action: 'user.toggle' } as OperationLog
@@ -24,9 +67,10 @@ describe('操作审计', () => {
     }
     vm.query.page = 4
     vm.query.operator = 'alice'
+    vm.query.target = 'id-last'
     vm.query.result = 'denied'
     await vm.search()
-    expect(getOperationLogs).toHaveBeenLastCalledWith(expect.objectContaining({ operator: 'alice', result: 'denied', page: 1 }))
+    expect(getOperationLogs).toHaveBeenLastCalledWith(expect.objectContaining({ operator: 'alice', target: 'id-last', result: 'denied', page: 1 }))
     finish({ data: [], total: 0 })
     await flushPromises()
     expect(wrapper.getComponent(EmberTableCard).props('data')).toEqual([row])

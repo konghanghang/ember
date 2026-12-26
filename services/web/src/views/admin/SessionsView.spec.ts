@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SessionsView from './SessionsView.vue'
 import { getActiveSessions } from '@/api/admin'
 
+const viewer = vi.hoisted(() => ({ isAdmin: true }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
+
 vi.mock('@/api/admin', () => ({
   getActiveSessions: vi.fn(),
 }))
@@ -65,7 +68,16 @@ describe('SessionsView', () => {
   })
 
   afterEach(() => {
+    viewer.isAdmin = true
     vi.useRealTimers()
+  })
+
+  it('运营打开旧会话页时不请求或轮询', async () => {
+    viewer.isAdmin = false
+    const wrapper = mountView()
+    await vi.advanceTimersByTimeAsync(20000)
+    expect(getActiveSessions).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it.each([['personal', '个人 115'], ['current_user', '个人 115'], ['shared', '共享 115'], ['seat_host', '车主 115']])('嵌入态展示 %s 来源及会话详情', async (accountOwner, label) => {

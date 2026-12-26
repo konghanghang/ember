@@ -114,7 +114,7 @@ export const routes: RouteRecordRaw[] = [
         {
           path: 'playback',
           name: 'console-playback',
-          meta: { ...adminRouteMeta, permission: 'playback.sessions.read' },
+          meta: adminRouteMeta,
           component: () => import('../views/admin/PlaybackCenterView.vue'),
         },
         {
@@ -210,7 +210,7 @@ export const routes: RouteRecordRaw[] = [
         {
           path: 'sessions',
           name: 'console-sessions',
-          meta: { ...adminRouteMeta, permission: 'playback.sessions.read' },
+          meta: adminRouteMeta,
           component: () => import('../views/admin/SessionsView.vue'),
         },
         {

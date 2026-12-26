@@ -15,16 +15,15 @@ const authStore = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-const allTabs: Array<{ key: PlaybackTab; label: string; permission?: string; icon: typeof DataLine }> = [
-  { key: 'sessions', permission: 'playback.sessions.read', label: '实时会话', icon: Monitor },
+const tabs: Array<{ key: PlaybackTab; label: string; icon: typeof DataLine }> = [
+  { key: 'sessions', label: '实时会话', icon: Monitor },
   { key: 'profiles', label: '用户画像', icon: DataLine },
-  { key: 'history', permission: 'playback.history.lookup', label: '播放历史', icon: Document }
+  { key: 'history', label: '播放历史', icon: Document }
 ]
-const tabs = computed(() => allTabs.filter(tab => authStore.isAdmin || (tab.permission && authStore.can(tab.permission))))
 
 const activeTab = computed<PlaybackTab>(() => {
   const tab = route.query.tab
-  return typeof tab === 'string' && isPlaybackTab(tab) ? tab : tabs.value[0]?.key
+  return typeof tab === 'string' && isPlaybackTab(tab) ? tab : 'sessions'
 })
 
 const activeComponent = computed(() => (
@@ -33,7 +32,7 @@ const activeComponent = computed(() => (
 
 // EmberSegmentTabs 的 change 事件按 string 发出；这里收窄回已知 tab 集合，非法值直接忽略。
 const isPlaybackTab = (value: string): value is PlaybackTab => {
-  return tabs.value.some((tab) => tab.key === value)
+  return tabs.some((tab) => tab.key === value)
 }
 
 const setTab = async (tab: string) => {
@@ -50,11 +49,11 @@ const setTab = async (tab: string) => {
 watch(
   () => route.query.tab,
   async (tab) => {
-    if (tab === undefined || (typeof tab === 'string' && isPlaybackTab(tab))) return
+    if (!authStore.isAdmin || tab === undefined || (typeof tab === 'string' && isPlaybackTab(tab))) return
     await router.replace({
       query: {
         ...route.query,
-        tab: tabs.value[0]?.key
+        tab: 'sessions'
       }
     })
   },
@@ -63,7 +62,7 @@ watch(
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div v-if="authStore.isAdmin" class="space-y-6">
     <EmberPageHeaderCard title="播放中心">
       <template #actions>
         <EmberSegmentTabs
@@ -75,6 +74,6 @@ watch(
       </template>
     </EmberPageHeaderCard>
 
-    <component v-if="tabs.length" :is="activeComponent" embedded />
+    <component :is="activeComponent" embedded />
   </div>
 </template>

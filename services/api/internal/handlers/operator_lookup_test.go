@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gin-gonic/gin"
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/middleware"
 	playbackpkg "github.com/konghang/ember/backend/internal/services/playback"
@@ -48,18 +47,6 @@ func TestOperatorHistoryRequiresScopeDespiteInjectedFlag(t *testing.T) {
 		}}
 		h.GetPlaybackHistory(ctx)
 		if operator && rec.Code != 400 || !operator && rec.Code != 200 {
-			t.Fatalf("status %d", rec.Code)
-		}
-	}
-}
-
-func TestOperatorLookupRejectsUnscopedRecords(t *testing.T) {
-	h := &UserHandler{}
-	for path, handler := range map[string]gin.HandlerFunc{"/admin/payments?status=pending": (&PaymentHandler{}).GetAllPayments, "/admin/redemptions?code=fixture": h.GetAllRedemptions} {
-		ctx, rec := newTestConfigContext(http.MethodGet, path, nil)
-		ctx.Set("principal", middleware.AuthPrincipal{UserID: "u", Role: "user", IsOperator: true, IsActive: true})
-		handler(ctx)
-		if rec.Code != 400 {
 			t.Fatalf("status %d", rec.Code)
 		}
 	}

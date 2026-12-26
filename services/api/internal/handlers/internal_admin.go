@@ -66,7 +66,7 @@ type internalAdminPaymentService interface {
 }
 
 type internalAdminRedemptionService interface {
-	CreateRedemptionCode(req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error)
+	CreateRedemptionCode(ctx context.Context, req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error)
 }
 
 type internalAdminDeviceService interface {
@@ -521,7 +521,7 @@ func (h *InternalAdminHandler) CreateRedemptionCode(c *gin.Context) {
 		notes = fmt.Sprintf("telegram_bot:%d", req.AdminTelegramID)
 	}
 
-	created, err := h.redemption.CreateRedemptionCode(&redemptionpkg.CreateRedemptionCodeRequest{
+	created, err := h.redemption.CreateRedemptionCode(c.Request.Context(), &redemptionpkg.CreateRedemptionCodeRequest{
 		RedemptionCodeCreateOptions: redemptionpkg.RedemptionCodeCreateOptions{
 			ValidityType:          validityType,
 			MaxUses:               1,
@@ -541,7 +541,6 @@ func (h *InternalAdminHandler) CreateRedemptionCode(c *gin.Context) {
 		return
 	}
 
-	audit.Target(c.Request.Context(), "redemption-codes", created.ID, "")
 	logging.InfoCtx(c.Request.Context(), "[InternalAdmin] action=create_redemption_code source=telegram_bot adminTelegramId=%d group=%s validityType=%s days=%d",
 		req.AdminTelegramID, created.RegistrationPlanGroup, created.ValidityType, created.DefaultDays)
 	c.JSON(http.StatusOK, gin.H{

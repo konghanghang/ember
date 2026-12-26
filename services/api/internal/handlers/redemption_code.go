@@ -3,20 +3,20 @@ package handlers
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
+	"regexp"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
+	"github.com/konghang/ember/backend/internal/middleware"
 	"github.com/konghang/ember/backend/internal/models"
-	"github.com/konghang/ember/backend/internal/services/audit"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 )
 
 type redemptionCodeService interface {
-	CreateRedemptionCode(req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error)
-	CreateRedemptionCodesBatch(req *redemptionpkg.CreateRedemptionCodesBatchRequest) (*redemptionpkg.CreateRedemptionCodesBatchResponse, error)
+	CreateRedemptionCode(ctx context.Context, req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error)
+	CreateRedemptionCodesBatch(ctx context.Context, req *redemptionpkg.CreateRedemptionCodesBatchRequest) (*redemptionpkg.CreateRedemptionCodesBatchResponse, error)
 	GetRedemptionCodes(req *redemptionpkg.GetRedemptionCodesRequest) (*redemptionpkg.GetRedemptionCodesResponse, error)
 	DeleteRedemptionCode(id string) error
 	UpdateRedemptionCode(id string, req *redemptionpkg.UpdateRedemptionCodeRequest) (*models.RedemptionCode, error)
@@ -39,7 +39,7 @@ func (h *RedemptionCodeHandler) CreateRedemptionCode(c *gin.Context) {
 		return
 	}
 
-	code, err := h.service.CreateRedemptionCode(&req)
+	code, err := h.service.CreateRedemptionCode(c.Request.Context(), &req)
 	if err != nil {
 		if isRedemptionCodeRequestError(err) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -49,7 +49,6 @@ func (h *RedemptionCodeHandler) CreateRedemptionCode(c *gin.Context) {
 		return
 	}
 
-	audit.Target(c.Request.Context(), "redemption-codes", code.ID, "")
 	c.JSON(http.StatusOK, code)
 }
 
@@ -60,7 +59,7 @@ func (h *RedemptionCodeHandler) CreateRedemptionCodesBatch(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.service.CreateRedemptionCodesBatch(&req)
+	resp, err := h.service.CreateRedemptionCodesBatch(c.Request.Context(), &req)
 	if err != nil {
 		if isRedemptionCodeRequestError(err) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -70,12 +69,10 @@ func (h *RedemptionCodeHandler) CreateRedemptionCodesBatch(c *gin.Context) {
 		return
 	}
 
-	// 批量创建没有独立批次 ID，仅记录首条内部 ID 和实际生成数量。
-	if len(resp.Data) > 0 {
-		audit.Target(c.Request.Context(), "redemption-codes", resp.Data[0].ID, fmt.Sprintf("批量生成 %d 张", resp.Count))
-	}
 	c.JSON(http.StatusOK, resp)
 }
+
+var botIssuerNote = regexp.MustCompile(`telegram_bot:[0-9]+`)
 
 func (h *RedemptionCodeHandler) GetRedemptionCodes(c *gin.Context) {
 	var req redemptionpkg.GetRedemptionCodesRequest
@@ -95,6 +92,12 @@ func (h *RedemptionCodeHandler) GetRedemptionCodes(c *gin.Context) {
 		return
 	}
 
+	// Bot 自动备注包含管理员 Telegram ID，运营列表仅显示来源。
+	if middleware.IsOperator(c) {
+		for i := range resp.Data {
+			resp.Data[i].Notes = botIssuerNote.ReplaceAllString(resp.Data[i].Notes, "telegram_bot:***")
+		}
+	}
 	c.JSON(http.StatusOK, resp)
 }
 

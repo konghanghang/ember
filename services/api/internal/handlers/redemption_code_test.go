@@ -17,19 +17,22 @@ import (
 )
 
 type stubRedemptionCodeService struct {
+	issueContext  context.Context
 	createFn      func(req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error)
 	createBatchFn func(req *redemptionpkg.CreateRedemptionCodesBatchRequest) (*redemptionpkg.CreateRedemptionCodesBatchResponse, error)
 	getCodesFn    func(req *redemptionpkg.GetRedemptionCodesRequest) (*redemptionpkg.GetRedemptionCodesResponse, error)
 }
 
-func (s *stubRedemptionCodeService) CreateRedemptionCode(req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error) {
+func (s *stubRedemptionCodeService) CreateRedemptionCode(ctx context.Context, req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error) {
+	s.issueContext = ctx
 	if s.createFn == nil {
 		return nil, nil
 	}
 	return s.createFn(req)
 }
 
-func (s *stubRedemptionCodeService) CreateRedemptionCodesBatch(req *redemptionpkg.CreateRedemptionCodesBatchRequest) (*redemptionpkg.CreateRedemptionCodesBatchResponse, error) {
+func (s *stubRedemptionCodeService) CreateRedemptionCodesBatch(ctx context.Context, req *redemptionpkg.CreateRedemptionCodesBatchRequest) (*redemptionpkg.CreateRedemptionCodesBatchResponse, error) {
+	s.issueContext = ctx
 	if s.createBatchFn == nil {
 		return nil, nil
 	}
@@ -98,8 +101,8 @@ func TestRedemptionCodeHandlerCreateBatch(t *testing.T) {
 	ctx.Request = ctx.Request.WithContext(audit.Begin(ctx.Request.Context(), "web", "CreateRedemptionCodesBatch", "redemption-codes", ""))
 	handler.CreateRedemptionCodesBatch(ctx)
 	entry := audit.Entry(ctx.Request.Context())
-	if entry.TargetID != "code-1" || entry.TargetName != "批量生成 2 张" {
-		t.Fatal("expected batch reference without redemption data")
+	if audit.Entry(handler.service.(*stubRedemptionCodeService).issueContext) != entry {
+		t.Fatal("missing batch audit context")
 	}
 
 	if recorder.Code != http.StatusOK {
@@ -281,18 +284,18 @@ func TestCreateRedemptionValidityHTTP(t *testing.T) {
 	}
 }
 
-func TestRedemptionCodeAuditOnlyStoresInternalID(t *testing.T) {
+func TestRedemptionCodePassesAuditContext(t *testing.T) {
 	code := &models.RedemptionCode{ID: "row-id", Code: "fixture-code", Notes: "fixture-note"}
 	web := &RedemptionCodeHandler{service: &stubRedemptionCodeService{createFn: func(*redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error) { return code, nil }}}
-	bot := &InternalAdminHandler{config: stubAdminConfig{"TELEGRAM_ADMIN_CHAT_ID": "42"}, redemption: &stubAdminRedemption{created: code}}
+	bot := &InternalAdminHandler{config: stubAdminConfig{"TELEGRAM_ADMIN_CHAT_ID": "42"}, redemption: web.service}
 	for source, create := range map[string]gin.HandlerFunc{"web": web.CreateRedemptionCode, "bot": bot.CreateRedemptionCode} {
 		c, w := newTestRedemptionCodeContext(http.MethodPost, "/redemption-codes", []byte(`{"adminTelegramId":42,"maxUses":1,"registrationPlanGroup":"BASE","defaultDays":30}`))
 		c.Request = c.Request.WithContext(audit.Begin(c.Request.Context(), source, "CreateRedemptionCode", "", ""))
 		create(c)
 		entry := audit.Entry(c.Request.Context())
 		raw, err := json.Marshal(entry)
-		if w.Code != 200 || err != nil || entry.TargetID != code.ID || entry.TargetType != "redemption-codes" || bytes.Contains(raw, []byte("fixture-")) {
-			t.Fatalf("%s: missing internal ID or unredacted audit data", source)
+		if w.Code != 200 || err != nil || audit.Entry(web.service.(*stubRedemptionCodeService).issueContext) != entry || bytes.Contains(raw, []byte("fixture-")) {
+			t.Fatalf("%s: missing audit context or unredacted audit data", source)
 		}
 	}
 }

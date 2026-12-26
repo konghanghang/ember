@@ -228,16 +228,7 @@ func (s *RedemptionService) GetRedemptions(userID string, req *GetRedemptionsReq
 	}, nil
 }
 
-var ErrOperatorRedemptionScope = errors.New("请指定用户，不支持按兑换码查询")
-
 func (s *RedemptionService) GetAllRedemptions(req *GetAllRedemptionsRequest) (*GetAllRedemptionsResponse, error) {
-	if req.Operator {
-		req.UserID = strings.TrimSpace(req.UserID)
-		req.Username = strings.TrimSpace(req.Username)
-		if (req.UserID == "" && req.Username == "") || req.Code != "" {
-			return nil, ErrOperatorRedemptionScope
-		}
-	}
 	page := req.Page
 	if page < 1 {
 		page = 1
@@ -251,9 +242,7 @@ func (s *RedemptionService) GetAllRedemptions(req *GetAllRedemptionsRequest) (*G
 	if req.UserID != "" {
 		base = base.Where("r.\"user_id\" = ?", req.UserID)
 	}
-	if req.Operator && req.Username != "" {
-		base = base.Where("LOWER(u.username) = LOWER(?)", req.Username)
-	} else if strings.TrimSpace(req.Username) != "" {
+	if strings.TrimSpace(req.Username) != "" {
 		base = base.Where("u.username ILIKE ?", "%"+strings.TrimSpace(req.Username)+"%")
 	}
 	if strings.TrimSpace(req.Code) != "" {
@@ -276,11 +265,6 @@ func (s *RedemptionService) GetAllRedemptions(req *GetAllRedemptionsRequest) (*G
 		return nil, errors.New("获取兑换记录失败")
 	}
 
-	if req.Operator {
-		for i := range rows {
-			rows[i].Code = "***"
-		}
-	}
 	return &GetAllRedemptionsResponse{
 		Data:       rows,
 		Total:      total,

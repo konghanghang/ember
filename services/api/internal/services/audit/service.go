@@ -3,6 +3,7 @@ package audit
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strings"
 	"time"
@@ -69,21 +70,10 @@ func Commit(ctx context.Context, tx *gorm.DB, before, after bool) error {
 	return nil
 }
 
-// Save 不依赖客户端连接存活，避免中途断开导致已执行的操作丢失审计。
-func Save(ctx context.Context, status int) {
-	e := Entry(ctx)
-	if e == nil || db.DB == nil {
-		return
-	}
-	if e.committed && status < 400 {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-	defer cancel()
-	store := db.DB.WithContext(ctx)
+func resolveActor(store *gorm.DB, e *Record) bool {
 	if e.Source == "bot" {
 		if e.telegramID <= 0 {
-			return
+			return false
 		}
 		e.OperatorID = "tg:" + permission.MaskTelegramID(e.telegramID)
 		e.OperatorRole = "telegram"
@@ -97,6 +87,46 @@ func Save(ctx context.Context, status int) {
 			}
 		}
 	}
+	return true
+}
+
+// CommitIssue 将签发成功记录和兑换码一起提交，避免发出无法追溯的码。
+func CommitIssue(ctx context.Context, tx *gorm.DB, ids []string) error {
+	e := Entry(ctx)
+	if e == nil || e.IssueDetails == nil || len(ids) == 0 || !resolveActor(tx, e) {
+		return errors.New("缺少签发审计上下文")
+	}
+	e.IssueDetails.CodeIDs = ids
+	e.TargetType = "redemption-codes"
+	e.TargetID = ids[0]
+	if e.Action == "CreateRedemptionCodesBatch" {
+		e.TargetName = fmt.Sprintf("批量生成 %d 张", len(ids))
+	}
+	e.Result = "success"
+	if err := tx.Create(&e.AdminOperationLog).Error; err != nil {
+		logging.InfoCtx(ctx, "[Audit] 签发审计写入失败 action=%s errorType=%T", e.Action, err)
+		e.ErrorMessage = "签发审计写入失败"
+		return errors.New(e.ErrorMessage)
+	}
+	e.committed = true
+	return nil
+}
+
+// Save 不依赖客户端连接存活，避免中途断开导致已执行的操作丢失审计。
+func Save(ctx context.Context, status int) {
+	e := Entry(ctx)
+	if e == nil || db.DB == nil {
+		return
+	}
+	if e.committed && status < 400 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	store := db.DB.WithContext(ctx)
+	if !resolveActor(store, e) {
+		return
+	}
 	e.ID = 0
 	switch {
 	case status == 403:
@@ -104,7 +134,15 @@ func Save(ctx context.Context, status int) {
 		e.ErrorMessage = "无权执行此操作"
 	case status >= 400:
 		e.Result = "failed"
-		e.ErrorMessage = "操作未完成"
+		if e.ErrorMessage == "" {
+			e.ErrorMessage = "操作未完成"
+			if e.Action == "CreateRedemptionCode" || e.Action == "CreateRedemptionCodesBatch" {
+				e.ErrorMessage = "生成兑换码失败"
+				if status == 400 {
+					e.ErrorMessage = "签发参数无效"
+				}
+			}
+		}
 	case status == 202:
 		e.Result = "accepted"
 	case e.Result == "":
@@ -112,6 +150,11 @@ func Save(ctx context.Context, status int) {
 	}
 	if status >= 400 {
 		e.AfterData = nil
+		if e.IssueDetails != nil {
+			e.IssueDetails.CodeIDs = nil
+			e.TargetID = ""
+			e.TargetName = ""
+		}
 	}
 	if err := store.Create(&e.AdminOperationLog).Error; err != nil {
 		logging.InfoCtx(ctx, "[Audit] 审计写入失败 action=%s result=%s errorType=%T", e.Action, e.Result, err)

@@ -4,11 +4,13 @@ import { RefreshRight, VideoPlay, Monitor } from '@element-plus/icons-vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import { formatTimeWithSeconds } from '@/utils/date'
+import { useAuthStore } from '@/store/auth'
 import { getActiveSessions } from '@/api/admin'
 import type { ActiveNowPlayingItem, ActivePlaybackSource, ActiveSession } from '@/types/api'
 
 withDefaults(defineProps<{ embedded?: boolean }>(), { embedded: false })
 
+const authStore = useAuthStore()
 const sessions = ref<ActiveSession[]>([])
 const loading = ref(true)
 const refreshing = ref(false)
@@ -151,6 +153,7 @@ function updateLastRefreshedAt() {
 }
 
 async function fetchSessions(opts?: { silent?: boolean }) {
+  if (!authStore.isAdmin) return
   const silent = opts?.silent === true
 
   if (silent) {
@@ -175,7 +178,7 @@ async function fetchSessions(opts?: { silent?: boolean }) {
 
 function startAutoRefresh() {
   stopAutoRefresh()
-  if (autoRefresh.value) {
+  if (authStore.isAdmin && autoRefresh.value) {
     timer = setInterval(() => {
       fetchSessions({ silent: true })
     }, REFRESH_INTERVAL)
@@ -205,7 +208,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="space-y-6" v-loading="loading">
+  <div v-if="authStore.isAdmin" class="space-y-6" v-loading="loading">
     <EmberPageHeaderCard :hide-title="embedded" title="活跃会话">
       <template #titleSuffix>
         <span class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-normal text-gray-500">

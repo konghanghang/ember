@@ -608,12 +608,7 @@ func (h *UserHandler) GetAllRedemptions(c *gin.Context) {
 		return
 	}
 
-	req.Operator = middleware.IsOperator(c)
 	resp, err := h.redemptionService.GetAllRedemptions(&req)
-	if errors.Is(err, redemptionpkg.ErrOperatorRedemptionScope) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
 	if err != nil {
 		httpx.InternalError(c, err)
 		return

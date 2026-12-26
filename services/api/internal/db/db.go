@@ -221,6 +221,7 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 	{"p115_seat_join_attempts", "locked_until", "20261226_02_p115_shared_seats"},
 	{"p115_seat_notifications", "dedupe_key", "20261226_02_p115_shared_seats"},
 	{"users", "is_operator", "20261226_01_operator_permissions"},
+	{"admin_operation_logs", "issue_details", "20261226_04_redemption_issue_audit"},
 	{"admin_operation_logs", "trace_id", "20261226_01_operator_permissions"},
 	{"media_gaps", "category", "20261224_01_media_gap_classification"},
 	{"plan_groups", "p115_playback_account_id", "20261213_01_p115_admin_playback_accounts"},

@@ -159,7 +159,7 @@ describe('PaymentsView', () => {
   })
 })
 
-it('运营必须提供用户或订单才能查询，重置后不再请求流水', async () => {
+it('运营即使持有旧权限并指定用户也不预取支付及方案', async () => {
   viewer.isAdmin = false
   vi.clearAllMocks()
   const wrapper = shallowMount(PaymentsView, {
@@ -167,12 +167,11 @@ it('运营必须提供用户或订单才能查询，重置后不再请求流水'
   })
   await flushPromises()
   expect(getAllPayments).not.toHaveBeenCalled()
-  const vm = wrapper.vm as unknown as { queryParams: { orderId: string }; fetchData(): Promise<void>; handleReset(): Promise<void> }
-  vm.queryParams.orderId = ' order_1 '
+  const vm = wrapper.vm as unknown as { queryParams: { userId: string }; fetchData(): Promise<void> }
+  vm.queryParams.userId = 'user_1'
   await vm.fetchData()
-  expect(getAllPayments).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'order_1' }))
-  await vm.handleReset()
-  expect(getAllPayments).toHaveBeenCalledTimes(1)
+  expect(getAllPayments).not.toHaveBeenCalled()
+  expect(getPlans).not.toHaveBeenCalled()
   wrapper.unmount()
   viewer.isAdmin = true
 })

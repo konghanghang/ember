@@ -156,7 +156,7 @@ async function mountView(renderRowActions = false) {
         EmberSelectField: passthroughStub,
         EmberTableCard: renderRowActions ? rowActionsTableStub : passthroughStub,
         'el-date-picker': emptyStub,
-        'el-dropdown': defineComponent({ setup: (_, { slots }) => () => h('div', slots.dropdown?.()) }),
+        'el-dropdown': defineComponent({ setup: (_, { slots }) => () => h('div', [slots.default?.(), slots.dropdown?.()]) }),
         'el-dropdown-item': passthroughStub,
         'el-dropdown-menu': passthroughStub,
         'el-form': passthroughStub,
@@ -650,7 +650,8 @@ describe('UsersView', () => {
     expect(wrapper.get('[data-user-id="user_1"]').text()).toContain('禁用账号')
     for (const id of ['admin', 'op2']) {
       const row = wrapper.get('[data-user-id="' + id + '"]')
-      expect(row.text()).toContain('支付记录')
+      expect(row.text()).not.toContain('支付记录')
+      expect(row.find('[aria-label="更多操作"]').exists()).toBe(false)
       expect(row.text()).not.toContain('禁用账号')
     }
     await wrapper.get('[data-user-id="user_1"] button').trigger('click')

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 )
 
@@ -20,7 +21,7 @@ func TestIntegrationRedemptionPermanentValidity(t *testing.T) {
 	expired := time.Now().AddDate(0, 0, -1)
 	user := h.seedUser(t, models.User{Username: "permanent_code_fixture", Email: "permanent@example.com", ExpiresAt: &expired})
 	deadline := time.Now().AddDate(0, 0, 2)
-	code, err := (&redemptionpkg.RedemptionCodeService{}).CreateRedemptionCode(&redemptionpkg.CreateRedemptionCodeRequest{RedemptionCodeCreateOptions: redemptionpkg.RedemptionCodeCreateOptions{MaxUses: 2, RegistrationPlanGroup: "DEFAULT", ValidityType: "permanent", DefaultDays: 0, ExpiresAt: &deadline}})
+	code, err := (&redemptionpkg.RedemptionCodeService{}).CreateRedemptionCode(audit.Begin(t.Context(), "web", "CreateRedemptionCode", "redemption-codes", ""), &redemptionpkg.CreateRedemptionCodeRequest{RedemptionCodeCreateOptions: redemptionpkg.RedemptionCodeCreateOptions{MaxUses: 2, RegistrationPlanGroup: "DEFAULT", ValidityType: "permanent", DefaultDays: 0, ExpiresAt: &deadline}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -69,6 +69,9 @@ const canManage = (row: UserInfo, permission: string) =>
   auth.isAdmin || (auth.can(permission) && row.role === 'user' && !row.isOperator && row.id !== auth.currentUserId)
 const roleLabel = (row: UserInfo) => row.role === 'admin' ? '超级管理员' : row.isOperator ? '运营管理员' : '普通用户'
 const hasEmby = (row: UserInfo) => row.embyBound ?? Boolean(row.embyId)
+const canRetrySync = (row: UserInfo) => row.policySyncStatus === 'failed' && canManage(row, 'user.syncRetry')
+const canToggleEmbyAccess = (row: UserInfo) => canManage(row, 'user.embyAccess') && (auth.isAdmin || hasEmby(row))
+const hasMoreActions = (row: UserInfo) => canManage(row, 'user.toggle') || canToggleEmbyAccess(row) || canRetrySync(row)
 
 const tableData = ref<UserInfo[]>([])
 const planGroups = ref<ManagedPlanGroup[]>([])
@@ -506,7 +509,7 @@ async function handleOperator(row: UserInfo) {
 }
 
 async function handleRetrySync(row: UserInfo) {
-  if (row.policySyncStatus !== 'failed' || !canManage(row, 'user.syncRetry')) return
+  if (!canRetrySync(row)) return
   try {
     await retryAdminUserPolicySync(row.id)
     ElMessage.success('已提交重试')
@@ -755,6 +758,7 @@ const handleToggleEmbyAccess = async (row: UserInfo) => {
 }
 
 const handleViewPayments = (row: UserInfo) => {
+  if (!auth.isAdmin) return
   router.push({
     name: 'console-billing',
     query: { tab: 'payments', userId: row.id }
@@ -1127,7 +1131,7 @@ const entitlementUser = ref<UserInfo | null>(null)
               </el-tooltip>
               
 
-              <el-dropdown trigger="click" class="shrink-0">
+              <el-dropdown v-if="hasMoreActions(row)" trigger="click" class="shrink-0">
                 <button
                   aria-label="更多操作"
                   class="inline-flex h-9 w-9 items-center justify-center text-gray-400 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
@@ -1137,7 +1141,7 @@ const entitlementUser = ref<UserInfo | null>(null)
                 <template #dropdown>
                   <el-dropdown-menu class="w-52">
                     <el-dropdown-item v-if="auth.isAdmin" :icon="DataLine" @click="handleViewProfile(row)">用户画像</el-dropdown-item>
-                    <el-dropdown-item v-if="auth.can('billing.payment.lookup')" :icon="CreditCard" @click="handleViewPayments(row)">支付记录</el-dropdown-item>
+                    <el-dropdown-item v-if="auth.isAdmin" :icon="CreditCard" @click="handleViewPayments(row)">支付记录</el-dropdown-item>
                     <el-dropdown-item v-if="auth.isAdmin" :icon="Key" @click="handleResetPassword(row)">重置密码</el-dropdown-item>
                     <el-dropdown-item
                       v-if="auth.isAdmin && row.role === 'user' && row.embyId"
@@ -1156,12 +1160,12 @@ const entitlementUser = ref<UserInfo | null>(null)
                     <el-dropdown-item v-if="auth.isAdmin" :icon="RefreshRight" @click="handleSyncMediaLibraryPreferencesFromEmby(row)">从 Emby 读取当前偏好</el-dropdown-item>
                     <el-dropdown-item v-if="auth.isAdmin" :icon="RefreshRight" @click="handleClearMediaLibraryPreferences(row)">清除媒体库偏好</el-dropdown-item>
                     <el-dropdown-item
-                      v-if="row.policySyncStatus === 'failed' && canManage(row, 'user.syncRetry')"
+                      v-if="canRetrySync(row)"
                       :icon="RefreshRight"
                       @click="handleRetrySync(row)"
                     >重试失败同步</el-dropdown-item>
                     <el-dropdown-item
-                      v-if="canManage(row, 'user.embyAccess') && (auth.isAdmin || hasEmby(row))"
+                      v-if="canToggleEmbyAccess(row)"
                       :icon="row.embyAccessDisabled ? Unlock : Lock"
                       @click="handleToggleEmbyAccess(row)"
                     >

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 )
 
@@ -49,7 +50,7 @@ func TestIntegrationCodeValidationReturnsOnlyRedeemableSummary(t *testing.T) {
 	if err := harness.database.Model(&models.PlanGroup{}).Where("key = ?", "DEFAULT").Update("entitlement_rank", 10).Error; err != nil {
 		t.Fatal(err)
 	}
-	code, err := (&redemptionpkg.RedemptionCodeService{}).CreateRedemptionCode(&redemptionpkg.CreateRedemptionCodeRequest{RedemptionCodeCreateOptions: redemptionpkg.RedemptionCodeCreateOptions{
+	code, err := (&redemptionpkg.RedemptionCodeService{}).CreateRedemptionCode(audit.Begin(t.Context(), "web", "CreateRedemptionCode", "redemption-codes", ""), &redemptionpkg.CreateRedemptionCodeRequest{RedemptionCodeCreateOptions: redemptionpkg.RedemptionCodeCreateOptions{
 		MaxUses: 3, RegistrationPlanGroup: "DEFAULT", ValidityType: "duration", DefaultDays: 30, Notes: "internal-note-for-admin",
 	}})
 	if err != nil {

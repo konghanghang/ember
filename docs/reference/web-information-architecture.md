@@ -102,7 +102,7 @@
 - 角色不匹配 → 重定向 `/console/dashboard` 并提示“当前账号无权访问该页面”
 - 守卫遍历 `to.matched` 收集 `requiresAuth / role`，不再只看最后一层 `meta`
 - 多标签页登录态通过 `storage` 事件同步：其他窗口登出后，当前窗口会清空本地状态并跳回登录页
-- `role: 'admin'` 的路由默认仅限超级管理员，声明 `meta.permission` 后允许持有该权限的运营进入。侧栏、快捷搜索、直达路由、Tab、按钮和数据请求均按权限过滤，计费和播放中心的无权 Tab 回落到首个可用项。
+- `role: 'admin'` 的路由默认仅限超级管理员，声明 `meta.permission` 后允许持有该权限的运营进入。侧栏、快捷搜索、直达路由、Tab、按钮和数据请求均按权限过滤，计费中心的无权 Tab 回落到首个可用项，整个播放中心仅超级管理员可进入。
 - 收到 `403 permission_denied` 时刷新身份并重新判断页面权限。`TARGET_PROTECTED` 只表示本次操作的目标受保护。详见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。
 
 ### 2.4 设计系统
@@ -158,7 +158,7 @@
 
 ### 3.3 管理端兑换码与兑换记录
 
-- 主入口：计费中心 `/console/billing`。兑换码仅限超级管理员，运营可按用户 ID 或完整用户名查询兑换记录。
+- 主入口：计费中心 `/console/billing`。运营可查看、复制及单张或批量生成兑换码，不能编辑或删除。兑换记录默认分页显示全部，支持用户名模糊查询和兑换码精确查询。
 - 分段与视图：
   - `codes`（兑换码）：`views/admin/RedemptionCodesView.vue`，管理注册/续期兑换码
   - `history`（兑换记录）：`views/admin/RedemptionHistoryView.vue`
@@ -177,7 +177,7 @@
 
 ### 3.4 管理端计费中心
 
-- 路由：`/console/billing`（`billing.plan.read`）。运营只读付费方案和套餐分组，支付记录须按用户 ID 或本地订单 ID 查询。
+- 路由：`/console/billing`（`billing.plan.read`）。运营只读付费方案和套餐分组，不显示管理支付记录及用户中心支付快捷入口，个人续费中心仍可查本人支付记录。
 - 兼容路由：
   - `/console/plans` → `?tab=plans`
   - `/console/payments` → `?tab=payments`
@@ -281,10 +281,10 @@
 
 ### 3.6 管理端播放中心
 
-- 主路由：`/console/playback`（`playback.sessions.read`），分段 Tab 切换
+- 主路由：`/console/playback`（仅超级管理员，含旧入口 `/console/sessions` 和 `/console/playback-history`），分段 Tab 切换
   - `?tab=sessions`（默认）：实时会话
   - `?tab=profiles`：用户画像总览，仅超级管理员可见
-  - `?tab=history`：播放历史，运营须按用户 ID 或完整用户名查询
+  - `?tab=history`：播放历史
 - 容器视图：`views/admin/PlaybackCenterView.vue`
 - 子视图：
   - `views/admin/SessionsView.vue`（实时会话）

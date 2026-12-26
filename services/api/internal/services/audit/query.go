@@ -57,9 +57,12 @@ func List(ctx context.Context, f Filter) ([]models.AdminOperationLog, int64, err
 		q = q.Where("operator_id = ? OR operator_name ILIKE ?", f.Operator, "%"+f.Operator+"%")
 	}
 	if f.Target != "" {
-		q = q.Where("target_id = ? OR target_name ILIKE ?", f.Target, "%"+f.Target+"%")
+		q = q.Where("target_id = ? OR target_name ILIKE ? OR jsonb_exists(issue_details->'codeIds', ?)", f.Target, "%"+f.Target+"%", f.Target)
 	}
-	if f.Action != "" {
+	// 单张动作名是批量动作名的前缀，选中完整动作时区分两者。
+	if f.Action == "CreateRedemptionCode" || f.Action == "CreateRedemptionCodesBatch" {
+		q = q.Where("action = ?", f.Action)
+	} else if f.Action != "" {
 		q = q.Where("action ILIKE ?", "%"+f.Action+"%")
 	}
 	if f.Result != "" {
@@ -76,6 +79,10 @@ func List(ctx context.Context, f Filter) ([]models.AdminOperationLog, int64, err
 	err = q.Order("created_at DESC, id DESC").Offset((max(f.Page, 1) - 1) * f.PageSize).Limit(f.PageSize).Find(&rows).Error
 	for i := range rows {
 		rows[i].CreatedAt = rows[i].CreatedAt.In(loc)
+		if details := rows[i].IssueDetails; details != nil && details.ExpiresAt != nil {
+			deadline := details.ExpiresAt.In(loc)
+			details.ExpiresAt = &deadline
+		}
 	}
 	return rows, total, err
 }

@@ -3,6 +3,7 @@ package redemption
 import (
 	"github.com/DATA-DOG/go-sqlmock"
 	"github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	"testing"
 )
 
@@ -16,9 +17,9 @@ func TestCreatePermanentCodesKeepsZeroDays(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		mock.ExpectExec(`INSERT INTO "redemption_codes"`).WithArgs("permanent", false, sqlmock.AnyArg(), sqlmock.AnyArg(), 1, 0, nil, 0, "BASE", "", sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
 	}
+	mock.ExpectQuery(`INSERT INTO "admin_operation_logs"`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 	mock.ExpectCommit()
-	mock.ExpectQuery(`SELECT .*plan_groups`).WillReturnRows(sqlmock.NewRows([]string{"key", "name"}).AddRow("BASE", "基础"))
-	result, err := (&RedemptionCodeService{}).CreateRedemptionCodesBatch(&CreateRedemptionCodesBatchRequest{Count: 2, RedemptionCodeCreateOptions: RedemptionCodeCreateOptions{MaxUses: 1, ValidityType: "permanent", DefaultDays: 0, RegistrationPlanGroup: "BASE"}})
+	result, err := (&RedemptionCodeService{}).CreateRedemptionCodesBatch(audit.Begin(t.Context(), "web", "CreateRedemptionCodesBatch", "redemption-codes", ""), &CreateRedemptionCodesBatchRequest{Count: 2, RedemptionCodeCreateOptions: RedemptionCodeCreateOptions{MaxUses: 1, ValidityType: "permanent", DefaultDays: 0, RegistrationPlanGroup: "BASE"}})
 	if err != nil {
 		t.Fatal(err)
 	}

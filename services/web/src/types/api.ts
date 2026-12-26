@@ -324,6 +324,15 @@ export interface OperationLog {
   targetName: string
   beforeData?: Record<string, unknown>
   afterData?: Record<string, unknown>
+  issueDetails?: {
+    count: number
+    registrationPlanGroup: string
+    validityType: 'duration' | 'permanent'
+    defaultDays: number
+    maxUses: number
+    expiresAt?: string | null
+    codeIds?: string[]
+  }
   reason?: string
   result: 'success' | 'failed' | 'denied' | 'accepted'
   errorMessage?: string
@@ -1563,7 +1572,6 @@ export interface PaymentListResponse {
 }
 
 export interface AdminPaymentQuery extends PaginationQuery {
-  orderId?: string
   userId?: string
   planId?: string
   status?: PaymentStatus | ''

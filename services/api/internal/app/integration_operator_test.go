@@ -77,3 +77,19 @@ func TestIntegrationOperatorGrantAndRevoke(t *testing.T) {
 		t.Fatalf("denials=%d err=%v", denied, err)
 	}
 }
+
+func TestIntegrationOperatorPlaybackDenied(t *testing.T) {
+	h := newIntegrationHarness(t)
+	actor := h.seedUser(t, models.User{Username: "playbackagent", Email: "playbackagent@example.org", IsOperator: true})
+	token := integrationAdminToken(t, actor)
+	profile := h.performAuthenticatedRequest("GET", "/api/v1/profile", nil, token)
+	if profile.Code != 200 || !strings.Contains(profile.Body.String(), "device.read") || strings.Contains(profile.Body.String(), "playback.sessions.read") || strings.Contains(profile.Body.String(), "playback.history.lookup") {
+		t.Fatal("unexpected operator profile permissions")
+	}
+	for _, path := range []string{"sessions", "playback-history?username=member", "playback-profiles", "users/" + actor.ID + "/profile"} {
+		r := h.performAuthenticatedRequest("GET", "/api/v1/admin/"+path, nil, token)
+		if r.Code != 403 {
+			t.Fatalf("%s status %d", path, r.Code)
+		}
+	}
+}

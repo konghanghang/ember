@@ -36,7 +36,6 @@ type RedemptionWithUser struct {
 }
 
 type GetAllRedemptionsRequest struct {
-	Operator bool   `form:"-"`
 	Page     int    `form:"page" binding:"omitempty,min=1"`
 	PageSize int    `form:"pageSize" binding:"omitempty,min=1"`
 	UserID   string `form:"userId"`

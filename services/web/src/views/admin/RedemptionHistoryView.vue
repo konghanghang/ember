@@ -28,7 +28,7 @@ let listRequestToken = 0
 
 const fetchData = async () => {
   const requestToken = ++listRequestToken
-  if (!authStore.isAdmin && !queryParams.value.username.trim()) {
+  if (!authStore.can('billing.redemption.lookup')) {
     loading.value = false
     tableData.value = []
     total.value = 0
@@ -43,7 +43,7 @@ const fetchData = async () => {
     if (queryParams.value.username) {
       params.username = queryParams.value.username.trim()
     }
-    if (authStore.isAdmin && queryParams.value.code) {
+    if (queryParams.value.code) {
       params.code = queryParams.value.code.trim()
     }
 
@@ -111,20 +111,19 @@ onMounted(() => {
           inputmode="text"
           autocomplete="off"
           aria-label="按用户名筛选"
-          :placeholder="authStore.isAdmin ? '输入登录用户名筛选' : '输入完整用户名'"
+          placeholder="输入登录用户名筛选"
           :icon="UserFilled"
           @enter="handleSearch"
         />
 
         <EmberSearchInput
-          v-if="authStore.isAdmin"
           v-model="queryParams.code"
           label="兑换码"
           type="text"
           inputmode="text"
           autocomplete="off"
           aria-label="按兑换码筛选"
-          placeholder="输入兑换码筛选"
+          placeholder="输入完整兑换码"
           :icon="Ticket"
           @enter="handleSearch"
         />

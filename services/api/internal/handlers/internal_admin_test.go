@@ -88,7 +88,7 @@ type stubAdminRedemption struct {
 	err     error
 }
 
-func (s *stubAdminRedemption) CreateRedemptionCode(req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error) {
+func (s *stubAdminRedemption) CreateRedemptionCode(ctx context.Context, req *redemptionpkg.CreateRedemptionCodeRequest) (*models.RedemptionCode, error) {
 	return s.created, s.err
 }
 

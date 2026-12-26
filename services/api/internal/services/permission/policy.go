@@ -6,8 +6,8 @@ import "slices"
 var operatorActions = []string{
 	"user.read", "user.toggle", "user.embyAccess", "user.syncRetry",
 	"subscription.read", "subscription.approve", "subscription.dispatch", "subscription.ingest",
-	"billing.plan.read", "billing.payment.lookup", "billing.redemption.lookup", "billing.group.read",
-	"playback.sessions.read", "playback.history.lookup", "mediaQuality.read",
+	"billing.plan.read", "billing.code.read", "billing.code.create", "billing.redemption.lookup", "billing.group.read",
+	"mediaQuality.read",
 	"mediaGap.read", "mediaGap.dispatch", "mediaGap.review", "device.read", "device.logout",
 	"p115Seat.read", "p115Seat.end",
 	"telegram.keyword.manage", "telegram.verification.read", "telegram.ban.manage",

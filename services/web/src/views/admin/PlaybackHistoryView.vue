@@ -38,7 +38,7 @@ const queryParams = ref<PlaybackHistoryQuery>({
 
 const fetchData = async () => {
   const requestToken = ++fetchRequestToken
-  if (!authStore.isAdmin && !queryParams.value.username?.trim() && !queryParams.value.userId?.trim()) {
+  if (!authStore.isAdmin) {
     loading.value = false
     tableData.value = []
     total.value = 0
@@ -146,7 +146,7 @@ onMounted(() => {
           v-model="queryParams.username"
           label="用户名"
           aria-label="按用户名筛选"
-          :placeholder="authStore.isAdmin ? '输入用户名筛选' : '输入完整用户名'"
+          placeholder="输入用户名筛选"
           :icon="UserFilled"
           type="text"
           inputmode="text"

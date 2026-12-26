@@ -37,7 +37,6 @@ const queryParams = ref({
   page: 1,
   pageSize: 20,
   userId: '',
-  orderId: '',
   planId: '',
   status: '' as PaymentStatus | ''
 })
@@ -86,7 +85,7 @@ let listRequestToken = 0
 
 const fetchData = async () => {
   const requestToken = ++listRequestToken
-  if (!authStore.isAdmin && !activeUserId.value && !queryParams.value.orderId.trim()) {
+  if (!authStore.isAdmin) {
     loading.value = false
     tableData.value = []
     total.value = 0
@@ -98,7 +97,6 @@ const fetchData = async () => {
       page: queryParams.value.page,
       pageSize: queryParams.value.pageSize,
       userId: activeUserId.value || undefined,
-      ...(!authStore.isAdmin && queryParams.value.orderId.trim() ? { orderId: queryParams.value.orderId.trim() } : {}),
       planId: activePlanId.value || undefined,
       status: activeStatus.value || undefined
     })
@@ -115,6 +113,7 @@ const fetchData = async () => {
 }
 
 const fetchPlans = async () => {
+  if (!authStore.isAdmin) return
   try {
     const res = await getPlans({ page: 1, pageSize: 100, showAll: true })
     planOptions.value = res.data || []
@@ -167,7 +166,6 @@ const handleReset = async () => {
   queryParams.value.page = 1
   queryParams.value.pageSize = 20
   queryParams.value.userId = ''
-  queryParams.value.orderId = ''
   queryParams.value.planId = ''
   queryParams.value.status = ''
   await syncRouteUserID()
@@ -212,6 +210,7 @@ const reviewGroups = ref<ManagedPlanGroup[]>([])
 const resolving = ref(false)
 /** 展示已付款异常原因，补偿配置复用套餐权益编辑器。 */
 async function openReview(payment: Payment) {
+  if (!authStore.isAdmin) return
   reviewGroups.value = (await getPlanGroups()).data
   resolution.value = 'external_refund'
   resolutionNote.value = ''
@@ -220,7 +219,7 @@ async function openReview(payment: Payment) {
 }
 /** 退款仅记录管理员已在线下完成的结果，不声称此按钮执行退款。 */
 async function submitReview() {
-  if (!reviewPayment.value || resolving.value) return
+  if (!authStore.isAdmin || !reviewPayment.value || resolving.value) return
   if (!resolutionNote.value.trim()) { ElMessage.warning('请填写处理记录'); return }
   if (resolution.value === 'compensation') { const error = validateBenefits(compensationBenefits.value); if (error) { ElMessage.warning(error); return } }
   resolving.value = true
@@ -234,7 +233,7 @@ async function submitReview() {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div v-if="authStore.isAdmin" class="space-y-6">
     <EmberPageHeaderCard :hide-title="props.embedded" title="支付记录">
       <template #titleSuffix>
         <span class="rounded-full bg-gray-100 px-2 py-1 text-xs font-normal text-gray-500">当前结果 {{ total }} 条</span>
@@ -242,7 +241,7 @@ async function submitReview() {
 
       <EmberFilterPanel
         wrapper-class="grid grid-cols-1 gap-3 xl:grid-cols-[minmax(0,1fr)_auto]"
-        :content-class="authStore.isAdmin ? 'grid grid-cols-1 gap-3 lg:grid-cols-3' : 'grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-4'"
+        content-class="grid grid-cols-1 gap-3 lg:grid-cols-3"
       >
         <EmberSearchInput
           v-model="queryParams.userId"
@@ -252,17 +251,6 @@ async function submitReview() {
           aria-label="按用户 ID 筛选"
           placeholder="输入完整用户 ID"
           :icon="UserFilled"
-          @enter="handleSearch"
-        />
-
-        <EmberSearchInput
-          v-if="!authStore.isAdmin"
-          v-model="queryParams.orderId"
-          label="订单号"
-          type="text"
-          aria-label="按订单号筛选"
-          placeholder="输入完整订单号"
-          :icon="CreditCard"
           @enter="handleSearch"
         />
 
@@ -334,7 +322,6 @@ async function submitReview() {
         </template>
       </el-table-column>
 
-      <el-table-column v-if="!authStore.isAdmin" prop="id" label="订单号" min-width="180" />
       <el-table-column label="方案" min-width="150">
         <template #default="{ row }">
           <span class="font-medium text-gray-900">{{ row.planName || '未知方案' }}</span>
@@ -357,13 +344,13 @@ async function submitReview() {
         </template>
       </el-table-column>
 
-      <el-table-column v-if="authStore.isAdmin" prop="stripeSessionId" label="Session ID" min-width="180" show-overflow-tooltip>
+      <el-table-column prop="stripeSessionId" label="Session ID" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <code class="text-xs text-gray-600">{{ row.stripeSessionId || '-' }}</code>
         </template>
       </el-table-column>
 
-      <el-table-column v-if="authStore.isAdmin" prop="stripePaymentIntentId" label="Payment Intent" min-width="180" show-overflow-tooltip>
+      <el-table-column prop="stripePaymentIntentId" label="Payment Intent" min-width="180" show-overflow-tooltip>
         <template #default="{ row }">
           <code class="text-xs text-gray-600">{{ row.stripePaymentIntentId || '-' }}</code>
         </template>
@@ -375,7 +362,7 @@ async function submitReview() {
         </template>
       </el-table-column>
 
-      <el-table-column v-if="authStore.isAdmin" label="人工处理" min-width="150" fixed="right"><template #default="{ row }">
+      <el-table-column label="人工处理" min-width="150" fixed="right"><template #default="{ row }">
         <button v-if="row.status === 'paid_review'" class="btn-ember cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold" @click="openReview(row)">处理订单</button>
         <span v-else>{{ row.resolutionNote || '—' }}</span>
       </template></el-table-column>

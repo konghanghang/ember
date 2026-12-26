@@ -20,8 +20,8 @@ const router = useRouter()
 
 const allTabs: Array<{ key: PaymentTab; label: string; permission?: string; icon: typeof Goods }> = [
   { key: 'plans', permission: 'billing.plan.read', label: '付费方案', icon: Goods },
-  { key: 'payments', permission: 'billing.payment.lookup', label: '支付记录', icon: CreditCard },
-  { key: 'codes', label: '兑换码', icon: Ticket },
+  { key: 'payments', label: '支付记录', icon: CreditCard },
+  { key: 'codes', permission: 'billing.code.read', label: '兑换码', icon: Ticket },
   { key: 'history', permission: 'billing.redemption.lookup', label: '兑换记录', icon: Document },
   { key: 'groups', permission: 'billing.group.read', label: '套餐分组', icon: CollectionTag }
 ]

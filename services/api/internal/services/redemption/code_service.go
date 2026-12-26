@@ -13,6 +13,7 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	"gorm.io/gorm"
 )
@@ -37,8 +38,8 @@ var (
 	redemptionGetPlanGroupForUpdate = paymentpkg.GetPlanGroupByKeyForUpdate
 )
 
-func (s *RedemptionCodeService) CreateRedemptionCode(req *CreateRedemptionCodeRequest) (*models.RedemptionCode, error) {
-	codes, err := s.createRedemptionCodes(req.RedemptionCodeCreateOptions, 1)
+func (s *RedemptionCodeService) CreateRedemptionCode(ctx context.Context, req *CreateRedemptionCodeRequest) (*models.RedemptionCode, error) {
+	codes, err := s.createRedemptionCodes(ctx, req.RedemptionCodeCreateOptions, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -46,8 +47,8 @@ func (s *RedemptionCodeService) CreateRedemptionCode(req *CreateRedemptionCodeRe
 	return &codes[0], nil
 }
 
-func (s *RedemptionCodeService) CreateRedemptionCodesBatch(req *CreateRedemptionCodesBatchRequest) (*CreateRedemptionCodesBatchResponse, error) {
-	codes, err := s.createRedemptionCodes(req.RedemptionCodeCreateOptions, req.Count)
+func (s *RedemptionCodeService) CreateRedemptionCodesBatch(ctx context.Context, req *CreateRedemptionCodesBatchRequest) (*CreateRedemptionCodesBatchResponse, error) {
+	codes, err := s.createRedemptionCodes(ctx, req.RedemptionCodeCreateOptions, req.Count)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +60,7 @@ func (s *RedemptionCodeService) CreateRedemptionCodesBatch(req *CreateRedemption
 }
 
 // createRedemptionCodes validates a shared group benefit before atomically generating the batch.
-func (s *RedemptionCodeService) createRedemptionCodes(options RedemptionCodeCreateOptions, count int) ([]models.RedemptionCode, error) {
+func (s *RedemptionCodeService) createRedemptionCodes(ctx context.Context, options RedemptionCodeCreateOptions, count int) ([]models.RedemptionCode, error) {
 	if count < 1 || count > maxCreateRedemptionCodesCount {
 		return nil, ErrRedemptionCodeBatchCountInvalid
 	}
@@ -84,24 +85,30 @@ func (s *RedemptionCodeService) createRedemptionCodes(options RedemptionCodeCrea
 	}
 	baseCode.ValidityType = benefit.ValidityType
 	codes := make([]models.RedemptionCode, 0, count)
-	if err := db.DB.Transaction(func(tx *gorm.DB) error {
-		if err := s.ensureRegistrationPlanGroupExists(tx, registrationPlanGroup, true); err != nil {
+	entry := audit.Entry(ctx)
+	if entry == nil {
+		return nil, errors.New("缺少签发审计上下文")
+	}
+	if err := db.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		group, err := redemptionGetPlanGroupForUpdate(tx, registrationPlanGroup)
+		if err != nil {
 			return err
 		}
+		// 只从已验证的权益与锁定的分组生成审计快照。
+		entry.IssueDetails = &models.RedemptionIssueDetails{Count: count, RegistrationPlanGroup: group.Key, ValidityType: baseCode.ValidityType, DefaultDays: baseCode.DefaultDays, MaxUses: baseCode.MaxUses, ExpiresAt: baseCode.ExpiresAt}
+		ids := make([]string, 0, count)
 		for i := 0; i < count; i++ {
 			code, err := s.createSingleRedemptionCode(tx, baseCode)
 			if err != nil {
 				return err
 			}
+			code.RegistrationPlanGroupName = &group.Name
 			codes = append(codes, code)
+			ids = append(ids, code.ID)
 		}
-		return nil
+		return audit.CommitIssue(ctx, tx, ids)
 	}); err != nil {
 		return nil, err
-	}
-
-	if err := s.fillDisplayFields(codes); err != nil {
-		return nil, errors.New("创建兑换码失败")
 	}
 
 	return codes, nil

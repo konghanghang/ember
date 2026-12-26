@@ -105,7 +105,7 @@ onMounted(load)
         <EmberSelectField v-model="query.action" label="操作类型" placeholder="选择或输入操作代码" clearable filterable allow-create>
           <el-option v-for="(label, action) in actions" :key="action" :label="label" :value="action" />
         </EmberSelectField>
-        <EmberSearchInput v-model="query.target" label="操作对象" placeholder="名称或 ID" @enter="search" />
+        <EmberSearchInput v-model="query.target" label="操作对象" placeholder="名称、对象 ID 或兑换码内部 ID" @enter="search" />
         <EmberDateField v-model="query.from" label="开始日期" type="date" value-format="YYYY-MM-DD" placeholder="选择开始日期" clearable />
         <EmberDateField v-model="query.to" label="结束日期" type="date" value-format="YYYY-MM-DD" placeholder="选择结束日期" clearable />
         <EmberSelectField v-model="query.result" label="执行结果" placeholder="全部结果" clearable>
@@ -120,14 +120,31 @@ onMounted(load)
 
     <EmberTableCard :data="rows" :loading="loading" row-key="id">
       <el-table-column type="expand">
-        <template #default="{ row }">
+        <template #default="{ row }: { row: OperationLog }">
           <dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 break-all px-6 py-2 text-sm text-gray-700">
             <dt>操作代码</dt><dd>{{ row.action }}</dd>
             <dt>请求追踪 ID</dt><dd>{{ row.traceId || '—' }}</dd>
             <dt>操作人 ID</dt><dd>{{ row.operatorId || '—' }}</dd>
             <dt>对象 ID</dt><dd>{{ row.targetId || '—' }}</dd>
-            <dt>变更前</dt><dd>{{ formatState(row.action, row.beforeData) }}</dd>
-            <dt>变更后</dt><dd>{{ formatState(row.action, row.afterData) }}</dd>
+            <template v-if="row.issueDetails">
+              <dt>生成数量</dt><dd>{{ row.issueDetails.count }} 个</dd>
+              <dt>套餐分组</dt><dd>{{ row.issueDetails.registrationPlanGroup }}</dd>
+              <dt>兑换权益</dt><dd>{{ row.issueDetails.validityType === 'permanent' ? '永久' : `按天 · ${row.issueDetails.defaultDays} 天` }}</dd>
+              <dt>每码可用次数</dt><dd>{{ row.issueDetails.maxUses }} 次</dd>
+              <dt>兑换截止</dt><dd>{{ row.issueDetails.expiresAt ? formatTime(row.issueDetails.expiresAt) : '不限制' }}</dd>
+              <template v-if="row.issueDetails.codeIds?.length">
+                <dt>兑换码内部 ID</dt>
+                <dd>
+                  <ul class="max-h-40 overflow-y-auto font-mono text-xs leading-6">
+                    <li v-for="id in row.issueDetails.codeIds" :key="id">{{ id }}</li>
+                  </ul>
+                </dd>
+              </template>
+            </template>
+            <template v-else>
+              <dt>变更前</dt><dd>{{ formatState(row.action, row.beforeData) }}</dd>
+              <dt>变更后</dt><dd>{{ formatState(row.action, row.afterData) }}</dd>
+            </template>
             <dt>失败摘要</dt><dd>{{ row.errorMessage || '—' }}</dd>
           </dl>
         </template>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
+import { useAuthStore } from '@/store/auth'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Calendar, Clock, Ticket, Plus, Delete, EditPen, CopyDocument, Search, CollectionTag } from '@element-plus/icons-vue'
 import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
@@ -27,6 +28,8 @@ const props = withDefaults(defineProps<{
   embedded: false
 })
 
+const authStore = useAuthStore()
+const canCreate = computed(() => authStore.can('billing.code.create'))
 const maxBatchCreateCount = 100
 
 const tableData = ref<RedemptionCode[]>([])
@@ -94,6 +97,7 @@ const handlePageSizeChange = (size: number) => {
 let listRequestToken = 0
 
 const fetchData = async () => {
+  if (!authStore.can('billing.code.read')) return
   const requestToken = ++listRequestToken
   loading.value = true
   try {
@@ -125,6 +129,7 @@ const fetchData = async () => {
 }
 
 const fetchPlanGroups = async () => {
+  if (!authStore.can('billing.group.read')) return
   try {
     const res = await getPlanGroups()
     planGroups.value = res.data ?? []
@@ -147,6 +152,7 @@ const resetCreateForm = () => {
 }
 
 const openCreateDialog = () => {
+  if (!canCreate.value) return
   resetCreateForm()
   dialogVisible.value = true
 }
@@ -167,6 +173,7 @@ const handleReset = () => {
 
 // 生成单个或批量兑换码，永久权益提交零天且独立保留兑换截止时间。
 const handleCreate = async () => {
+  if (!canCreate.value) return
   if (form.value.count < 1 || form.value.count > maxBatchCreateCount) {
     ElMessage.warning(`批量数量必须在 1 到 ${maxBatchCreateCount} 之间`)
     return
@@ -219,6 +226,7 @@ const handleCreate = async () => {
 }
 
 const handleDelete = async (id: string) => {
+  if (!authStore.isAdmin) return
   try {
     await ElMessageBox.confirm('确定删除该兑换码吗？已使用该码的用户不受影响。', '删除确认', {
       confirmButtonText: '删除',
@@ -226,6 +234,7 @@ const handleDelete = async (id: string) => {
       type: 'warning',
       confirmButtonClass: 'el-button--danger'
     })
+    if (!authStore.isAdmin) return
     await deleteRedemptionCode(id)
     ElMessage.success('删除成功')
     await fetchData()
@@ -236,6 +245,7 @@ const handleDelete = async (id: string) => {
 
 // 读取兑换码权益类型，永久切回按天时提供默认天数。
 const openEditDialog = (row: RedemptionCode) => {
+  if (!authStore.isAdmin) return
   editForm.value = {
     id: row.id,
     usedCount: row.usedCount,
@@ -252,6 +262,7 @@ const openEditDialog = (row: RedemptionCode) => {
 
 // 只修改后续兑换规则，不改变已兑换用户的权益。
 const handleUpdate = async () => {
+  if (!authStore.isAdmin) return
   if (editForm.value.maxUses < 1 || (editForm.value.validityType === 'duration' && (!Number.isInteger(editForm.value.defaultDays) || editForm.value.defaultDays < 1))) {
     ElMessage.warning('请输入有效的数值')
     return
@@ -357,7 +368,7 @@ onMounted(async () => {
         </span>
       </template>
 
-      <template #actions>
+      <template v-if="canCreate" #actions>
         <div class="flex flex-wrap items-center gap-3">
           <button
             @click="openCreateDialog"
@@ -440,13 +451,18 @@ onMounted(async () => {
     </EmberPageHeaderCard>
 
     <EmberTableCard :data="tableData" :loading="loading">
-        <el-table-column label="兑换码" min-width="180">
+        <el-table-column label="兑换码" :min-width="authStore.isAdmin ? 280 : 180">
           <template #default="{ row }">
             <div class="flex items-center gap-3">
               <div class="w-8 h-8 rounded-lg bg-orange-50 flex items-center justify-center text-orange-500">
                 <el-icon><Ticket /></el-icon>
               </div>
-              <span class="font-mono font-medium text-gray-900 select-all">{{ row.code }}</span>
+              <div>
+                <span class="font-mono font-medium text-gray-900 select-all">{{ row.code }}</span>
+                <div v-if="authStore.isAdmin" class="text-xs text-gray-500">
+                  ID <span class="font-mono select-all">{{ row.id }}</span>
+                </div>
+              </div>
             </div>
           </template>
         </el-table-column>
@@ -505,7 +521,7 @@ onMounted(async () => {
           </template>
         </el-table-column>
 
-        <el-table-column label="操作" width="120" fixed="right">
+        <el-table-column v-if="authStore.isAdmin" label="操作" width="120" fixed="right">
           <template #default="{ row }">
             <button
               @click="openEditDialog(row)"
@@ -541,6 +557,7 @@ onMounted(async () => {
     </EmberTableCard>
 
     <EmberFormDialog
+      v-if="canCreate"
       v-model="dialogVisible"
       title="生成兑换码"
       width="680px"
@@ -648,6 +665,7 @@ onMounted(async () => {
     </EmberFormDialog>
 
     <EmberFormDialog
+      v-if="canCreate"
       v-model="batchResultDialogVisible"
       title="批量生成结果"
       width="520px"
@@ -692,6 +710,7 @@ onMounted(async () => {
     </EmberFormDialog>
 
     <EmberFormDialog
+      v-if="authStore.isAdmin"
       v-model="editDialogVisible"
       title="编辑兑换码"
       width="520px"

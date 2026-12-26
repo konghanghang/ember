@@ -57,7 +57,7 @@ func TestOperationAuditBoundaries(t *testing.T) {
 		if tt.result != "" {
 			any := sqlmock.AnyArg()
 			mock.ExpectBegin()
-			mock.ExpectQuery("INSERT INTO .*admin_operation_logs").WithArgs("actor", any, any, tt.source, any, any, any, any, any, any, any, tt.result, any, any, any).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
+			mock.ExpectQuery("INSERT INTO .*admin_operation_logs").WithArgs("actor", any, any, tt.source, any, any, any, any, any, any, any, any, tt.result, any, any, any).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(1))
 			mock.ExpectCommit()
 		}
 		w := httptest.NewRecorder()

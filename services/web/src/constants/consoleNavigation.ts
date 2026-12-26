@@ -106,7 +106,7 @@ export const consoleNavSections: ConsoleNavSection[] = [
         items: [
           { title: '用户中心', permission: 'user.read', path: '/console/users', icon: User },
           { title: '计费中心', permission: 'billing.plan.read', path: '/console/billing', icon: Ticket },
-          { title: '播放中心', permission: 'playback.sessions.read', path: '/console/playback', icon: DataLine },
+          { title: '播放中心', path: '/console/playback', icon: DataLine },
         ],
       },
       {
@@ -133,13 +133,13 @@ export const consoleNavSections: ConsoleNavSection[] = [
 
 export const consoleShortcuts: ConsoleShortcut[] = [
   { title: '付费方案', permission: 'billing.plan.read', parent: '计费中心', to: '/console/billing?tab=plans', icon: Goods, section: 'admin' },
-  { title: '支付记录', permission: 'billing.payment.lookup', parent: '计费中心', to: '/console/billing?tab=payments', icon: CreditCard, section: 'admin' },
-  { title: '兑换码', parent: '计费中心', to: '/console/billing?tab=codes', icon: Ticket, section: 'admin' },
+  { title: '支付记录', parent: '计费中心', to: '/console/billing?tab=payments', icon: CreditCard, section: 'admin' },
+  { title: '兑换码', permission: 'billing.code.read', parent: '计费中心', to: '/console/billing?tab=codes', icon: Ticket, section: 'admin' },
   { title: '兑换记录', permission: 'billing.redemption.lookup', parent: '计费中心', to: '/console/billing?tab=history', icon: Document, section: 'admin' },
   { title: '套餐分组', permission: 'billing.group.read', parent: '计费中心', to: '/console/billing?tab=groups', icon: CollectionTag, section: 'admin' },
-  { title: '实时会话', permission: 'playback.sessions.read', parent: '播放中心', to: '/console/playback?tab=sessions', icon: Monitor, section: 'admin' },
+  { title: '实时会话', parent: '播放中心', to: '/console/playback?tab=sessions', icon: Monitor, section: 'admin' },
   { title: '用户画像', parent: '播放中心', to: '/console/playback?tab=profiles', icon: DataLine, section: 'admin' },
-  { title: '播放历史', permission: 'playback.history.lookup', parent: '播放中心', to: '/console/playback?tab=history', icon: Document, section: 'admin' },
+  { title: '播放历史', parent: '播放中心', to: '/console/playback?tab=history', icon: Document, section: 'admin' },
   { title: '转存任务', parent: '115 账号', to: '/console/p115-accounts?tab=transfers', icon: Document, section: 'admin' },
   { title: '入群设置', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=settings', icon: Setting, section: 'admin' },
   { title: '关键词回复', permission: 'telegram.keyword.manage', parent: 'Telegram 群管', to: '/console/telegram-moderation?tab=keywords', icon: Document, section: 'admin' },

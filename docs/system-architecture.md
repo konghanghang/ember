@@ -1060,10 +1060,10 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度
 - 会员身份保持 `role=user`，`users.is_operator` 控制额外运营授权。普通登录、Telegram 登录与 `/profile` 返回 `isOperator`，授权人员同时取得 `permissions`。`validateJWTSessionState` 每次从数据库重读标志，撤销后原 JWT 只能继续个人业务。有效期和观影权益不决定管理权限。
 - 超级管理员本人登录后可通过 `PUT /api/v1/admin/users/:id/operator` 指定 `isOperator`。成功任免与审计同事务，不变更分组、额度或有效期。`GET /api/v1/admin/operation-logs` 支持操作人、动作、目标、结果及业务日期区间筛选。共享 API Key 无法访问这两个新接口。
 - `services/permission` 维护固定动作白名单，前端通过 Pinia、路由、导航、快捷搜索和页面控件消费。功能失权返回 403 和 `permission_denied`，刷新身份后退出无权页面。目标受保护只提示拒绝，401 仍按会话失效处理。
-- 运营查询不同角色时统一脱敏，支付、兑换及播放历史必须限定对象。账号管理仅允许操作普通用户，启停与 Emby 访问变更要求运营填写原因，允许解除其他人的人工限制，仍按权益计算访问权限。设备、群管及同步重试须校验实际关联对象。
+- 运营查询用户时统一脱敏，运营不能进入播放中心或查询管理端实时会话、播放历史及用户画像，仍可查看本人的播放记录与画像。运营可查看及复制明文兑换码、单张和批量发码、分页查看全部兑换记录，不能编辑或删除兑换码、查询管理端支付记录或处理订单。个人支付查询仍限本人。完整边界见[角色权限与操作审计](reference/role-permissions-and-audit.md)。账号管理仅允许操作普通用户，启停与 Emby 访问变更要求运营填写原因，允许解除其他人的人工限制，仍按权益计算访问权限。设备、群管及同步重试须校验实际关联对象。
 - 个人求片沿用会员额度。运营不得自审或借手动下发绕过审批。运营下发仅提交候选 ID，订阅按当前搜索结果重新核验，缺集按工单快照核验。运营只能查看已有媒体质量报告，缺集复查仅允许单条恢复。
-- `admin_operation_logs` 保存 Web、Bot 和 API Key 的管理写入及越权拒绝，不保存正常查询、个人自助和定时任务。审批与 MoviePilot 下发、本地访问状态与 Emby 策略同步分别记录结果。除任免外，审计失败写入排障日志，不重放已执行的外部操作。审计无手动删除和自动清理入口。
-- 上线先应用[运营权限迁移](../infrastructure/database/20261226_01_operator_permissions.sql)，同步升级 API、Web、Bot。旧 Bot 缺少实际审批人参数，不能与新 API 混用。撤权排查依次核对账号启停、运营标志、Telegram 绑定、独立审批授权及审计结果，参见 [Bot 管理合同](reference/bot-architecture-reference.md)。
+- `admin_operation_logs` 保存 Web、Bot 和 API Key 的管理写入及越权拒绝，不保存正常查询、个人自助和定时任务。审批与 MoviePilot 下发、本地访问状态与 Emby 策略同步分别记录结果。任免与兑换码签发分别和成功审计同事务提交。发码按请求记录一条，`issue_details` 仅含签发参数与内部 ID，支持按批内任意 ID 检索。其他操作审计失败写入排障日志，不重放已执行的外部操作。审计无手动删除和自动清理入口。
+- 上线先应用[运营权限迁移](../infrastructure/database/20261226_01_operator_permissions.sql)及[发码审计迁移](../infrastructure/database/20261226_04_redemption_issue_audit.sql)，同步升级 API、Web、Bot。旧 Bot 缺少实际审批人参数，不能与新 API 混用。撤权排查依次核对账号启停、运营标志、Telegram 绑定、独立审批授权及审计结果，参见 [Bot 管理合同](reference/bot-architecture-reference.md)。
 
 - **存量迁移**：`Password == ""` 时降级 Emby 认证，成功后自动补存本地 hash
 

@@ -321,12 +321,7 @@ func (h *PaymentHandler) GetAllPayments(c *gin.Context) {
 		return
 	}
 
-	req.Operator = middleware.IsOperator(c)
 	resp, err := h.service.GetAllPayments(c.Request.Context(), &req)
-	if errors.Is(err, paymentpkg.ErrOperatorPaymentScope) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
-		return
-	}
 	if err != nil {
 		httpx.InternalError(c, err)
 		return

@@ -1,7 +1,8 @@
 import { defineComponent, h, nextTick } from 'vue'
-import { shallowMount } from '@vue/test-utils'
+import { flushPromises, shallowMount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 
+import PaymentsView from './PaymentsView.vue'
 import PaymentCenterView from './PaymentCenterView.vue'
 import PlaybackCenterView from './PlaybackCenterView.vue'
 import RedemptionCodesView from './RedemptionCodesView.vue'
@@ -193,47 +194,71 @@ describe('播放中心默认分段', () => {
   })
 })
 
-it.each([
-  [PaymentCenterView, 'codes', 'plans'],
-  [PlaybackCenterView, 'profiles', 'sessions'],
-] as const)('运营通过深链打开 %s 时不挂载超级管理员专属分段', (component, tab, fallback) => {
+it('运营通过深链打开支付记录时回到付费方案', () => {
+  const tab = 'payments'
   viewer.isAdmin = false
   routeState.query = { tab }
-  const wrapper = shallowMount(component, {
+  const wrapper = shallowMount(PaymentCenterView, {
     global: { stubs: { EmberPageHeaderCard: pageHeaderStub, EmberSegmentTabs: segmentTabsStub } },
   })
   const tabs = wrapper.findComponent(segmentTabsStub).props()
-  expect(tabs.modelValue).toBe(fallback)
+  expect(tabs.modelValue).toBe('plans')
   expect(tabs.tabs.map((item: { key: string }) => item.key)).not.toContain(tab)
-  expect(wrapper.findComponent(RedemptionCodesView).exists()).toBe(false)
+  expect(wrapper.findComponent(PaymentsView).exists()).toBe(false)
   wrapper.unmount()
   viewer.isAdmin = true
 })
 
-it.each([
-  [RedemptionHistoryView, getAllRedemptions],
-  [PlaybackHistoryView, getPlaybackHistory],
-] as const)('运营打开 %s 时不预取全站数据，按完整用户名查询后可清空', async (component, query) => {
+it('运营可直达兑换码列表，超级管理员可进入管理支付', () => {
   viewer.isAdmin = false
-  routeState.query = {}
-  vi.mocked(query).mockResolvedValue({ data: [{ username: 'member' }], total: 1 } as never)
-  const wrapper = shallowMount(component, {
-    global: { stubs: ['el-table-column', 'el-icon', 'el-pagination'] },
-  })
+  routeState.query = { tab: 'codes' }
+  const wrapper = shallowMount(PaymentCenterView)
+  expect(wrapper.findComponent(RedemptionCodesView).exists()).toBe(true)
+  wrapper.unmount()
+  viewer.isAdmin = true
+  routeState.query = { tab: 'payments' }
+  expect(shallowMount(PaymentCenterView).findComponent(PaymentsView).exists()).toBe(true)
+})
+
+it('运营进入兑换记录即查询全部，支持用户名和完整兑换码组合筛选及重置', async () => {
+  viewer.isAdmin = false
+  vi.mocked(getAllRedemptions).mockResolvedValue({ data: [{ code: 'TEST-CODE' }], total: 1 } as never)
+  const wrapper = shallowMount(RedemptionHistoryView, { global: { stubs: ['el-icon', 'el-table-column', 'el-pagination'] } })
+  await flushPromises()
+  expect(getAllRedemptions).toHaveBeenCalledWith({ page: 1, pageSize: 10 })
   const vm = wrapper.vm as unknown as {
-    queryParams: { username: string }
+    queryParams: { username: string; code: string }
     tableData: unknown[]
-    fetchData(): Promise<void>
+    handleSearch(): void
     handleReset(): void
   }
-  expect(query).not.toHaveBeenCalled()
-  vm.queryParams.username = ' member '
-  await vm.fetchData()
-  expect(query).toHaveBeenCalledWith(expect.objectContaining({ username: 'member' }))
-  expect(vm.tableData).toHaveLength(1)
+  expect(vm.tableData).toEqual([{ code: 'TEST-CODE' }])
+  vm.queryParams.username = ' part '
+  vm.queryParams.code = ' TEST-CODE '
+  vm.handleSearch()
+  expect(getAllRedemptions).toHaveBeenLastCalledWith({ page: 1, pageSize: 10, username: 'part', code: 'TEST-CODE' })
   vm.handleReset()
-  expect(query).toHaveBeenCalledOnce()
-  expect(vm.tableData).toEqual([])
+  expect(getAllRedemptions).toHaveBeenLastCalledWith({ page: 1, pageSize: 10 })
+  wrapper.unmount()
+  viewer.isAdmin = true
+})
+
+it('运营即使持有旧权限也不能打开播放中心或按用户名查询', async () => {
+  viewer.isAdmin = false
+  routeState.query = { tab: 'sessions' }
+  const center = shallowMount(PlaybackCenterView, {
+    global: { stubs: { EmberPageHeaderCard: pageHeaderStub, EmberSegmentTabs: segmentTabsStub } },
+  })
+  expect(center.findComponent(SessionsView).exists()).toBe(false)
+  center.unmount()
+  routeState.query = { username: 'member' }
+  const wrapper = shallowMount(PlaybackHistoryView, {
+    global: { stubs: ['el-table-column', 'el-icon', 'el-pagination'] },
+  })
+  const vm = wrapper.vm as unknown as { queryParams: { username: string }; fetchData(): Promise<void> }
+  vm.queryParams.username = 'member'
+  await vm.fetchData()
+  expect(getPlaybackHistory).not.toHaveBeenCalled()
   wrapper.unmount()
   viewer.isAdmin = true
 })

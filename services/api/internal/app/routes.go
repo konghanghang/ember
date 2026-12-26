@@ -67,9 +67,9 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	shared.POST("/users/:id/emby-policy-sync/retry", middleware.RequirePermission("user.syncRetry"), h.user.RetryAdminUserPolicySync)
 	shared.PUT("/users/:id/emby-access", middleware.RequirePermission("user.embyAccess"), h.user.UpdateAdminUserEmbyAccess)
 
-	admin.GET("/redemption-codes", h.redemptionCode.GetRedemptionCodes)
-	admin.POST("/redemption-codes", h.redemptionCode.CreateRedemptionCode)
-	admin.POST("/redemption-codes/batch", h.redemptionCode.CreateRedemptionCodesBatch)
+	shared.GET("/redemption-codes", middleware.RequirePermission("billing.code.read"), h.redemptionCode.GetRedemptionCodes)
+	shared.POST("/redemption-codes", middleware.RequirePermission("billing.code.create"), h.redemptionCode.CreateRedemptionCode)
+	shared.POST("/redemption-codes/batch", middleware.RequirePermission("billing.code.create"), h.redemptionCode.CreateRedemptionCodesBatch)
 	admin.PUT("/redemption-codes/:id", h.redemptionCode.UpdateRedemptionCode)
 	admin.DELETE("/redemption-codes/:id", h.redemptionCode.DeleteRedemptionCode)
 	admin.GET("/configs", h.config.GetConfigs)
@@ -107,8 +107,8 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	admin.GET("/system/info", h.system.GetSystemInfo)
 	admin.POST("/system/test-emby", h.system.TestEmbyConnection)
 
-	shared.GET("/sessions", middleware.RequirePermission("playback.sessions.read"), h.session.GetActiveSessions)
-	shared.GET("/playback-history", middleware.RequirePermission("playback.history.lookup"), h.playbackHistory.GetPlaybackHistory)
+	admin.GET("/sessions", h.session.GetActiveSessions)
+	admin.GET("/playback-history", h.playbackHistory.GetPlaybackHistory)
 	admin.GET("/playback-profiles", h.playbackProfile.GetAdminUserProfiles)
 	shared.GET("/media-quality/libraries", middleware.RequirePermission("mediaQuality.read"), h.mediaQuality.GetLibraries)
 	shared.GET("/media-quality/libraries/:libraryId", middleware.RequirePermission("mediaQuality.read"), h.mediaQuality.GetLibraryQuality)
@@ -167,7 +167,7 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	admin.PUT("/plans/:id", h.payment.UpdatePlan)
 	admin.DELETE("/plans/:id", h.payment.DeletePlan)
 
-	shared.GET("/payments", middleware.RequirePermission("billing.payment.lookup"), h.payment.GetAllPayments)
+	admin.GET("/payments", h.payment.GetAllPayments)
 
 	admin.POST("/cron/check-expired", h.system.CheckExpiredUsers)
 	admin.POST("/cron/generate-ranking", h.ranking.GenerateRanking)

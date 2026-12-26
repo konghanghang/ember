@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	redemptionpkg "github.com/konghang/ember/backend/internal/services/redemption"
 )
 
@@ -130,7 +131,7 @@ func TestIntegrationRedemptionPersistsPolicyIntent(t *testing.T) {
 	}
 	expiry := time.Now().UTC().AddDate(0, 0, 7).Truncate(time.Second)
 	user := harness.seedUser(t, models.User{Username: "intent_redeem", Email: "intent-redeem@example.com", ExpiresAt: &expiry, EmbyID: "emby_intent"})
-	code, err := (&redemptionpkg.RedemptionCodeService{}).CreateRedemptionCode(&redemptionpkg.CreateRedemptionCodeRequest{RedemptionCodeCreateOptions: redemptionpkg.RedemptionCodeCreateOptions{MaxUses: 1, RegistrationPlanGroup: "DEFAULT", ValidityType: "duration", DefaultDays: 10}})
+	code, err := (&redemptionpkg.RedemptionCodeService{}).CreateRedemptionCode(audit.Begin(t.Context(), "web", "CreateRedemptionCode", "redemption-codes", ""), &redemptionpkg.CreateRedemptionCodeRequest{RedemptionCodeCreateOptions: redemptionpkg.RedemptionCodeCreateOptions{MaxUses: 1, RegistrationPlanGroup: "DEFAULT", ValidityType: "duration", DefaultDays: 10}})
 	if err != nil {
 		t.Fatal(err)
 	}

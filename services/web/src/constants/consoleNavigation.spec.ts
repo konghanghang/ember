@@ -37,12 +37,14 @@ describe('consoleNavigation', () => {
   })
 
   it('运营保留个人续费并按权限显示管理菜单和快捷入口', () => {
-    const viewer = { role: 'user', isAdmin: false, can: (p: string) => ['user.read', 'billing.payment.lookup', 'billing.plan.read'].includes(p) }
+    const viewer = { role: 'user', isAdmin: false, can: (p: string) => ['user.read', 'playback.sessions.read', 'playback.history.lookup', 'billing.payment.lookup', 'billing.plan.read', 'billing.code.read', 'billing.redemption.lookup'].includes(p) }
     const items = paths(visibleNavSections(viewer))
     expect(items).toEqual(expect.arrayContaining(['/console/renewal', '/console/users', '/console/billing']))
+    expect(items).toContain('/console/my-playback')
+    expect(items).not.toContain('/console/playback')
     expect(items).not.toContain('/console/settings')
     expect(items).not.toContain('/console/operation-logs')
-    expect(visibleShortcuts(viewer).filter(item => item.section === 'admin').map(item => item.title)).toEqual(['付费方案', '支付记录'])
+    expect(visibleShortcuts(viewer).filter(item => item.section === 'admin').map(item => item.title)).toEqual(['付费方案', '兑换码', '兑换记录'])
   })
 
   it('车队权限只开放车位管理，不能查看系统 115 账号', () => {

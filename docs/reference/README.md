@@ -16,6 +16,7 @@
    - [配置参考](./configuration-reference.md)
    - [数据模型参考](./data-model-reference.md)
    - [API 端点目录](./api-endpoint-catalog.md)
+   - [角色权限与操作审计](./role-permissions-and-audit.md)
    - [Emby 4.9.3.0 与 Playback Reporting API 合同](./playback-reporting-api-contract.md)
    - [Emby 4.9 系列播放代理 API 合同](./emby-playback-proxy-contract.md)
    - [Emby 4.9.3.0 会话列表 API 合同](./emby-sessions-api-contract.md)

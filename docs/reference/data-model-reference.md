@@ -53,9 +53,10 @@
 
 - `operator_id / operator_name / operator_role` 保存操作者快照，`source` 区分 `web / bot / api_key`。通过 API Key 执行的操作不归到个人账号。
 - `action` 记录动作，`target_type / target_id / target_name` 标识目标。`before_data / after_data` 保存脱敏的 JSONB 变更摘要，可为空。
+- [`issue_details`](../../infrastructure/database/20261226_04_redemption_issue_audit.sql) 为可空 JSONB，保存发码参数和整批内部 ID。禁止写入兑换码明文与备注，历史记录无需回填。字段见[权限与审计规范](role-permissions-and-audit.md)。
 - `reason / error_message / trace_id` 用于追溯。`result` 为 `success / failed / denied / accepted`，受理异步任务后仍需另查执行结果。
 
-记录管理写操作与越权拒绝，正常查询、个人自助和定时任务不记入此表。运营任免与成功审计在同一事务提交，其他操作写审计失败时记录错误日志。详见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。
+记录管理写操作与越权拒绝，正常查询、个人自助和定时任务不记入此表。运营任免及兑换码签发与成功审计在同一事务提交，其他操作写审计失败时记录错误日志。详见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。
 
 ### 2.2 RedemptionCode
 

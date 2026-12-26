@@ -142,7 +142,7 @@ func TestCreateRedemptionCodesRejectsInvalidBatchCountBeforeValidation(t *testin
 	service := &RedemptionCodeService{}
 	for _, count := range []int{0, maxCreateRedemptionCodesCount + 1} {
 		t.Run("count", func(t *testing.T) {
-			_, err := service.createRedemptionCodes(RedemptionCodeCreateOptions{
+			_, err := service.createRedemptionCodes(t.Context(), RedemptionCodeCreateOptions{
 				MaxUses:               1,
 				DefaultDays:           30,
 				RegistrationPlanGroup: "VIP_A",
