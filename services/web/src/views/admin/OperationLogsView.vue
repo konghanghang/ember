@@ -22,6 +22,7 @@ const results = {
 } as const
 const roles: Record<string, string> = { admin: '超级管理员', operator: '运营管理员', api_key: 'API Key', user: '普通用户', telegram: 'Telegram 审批或群管人员' }
 const actions: Record<string, string> = {
+  ApproveResourceSubmission: '确认投稿入库', AdjustUserPoints: '手动调整积分',
   TransferResourceSubmission: '转存投稿', ReconcileResourceSubmission: '核对转存结果', RejectResourceSubmission: '驳回投稿',
   EndP115Seat: '强制乘客下车', CloseP115SeatHost: '强制关闭车队',
   SetOperator: '运营任免', ToggleUserStatus: '账号启停', UpdateAdminUserEmbyAccess: 'Emby 访问控制',
@@ -127,7 +128,17 @@ onMounted(load)
             <dt>请求追踪 ID</dt><dd>{{ row.traceId || '—' }}</dd>
             <dt>操作人 ID</dt><dd>{{ row.operatorId || '—' }}</dd>
             <dt>对象 ID</dt><dd>{{ row.targetId || '—' }}</dd>
-            <template v-if="row.issueDetails">
+            <template v-if="row.pointDetails">
+              <dt>会员 ID</dt><dd>{{ row.pointDetails.userId }}</dd>
+              <dt>积分流水 ID</dt><dd>{{ row.pointDetails.ledgerId }}</dd>
+              <template v-if="row.action === 'ApproveResourceSubmission'">
+                <dt>基础积分</dt><dd>{{ row.pointDetails.basePoints }}</dd>
+                <dt>额外奖励</dt><dd>{{ row.pointDetails.bonusPoints ?? 0 }}</dd>
+              </template>
+              <dt>变动积分</dt><dd>{{ row.pointDetails.delta }}</dd>
+              <dt>变动后余额</dt><dd>{{ row.pointDetails.balanceAfter }}</dd>
+            </template>
+            <template v-else-if="row.issueDetails">
               <dt>生成数量</dt><dd>{{ row.issueDetails.count }} 个</dd>
               <dt>套餐分组</dt><dd>{{ row.issueDetails.registrationPlanGroup }}</dd>
               <dt>兑换权益</dt><dd>{{ row.issueDetails.validityType === 'permanent' ? '永久' : `按天 · ${row.issueDetails.defaultDays} 天` }}</dd>

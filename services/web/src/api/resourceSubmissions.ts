@@ -1,6 +1,6 @@
 import { request } from './request'
 import type {
-  PaginationQuery, PersonalSubmissionPage, ReconcileSubmissionRequest,
+  PaginationQuery, PersonalSubmissionPage, PointAdjustment, PointEntry, PointPage, ReconcileSubmissionRequest,
   Submission, SubmissionActionResult, SubmissionPage, SubmissionStatus, SubmitResourceRequest,
 } from '@/types/api'
 
@@ -43,3 +43,22 @@ export const rejectSubmission = (row: Submission, reviewNote: string) =>
   request<SubmissionActionResult>({
     method: 'post', url: admin + '/' + encodeURIComponent(row.id) + '/reject', data: { reviewNote, ...expected(row) },
   })
+
+/** 只提交当前待入库快照和酌情追加的分值，基础分与合计由服务端核定。 */
+export const approveSubmission = (row: Submission, bonusPoints: number, reviewNote?: string) =>
+  request<SubmissionActionResult>({
+    method: 'post', url: admin + '/' + encodeURIComponent(row.id) + '/approve',
+    data: { ...expected(row), bonusPoints, reviewNote },
+  })
+
+/** 个人流水不接受外部指定账号。 */
+export const getMyPoints = (params: PaginationQuery) =>
+  request<PointPage>({ method: 'get', url: '/user/points', params })
+
+/** 使用审核人的登录凭证查询指定会员的账户。 */
+export const getMemberPoints = (id: string, params: PaginationQuery) =>
+  request<PointPage>({ method: 'get', url: '/admin/users/' + encodeURIComponent(id) + '/points', params })
+
+/** 人工调账重试沿用该次操作的幂等键。 */
+export const adjustMemberPoints = (id: string, data: PointAdjustment) =>
+  request<PointEntry>({ method: 'post', url: '/admin/users/' + encodeURIComponent(id) + '/points/adjust', data })

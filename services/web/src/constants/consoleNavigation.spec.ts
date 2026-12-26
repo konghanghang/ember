@@ -59,6 +59,15 @@ describe('consoleNavigation', () => {
     )
   })
 
+  it('积分明细与积分管理快捷入口按会员身份及审核权限分别过滤', () => {
+    const user = { isAdmin: false, role: 'user' }
+    const links = (viewer: Parameters<typeof visibleShortcuts>[0]) => visibleShortcuts(viewer).map(x => x.to)
+    expect(links(user)).toContain('/console/resource-submissions?tab=points')
+    expect(links(user)).not.toContain('/console/submission-review?tab=points')
+    expect(links({ isAdmin: true, role: 'admin' })).not.toContain('/console/resource-submissions?tab=points')
+    expect(links({ ...user, can: key => key === 'submission.review' })).toContain('/console/submission-review?tab=points')
+  })
+
   it('车队权限只开放车位管理，不能查看系统 115 账号', () => {
     const viewer = { role: 'user', isAdmin: false, can: (p: string) => p === 'p115Seat.read' }
     const items = paths(visibleNavSections(viewer))

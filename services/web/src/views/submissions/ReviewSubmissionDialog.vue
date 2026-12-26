@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
-import { reconcileSubmission, rejectSubmission, transferSubmission } from '@/api/resourceSubmissions'
+import { approveSubmission, reconcileSubmission, rejectSubmission, transferSubmission } from '@/api/resourceSubmissions'
 import { useAuthStore } from '@/store/auth'
 import type { Submission, SubmissionActionResult } from '@/types/api'
 import { formatGapCandidateSize } from '@/utils/format'
@@ -18,6 +18,11 @@ const unknown = (row.selectedIds ?? []).filter(id => !received.has(id) && !faile
 const retry = row.status === 'transfer_failed'
 const canReject = ['pending', 'transfer_failed', 'awaiting_import'].includes(row.status)
 const rejecting = ref(false)
+const bonusPoints = ref<number | undefined>(0)
+const bonusLimit = row.bonusLimit ?? 0
+const reviewNote = ref('')
+const canApprove = computed(() => row.status === 'awaiting_import' && !!row.attemptId &&
+  bonusPoints.value != null && Number.isInteger(bonusPoints.value) && bonusPoints.value >= 0 && bonusPoints.value <= bonusLimit)
 const reason = ref('')
 const evidence = ref('')
 const conclusions = ref<Record<string, 'received' | 'failed'>>({})
@@ -45,12 +50,15 @@ function progress(id: string) {
 }
 
 /** 按当前状态限制可提交的动作，转存结果以响应状态为准。 */
-async function save(action: 'transfer' | 'reject' | 'reconcile') {
+async function save(action: 'transfer' | 'reject' | 'reconcile' | 'approve') {
   if (!active || saving.value || !auth.can('submission.review') || !row.canReview || row.userId === auth.currentUserId) return
   saving.value = true
   try {
     let result: SubmissionActionResult
-    if (action === 'reject') {
+    if (action === 'approve') {
+      if (!canApprove.value || bonusPoints.value === undefined) return
+      result = await approveSubmission(row, bonusPoints.value, reviewNote.value.trim() || undefined)
+    } else if (action === 'reject') {
       if (!canReject || !reason.value.trim()) return
       result = await rejectSubmission(row, reason.value.trim())
     } else if (action === 'reconcile') {
@@ -65,7 +73,8 @@ async function save(action: 'transfer' | 'reject' | 'reconcile') {
       result = await transferSubmission(row, transferIds.value)
     }
     if (!active) return
-    if (result.status === 'rejected') ElMessage.success('投稿已驳回')
+    if (result.status === 'approved' && result.awardedPoints !== undefined) ElMessage.success(`入库已确认，已发放 ${result.awardedPoints} 积分`)
+    else if (result.status === 'rejected') ElMessage.success('投稿已驳回')
     else if (result.status === 'awaiting_import') ElMessage.success('已接收，待确认入库')
     else if (result.status === 'transfer_failed') ElMessage.warning(result.transferError || '存在未接收的条目')
     else if (result.status === 'needs_review') ElMessage.warning('转存结果待核对')
@@ -127,6 +136,19 @@ async function save(action: 'transfer' | 'reject' | 'reconcile') {
             </li>
           </ul>
         </fieldset>
+        <el-form v-if="row.status === 'awaiting_import'" label-position="top" :disabled="saving">
+          <div class="mb-4 flex flex-wrap justify-between gap-2 rounded-xl bg-gray-50 px-3 py-3">
+            <span>基础积分 {{ row.basePoints }}</span>
+            <strong v-if="canApprove">合计发放 {{ row.basePoints + (bonusPoints ?? 0) }} 积分</strong>
+          </div>
+          <el-form-item v-if="bonusLimit > 0" :label="`额外奖励（0 至 ${bonusLimit}）`">
+            <el-input-number v-model="bonusPoints" data-test="bonus" class="form-number" :min="0" :max="bonusLimit" :precision="0" />
+          </el-form-item>
+          <el-form-item label="审核备注（选填）">
+            <el-input v-model="reviewNote" data-test="review-note" class="input-ember" type="textarea" :rows="2" :maxlength="500" />
+          </el-form-item>
+          <p class="text-sm text-amber-700">请先核对实际入库结果，确认后将立即发放积分。</p>
+        </el-form>
         <el-form v-if="row.status === 'needs_review'" label-position="top" :disabled="saving">
           <el-form-item required label="核对依据">
             <el-input v-model="evidence" class="input-ember" data-test="evidence" type="textarea" :rows="2" :maxlength="500" placeholder="按接收回执或整理记录核对，不含凭据" />
@@ -142,6 +164,8 @@ async function save(action: 'transfer' | 'reject' | 'reconcile') {
           :disabled="saving" @click="rejecting ? rejecting = false : emit('close')">{{ rejecting ? '返回' : '取消' }}</button>
         <button v-if="rejecting" type="button" data-test="reject" class="cursor-pointer rounded-xl bg-red-600 px-4 py-2.5 text-white disabled:opacity-50"
           :disabled="saving || !reason.trim()" @click="save('reject')">确认驳回</button>
+        <button v-else-if="row.status === 'awaiting_import'" type="button" class="btn-ember cursor-pointer rounded-xl px-4 py-2.5 font-semibold disabled:opacity-50"
+          data-test="approve" :disabled="saving || !canApprove" @click="save('approve')">确认入库并发分</button>
         <button v-else-if="row.status === 'pending' || retry" type="button" class="btn-ember cursor-pointer rounded-xl px-4 py-2.5 font-semibold disabled:opacity-50"
           data-test="transfer" :disabled="saving || !transferIds.length" @click="save('transfer')">
           {{ saving ? '转存中' : retry ? '重试转存' : '确认转存' }}（{{ transferIds.length }}）

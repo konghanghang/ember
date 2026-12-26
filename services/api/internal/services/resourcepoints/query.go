@@ -32,6 +32,9 @@ type Page struct {
 }
 
 type View struct {
+	BonusLimit    *int                    `json:"bonusLimit,omitempty"`
+	BonusPoints   int                     `json:"bonusPoints,omitempty"`
+	AwardedPoints int                     `json:"awardedPoints,omitempty"`
 	ID            string                  `json:"id"`
 	UserID        string                  `json:"userId"`
 	Username      string                  `json:"username,omitempty"`
@@ -60,12 +63,12 @@ type View struct {
 func viewOf(r *models.ResourceSubmission) *View {
 	return &View{
 		ID: r.ID, UserID: r.UserID, Title: r.Title, MediaType: r.MediaType, TmdbID: r.TmdbID,
-		Source: r.Source, Status: r.Status, BasePoints: r.BasePoints, Note: r.Note, ReviewNote: r.ReviewNote,
+		Source: r.Source, Status: r.Status, BasePoints: r.BasePoints, BonusPoints: r.BonusPoints, AwardedPoints: r.AwardedPoints, Note: r.Note, ReviewNote: r.ReviewNote,
 		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
 }
 
-const summaryColumns = "r.id,r.user_id,r.title,r.media_type,r.tmdb_id,r.source,r.status,r.base_points,r.note,r.review_note,r.created_at,r.updated_at"
+const summaryColumns = "r.id,r.user_id,r.title,r.media_type,r.tmdb_id,r.source,r.status,r.base_points,r.bonus_points,r.awarded_points,r.note,r.review_note,r.created_at,r.updated_at"
 
 type summary struct {
 	models.ResourceSubmission
@@ -141,6 +144,10 @@ func (s *Service) List(ctx context.Context, q Query, m Member, actor *models.Use
 	for i := range rows {
 		row := &rows[i]
 		v := viewOf(&row.ResourceSubmission)
+		// 会员仅能看驳回原因，不展示内部审核备注。
+		if !canReview(actor, row.UserID) && row.Status != "rejected" {
+			v.ReviewNote = ""
+		}
 		v.Username, v.DuplicateTmdb, v.CanReview = row.Username, row.DuplicateTmdb, canReview(actor, row.UserID)
 		page.Data = append(page.Data, v)
 	}
@@ -171,6 +178,11 @@ func (s *Service) Detail(ctx context.Context, actor *models.User, id string) (*V
 	}
 	v := viewOf(&r.ResourceSubmission)
 	v.Username, v.CanReview, v.DuplicateTmdb = r.Username, true, r.DuplicateTmdb
+	cfg, err := s.settings(ctx)
+	if err != nil {
+		return nil, ErrUnavailable
+	}
+	v.BonusLimit = &cfg.BonusLimit
 	v.ShareURL, v.Password = "https://115.com/s/"+share.Code, share.Password
 	v.Items, v.AttemptID, v.TransferError = r.Items, r.AttemptID, r.TransferError
 	v.SelectedIDs, v.ReceivedIDs, v.FailedIDs = r.SelectedIDs, r.ReceivedIDs, r.FailedIDs

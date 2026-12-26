@@ -99,14 +99,14 @@ export const routes: RouteRecordRaw[] = [
           path: 'resource-submissions',
           name: 'console-resource-submissions',
           meta: { role: 'user' },
-          component: () => import('../views/submissions/ResourceSubmissionsView.vue'),
+          component: () => import('../views/submissions/SubmissionCenterView.vue'),
         },
         {
           path: 'submission-review',
           name: 'console-submission-review',
           meta: { ...adminRouteMeta, permission: 'submission.review' },
           props: { review: true },
-          component: () => import('../views/submissions/ResourceSubmissionsView.vue'),
+          component: () => import('../views/submissions/SubmissionCenterView.vue'),
         },
         {
           path: 'renewal',

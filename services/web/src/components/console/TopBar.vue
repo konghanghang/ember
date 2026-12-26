@@ -40,7 +40,7 @@ const routeMeta: Record<string, { title: string }> = {
   'console-rankings': { title: '播放排行榜' },
   'console-my-playback': { title: '播放记录' },
   'console-tv-calendar': { title: '追剧日历' },
-  'console-resource-submissions': { title: '资源投稿' },
+  'console-resource-submissions': { title: '积分中心' },
   'console-submission-review': { title: '投稿管理' },
   'console-renewal': { title: '续费中心' },
   'console-operation-logs': { title: '操作审计' },

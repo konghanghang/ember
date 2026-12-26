@@ -14,6 +14,7 @@ import SubmitResourceDialog from './SubmitResourceDialog.vue'
 import ReviewSubmissionDialog from './ReviewSubmissionDialog.vue'
 
 const props = defineProps<{ review?: boolean }>()
+const emit = defineEmits<{ points: [row: Submission] }>()
 const auth = useAuthStore()
 const allowed = computed(() => props.review ? auth.can('submission.review') : auth.isUser)
 const mediaTypes = { movie: '电影', tv: '剧集', other: '其他' }
@@ -122,7 +123,7 @@ function reviewed() {
 
 <template>
   <div v-if="allowed" class="space-y-6">
-    <EmberPageHeaderCard :title="review ? '投稿管理' : '资源投稿'">
+    <EmberPageHeaderCard hide-title :title="review ? '投稿管理' : '资源投稿'">
       <template #titleSuffix>
         <span class="rounded-full bg-gray-100 px-2 py-1 text-xs font-normal text-gray-500">{{ total }} 条</span>
       </template>
@@ -167,16 +168,22 @@ function reviewed() {
             {{ review ? statuses[row.status] : memberLabels[row.status] ?? statuses[row.status] }}
           </span>
           <p v-if="row.status === 'rejected'" class="break-words text-xs text-gray-500">{{ row.reviewNote }}</p>
-          <p v-else-if="row.status !== 'approved'" class="text-xs text-gray-500">审核通过后获得 {{ row.basePoints }} 积分</p>
+          <div v-else-if="row.status === 'approved'" class="text-xs text-gray-600">
+            <p>获得 {{ row.awardedPoints }} 积分</p>
+            <p v-if="row.bonusPoints">其中额外奖励 {{ row.bonusPoints }}</p>
+          </div>
+          <p v-else class="text-xs text-gray-500">审核通过后获得 {{ row.basePoints }} 积分</p>
         </template>
       </el-table-column>
       <el-table-column label="投稿时间" min-width="150">
         <template #default="{ row }">{{ formatDateTimeInTimezone(row.createdAt, businessTimezone) }}</template>
       </el-table-column>
-      <el-table-column v-if="review" label="操作" width="105" fixed="right">
+      <el-table-column v-if="review" label="操作" width="150" fixed="right">
         <template #default="{ row }">
           <button v-if="mayReview(row)" type="button" class="cursor-pointer py-1 text-sm font-medium text-ember"
             :disabled="!!opening || loading" @click="openReview(row)">{{ opening === row.id ? '读取中' : '查看详情' }}</button>
+          <button v-if="mayReview(row)" class="ml-3 cursor-pointer py-1 text-sm font-medium text-ember" type="button"
+            @click="emit('points', row)">积分</button>
           <span v-else class="text-gray-400">{{ row.userId === auth.currentUserId ? '本人投稿' : '—' }}</span>
         </template>
       </el-table-column>

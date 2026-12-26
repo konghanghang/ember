@@ -127,6 +127,7 @@ Bot 启动期配置来自环境变量；运行期设置优先从 Go API Internal
 
 - 私聊命令菜单由 Bot 启动时主动同步
 - 绑定会员可在私聊主菜单打开「资源投稿」或「我的投稿」，也可直接发送或转发含 115 分享的文本或媒体说明。确认前只在进程内保留本人最近一份草稿，有效期 5 分钟，Bot 重启后需重新发送。点击「补充信息」后回复指定提示可补充名称、类型、TMDB ID、备注或提取码。
+- 私聊「我的积分」按当前绑定查询本人余额和流水，时间使用 API 返回的业务时区。「我的投稿」按实际到账总分展示已通过记录，仅在额外奖励大于 0 时说明其中的额外分。
 - 投稿只在点击确认时提交。Web 与 Bot 共用每日额度，后台按当前绑定和基础分复核。提交超时后先查询「我的投稿」。待输入求片驳回原因、重提备注或访问限制原因时，请先完成原操作或等待过期，避免误消费分享。群聊不接收投稿。
 - 群聊默认不展示命令菜单；配置的目标群仅对群管理员展示 `/ban`、`/unban`
 - `/refresh_menu` 用于管理员强制刷新当前群菜单状态
@@ -139,6 +140,7 @@ Bot 启动期配置来自环境变量；运行期设置优先从 Go API Internal
 拒绝审批使用 `reject-request/peek` 和 `reject-request/complete`，部署时先升级 API、再升级 Bot。新 Bot 不调用破坏性 `pop`；旧入口保留到所有旧 Bot 退出且无需回滚后清理。完整重试和有效期合同见 [Bot 架构参考](../../docs/reference/bot-architecture-reference.md)。
 
 - `GET /api/v1/internal/telegram/resource-submissions`（按真实发送者的 Telegram ID 查询本人记录、额度和基础分）
+- `GET /api/v1/internal/telegram/points`（当前会员的可用余额及分页积分流水）
 - `POST /api/v1/internal/telegram/resource-submissions`（提交本人确认的草稿，分享凭据不写日志，Bot 不接触 115 源账号凭据）
 - `POST /api/v1/internal/telegram/bind`
 - `POST /api/v1/internal/telegram/info`

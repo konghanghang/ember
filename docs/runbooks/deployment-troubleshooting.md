@@ -280,7 +280,8 @@ docker compose logs ember-api ember-bot | grep -F 'traceId=<id>'
 
 - [ ] **部署与权限**　核对[数据库迁移](../../infrastructure/database/20261226_05_resource_submissions.sql)和[接收目录](../reference/configuration-reference.md#28-资源投稿)。验证 Web 与 Bot 共用本人记录和额度、运营不能自审、共享 Key 不能修改投稿设置或调用管理接口。完整清单见[投稿计划](../plan/media-subscription/resource-submission-and-hidden-library-points.md#手工验证)。
 - [ ] **结果不明**　按 `submissionId` 和 `attemptId` 对照 `[Submission]` 日志及转存尝试。若 `transferring` 超过两分钟，检查 `CRON_ENABLED` 和每分钟恢复任务。管理端加载列表、详情或发起转存也会按需恢复，不依赖定时任务开启。不要按接收目录已空判断失败，整理工具可能已移走文件。
-- [ ] **核对与重试**　多项接收即使整体返回成功也需核对。取得接收回执或可匹配的整理记录后，逐项标明本次尝试中已接收及明确失败的文件，证据不完整时保留待核对。仅可按明确失败项的完整集合重试。`awaiting_import` 仍需独立确认实际入库，第一阶段不发分。
+- [ ] **核对与重试**　多项接收即使整体返回成功也需核对。取得接收回执或可匹配的整理记录后，逐项标明本次尝试中已接收及明确失败的文件，证据不完整时保留待核对。仅可按明确失败项的完整集合重试。`awaiting_import` 仍需独立核实实际入库才能确认发分。
+- [ ] **入库与积分**　核对[积分迁移](../../infrastructure/database/20261226_06_resource_points.sql)和额外奖励上限。对照投稿受理时的基础分、到账总分、Web 与 Bot 余额、流水及审计。确认同一投稿只发一次，零奖励不显示额外奖励。核对运营不能调账，超级管理员复用同一调账请求时只记一次。
 
 ### 115 私家车位
 

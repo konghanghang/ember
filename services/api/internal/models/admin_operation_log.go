@@ -13,6 +13,7 @@ type AdminOperationLog struct {
 	TargetType   string                  `json:"targetType" gorm:"column:target_type"`
 	TargetID     string                  `json:"targetId" gorm:"column:target_id"`
 	TargetName   string                  `json:"targetName" gorm:"column:target_name"`
+	PointDetails *PointDetails           `json:"pointDetails,omitempty" gorm:"column:point_details;serializer:json;type:jsonb"`
 	IssueDetails *RedemptionIssueDetails `json:"issueDetails,omitempty" gorm:"column:issue_details;serializer:json;type:jsonb"`
 	BeforeData   map[string]bool         `json:"beforeData" gorm:"column:before_data;serializer:json;type:jsonb"`
 	AfterData    map[string]bool         `json:"afterData" gorm:"column:after_data;serializer:json;type:jsonb"`
@@ -34,4 +35,14 @@ type RedemptionIssueDetails struct {
 	MaxUses               int        `json:"maxUses"`
 	ExpiresAt             *time.Time `json:"expiresAt,omitempty"`
 	CodeIDs               []string   `json:"codeIds,omitempty"`
+}
+
+// PointDetails 关联事务流水，包含未追加奖励时的零值。
+type PointDetails struct {
+	UserID       string `json:"userId"`
+	LedgerID     string `json:"ledgerId"`
+	Delta        int64  `json:"delta"`
+	BalanceAfter int64  `json:"balanceAfter"`
+	BasePoints   int    `json:"basePoints"`
+	BonusPoints  int    `json:"bonusPoints"`
 }

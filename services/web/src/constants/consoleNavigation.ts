@@ -3,6 +3,7 @@ import {
   Calendar,
   Files,
   Upload,
+  Coin,
   Clock,
   CollectionTag,
   CreditCard,
@@ -93,7 +94,7 @@ export const consoleNavSections: ConsoleNavSection[] = [
       },
       {
         items: [
-          { title: '资源投稿', path: '/console/resource-submissions', icon: Upload, exactRole: 'user' },
+          { title: '积分中心', path: '/console/resource-submissions', icon: Coin, exactRole: 'user' },
           { title: '续费中心', path: '/console/renewal', icon: ShoppingCart, exactRole: 'user' },
         ],
       },
@@ -136,6 +137,9 @@ export const consoleNavSections: ConsoleNavSection[] = [
 ]
 
 export const consoleShortcuts: ConsoleShortcut[] = [
+  { title: '资源投稿', parent: '积分中心', to: '/console/resource-submissions?tab=submissions', icon: Upload, section: 'personal' },
+  { title: '积分明细', parent: '积分中心', to: '/console/resource-submissions?tab=points', icon: Coin, section: 'personal' },
+  { title: '积分管理', permission: 'submission.review', parent: '投稿管理', to: '/console/submission-review?tab=points', icon: Coin, section: 'admin' },
   { title: '付费方案', permission: 'billing.plan.read', parent: '计费中心', to: '/console/billing?tab=plans', icon: Goods, section: 'admin' },
   { title: '支付记录', parent: '计费中心', to: '/console/billing?tab=payments', icon: CreditCard, section: 'admin' },
   { title: '兑换码', permission: 'billing.code.read', parent: '计费中心', to: '/console/billing?tab=codes', icon: Ticket, section: 'admin' },
@@ -180,7 +184,9 @@ export function visibleNavSections(viewer: NavViewer): ConsoleNavSection[] {
 
 /** 按身份过滤后的快速跳转附加条目 */
 export function visibleShortcuts(viewer: NavViewer): ConsoleShortcut[] {
-  return consoleShortcuts.filter((shortcut) => shortcut.section !== 'admin' || canManage(viewer, shortcut.permission))
+  return consoleShortcuts.filter((shortcut) => shortcut.section === 'personal'
+    ? viewer.role === 'user'
+    : canManage(viewer, shortcut.permission))
 }
 
 /** 路径是否落在导航条目下（自身或子路径） */

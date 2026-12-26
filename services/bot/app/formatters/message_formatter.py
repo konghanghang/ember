@@ -345,6 +345,25 @@ def _format_expiry(value: str | None, *, date_only: bool = False, business_timez
     return escape(local_value.strftime(pattern))
 
 
+def format_points_bonus(bonus: int | None) -> str:
+    """到账总分已含额外奖励，仅在实际发放时说明组成。"""
+    return f"（其中额外奖励 {bonus} 积分）" if bonus and bonus > 0 else ""
+
+
+def format_user_points(page: dict) -> str:
+    """私聊流水按业务时区展示，避免透传管理备注、内部 ID 或操作员身份。"""
+    reasons = {"submission_approved": "投稿奖励", "admin_adjust": "人工调整", "hidden_library_redeem": "隐藏库兑换"}
+    lines = ["💰 我的积分", f"当前积分：{page['balance']}"]
+    if not page["data"]:
+        lines.append("暂无积分记录。")
+    for item in page["data"]:
+        reason = reasons.get(item["reasonType"], "积分变动")
+        when = _format_expiry(item["createdAt"], business_timezone=page["businessTimezone"])
+        bonus = format_points_bonus(item.get("bonusPoints")) if item["reasonType"] == "submission_approved" else ""
+        lines.append(f"\n{when}\n{reason} {item['delta']:+d}{bonus} · 余额 {item['balanceAfter']}")
+    return "\n".join(lines)
+
+
 def format_payment_message(data: dict) -> str:
     """按订单快照展示各项权益，组合或永久套餐不使用单一天数摘要。"""
     user_name = escape(str(data.get("userName", "") or "-"))
@@ -1018,6 +1037,7 @@ def make_main_menu_keyboard(mini_app_url: str = "") -> InlineKeyboardMarkup:
             InlineKeyboardButton("📦 资源投稿", callback_data="submit:new"),
             InlineKeyboardButton("📝 我的投稿", callback_data="submit:list:1"),
         ],
+        [InlineKeyboardButton("💰 我的积分", callback_data="submit:points:1")],
         [
             InlineKeyboardButton("🎬 媒体库统计", callback_data="menu:count"),
             InlineKeyboardButton("❓ 使用帮助", callback_data="menu:help"),

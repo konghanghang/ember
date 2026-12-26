@@ -11,7 +11,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
 from app.clients import api_client
-from app.formatters.message_formatter import make_menu_back_keyboard
+from app.formatters.message_formatter import format_points_bonus, format_user_points, make_menu_back_keyboard
 from app.handlers.admin_ops_handler import has_access_prompt
 from app.handlers.self_service_handler import has_pending_resubmit
 
@@ -199,18 +199,38 @@ async def _show_history(query, page: int) -> None:
         lines.append(f"\n{_display(item.get('title'), '资源')} · {_STATUS.get(status, '审核中')}")
         if status == "rejected":
             lines.append(_display(item.get("reviewNote"), "未通过审核"))
-        elif status != "approved":
+        elif status == "approved":
+            if (awarded := item.get("awardedPoints")) is not None:
+                lines.append(f"获得 {awarded} 积分{format_points_bonus(item.get('bonusPoints'))}")
+        else:
             lines.append(f"审核通过后获得 {item['basePoints']} 积分")
     if not payload["data"]:
         lines.append("暂无投稿记录。")
+    await query.edit_message_text("\n".join(lines), reply_markup=_paging("list", page, payload["totalPages"]))
+
+
+def _paging(action: str, page: int, total_pages: int) -> InlineKeyboardMarkup:
+    """投稿和积分翻页只传页码，账号始终按点击者重新查询。"""
     nav = []
     if page > 1:
-        nav.append(InlineKeyboardButton("上一页", callback_data=f"submit:list:{page - 1}"))
-    if page < payload["totalPages"]:
-        nav.append(InlineKeyboardButton("下一页", callback_data=f"submit:list:{page + 1}"))
+        nav.append(InlineKeyboardButton("上一页", callback_data=f"submit:{action}:{page - 1}"))
+    if page < total_pages:
+        nav.append(InlineKeyboardButton("下一页", callback_data=f"submit:{action}:{page + 1}"))
     rows = [nav] if nav else []
     rows.append([InlineKeyboardButton("↩ 返回主菜单", callback_data="menu:home")])
-    await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(rows))
+    return InlineKeyboardMarkup(rows)
+
+
+async def _show_points(query, page: int) -> None:
+    """仅在用户请求时加载该页积分，不复用上次绑定的余额。"""
+    payload = await api_client.get_user_points(query.from_user.id, page)
+    if not payload or "error" in payload:
+        text = _display((payload or {}).get("error"), "积分服务暂时不可用，请稍后重试。")
+        await query.edit_message_text(text, reply_markup=make_menu_back_keyboard())
+        return
+    await query.edit_message_text(
+        format_user_points(payload), reply_markup=_paging("points", page, payload["totalPages"])
+    )
 
 
 async def handle_submission_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -224,9 +244,10 @@ async def handle_submission_callback(update: Update, context: ContextTypes.DEFAU
         await query.answer("请在私聊中使用此功能", show_alert=True)
         return
     action, _, token = query.data.removeprefix("submit:").partition(":")
-    if action == "list" and re.fullmatch("[1-9][0-9]{0,5}", token):
+    if action in ("list", "points") and re.fullmatch("[1-9][0-9]{0,5}", token):
         await query.answer()
-        await _show_history(query, int(token))
+        show = _show_points if action == "points" else _show_history
+        await show(query, int(token))
         return
     if action == "new":
         await query.answer()

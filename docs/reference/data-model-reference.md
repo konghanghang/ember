@@ -55,8 +55,9 @@
 - `action` 记录动作，`target_type / target_id / target_name` 标识目标。`before_data / after_data` 保存脱敏的 JSONB 变更摘要，可为空。
 - [`issue_details`](../../infrastructure/database/20261226_04_redemption_issue_audit.sql) 为可空 JSONB，保存发码参数和整批内部 ID。禁止写入兑换码明文与备注，历史记录无需回填。字段见[权限与审计规范](role-permissions-and-audit.md)。
 - `reason / error_message / trace_id` 用于追溯。`result` 为 `success / failed / denied / accepted`，受理异步任务后仍需另查执行结果。
+- [`point_details`](../../infrastructure/database/20261226_06_resource_points.sql) 保存投稿发分或人工调账的积分变动快照，账务明细见[积分余额与流水](#224-积分余额与流水)。
 
-记录管理写操作与越权拒绝，正常查询、个人自助和定时任务不记入此表。运营任免及兑换码签发与成功审计在同一事务提交，其他操作写审计失败时记录错误日志。详见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。
+记录管理写操作与越权拒绝，正常查询、个人自助和定时任务不记入此表。运营任免、兑换码签发、投稿发分和人工调账与成功审计在同一事务提交，其他操作写审计失败时记录错误日志。详见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。
 
 ### 2.2 RedemptionCode
 
@@ -738,7 +739,15 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 
 - `resource_submissions` 保存会员、来源（`web` 或 `telegram`）、媒体信息、受理时的 `base_points` 及顶层 `items` 快照。`share_ciphertext` 加密保存分享凭据，`share_id_hash` 对所有非驳回记录唯一，跨渠道查重。`(media_type, tmdb_id)` 是普通索引。`base_points` 不代表已入账积分。
 - `resource_transfer_attempts` 按 `submission_id` 关联每次发起人、源账号、目录、选择范围、结果与核对依据。投稿以 `attempt_id` 指向当前尝试，`selected_ids`、`received_ids`、`failed_ids` 记录本次投稿的选择及处理范围。旧尝试不得覆盖当前结论。
-- `pending` 可转存或驳回。`transferring` 结束后进入 `awaiting_import`、`transfer_failed` 或 `needs_review`。待核对时不能直接重发。已接收条目不参加重试。第一阶段不写 `approved` 或积分流水。
+- `pending` 可转存或驳回。`transferring` 结束后进入 `awaiting_import`、`transfer_failed` 或 `needs_review`。待核对时不能直接重发。已接收条目不参加重试。审核人确认实际入库后才能把 `awaiting_import` 更新为 `approved`，写入 `reviewed_at`、`bonus_points` 和含基础分的 `awarded_points`。
+
+### 2.24 积分余额与流水
+
+[积分迁移](../../infrastructure/database/20261226_06_resource_points.sql)扩展投稿和管理审计，新增[余额与流水模型](../../services/api/internal/models/resource_points.go)。已有投稿不补发积分。
+
+- `user_point_balances` 以 `user_id` 为主键。`balance` 不得为负，用户删除时级联删除余额。
+- `point_ledger` 保存非零变动 `delta`、变动后余额 `balance_after`、`reason_type` 和 `ref_id`。`submission_approved` 为单次投稿发分，`admin_adjust` 为人工调账。基础分及额外奖励记在同一笔流水中，`hidden_library_redeem` 为后续兑换预留。
+- `idempotency_key` 唯一，结合 `request_hash` 识别重复交易。流水不写分享凭据或自由文本，用户删除时通过 `ON DELETE SET NULL` 解除用户关联，保留交易记录。
 
 ## 分组权益改版（2026-10-04）
 

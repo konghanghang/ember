@@ -117,6 +117,8 @@ func VerifySchema() error {
 		{"playback_ranking_batches", &models.PlaybackRankingBatch{}},
 		{"media_quality_caches", &models.MediaQualityCache{}},
 		{"p115_accounts", &models.P115Account{}},
+		{"user_point_balances", &models.UserPointBalance{}},
+		{"point_ledger", &models.PointLedger{}},
 		{"resource_submissions", &models.ResourceSubmission{}},
 		{"resource_transfer_attempts", &models.ResourceTransferAttempt{}},
 		{"p115_seat_hosts", &models.P115SeatHost{}},
@@ -217,6 +219,13 @@ type schemaFingerprintIndex struct {
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
 	{"plan_groups", "p115_seat_host_enabled", "20261226_03_plan_group_p115_seat_host"},
+	{"resource_submissions", "bonus_points", "20261226_06_resource_points"},
+	{"resource_submissions", "awarded_points", "20261226_06_resource_points"},
+	{"resource_submissions", "reviewed_at", "20261226_06_resource_points"},
+	{"admin_operation_logs", "point_details", "20261226_06_resource_points"},
+	{"user_point_balances", "balance", "20261226_06_resource_points"},
+	{"point_ledger", "delta", "20261226_06_resource_points"},
+	{"point_ledger", "request_hash", "20261226_06_resource_points"},
 	{"resource_submissions", "share_ciphertext", "20261226_05_resource_submissions"},
 	{"resource_submissions", "share_id_hash", "20261226_05_resource_submissions"},
 	{"resource_submissions", "items", "20261226_05_resource_submissions"},
@@ -303,6 +312,8 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"CREATE [UNIQUE] INDEX"
 // 的代表性索引追加到这里；尤其是带业务约束（partial unique / 复合唯一）的索引必须列入。
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
+	{"point_ledger", "uq_point_ledger_request", "20261226_06_resource_points"},
+	{"point_ledger", "idx_point_ledger_user", "20261226_06_resource_points"},
 	{"resource_submissions", "uq_submission_active_share", "20261226_05_resource_submissions"},
 	{"resource_submissions", "idx_submission_owner", "20261226_05_resource_submissions"},
 	{"resource_submissions", "idx_submission_queue", "20261226_05_resource_submissions"},

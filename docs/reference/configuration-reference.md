@@ -178,13 +178,14 @@ Go 统一入口仍会在日志初始化前加载 `EMBER_DOTENV` 指定文件；�
 
 ### 2.8 资源投稿
 
-Web「系统设置 → 资源投稿」对应 API 的 `business` 组，使用数据库配置，只有超级管理员本人 JWT 可读写。共享 Admin API Key 获取的配置列表不含这些键，更新也会被拒绝。`GET /api/v1/internal/settings/:key` 不允许读取这四项，Bot 通过本人投稿接口获取所需信息。
+Web「系统设置 → 资源投稿」对应 API 的 `business` 组，使用数据库配置，只有超级管理员本人 JWT 可读写。共享 Admin API Key 获取的配置列表不含这些键，更新也会被拒绝。`GET /api/v1/internal/settings/:key` 不允许读取这五项，Bot 通过本人投稿接口获取所需信息。
 
 | 键 | 默认值 | 作用 |
 | --- | --- | --- |
 | `RESOURCE_SUBMISSION_ENABLED` | `true` | 控制 Web 与 Bot 新投稿，关闭后仍可查询及处理已受理记录 |
 | `RESOURCE_SUBMISSION_DAILY_LIMIT` | `5` | 每个会员按 `CRON_TIMEZONE` 自然日共用 1–50 次额度 |
 | `RESOURCE_SUBMISSION_DEFAULT_POINTS` | `10` | 受理时保存的基础分，范围 1–10000。调整只影响新投稿 |
+| `RESOURCE_SUBMISSION_BONUS_LIMIT` | `100` | 审核人确认入库时单条投稿可追加的积分上限，范围 0–10000。设为 0 只发基础分，不影响已入账流水 |
 | `RESOURCE_SUBMISSION_RECEIVE_DIR` | `/最近接收` | 源账号已有的非根绝对路径，须与整理工具监听目录一致，不能包含路径穿越 |
 
 投稿凭据使用 `CONFIG_ENCRYPTION_KEY` 派生密钥加密。接收使用已有源账号凭证和 `P115_PROXY_URL`。无法确认目标时停止，不创建目录、不回退到根目录。详见[分享接收合同](./p115-share-receive-contract.md)。

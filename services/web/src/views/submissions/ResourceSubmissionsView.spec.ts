@@ -39,7 +39,7 @@ function render(review = false, row = item) {
       directives: { loading: () => {} },
       stubs: {
         'el-table-column': column, 'el-table': { template: '<div><slot /></div>' }, 'el-pagination': true,
-        'el-tag': { template: '<span><slot /></span>' }, 'el-input': { ...input, template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' }, 'el-select': input, 'el-option': true,
+        'el-input-number': { props: ['modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', Number($event.target.value))" />' }, 'el-tag': { template: '<span><slot /></span>' }, 'el-input': { ...input, template: '<textarea :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' }, 'el-select': input, 'el-option': true,
         'el-icon': true, 'el-form': { template: '<form><slot /></form>' },
         'el-form-item': { template: '<div><slot /></div>' }, EmberSearchInput: input, EmberSelectField: input,
         EmberFormDialog: { template: '<section><slot /><slot name="footer" /></section>' },
@@ -210,6 +210,43 @@ describe('资源投稿', () => {
     ]])
     expect(wrapper.find('[data-test="reason"]').exists()).toBe(false)
     expect(api).toHaveBeenLastCalledWith(expect.objectContaining({ method: 'get', url: admin }))
+  })
+
+  it('确认实际入库后按快照和奖励发分，不上传基础分或总额', async () => {
+    await render(true)
+    api.mockResolvedValueOnce({ ...detail, status: 'awaiting_import', attemptId: 'done', bonusLimit: 20 })
+    await click('查看详情')
+    expect(wrapper.text()).toContain('基础积分 10')
+    const bonus = wrapper.get('[data-test="bonus"]')
+    await bonus.setValue('21')
+    expect(wrapper.get<HTMLButtonElement>('[data-test="approve"]').element.disabled).toBe(true)
+    await bonus.setValue('20')
+    expect(wrapper.text()).toContain('合计发放 30 积分')
+    await wrapper.get('[data-test="review-note"]').setValue(' 完整收录 ')
+    api.mockResolvedValueOnce({ id: item.id, status: 'approved', awardedPoints: 30 })
+    await click('确认入库并发分')
+    expect(api).toHaveBeenCalledWith({
+      method: 'post', url: admin + '/r%2F1/approve',
+      data: { expectedStatus: 'awaiting_import', expectedAttemptId: 'done', bonusPoints: 20, reviewNote: '完整收录' },
+    })
+    expect(ElMessage.success).toHaveBeenCalledWith('入库已确认，已发放 30 积分')
+  })
+
+  it('额外奖励上限为零仍可发放基础分', async () => {
+    await render(true)
+    api.mockResolvedValueOnce({ ...detail, status: 'awaiting_import', attemptId: 'done', bonusLimit: 0 })
+    await click('查看详情')
+    api.mockResolvedValueOnce({ id: item.id, status: 'approved', awardedPoints: 10 })
+    await click('确认入库并发分')
+    expect(api).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ bonusPoints: 0 }),
+    }))
+  })
+
+  it.each([[10, 0], [30, 20]])('已通过记录显示到账总额 %i，零奖励不展示', async (awardedPoints, bonusPoints) => {
+    await render(false, { ...item, status: 'approved', awardedPoints, bonusPoints })
+    expect(wrapper.text()).toContain(`获得 ${awardedPoints} 积分`)
+    expect(wrapper.text().includes('额外奖励')).toBe(bonusPoints > 0)
   })
 
   it('驳回必填原因，提交附带当前状态及尝试标识', async () => {

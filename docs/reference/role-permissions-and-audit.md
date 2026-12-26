@@ -6,9 +6,9 @@
 
 | 身份 | Web 个人入口 | Web 管理入口 |
 | --- | --- | --- |
-| 普通会员 `role=user` | 概览、账号中心、我的画像、订阅管理、资源投稿、追剧日历、播放排行榜、播放记录、续费中心 | 无 |
+| 普通会员 `role=user` | 概览、账号中心、我的画像、订阅管理、积分中心、追剧日历、播放排行榜、播放记录、续费中心 | 无 |
 | 运营管理员 `role=user` 且 `isOperator=true` | 与普通会员相同，个人求片仍消耗本人额度，续费中心仍可查询本人支付、兑换记录 | 仅下表所列管理动作 |
-| 超级管理员 `role=admin` | 共用个人入口，续费中心与个人投稿只向会员展示 | 可使用全部管理模块，仍须满足具体业务条件 |
+| 超级管理员 `role=admin` | 共用个人入口，续费中心与积分中心只向会员展示 | 可使用全部管理模块，仍须满足具体业务条件 |
 
 套餐、分组、有效期和观影权益不授予管理权限。超级管理员本人登录后在用户中心任免运营，调用 `PUT /api/v1/admin/users/:id/operator` 指定布尔值 `isOperator`，目标须是会员。任免不改套餐、额度和有效期。
 
@@ -31,6 +31,8 @@
 | 计费中心 · 兑换记录 | `billing.redemption.lookup` | `GET /redemptions` | 无筛选时分页查看全部记录，支持用户名模糊查询、兑换码精确查询，显示明文码 |
 | 投稿管理 | `submission.review` | `GET /resource-submissions`、`GET /resource-submissions/:id` | 仅本人 JWT。列表不含分享凭据，运营不可读取自己的审核详情 |
 | 投稿管理 | `submission.review` | `POST /resource-submissions/:id/transfer`、`POST /resource-submissions/:id/reconcile`、`POST /resource-submissions/:id/reject` | 仅他人投稿，可勾选顶层条目、重试明确失败项、核对接收结果及驳回 |
+| 投稿管理 · 入库确认 | `submission.review` | `POST /resource-submissions/:id/approve` | 确认他人投稿已入库，按快照发放基础分，可在限额内追加奖励 |
+| 投稿管理 · 积分管理 | `submission.review` | `GET /users/:id/points` | 只读其他会员的余额和流水，查本人走个人入口 |
 | 订阅管理 | `subscription.read` | `GET /subscriptions` | 查看全部订阅 |
 | 订阅管理 | `subscription.approve` | `PUT /subscriptions/:id/approve`、`PUT /subscriptions/:id/reject` | 审批他人求片 |
 | 订阅管理 | `subscription.dispatch` | `PUT /subscriptions/:id/redispatch`、`POST /subscriptions/:id/manual-search`、`POST /subscriptions/:id/manual-dispatch` | 重试、搜索与手动下发，服务端按当前搜索结果核验候选 ID |
@@ -60,12 +62,12 @@
 **Admin API Key** 用于管理接口，不能代替个人登录或 Internal API 服务认证。`AdminOnly` 接受超级管理员 JWT 和全局 Admin API Key，后者仍可查询管理端支付记录、处理订单和管理兑换码。需要本人登录时额外校验 `AdminSessionOnly` 或处理器内等价检查。
 
 - 任免运营、查看操作审计、管理 API Key、115 账号、播放转存任务和关闭整队仅允许超级管理员本人登录。创建或修改套餐分组时，只要指定 `p115SeatHostEnabled`，也须超级管理员本人登录。
-- 投稿管理拒绝共享 Key。资源投稿配置仅超级管理员本人可见、可写。运营不能选择接收账号、修改目录或浏览源盘。
+- 投稿审核、积分查询及调账拒绝共享 Key。`POST /api/v1/admin/users/:id/points/adjust` 只允许超级管理员本人操作。运营不能调账或覆盖投稿基础分。资源投稿配置仅超级管理员本人可见、可写。运营不能选择接收账号、修改目录或浏览源盘。
 - 车位查询和单人退车同时要求 JWT 和对应权限点，允许运营本人登录，排除 API Key。`AdminSessionOnly` 单独使用只检查凭证类型。
 
 **Telegram** 通过 [Internal API](./bot-architecture-reference.md#运营授权与审计) 按实际发送者校验。服务认证、Telegram 群管理员、Bot 全局管理员、独立审批人和 Ember 运营分别判定。
 
-- 私聊投稿按发送人当前绑定处理，与 Web 共用本人额度。运营的投稿审核权限仅适用于 Web 管理接口。
+- 私聊投稿及积分查询按发送人当前绑定处理，与 Web 共用本人投稿额度、余额与积分流水。运营的投稿审核权限仅适用于 Web 管理接口。
 - 已绑定且账号启用、无需强制改密的运营可在 Bot 查询脱敏用户信息、填写原因后调整 Emby 访问、审批订阅及执行授权群管动作。关键词在 Web 维护。旧按钮和多步回复在执行时重验，群管检查关联目标。
 - 审批名单为空时回退至配置管理员，再合并合格运营。撤销运营不撤销独立审批资格。审批人兼任运营时仍不能自审。
 - Bot 的系统状态、会话、用户延期、密码重置、快捷发码及设备注销等管理操作由 [Internal Admin](../../services/api/internal/handlers/internal_admin.go) 核验 `TELEGRAM_ADMIN_CHAT_ID`。仅有 Web 运营发码权限不能通过 Bot 发码。
@@ -76,8 +78,9 @@
 
 - [审计中间件](../../services/api/internal/middleware/operation_audit.go)覆盖管理写入与已认证的越权拒绝，来源区分 `web`、`api_key`、`bot`。日常查询、查看或复制兑换码、个人自助和自动任务不记管理写审计。前端仅隐藏入口并未请求 API 时也不会产生服务端拒绝记录。
 - [审计结果](../../services/api/internal/services/audit/service.go)区分 `success`、`accepted`、`failed`、`denied`。受理后仍需核对执行结果。审批与 MoviePilot 下发、本地访问状态与 Emby 策略同步分别看，必要时用 `traceId` 关联排障日志。
-- 任免运营、管理端单张和批量发码、获授权的 Bot 发码，成功记录与业务写入同事务。审计写入失败时相应业务回滚。其他已执行的外部动作遇到审计写入失败，只记录排障日志，不自动重放。
+- 任免运营、管理端单张和批量发码、获授权的 Bot 发码、投稿入库发分及人工调账，成功记录与业务写入同事务。审计写入失败时相应业务回滚。其他已执行的外部动作遇到审计写入失败，只记录排障日志，不自动重放。
 - 转存、核对及驳回分别查 `TransferResourceSubmission`、`ReconcileResourceSubmission`、`RejectResourceSubmission`。按投稿 ID 关联转存尝试及结果，分享链接和提取码不得进入审计。核对成功不代表已入库。
+- 确认入库发分查 `ApproveResourceSubmission`，人工调账查 `AdjustUserPoints`。按 `pointDetails.ledgerId` 对照积分流水，核对目标用户、变动额、变动后余额。发分同时记录基础分与额外奖励，包含零奖励。调账原样重放复用原成功审计。
 - 发码审计的可选 `issueDetails` 包含数量 `count`、分组 `registrationPlanGroup`、权益类型 `validityType`、天数 `defaultDays`、使用次数上限 `maxUses`、兑换截止时间 `expiresAt` 和内部 ID 列表 `codeIds`。批量发码可用任一内部 ID 筛选整批记录。失败仅写可确认的参数和安全错误摘要，禁止记录明文码、备注和原始错误。
 
 | 现象 | 核对顺序 |
@@ -97,5 +100,6 @@
 | 计费权限调整 | 新增明文查码、单张和批量发码，放开全量兑换记录，移除运营管理端支付查询。发码支持按内部 ID 追溯 |
 | 播放权限调整 | 收回运营的实时会话和播放历史查询，整个播放中心仅超级管理员可进入 |
 | 投稿与转存 | 增加会员投稿、运营审核他人投稿以及本人 JWT 限制。源账号配置仍仅超级管理员本人可写 |
+| 入库与积分 | 运营可确认他人投稿入库并发分、查其他会员积分，调账仅超级管理员本人可用。Bot 仅查询本人积分 |
 
 后续变更同步维护上表及涉及的菜单、接口、目标、字段、凭证类型与审计规则。验收覆盖普通会员直调、运营允许与拒绝、撤权后旧会话和旧按钮、超级管理员与 API Key 的差异。架构背景见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。

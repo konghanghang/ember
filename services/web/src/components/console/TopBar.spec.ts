@@ -49,7 +49,7 @@ const routeTitles = [
   ['console-p115-seats', '115 车位'],
   ['console-p115-accounts', '115 账号'],
   ['console-p115', '115 网盘'],
-  ['console-resource-submissions', '资源投稿'],
+  ['console-resource-submissions', '积分中心'],
   ['console-submission-review', '投稿管理'],
   ['console-my-playback', '播放记录'],
 ] as const

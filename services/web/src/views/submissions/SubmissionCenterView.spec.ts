@@ -1,0 +1,167 @@
+import { defineComponent, h, reactive } from 'vue'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { request } from '@/api/request'
+import { getUsers } from '@/api/admin'
+import SubmissionCenterView from './SubmissionCenterView.vue'
+
+const auth = reactive({
+  currentUserId: 'me', isUser: true, isAdmin: false, token: 'op', permitted: true,
+  can(action: string) { return this.isAdmin || (this.permitted && ['user.read', 'submission.review'].includes(action)) },
+})
+const route = reactive({ query: { tab: 'points', source: 'bookmark' } })
+const replace = vi.fn(({ query }) => { route.query = query })
+vi.mock('@/store/auth', () => ({ useAuthStore: () => auth }))
+vi.mock('vue-router', () => ({ useRoute: () => route, useRouter: () => ({ replace }) }))
+vi.mock('@/api/request', () => ({ request: vi.fn() }))
+vi.mock('@/api/admin', () => ({ getUsers: vi.fn() }))
+vi.mock('element-plus', () => ({ ElMessage: { success: vi.fn(), warning: vi.fn() } }))
+
+const ledger = {
+  userId: 'me', balance: 30, businessTimezone: 'Asia/Tokyo', page: 1, totalPages: 1, total: 1, pageSize: 20,
+  data: [{ id: 'l1', delta: 30, balanceAfter: 30, reasonType: 'submission_approved', refId: 'r1', basePoints: 10, bonusPoints: 20, createdAt: '2026-12-20T01:00:00Z' }],
+}
+const api = vi.mocked(request)
+let w: VueWrapper
+
+function show(review = false) {
+  const column = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.({ row: ledger.data[0] })) } })
+  const input = { props: ['modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' }
+  w = mount(SubmissionCenterView, {
+    props: { review },
+    global: {
+      directives: { loading: () => {} },
+      stubs: {
+        'el-table-column': column, 'el-table': { template: '<div><slot /></div>' }, 'el-pagination': true,
+        'el-form-item': { template: '<div><slot /></div>' }, 'el-form': { template: '<form><slot /></form>' },
+        'el-select': { ...input, name: 'ElSelect', props: ['modelValue', 'remoteMethod'] }, 'el-option': true,
+        'el-input': input, 'el-input-number': input, 'el-icon': true,
+        EmberFormDialog: { template: '<section><slot /><slot name="footer" /></section>' },
+        EmberSegmentTabs: { template: '<button @click="$emit(\'change\', \'submissions\')">投稿记录</button>' },
+        ResourceSubmissionsView: { template: '<button @click="$emit(\'points\', {userId:\'other\', username:\'member\', canReview:true})">查积分</button>' },
+      },
+    },
+  })
+  return flushPromises()
+}
+
+async function click(label: string) {
+  const button = w.findAll('button').find(node => node.text().includes(label))
+  expect(button, label).toBeDefined()
+  await button!.trigger('click')
+  await flushPromises()
+}
+
+describe('积分账户', () => {
+  beforeEach(() => {
+    vi.resetAllMocks()
+    auth.currentUserId = 'me'
+    auth.permitted = true
+    auth.isAdmin = false
+    auth.isUser = true
+    route.query = { tab: 'points', source: 'bookmark' }
+    api.mockResolvedValue(ledger)
+  })
+  afterEach(() => w.unmount())
+
+  it('个人直达明细只请求本人积分，展示实际到账、非零奖励和业务时间', async () => {
+    await show()
+    expect(api).toHaveBeenCalledOnce()
+    expect(api).toHaveBeenCalledWith({ url: '/user/points', method: 'get', params: { page: 1, pageSize: 20 } })
+    expect(w.text()).toContain('可用积分')
+    expect(w.text()).toContain('+30')
+    expect(w.text()).toContain('其中额外奖励 20')
+    expect(w.text()).toContain('10:00')
+    expect(w.text()).not.toContain('调整积分')
+    await click('投稿记录')
+    expect(replace).toHaveBeenCalledWith({ query: { tab: 'submissions', source: 'bookmark' } })
+  })
+
+  it('运营只读投稿人的积分，撤权后立即清空', async () => {
+    route.query.tab = 'submissions'
+    api.mockResolvedValue({ ...ledger, userId: 'other' })
+    await show(true)
+    await click('查积分')
+    expect(api).toHaveBeenCalledWith(expect.objectContaining({ url: '/admin/users/other/points' }))
+    expect(w.text()).toContain('member')
+    expect(w.text()).not.toContain('调整积分')
+    auth.permitted = false
+    await flushPromises()
+    expect(w.text()).not.toContain('member')
+    expect(w.text()).not.toContain('可用积分')
+  })
+
+  it('会员搜索过滤管理员和自己，未选会员前不发管理流水请求', async () => {
+    await show(true)
+    expect(api).not.toHaveBeenCalled()
+    vi.mocked(getUsers).mockResolvedValue({
+      data: [{ id: 'me', role: 'user' }, { id: 'other', role: 'user', username: 'member' }, { id: 'admin', role: 'admin' }],
+    } as never)
+    const select = w.getComponent({ name: 'ElSelect' })
+    await select.props('remoteMethod')('mem')
+    expect(getUsers).toHaveBeenCalledWith(expect.objectContaining({ search: 'mem' }))
+    await select.vm.$emit('update:modelValue', 'me')
+    await flushPromises()
+    expect(api).not.toHaveBeenCalled()
+    api.mockResolvedValue({ ...ledger, userId: 'other' })
+    await select.vm.$emit('update:modelValue', 'other')
+    await flushPromises()
+    expect(api).toHaveBeenCalledOnce()
+  })
+
+  it('调账超时关闭后重新核对余额，重新打开只允许重放原键', async () => {
+    auth.isAdmin = true
+    auth.isUser = false
+    route.query.tab = 'submissions'
+    api.mockResolvedValue({ ...ledger, userId: 'other' })
+    await show(true)
+    await click('查积分')
+    await click('调整积分')
+    await w.get('[data-test="delta"]').setValue('-30')
+    await w.get('[data-test="reason"]').setValue('调整')
+    api.mockRejectedValueOnce(new Error('timeout'))
+    await click('确认调整')
+    api.mockResolvedValue({ ...ledger, userId: 'other', balance: 0 })
+    await click('取消')
+    expect(api).toHaveBeenLastCalledWith({ method: 'get', url: '/admin/users/other/points', params: { page: 1, pageSize: 20 } })
+    await click('核对上次调账')
+    expect(w.get<HTMLInputElement>('[data-test="delta"]').element.value).toBe('-30')
+    api.mockResolvedValueOnce({ ...ledger.data[0], delta: -30, balanceAfter: 0 })
+    await click('重试调账')
+    const writes = api.mock.calls.filter(([config]) => config.method === 'post')
+    expect(writes).toHaveLength(2)
+    expect(writes[1]).toEqual(writes[0])
+    expect(w.text()).not.toContain('核对上次调账')
+  })
+
+  it('超级管理员调账要求非零有效变动和原因，网络重试复用原键', async () => {
+    auth.isAdmin = true
+    auth.isUser = false
+    route.query.tab = 'submissions'
+    api.mockResolvedValue({ ...ledger, userId: 'other' })
+    await show(true)
+    await click('查积分')
+    await click('调整积分')
+    const submit = () => w.get<HTMLButtonElement>('[data-test="save-points"]')
+    await w.get('[data-test="delta"]').setValue('-31')
+    expect(submit().element.disabled).toBe(true)
+    await w.get('[data-test="reason"]').setValue('测试调整')
+    expect(submit().element.disabled).toBe(true)
+    await w.get('[data-test="delta"]').setValue('-3')
+    expect(submit().element.disabled).toBe(false)
+    api.mockRejectedValueOnce(new Error('timeout'))
+    await submit().trigger('click')
+    await flushPromises()
+    api.mockResolvedValueOnce({ ...ledger.data[0], delta: -3, balanceAfter: 27 })
+    await submit().trigger('click')
+    await flushPromises()
+    const writes = api.mock.calls.filter(([config]) => config.method === 'post')
+    expect(writes).toHaveLength(2)
+    expect(writes[0]).toEqual(writes[1])
+    expect(writes[0]?.[0]).toEqual({
+      method: 'post', url: '/admin/users/other/points/adjust',
+      data: { delta: -3, reason: '测试调整', idempotencyKey: expect.stringMatching(/^[a-f0-9]{32}$/) },
+    })
+    expect(w.find('[data-test="save-points"]').exists()).toBe(false)
+  })
+})

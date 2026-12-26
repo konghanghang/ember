@@ -1349,6 +1349,12 @@ func getConfigDefinitions() []ConfigDefinition {
 			Type:        ConfigValueInteger, DefaultValue: "10", Editable: true, MinValue: intPtr(1), MaxValue: intPtr(10000), Validate: validateIntRange(1, 10000),
 		},
 		{
+			Key: submissionBonusLimitKey, DisableEnvFallback: true,
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "投稿额外奖励上限",
+			Description: "确认入库时每条投稿可追加的最高积分，设为 0 时只发基础分",
+			Type:        ConfigValueInteger, DefaultValue: "100", Editable: true, MinValue: intPtr(0), MaxValue: intPtr(10000), Validate: validateIntRange(0, 10000),
+		},
+		{
 			Key: submissionDirKey, DisableEnvFallback: true,
 			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "115 投稿接收目录",
 			Description: "填写源账号下已有的绝对目录，须与整理工具监听目录一致",

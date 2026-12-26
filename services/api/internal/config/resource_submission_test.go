@@ -12,31 +12,38 @@ func TestResourceSubmissionRuntimeSettings(t *testing.T) {
 	resetSettingsCacheForTest()
 	t.Cleanup(resetSettingsCacheForTest)
 	t.Setenv("RESOURCE_SUBMISSION_ENABLED", "false")
+	t.Setenv("RESOURCE_SUBMISSION_BONUS_LIMIT", "500")
 	t.Setenv("RESOURCE_SUBMISSION_RECEIVE_DIR", "/env")
 	settings := map[string]models.Setting{}
 	loads := 0
 	svc := &ConfigService{loadSettingRecords: func(keys []string) (map[string]models.Setting, error) {
 		loads++
-		if len(keys) != 4 {
+		if len(keys) != 5 {
 			t.Fatalf("unexpected settings request %v", keys)
 		}
 		return settings, nil
 	}}
 	for range 2 {
 		got, err := svc.ResourceSubmission(t.Context())
-		if err != nil || !got.Enabled || got.DailyLimit != 5 || got.BasePoints != 10 || got.ReceiveDir != "/最近接收" {
+		if err != nil || !got.Enabled || got.DailyLimit != 5 || got.BasePoints != 10 || got.BonusLimit != 100 || got.ReceiveDir != "/最近接收" {
 			t.Fatalf("incorrect defaults: %+v err=%v", got, err)
 		}
 	}
 	if loads != 1 {
 		t.Fatalf("expected cached defaults, got %d reads", loads)
 	}
-	for k, v := range map[string]string{"RESOURCE_SUBMISSION_ENABLED": "false", "RESOURCE_SUBMISSION_DAILY_LIMIT": "21", "RESOURCE_SUBMISSION_DEFAULT_POINTS": "99", "RESOURCE_SUBMISSION_RECEIVE_DIR": "/投稿/精选"} {
+	for k, v := range map[string]string{
+		"RESOURCE_SUBMISSION_ENABLED":        "false",
+		"RESOURCE_SUBMISSION_DAILY_LIMIT":    "21",
+		"RESOURCE_SUBMISSION_DEFAULT_POINTS": "99",
+		"RESOURCE_SUBMISSION_BONUS_LIMIT":    "0",
+		"RESOURCE_SUBMISSION_RECEIVE_DIR":    "/投稿/精选",
+	} {
 		settings[k] = models.Setting{Key: k, Value: v}
 		InvalidateCachedSetting(k)
 	}
 	got, err := svc.ResourceSubmission(t.Context())
-	if err != nil || got.Enabled || got.DailyLimit != 21 || got.BasePoints != 99 || got.ReceiveDir != "/投稿/精选" {
+	if err != nil || got.Enabled || got.DailyLimit != 21 || got.BasePoints != 99 || got.BonusLimit != 0 || got.ReceiveDir != "/投稿/精选" {
 		t.Fatalf("wrong persisted values: %+v err=%v", got, err)
 	}
 	resetSettingsCacheForTest()
@@ -61,11 +68,12 @@ func TestResourceSubmissionDefinitions(t *testing.T) {
 		{"RESOURCE_SUBMISSION_ENABLED", "true", []string{"false"}, []string{"", "yes"}},
 		{"RESOURCE_SUBMISSION_DAILY_LIMIT", "5", []string{"1", "50"}, []string{"0", "51"}},
 		{"RESOURCE_SUBMISSION_DEFAULT_POINTS", "10", []string{"1", "10000"}, []string{"0", "10001"}},
+		{"RESOURCE_SUBMISSION_BONUS_LIMIT", "100", []string{"0", "10000"}, []string{"", "-1", "10001", "3.5"}},
 		{"RESOURCE_SUBMISSION_RECEIVE_DIR", "/最近接收", []string{"/投稿/待整理"}, []string{"", "/", "投稿", "/投稿/../其他", "/./接收", "/投稿//目录", "/投稿\\其他"}},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
 			d, ok := getConfigDefinitionMap()[tc.key]
-			if !ok || d.Group != ConfigGroupBusiness || d.DefaultValue != tc.initial || !d.Editable || !d.DisableEnvFallback || d.EnvKey != "" || d.Validate == nil {
+			if !ok || !IsSubmissionSetting(tc.key) || d.Group != ConfigGroupBusiness || d.DefaultValue != tc.initial || !d.Editable || !d.DisableEnvFallback || d.EnvKey != "" || d.Validate == nil {
 				t.Fatal("missing or incorrect resource submission settings")
 			}
 			for _, raw := range append(tc.valid, tc.initial) {

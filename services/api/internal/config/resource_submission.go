@@ -15,16 +15,18 @@ const (
 	submissionEnabledKey    = "RESOURCE_SUBMISSION_ENABLED"
 	submissionDailyLimitKey = "RESOURCE_SUBMISSION_DAILY_LIMIT"
 	submissionPointsKey     = "RESOURCE_SUBMISSION_DEFAULT_POINTS"
+	submissionBonusLimitKey = "RESOURCE_SUBMISSION_BONUS_LIMIT"
 	submissionDirKey        = "RESOURCE_SUBMISSION_RECEIVE_DIR"
 )
 
-var submissionKeys = []string{submissionEnabledKey, submissionDailyLimitKey, submissionPointsKey, submissionDirKey}
+var submissionKeys = []string{submissionEnabledKey, submissionDailyLimitKey, submissionPointsKey, submissionBonusLimitKey, submissionDirKey}
 
 // ResourceSubmissionSettings 由投稿服务使用，用户端只能获取额度、开关和基础分。
 type ResourceSubmissionSettings struct {
 	Enabled    bool
 	DailyLimit int
 	BasePoints int
+	BonusLimit int
 	ReceiveDir string
 }
 
@@ -66,6 +68,8 @@ func (s *ConfigService) ResourceSubmission(ctx context.Context) (ResourceSubmiss
 			cfg.DailyLimit, _ = strconv.Atoi(strings.TrimSpace(raw))
 		case submissionPointsKey:
 			cfg.BasePoints, _ = strconv.Atoi(strings.TrimSpace(raw))
+		case submissionBonusLimitKey:
+			cfg.BonusLimit, _ = strconv.Atoi(strings.TrimSpace(raw))
 		case submissionDirKey:
 			cfg.ReceiveDir = raw
 		}

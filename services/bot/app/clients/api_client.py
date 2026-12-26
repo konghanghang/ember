@@ -906,6 +906,18 @@ async def get_resource_submissions(telegram_id: int, page: int = 1) -> Optional[
     )
 
 
+async def get_user_points(telegram_id: int, page: int = 1) -> Optional[dict]:
+    """按当前 Telegram 绑定查询本人积分余额及流水。"""
+    return await _post_telegram_self_service(
+        "get_user_points",
+        "/api/v1/internal/telegram/points",
+        {},
+        "查询积分失败",
+        method="GET",
+        params={"telegramId": telegram_id, "page": page, "pageSize": 5},
+    )
+
+
 async def submit_resource(payload: dict[str, Any]) -> Optional[dict]:
     """提交本人确认的草稿，API 复核绑定和基础分，超时不重放。"""
     return await _post_telegram_self_service(

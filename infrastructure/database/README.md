@@ -25,6 +25,7 @@
 - [20261226_03_plan_group_p115_seat_host.sql](./20261226_03_plan_group_p115_seat_host.sql) 为 `plan_groups` 增加 `p115_seat_host_enabled`。新旧分组均默认关闭，重复执行保留已配置的车主资格，无需手工回填
 - [20261226_04_redemption_issue_audit.sql](./20261226_04_redemption_issue_audit.sql) 为 `admin_operation_logs` 增加可空的 `issue_details`，保存签发权益和内部 ID。可重复执行，无需回填
 - [20261226_05_resource_submissions.sql](./20261226_05_resource_submissions.sql) 新增资源投稿、转存尝试及未驳回分享唯一索引，可重复执行，无需回填
+- [20261226_06_resource_points.sql](./20261226_06_resource_points.sql) 增加投稿发分、积分余额、交易流水和审计明细。可重复执行，无需回填
 - `archive/`：仅供追溯，不参与任何运行时链路
 
 当前升级支持窗口：

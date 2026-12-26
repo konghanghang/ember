@@ -29,7 +29,7 @@ func submissionResponse(c *gin.Context, value any, err error) {
 		status = http.StatusForbidden
 	case rp.ErrRateLimit, rp.ErrQuota:
 		status = http.StatusTooManyRequests
-	case rp.ErrConflict, rp.ErrPoints, rp.ErrDuplicate:
+	case rp.ErrBalance, rp.ErrRequestConflict, rp.ErrConflict, rp.ErrPoints, rp.ErrDuplicate:
 		status = http.StatusConflict
 	case rp.ErrNotFound:
 		status = http.StatusNotFound
@@ -140,5 +140,50 @@ func (h *ResourceSubmissionHandler) RejectResourceSubmission(c *gin.Context) {
 		return
 	}
 	v, err := h.Service.Reject(c.Request.Context(), c.GetString("userID"), c.Param("id"), req.ReviewNote, req.ExpectedReview)
+	submissionResponse(c, v, err)
+}
+
+func (h *ResourceSubmissionHandler) ApproveResourceSubmission(c *gin.Context) {
+	var req rp.ApproveInput
+	if !bindSubmission(c, &req) {
+		return
+	}
+	v, err := h.Service.Approve(c.Request.Context(), c.GetString("userID"), c.Param("id"), req)
+	submissionResponse(c, v, err)
+}
+
+func (h *ResourceSubmissionHandler) points(c *gin.Context, m rp.Member, actor *models.User) {
+	var q rp.Query
+	if c.ShouldBindQuery(&q) != nil {
+		submissionResponse(c, nil, rp.ErrInvalid)
+		return
+	}
+	v, err := h.Service.Points(c.Request.Context(), q, m, actor)
+	submissionResponse(c, v, err)
+}
+
+func (h *ResourceSubmissionHandler) MyPoints(c *gin.Context) {
+	h.points(c, rp.Member{UserID: c.GetString("userID")}, nil)
+}
+
+func (h *ResourceSubmissionHandler) MemberPoints(c *gin.Context) {
+	h.points(c, rp.Member{UserID: c.Param("id")}, submissionActor(c))
+}
+
+func (h *ResourceSubmissionHandler) TelegramPoints(c *gin.Context) {
+	tid, err := strconv.ParseInt(c.Query("telegramId"), 10, 64)
+	if err != nil || tid <= 0 {
+		submissionResponse(c, nil, rp.ErrBinding)
+		return
+	}
+	h.points(c, rp.Member{TelegramID: tid}, nil)
+}
+
+func (h *ResourceSubmissionHandler) AdjustUserPoints(c *gin.Context) {
+	var req rp.Adjustment
+	if !bindSubmission(c, &req) {
+		return
+	}
+	v, err := h.Service.Adjust(c.Request.Context(), submissionActor(c), c.Param("id"), req)
 	submissionResponse(c, v, err)
 }

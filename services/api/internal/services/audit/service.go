@@ -112,6 +112,24 @@ func CommitIssue(ctx context.Context, tx *gorm.DB, ids []string) error {
 	return nil
 }
 
+// CommitPoints 让积分变动与审计共用事务，网络重试复用原审计。
+func CommitPoints(ctx context.Context, tx *gorm.DB, entry *models.PointLedger, reason string, replay bool) error {
+	e := Entry(ctx)
+	if e == nil {
+		return errors.New("缺少积分审计上下文")
+	}
+	if !replay {
+		Reason(ctx, reason)
+		e.PointDetails = &models.PointDetails{UserID: entry.UserID, LedgerID: entry.ID, Delta: entry.Delta, BalanceAfter: entry.BalanceAfter, BasePoints: entry.BasePoints, BonusPoints: entry.BonusPoints}
+		e.Result = "success"
+		if err := tx.Create(&e.AdminOperationLog).Error; err != nil {
+			return err
+		}
+	}
+	e.committed = true
+	return nil
+}
+
 // Save 不依赖客户端连接存活，避免中途断开导致已执行的操作丢失审计。
 func Save(ctx context.Context, status int) {
 	e := Entry(ctx)
@@ -150,6 +168,7 @@ func Save(ctx context.Context, status int) {
 	}
 	if status >= 400 {
 		e.AfterData = nil
+		e.PointDetails = nil
 		if e.IssueDetails != nil {
 			e.IssueDetails.CodeIDs = nil
 			e.TargetID = ""

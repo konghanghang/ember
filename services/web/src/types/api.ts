@@ -325,6 +325,9 @@ export interface Submission {
   source: 'web' | 'telegram'
   status: SubmissionStatus
   basePoints: number
+  bonusPoints?: number
+  awardedPoints?: number
+  bonusLimit?: number
   reviewNote?: string
   createdAt: string
   updatedAt: string
@@ -340,7 +343,35 @@ export interface Submission {
   transferError?: string
 }
 
-export type SubmissionActionResult = Pick<Submission, 'id' | 'status' | 'attemptId' | 'receivedIds' | 'failedIds' | 'transferError'>
+export type SubmissionActionResult = Pick<Submission, 'id' | 'status' | 'attemptId' | 'receivedIds' | 'failedIds' | 'transferError' | 'awardedPoints'>
+
+export interface PointEntry {
+  id: string
+  delta: number
+  balanceAfter: number
+  reasonType: 'submission_approved' | 'admin_adjust' | 'hidden_library_redeem'
+  refId: string
+  basePoints?: number
+  bonusPoints?: number
+  createdAt: string
+}
+
+export interface PointPage {
+  userId: string
+  balance: number
+  businessTimezone: string
+  data: PointEntry[]
+  total: number
+  page: number
+  pageSize: number
+  totalPages: number
+}
+
+export interface PointAdjustment {
+  delta: number
+  reason: string
+  idempotencyKey: string
+}
 
 export interface SubmissionPage {
   businessTimezone: string
@@ -387,6 +418,14 @@ export interface OperationLog {
   targetName: string
   beforeData?: Record<string, unknown>
   afterData?: Record<string, unknown>
+  pointDetails?: {
+    userId: string
+    delta: number
+    balanceAfter: number
+    basePoints?: number
+    bonusPoints?: number
+    ledgerId: string
+  }
   issueDetails?: {
     count: number
     registrationPlanGroup: string

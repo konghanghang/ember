@@ -164,6 +164,59 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
         await self.click(callback(confirm))
         self.submit.assert_awaited_once()
 
+    async def test_approved_shows_actual_award_and_only_positive_bonus(self):
+        """额外分仅说明已到账总分的组成，待审核和零加分记录不提奖励。"""
+        self.listing.return_value = dict(PAGE, data=[
+            dict(title="基础", status="approved", awardedPoints=10, bonusPoints=0),
+            dict(title="追加", status="approved", awardedPoints=30, bonusPoints=20),
+            dict(title="旧记录", status="approved"),
+            dict(title="新投稿", status="pending", basePoints=10),
+        ])
+        q = callback("submit:list:1")
+        await self.click(q)
+        text = q.edit_message_text.await_args.args[0]
+        self.assertIn("获得 10 积分", text)
+        self.assertIn("获得 30 积分", text)
+        self.assertNotIn("获得 0 积分", text)
+        self.assertEqual(text.count("额外奖励"), 1)
+        self.assertIn("其中额外奖励 20", text)
+        self.assertIn("审核通过后获得 10 积分", text)
+
+    async def test_points_paging_is_private_and_uses_business_timezone(self):
+        """只针对当前操作者查询，不能在群聊中翻页，调账备注不回显。"""
+        base = {"createdAt": "2026-12-26T23:00:00Z", "reasonType": "submission_approved"}
+        page = {"page": 2, "totalPages": 3, "businessTimezone": "Asia/Tokyo", "balance": 35, "data": [
+            dict(base, delta=30, bonusPoints=20, balanceAfter=35),
+            dict(base, delta=-5, reasonType="admin_adjust", balanceAfter=5, note=SHARE),
+            dict(base, delta=10, balanceAfter=10),
+        ]}
+        with patch.object(api_client, "get_user_points", AsyncMock(return_value=page)) as points:
+            await self.click(callback("submit:points:2", private=False))
+            await self.click(callback("submit:points:0"))
+            points.assert_not_awaited()
+            q = callback("submit:points:2")
+            await self.click(q)
+            points.assert_awaited_once_with(201, 2)
+        text = q.edit_message_text.await_args.args[0]
+        self.assertIn("当前积分：35", text)
+        self.assertIn("2026-12-27 08:00", text)
+        self.assertIn("投稿奖励 +30", text)
+        self.assertEqual(text.count("额外奖励"), 1)
+        self.assertIn("其中额外奖励 20", text)
+        self.assertIn("人工调整 -5", text)
+        self.assertNotIn("abcd", text)
+        self.assertIn("submit:points:1", buttons(q.edit_message_text))
+        self.assertIn("submit:points:3", buttons(q.edit_message_text))
+
+    async def test_points_empty_and_binding_error(self):
+        """区分空账本、解绑以及暂时读取失败。"""
+        page = {"page": 1, "totalPages": 0, "businessTimezone": "Asia/Tokyo", "balance": 0, "data": []}
+        for payload, expected in [(page, "暂无积分记录"), ({"error": "请先绑定"}, "请先绑定"), (None, "暂时不可用")]:
+            with patch.object(api_client, "get_user_points", AsyncMock(return_value=payload)):
+                q = callback("submit:points:1")
+                await self.click(q)
+            self.assertIn(expected, q.edit_message_text.await_args.args[0])
+
     async def test_records_paginated_and_cancel(self):
         """翻页以当前身份读取；取消后旧确认无效。"""
         msg = message()
@@ -182,6 +235,18 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SubmissionClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_points_query_contract(self):
+        """积分列表使用内部认证，凭调用者身份查询，无额外会员参数。"""
+        client = Obj(request=AsyncMock(return_value=httpx.Response(200, json={"data": [], "balance": 0})))
+        with patch.object(api_client, "_client", client):
+            self.assertEqual((await api_client.get_user_points(201, 3))["balance"], 0)
+        call = client.request.await_args
+        self.assertEqual(call.args[0], "GET")
+        self.assertTrue(call.args[1].endswith("/api/v1/internal/telegram/points"))
+        self.assertEqual(call.kwargs["params"], dict(telegramId=201, page=3, pageSize=5))
+        self.assertIn("X-Internal-Secret", call.kwargs["headers"])
+        self.assertIsNone(call.kwargs["json"])
+
     async def test_internal_contract_and_no_write_retries(self):
         """请求只走内部认证，写入超时不自动重放。"""
         client = Obj(request=AsyncMock(side_effect=[

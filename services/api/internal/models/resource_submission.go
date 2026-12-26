@@ -25,6 +25,9 @@ type ResourceSubmission struct {
 	TmdbID          *int64           `gorm:"column:tmdb_id"`
 	Note            string           `gorm:"column:note"`
 	Status          string           `gorm:"column:status"`
+	BonusPoints     int              `gorm:"column:bonus_points"`
+	AwardedPoints   int              `gorm:"column:awarded_points"`
+	ReviewedAt      *time.Time       `gorm:"column:reviewed_at"`
 	BasePoints      int              `gorm:"column:base_points"`
 	Items           []SubmissionItem `json:"-" gorm:"column:items;serializer:json;type:jsonb"`
 	AttemptID       string           `gorm:"column:attempt_id"`

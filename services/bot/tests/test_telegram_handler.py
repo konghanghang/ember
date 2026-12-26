@@ -1405,7 +1405,8 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         update = _StubUpdate(message=message)
         context = SimpleNamespace(args=[], bot=SimpleNamespace())
 
-        await telegram_handler.handle_start(update, context)
+        with patch.object(telegram_handler, "_resolve_mini_app_url", AsyncMock(return_value="")):
+            await telegram_handler.handle_start(update, context)
 
         message.reply_text.assert_awaited_once()
         text = message.reply_text.await_args.args[0]
@@ -1425,6 +1426,7 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
                 "menu:buy",
                 "submit:new",
                 "submit:list:1",
+                "submit:points:1",
                 "menu:count",
                 "menu:help",
             ],

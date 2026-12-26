@@ -21,7 +21,9 @@ describe('操作审计', () => {
       } },
       { action: 'CreateRedemptionCode', result: 'denied', errorMessage: '权限不足' },
       { action: 'CreateRedemptionCode', result: 'failed', errorMessage: '生成失败' },
-      { action: 'SetOperator', afterData: { value: true } }
+      { action: 'SetOperator', afterData: { value: true } },
+      { action: 'ApproveResourceSubmission', pointDetails: { userId: 'author', ledgerId: 'ledger-1', delta: 10, basePoints: 10, bonusPoints: 0, balanceAfter: 20 } },
+      { action: 'AdjustUserPoints', pointDetails: { userId: 'author', ledgerId: 'ledger-2', delta: -3, balanceAfter: 17 } }
     ]
     vi.mocked(getOperationLogs).mockResolvedValueOnce({ data: [], total: 0 })
     const wrapper = shallowMount(OperationLogsView, {
@@ -36,7 +38,7 @@ describe('操作审计', () => {
       } }
     })
     await flushPromises()
-    const [batch, single, denied, failed, legacy] = wrapper.findAll('dl')
+    const [batch, single, denied, failed, legacy, approved, adjusted] = wrapper.findAll('dl')
     expect(batch!.findAll('dd').map(item => item.text())).toEqual(expect.arrayContaining([
       '2 个', 'VIP', '按天 · 30 天', '3 次', '2026-08-01 01:02:03'
     ]))
@@ -47,6 +49,11 @@ describe('操作审计', () => {
     expect(denied!.text()).toContain('权限不足')
     expect(failed!.text()).toContain('生成失败')
     expect(legacy!.text()).toContain('运营管理员')
+    expect(approved!.text()).toContain('ledger-1')
+    expect(approved!.text()).toContain('额外奖励0')
+    expect(adjusted!.text()).toContain('变动积分-3')
+    expect(adjusted!.text()).toContain('变动后余额17')
+    expect(adjusted!.text()).not.toContain('额外奖励')
     expect(wrapper.text()).not.toContain('private-')
     wrapper.unmount()
   })
