@@ -92,7 +92,7 @@ func (s *gormAccountStore) UpdatePersonalConcurrency(ctx context.Context, ownerU
 // SetPersonalEnabled locks the account and current plan policy together before
 // enabling. Disabling deliberately skips plan lookup so it cannot be blocked by
 // a temporarily unavailable template.
-func (s *gormAccountStore) SetPersonalEnabled(ctx context.Context, ownerUserID string, enabled bool) (*models.P115Account, PersonalPlanPolicy, error) {
+func (s *gormAccountStore) SetPersonalEnabled(ctx context.Context, ownerUserID string, enabled bool, restore *models.P115Account) (*models.P115Account, PersonalPlanPolicy, error) {
 	var account models.P115Account
 	var policy PersonalPlanPolicy
 	err := s.database(ctx).Transaction(func(tx *gorm.DB) error {
@@ -108,29 +108,7 @@ func (s *gormAccountStore) SetPersonalEnabled(ctx context.Context, ownerUserID s
 			First(&account).Error; err != nil {
 			return err
 		}
-		if enabled {
-			if err := validateP115AccountEnableState(&account); err != nil {
-				return err
-			}
-			if account.MaxConcurrentStreams == nil {
-				return ErrAccountUnavailable
-			}
-			if _, err := effectivePersonalConcurrentLimit(*account.MaxConcurrentStreams, policy.SimultaneousStreamLimit); err != nil {
-				return err
-			}
-		}
-		if account.Enabled == enabled {
-			return nil
-		}
-		if err := tx.Model(&models.P115Account{}).Where("id = ?", account.ID).Updates(map[string]interface{}{
-			"enabled":        enabled,
-			"updated_at":     gorm.Expr("CURRENT_TIMESTAMP"),
-			"config_version": gorm.Expr("config_version + 1"),
-		}).Error; err != nil {
-			return mapP115AccountConstraintError(err)
-		}
-		account.Enabled = enabled
-		return tx.Where("id = ?", account.ID).First(&account).Error
+		return applyLockedEnablement(tx, &account, enabled, restore, &policy)
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, PersonalPlanPolicy{}, ErrAccountNotFound

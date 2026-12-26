@@ -83,5 +83,9 @@ func (s *Service) UpdatePlaybackConfig(ctx context.Context, accountID string, in
 	if err != nil {
 		return nil, err
 	}
+	updated, err = s.restoreRequested(ctx, updated)
+	if err != nil {
+		return nil, err
+	}
 	return accountSummary(updated), nil
 }

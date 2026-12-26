@@ -49,7 +49,7 @@ func OperationAudit(source string) gin.HandlerFunc {
 				panic(recovered)
 			}
 			// POST 查询和个人自助不属于管理写入，越权拒绝仍需记录。
-			if status != http.StatusForbidden && (c.Request.Method == http.MethodGet || readOnlyOperation(path)) {
+			if status != http.StatusForbidden && (c.Request.Method == http.MethodGet || readOnlyOperation(path) || c.GetBool("p115QRReadOnly")) {
 				return
 			}
 			audit.Save(ctx, status)

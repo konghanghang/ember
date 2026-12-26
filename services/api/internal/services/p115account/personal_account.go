@@ -18,6 +18,7 @@ const (
 // PersonalAccountSummary is the user-visible account view. It intentionally
 // omits Cookie, Provider User-Agent, internal target ID, owner, role, and alias.
 type PersonalAccountSummary struct {
+	DirectoryVerified             bool                     `json:"directoryVerified"`
 	ID                            string                   `json:"id"`
 	ProviderUserID                *string                  `json:"providerUserId,omitempty"`
 	AppType                       string                   `json:"appType"`
@@ -34,6 +35,8 @@ type PersonalAccountSummary struct {
 	TransferDailyLimit            *int                     `json:"transferDailyLimit,omitempty"`
 	Status                        models.P115AccountStatus `json:"status"`
 	Enabled                       bool                     `json:"enabled"`
+	EnableRequested               bool                     `json:"enableRequested"`
+	ConfigVersion                 int64                    `json:"configVersion"`
 	UsageAvailable                bool                     `json:"usageAvailable"`
 	ReservedStreams               *int                     `json:"reservedStreams"`
 	ActiveStreams                 *int                     `json:"activeStreams"`
@@ -193,12 +196,15 @@ func personalAccountSummary(account *models.P115Account) *PersonalAccountSummary
 		ProviderUserID:          maskProviderUserID(account.ProviderUserID),
 		AppType:                 stringValue(account.AppType),
 		TargetParentPath:        account.TargetParentPath,
+		DirectoryVerified:       stringValue(account.TargetParentID) != "" && stringValue(account.TargetParentPath) != "",
 		MaxConcurrentStreams:    account.MaxConcurrentStreams,
 		CleanupCapacityGB:       account.CleanupCapacityGB,
 		LastCleanupAt:           account.LastCleanupAt,
 		LastCleanupDeletedCount: account.LastCleanupDeletedCount,
 		Status:                  account.Status,
 		Enabled:                 account.Enabled,
+		EnableRequested:         account.EnableRequested,
+		ConfigVersion:           account.ConfigVersion,
 		UsageAvailable:          false,
 		LastValidatedAt:         account.LastValidatedAt,
 		LastSucceededAt:         account.LastSucceededAt,
@@ -218,6 +224,7 @@ func personalAccountSummaryModel(summary *AccountSummary) *PersonalAccountSummar
 		ProviderUserID:          maskProviderUserID(summary.ProviderUserID),
 		AppType:                 summary.AppType,
 		TargetParentPath:        summary.TargetParentPath,
+		DirectoryVerified:       stringValue(summary.TargetParentID) != "" && stringValue(summary.TargetParentPath) != "",
 		MaxConcurrentStreams:    summary.MaxConcurrentStreams,
 		CleanupCapacityGB:       summary.CleanupCapacityGB,
 		TransferUsageBytes:      summary.TransferUsageBytes,
@@ -225,6 +232,8 @@ func personalAccountSummaryModel(summary *AccountSummary) *PersonalAccountSummar
 		LastCleanupDeletedCount: summary.LastCleanupDeletedCount,
 		Status:                  summary.Status,
 		Enabled:                 summary.Enabled,
+		EnableRequested:         summary.EnableRequested,
+		ConfigVersion:           summary.ConfigVersion,
 		UsageAvailable:          false,
 		LastValidatedAt:         summary.LastValidatedAt,
 		LastSucceededAt:         summary.LastSucceededAt,

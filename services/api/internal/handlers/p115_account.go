@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -16,8 +18,7 @@ import (
 type p115AccountService interface {
 	List(context.Context) ([]p115accountpkg.AccountSummary, error)
 	Get(context.Context, string) (*p115accountpkg.AccountSummary, error)
-	Create(context.Context, p115accountpkg.CreateAccountInput) (*p115accountpkg.AccountSummary, error)
-	ReplaceCookie(context.Context, string, p115accountpkg.ReplaceCookieInput) (*p115accountpkg.AccountSummary, error)
+	BindManualAdmin(context.Context, string, p115accountpkg.CreateAccountInput, p115accountpkg.ManualProof) (*p115accountpkg.AccountSummary, error)
 	Validate(context.Context, string) (*p115accountpkg.ValidationResult, error)
 	SetEnabled(context.Context, string, bool) (*p115accountpkg.AccountSummary, error)
 	UpdateSourceLocation(context.Context, string, p115accountpkg.SourceLocationInput) (*p115accountpkg.AccountSummary, error)
@@ -52,8 +53,9 @@ type updateP115PlaybackConfigRequest struct {
 }
 
 type replaceP115CookieRequest struct {
-	Cookie  string `json:"cookie"`
-	AppType string `json:"appType"`
+	Confirmation string `json:"confirmation"`
+	Cookie       string `json:"cookie"`
+	AppType      string `json:"appType"`
 }
 
 type setP115AccountEnabledRequest struct {
@@ -91,7 +93,7 @@ func (h *P115AccountHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, account)
 }
 
-// Create accepts a write-only Cookie and creates a disabled pending account.
+// Create 在写入系统账号前验证候选凭证。
 func (h *P115AccountHandler) Create(c *gin.Context) {
 	if !requireJWTAdminForP115AccountManagement(c) {
 		return
@@ -101,7 +103,7 @@ func (h *P115AccountHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	account, err := h.service.Create(c.Request.Context(), p115accountpkg.CreateAccountInput{
+	account, err := h.service.BindManualAdmin(c.Request.Context(), "", p115accountpkg.CreateAccountInput{
 		Role:           req.Role,
 		Alias:          req.Alias,
 		Cookie:         req.Cookie,
@@ -110,7 +112,7 @@ func (h *P115AccountHandler) Create(c *gin.Context) {
 		EmbyPathPrefix: req.EmbyPathPrefix,
 		SourceRootID:   req.SourceRootID,
 		TargetParentID: req.TargetParentID,
-	})
+	}, manualProof(c, ""))
 	if err != nil {
 		handleP115AccountError(c, err)
 		return
@@ -161,7 +163,7 @@ func (h *P115AccountHandler) UpdatePlaybackConfig(c *gin.Context) {
 	c.JSON(http.StatusOK, account)
 }
 
-// ReplaceCookie overwrites the credential and resets the account to pending and disabled.
+// ReplaceCookie 在换号时要求当前会话再次确认。
 func (h *P115AccountHandler) ReplaceCookie(c *gin.Context) {
 	if !requireJWTAdminForP115AccountManagement(c) {
 		return
@@ -171,10 +173,10 @@ func (h *P115AccountHandler) ReplaceCookie(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	account, err := h.service.ReplaceCookie(c.Request.Context(), c.Param("id"), p115accountpkg.ReplaceCookieInput{
+	account, err := h.service.BindManualAdmin(c.Request.Context(), c.Param("id"), p115accountpkg.CreateAccountInput{
 		Cookie:  req.Cookie,
 		AppType: req.AppType,
-	})
+	}, manualProof(c, req.Confirmation))
 	if err != nil {
 		handleP115AccountError(c, err)
 		return
@@ -223,8 +225,20 @@ func requireJWTAdminForP115AccountManagement(c *gin.Context) bool {
 	return true
 }
 
+func manualProof(c *gin.Context, confirmation string) p115accountpkg.ManualProof {
+	c.Header("Cache-Control", "no-store")
+	return p115accountpkg.ManualProof{Session: fmt.Sprintf("%x", sha256.Sum256([]byte(c.GetHeader("Authorization")))), Confirmation: confirmation}
+}
+
 func handleP115AccountError(c *gin.Context, err error) {
+	var change *p115accountpkg.AccountChange
 	switch {
+	case errors.As(err, &change):
+		c.JSON(http.StatusConflict, gin.H{"code": "account_change_required", "previous": change.Previous, "next": change.Next, "confirmation": change.Confirmation, "error": change.Error()})
+	case errors.Is(err, p115integration.ErrCredentialRejected):
+		c.JSON(http.StatusBadRequest, gin.H{"error": "115 登录凭证无效，请重新绑定"})
+	case errors.Is(err, p115integration.ErrDirectoryNotFound):
+		c.JSON(http.StatusBadRequest, gin.H{"code": "directory_not_found", "error": err.Error()})
 	case errors.Is(err, p115accountpkg.ErrAccountNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case isP115AccountInputError(err):
@@ -276,7 +290,6 @@ func isP115AccountInputError(err error) bool {
 		errors.Is(err, p115accountpkg.ErrSeatCapacityConflict) ||
 		errors.Is(err, p115accountpkg.ErrSeatCleanupRequired) ||
 		errors.Is(err, p115accountpkg.ErrMaxConcurrentStreamsInvalid) ||
-		errors.Is(err, p115integration.ErrDirectoryNotFound) ||
 		errors.Is(err, p115integration.ErrDirectoryAmbiguous) ||
 		errors.Is(err, p115integration.ErrInvalidRequest)
 }

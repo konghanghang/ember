@@ -428,7 +428,7 @@ func (s *fakeAccountStore) accountForValidation(id, expectedCiphertext string, a
 	return account, nil
 }
 
-func (s *fakeAccountStore) SetEnabled(_ context.Context, id string, enabled bool) (*models.P115Account, error) {
+func (s *fakeAccountStore) SetEnabled(_ context.Context, id string, enabled bool, restore *models.P115Account) (*models.P115Account, error) {
 	if s.enableErr != nil {
 		return nil, s.enableErr
 	}
@@ -437,12 +437,13 @@ func (s *fakeAccountStore) SetEnabled(_ context.Context, id string, enabled bool
 		return nil, ErrAccountNotFound
 	}
 	s.enabledValue = enabled
+	account.EnableRequested = enabled
 	account.Enabled = enabled
 	copy := *account
 	return &copy, nil
 }
 
-func (s *fakeAccountStore) UpdateSourceLocation(_ context.Context, id, embyPathPrefix, sourceRootID string) (*models.P115Account, error) {
+func (s *fakeAccountStore) UpdateSourceLocation(_ context.Context, id, embyPathPrefix, sourceRootID string, expectedVersion int64) (*models.P115Account, error) {
 	account, ok := s.accounts[id]
 	if !ok {
 		return nil, ErrAccountNotFound
@@ -539,7 +540,7 @@ func (s *fakeAccountStore) UpdatePersonalConcurrency(_ context.Context, ownerUse
 	return &copy, s.personalPolicy, nil
 }
 
-func (s *fakeAccountStore) SetPersonalEnabled(_ context.Context, ownerUserID string, enabled bool) (*models.P115Account, PersonalPlanPolicy, error) {
+func (s *fakeAccountStore) SetPersonalEnabled(_ context.Context, ownerUserID string, enabled bool, restore *models.P115Account) (*models.P115Account, PersonalPlanPolicy, error) {
 	s.personalEnabledOwner = ownerUserID
 	s.personalEnabledValue = enabled
 	if s.personalEnableErr != nil {
@@ -551,6 +552,7 @@ func (s *fakeAccountStore) SetPersonalEnabled(_ context.Context, ownerUserID str
 	}
 	stored := s.accounts[account.ID]
 	stored.Enabled = enabled
+	stored.EnableRequested = enabled
 	copy := *stored
 	return &copy, s.personalPolicy, nil
 }
@@ -922,17 +924,21 @@ func TestServiceLoadEnabledSourceLocationRejectsDisabledOrInvalidSource(t *testi
 
 func TestServiceUpdateSourceLocationPersistsNormalizedPair(t *testing.T) {
 	store := &fakeAccountStore{accounts: map[string]*models.P115Account{
-		"source":   {ID: "source", Role: models.P115AccountRoleSource},
+		"source":   {ID: "source", Role: models.P115AccountRoleSource, CookieCiphertext: stringPointer("encrypted:cookie"), AppType: stringPointer("android"), UserAgent: stringPointer("ua")},
 		"playback": {ID: "playback", Role: models.P115AccountRolePlayback},
 	}}
 	service := newServiceWithDependencies(store, fakeCredentialCipher{})
-
+	checker := &sourceCheckValidator{}
+	service.validator = checker
 	result, err := service.UpdateSourceLocation(context.Background(), "source", SourceLocationInput{
 		EmbyPathPrefix: " /mnt/cloudNAS/115lifetime ",
 		SourceRootID:   "0",
 	})
 	if err != nil {
 		t.Fatalf("UpdateSourceLocation() error = %v", err)
+	}
+	if checker.root != "0" {
+		t.Fatal("missing source check")
 	}
 	if store.sourceLocationID != "source" || store.sourceLocationPrefix != "/mnt/cloudNAS/115lifetime" ||
 		store.sourceLocationRootID != "0" || result.EmbyPathPrefix == nil || result.SourceRootID == nil {

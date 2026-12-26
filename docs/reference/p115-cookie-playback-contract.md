@@ -135,6 +135,7 @@ OpenAPI 合同仍单独引用 `dc13e14132006f877183dd6347fa6da3aca6b48e`，它�
 | `SearchBySHA1` | 按 SHA1 查询候选文件，业务层再次校验大小和文件类型 |
 | `ResolveFileByPath` | 在显式根目录下按父目录路径一次解析目录 ID，再在最终目录唯一取得完整源文件身份 |
 | `ResolveDirectoryByPath` | 把用户友好的 playback 根目录相对路径解析为唯一目录 ID；不创建目录 |
+| `CreateDirectoryByPath` | 经本人确认后仅创建缺失的末级播放目录，不自动保存账号配置 |
 | `InitRapidUpload` | 发起秒传，映射为复用成功、范围校验、普通上传或失败 |
 | `GetDownloadURL` | 获取下载地址及其 UA、Cookie、过期时间等使用约束 |
 | `FindTargetFile` | 秒传后在目标目录复核文件并返回 fileId、pickCode |
@@ -183,10 +184,11 @@ User-Agent: <account-user-agent>
 
 - Cookie 必须恰好包含一个合法、非零的 `UID`；用户 ID 以十进制规范化后保存，不保存 Cookie 片段。
 - 仅接受 `2xx` 且 `state` 为 JSON 布尔值的响应；`state=true` 才验证成功。
+- [扫码和手动绑定](./p115-qrcode-binding-contract.md)均先在当前记录外验证候选凭证。候选验证失败不更新原账号。以下健康回写仅针对已保存凭证的显式验证。
 - `state=false` 视为凭证失效，账号转为 `expired + disabled`。
-- 网络错误和非 `2xx` 视为 Provider 暂不可用；缺失或非法 `state` 视为协议错误。两者都转为 `error`，保留管理员的 `enabled` 意图，但 `LoadActiveCredential` 会因状态不是 `active` 而拒绝运行时读取。
-- 验证结果按发起请求时的精确 Cookie 密文做条件更新；如果管理员在请求期间替换 Cookie，旧结果不得覆盖新凭证的 `pending` 状态。
-- 验证成功只把账号转为 `active` 并记录 Provider 用户 ID，不自动启用。启用操作必须另行执行。
+- 网络错误和非 `2xx` 视为 Provider 暂不可用；缺失或非法 `state` 视为协议错误。两者都转为 `error`，保留 `enable_requested` 所记录的启用意愿，但 `LoadActiveCredential` 会因状态不是 `active` 而拒绝运行时读取。
+- 验证结果按发起请求时的精确 Cookie 密文做条件更新；如果管理员在请求期间替换 Cookie，旧结果不得覆盖新凭证的验证结果。
+- 验证成功记录 Provider 身份并进入 `active`。仅在 `enableRequested` 为真且配置和权益满足条件时尝试启用。
 
 验证操作只能读取账号概要，不得修改账号文件或安全设置。成功后只保存 Provider 用户 ID 等脱敏标识。
 
@@ -216,7 +218,7 @@ User-Agent: <account-user-agent>
 - `A1` 同时被公开实现用于 `web` 和 `desktop`；Ember 统一归一为 `web`，不声称能进一步区分浏览器类型。
 - 未知、缺失或重复 `UID` 不猜测客户端；创建或替换请求必须显式提供合法 `appType` 作为兼容兜底。
 - `appType` 只描述 Cookie 登录客户端，不能推导完整原始 User-Agent；User-Agent 继续单独保存。
-- Cookie 替换必须在同一次持久化更新中写入新 `app_type`，并把账号重置为 `pending + disabled`；旧客户端类型不能残留。
+- 换号须二次确认。保存时同步更新 `app_type`、Cookie 密文、Provider 身份和验证时间。播放目录重新按路径核实。
 - 识别不调用 `login_devices`；更不能调用可能影响同设备旧 Cookie 的 `check/sso`，客户端识别失败不扩大为外部副作用。
 
 后续个人账号控制面复用同一映射表，但不接受人工兜底：未知编码保存 `unknown`，缺失、重复或非法 `UID` 拒绝创建或替换。`appType` 只是诊断元数据，当前 Provider 不读取它来选择端点或改变协议。
@@ -282,6 +284,7 @@ Emby `PlaybackInfo` 提供媒体源 `Path` 和可能缺失或不可靠的 `Size`
 - 响应 cid 回退、目录不存在、路径中间节点不是目录和最终节点是文件都返回 `ErrDirectoryNotFound` 或协议错误，禁止默认写入根目录。
 - 返回 `Directory{ID, ParentID, Name, Path}`，其中 `Path` 是带单个前导 `/` 的规范化展示路径；秒传、复核和未来清理只使用 `ID`。
 - 该方法只读，不创建、移动或重命名目录；Cookie、原始路径和目录响应不进入普通日志或检查报告。
+- 单独的 `CreateDirectoryByPath` 仅在父目录唯一、末级明确缺失且已确认时以表单 `pid/cname` 调用 `POST /files/add`。目录已存在不重复写入。要求 `state=true` 后从根重新解析完整路径并核对父 ID 和响应中提供的 `cid`。超时或结果未知时先复查目录。真实创建效果待验证。
 
 当前 Provider 方法和 fake HTTP 合同已实现；管理员 API/Web 的路径解析体验仍按现行计划 TODO 后续落地。
 

@@ -210,3 +210,14 @@ func TestRevocationForgetsOnlyCommittedUID(t *testing.T) {
 		}
 	}
 }
+
+func TestBindingSummaryDistinguishesUnverifiedPath(t *testing.T) {
+	account := &models.P115Account{TargetParentPath: stringPointer("/media")}
+	if personalAccountSummary(account).DirectoryVerified {
+		t.Fatal("saved path alone is not verified")
+	}
+	account.TargetParentID = stringPointer("123")
+	if !personalAccountSummary(account).DirectoryVerified || !personalAccountSummaryModel(accountSummary(account)).DirectoryVerified {
+		t.Fatal("verified directory not reported")
+	}
+}

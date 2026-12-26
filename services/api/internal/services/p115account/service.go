@@ -54,12 +54,12 @@ type accountStore interface {
 	CompleteValidationRejected(ctx context.Context, id, expectedCiphertext string, at time.Time) (*models.P115Account, error)
 	CompleteValidationError(ctx context.Context, id, expectedCiphertext, code, message string, at time.Time) (*models.P115Account, error)
 	CompleteRuntimeHealth(ctx context.Context, ref runtimeCredentialRef, mutation runtimeHealthMutation) error
-	SetEnabled(ctx context.Context, id string, enabled bool) (*models.P115Account, error)
-	UpdateSourceLocation(ctx context.Context, id, embyPathPrefix, sourceRootID string) (*models.P115Account, error)
+	SetEnabled(ctx context.Context, id string, enabled bool, restore *models.P115Account) (*models.P115Account, error)
+	UpdateSourceLocation(ctx context.Context, id, embyPathPrefix, sourceRootID string, expectedVersion int64) (*models.P115Account, error)
 	UpdatePlaybackConfig(ctx context.Context, id, expectedCiphertext string, expectedConfigVersion int64, targetParentPath, targetParentID string, maxConcurrentStreams int) (*models.P115Account, error)
 	UpdatePersonalDirectory(ctx context.Context, ownerUserID, expectedCiphertext string, expectedConfigVersion int64, targetParentPath, targetParentID string) (*models.P115Account, error)
 	UpdatePersonalConcurrency(ctx context.Context, ownerUserID string, maxConcurrentStreams int) (*models.P115Account, PersonalPlanPolicy, error)
-	SetPersonalEnabled(ctx context.Context, ownerUserID string, enabled bool) (*models.P115Account, PersonalPlanPolicy, error)
+	SetPersonalEnabled(ctx context.Context, ownerUserID string, enabled bool, restore *models.P115Account) (*models.P115Account, PersonalPlanPolicy, error)
 	RevokePersonal(ctx context.Context, ownerUserID string) (string, error)
 	UpdateCleanupCapacity(ctx context.Context, id, ownerUserID string, capacityGB *int) (*models.P115Account, error)
 }
@@ -114,6 +114,8 @@ type AccountSummary struct {
 	OccupiedStreams         any                      `json:"occupiedStreams,omitempty"`
 	Status                  models.P115AccountStatus `json:"status"`
 	Enabled                 bool                     `json:"enabled"`
+	EnableRequested         bool                     `json:"enableRequested"`
+	ConfigVersion           int64                    `json:"configVersion"`
 	LastValidatedAt         *time.Time               `json:"lastValidatedAt,omitempty"`
 	LastSucceededAt         *time.Time               `json:"lastSucceededAt,omitempty"`
 	CooldownUntil           *time.Time               `json:"cooldownUntil,omitempty"`
@@ -429,14 +431,35 @@ func (s *Service) UpdateSourceLocation(ctx context.Context, accountID string, in
 	if accountID == "" {
 		return nil, ErrAccountIDRequired
 	}
-	if _, err := s.getAdminAccount(ctx, accountID); err != nil {
+	current, err := s.getAdminAccount(ctx, accountID)
+	if err != nil {
 		return nil, err
+	}
+	if current.Role != models.P115AccountRoleSource {
+		return nil, ErrSourceLocationOnly
 	}
 	embyPathPrefix, sourceRootID, err := normalizeSourceLocation(input.EmbyPathPrefix, input.SourceRootID)
 	if err != nil {
 		return nil, err
 	}
-	account, err := s.store.UpdateSourceLocation(ctx, accountID, embyPathPrefix, sourceRootID)
+	checker, ok := s.validator.(interface {
+		CheckDirectoryByID(context.Context, p115integration.Credential, string) error
+	})
+	if !ok {
+		return nil, ErrDirectoryResolverUnavailable
+	}
+	credential, err := s.credentialFromAccount(ctx, current, false)
+	if err != nil {
+		return nil, err
+	}
+	if err = checker.CheckDirectoryByID(ctx, credential, sourceRootID); err != nil {
+		return nil, err
+	}
+	account, err := s.store.UpdateSourceLocation(ctx, accountID, embyPathPrefix, sourceRootID, current.ConfigVersion)
+	if err != nil {
+		return nil, err
+	}
+	account, err = s.restoreRequested(ctx, account)
 	if err != nil {
 		return nil, err
 	}
@@ -518,7 +541,7 @@ func (s *Service) ReplaceCookie(ctx context.Context, accountID string, input Rep
 	return accountSummary(account), nil
 }
 
-func normalizeAndValidateCreateInput(input *CreateAccountInput) error {
+func normalizeAccountCredential(input *CreateAccountInput) error {
 	input.Role = models.P115AccountRole(strings.TrimSpace(string(input.Role)))
 	input.Alias = strings.TrimSpace(input.Alias)
 	input.UserAgent = strings.TrimSpace(input.UserAgent)
@@ -549,6 +572,13 @@ func normalizeAndValidateCreateInput(input *CreateAccountInput) error {
 	}
 	if utf8.RuneCountInString(input.UserAgent) > 512 || strings.ContainsAny(input.UserAgent, "\r\n") {
 		return ErrUserAgentInvalid
+	}
+	return nil
+}
+
+func normalizeAndValidateCreateInput(input *CreateAccountInput) error {
+	if err := normalizeAccountCredential(input); err != nil {
+		return err
 	}
 	if len(input.TargetParentID) > 64 {
 		return ErrTargetParentInvalid
@@ -650,6 +680,8 @@ func accountSummary(account *models.P115Account) *AccountSummary {
 		LastCleanupDeletedCount: account.LastCleanupDeletedCount,
 		Status:                  account.Status,
 		Enabled:                 account.Enabled,
+		EnableRequested:         account.EnableRequested,
+		ConfigVersion:           account.ConfigVersion,
 		LastValidatedAt:         account.LastValidatedAt,
 		LastSucceededAt:         account.LastSucceededAt,
 		CooldownUntil:           account.CooldownUntil,

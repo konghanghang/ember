@@ -1,8 +1,8 @@
 # 115 账号扫码绑定实现方案
 
-> 状态：第一阶段离线调查完成，真实设备验证留待部署后
+> 状态：第二阶段 API 已接入，Web 与 Mini App 待开发，真实设备待部署验收
 > 负责人：Ember
-> 复核版本：`db574a16`
+> 复核版本：`2d98ddd3` 及第二阶段 API 改动
 > 更新时间：2026-12-26
 
 ## 进度摘要
@@ -11,7 +11,7 @@
 | --- | --- |
 | 方案 | 个人及系统账号支持扫码，设备可选，移动端可保存二维码。扫码和手动输入共用验证、换号确认、目录核实和自动启用规则 |
 | 一、协议验证 | 已整理[兼容合同](../../reference/p115-qrcode-binding-contract.md)，真实账号行为未证实 |
-| 二、API | 待实现扫码短时会话及两种入口共用的绑定流程，新增启用意愿字段，旧停用账号不自动开启 |
+| 二、API | 已实现[扫码会话、手动验证与换号确认](../../reference/api-endpoint-catalog.md#115-账号绑定)、目录创建和启用意愿迁移 |
 | 三、Web 与 Mini App | 待实现用户中心、管理后台和移动端交互 |
 | 四、验收 | 待完成独立审查、自动化回归和经授权的真实环境验收 |
 
@@ -33,9 +33,9 @@
 
 ## 当前事实
 
-- [个人账号服务](../../../services/api/internal/services/p115account/personal_account.go)创建时在本地检查并加密 Cookie，账号初始为待验证、未启用。验证成功仍要满足目录、并发及启用条件。[系统账号服务](../../../services/api/internal/services/p115account/service.go)独立管理源账号和公共播放账号。
-- [现有个人账号手动换绑](../../../services/api/internal/services/p115account/store.go)清空转存目录；已开共享的车主更换网盘身份时还会清空并发配置。本期将调整手动入口的保存顺序和配置保留规则，禁止先覆盖再验证。
-- [账号存储](../../../services/api/internal/services/p115account/store.go)在凭证验证被拒或运行时判定需停用时会写入 `enabled=false`。[个人账号手动停用](../../../services/api/internal/services/p115account/personal_store.go)也会写入该值。仅凭这个字段无法推断原启用意愿。
+- [绑定服务](../../../services/api/internal/services/p115account/binding.go)先验证候选凭证再保存，原有手动创建、替换接口同样适用。新建默认请求启用，已有账号按原意愿和当前条件处理。
+- 换号需同一 JWT 确认，手动入口无需 Redis。保留路径、并发及车队，播放目录重新解析，源账号换号重新配置根 ID。
+- [迁移](../../../infrastructure/database/20261226_09_p115_enable_requested.sql)新增 `enable_requested`，区分实际启用与启用意愿。既有停用账号保持关闭。
 - [共享车位](./p115-shared-seats.md)按 Ember 用户维护车队关系。账号解绑、换号与主动关闭共享是不同操作。账号管理沿用[权限与审计边界](../../reference/role-permissions-and-audit.md)。
 - [Cookie 播放兼容合同](../../reference/p115-cookie-playback-contract.md)与[开放平台授权合同](../../reference/p115-direct-play-contract.md)采用不同凭证。[客户端类型识别](../../../services/api/internal/integrations/p115/cookie_app_type.go)能识别已有 Cookie 的设备类型，不能据此确认该设备支持扫码、播放或转存。已查阅的第三方客户端资料只提供可行性线索，尚无 Ember 真实扫码验收证据。
 
@@ -133,4 +133,5 @@
 
 - 实现后同步[系统架构](../../system-architecture.md)、API 端点目录、权限与审计、Web 信息架构、115 Cookie 兼容合同及部署排障手册。记录已验证的设备范围、已知冲突与手动入口使用条件。
 - 第一阶段已核对公开客户端协议与本地状态写入。旧字段不能可靠区分停用意愿。真实扫码、设备兼容性及相册验证留待部署后。
+- 第二阶段已完成 API 实现。真实扫码、目录写入、设备兼容和端到端启用仍待部署后验收，保留上述检查项。
 - 四阶段收口后复核验收清单。未完成的外部验证保留为明确的待验收项；满足[归档规则](../../reference/archive-governance.md)后移入 `docs/archive/plan/architecture/`，同步索引及引用。

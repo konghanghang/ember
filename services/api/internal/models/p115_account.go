@@ -52,6 +52,7 @@ type P115Account struct {
 	LastCleanupDeletedCount *int              `json:"lastCleanupDeletedCount,omitempty" gorm:"column:last_cleanup_deleted_count"`
 	Status                  P115AccountStatus `json:"status" gorm:"column:status;type:varchar(20);not null;default:'pending'"`
 	Enabled                 bool              `json:"enabled" gorm:"column:enabled;not null;default:false"`
+	EnableRequested         bool              `json:"enableRequested" gorm:"column:enable_requested;not null;default:false"`
 	LastValidatedAt         *time.Time        `json:"lastValidatedAt,omitempty" gorm:"column:last_validated_at"`
 	LastSucceededAt         *time.Time        `json:"lastSucceededAt,omitempty" gorm:"column:last_succeeded_at"`
 	CooldownUntil           *time.Time        `json:"cooldownUntil,omitempty" gorm:"column:cooldown_until"`

@@ -5,14 +5,13 @@ import (
 	"strings"
 	"testing"
 
-	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
 )
 
 func TestIntegrationP115SeatLifecycle(t *testing.T) {
 	const cookie = "UID=100_F1_1700000000; CID=seat-test"
 	validator := &integrationFakeP115Validator{t: t, outcomes: map[string][]integrationP115ValidationOutcome{
-		cookie: {{identity: p115integration.AccountIdentity{ProviderUserID: "100"}}},
+		cookie: validP115Results("100", 2),
 	}}
 	h := newIntegrationHarnessWithP115Validator(t, validator)
 	seed := func(name string) string {

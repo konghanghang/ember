@@ -350,6 +350,34 @@ func (a *CookieHTTPAdapter) resolveSourceParentDirectory(
 	return strconv.FormatUint(directoryID.value, 10), nil
 }
 
+// CheckDirectoryByID 只读第一页确认源根目录可访问，无需遍历大型媒体库。
+func (a *CookieHTTPAdapter) CheckDirectoryByID(ctx context.Context, credential Credential, id string) error {
+	if _, err := validateCookieHTTPCredential(credential); err != nil {
+		return err
+	}
+	parentID, err := normalizeOptionalProviderID(id)
+	if err != nil || parentID == "" {
+		return ErrInvalidRequest
+	}
+	data, _, err := a.sourceDirectoryPage(ctx, credential, parentID, 1, 0, math.MaxInt)
+	if errors.Is(err, ErrSourceFileNotFound) {
+		return protocolError("directory listing cid mismatch")
+	}
+	if err != nil {
+		return err
+	}
+	for _, raw := range data {
+		child, err := decodeSourceListEntry(raw)
+		if err != nil {
+			return err
+		}
+		if child.ParentID != parentID {
+			return protocolError("directory listing parent mismatch")
+		}
+	}
+	return nil
+}
+
 // ResolveDirectoryByPath traverses a root-relative path and accepts exactly
 // one directory at every segment, returning its stable ID and canonical path.
 func (a *CookieHTTPAdapter) ResolveDirectoryByPath(
@@ -357,6 +385,53 @@ func (a *CookieHTTPAdapter) ResolveDirectoryByPath(
 	credential Credential,
 	query DirectoryPathQuery,
 ) (*Directory, error) {
+	return a.resolveDirectory(ctx, credential, query, false)
+}
+
+// CreateDirectoryByPath 仅供已确认创建的调用方使用，已存在时不重复写入。
+func (a *CookieHTTPAdapter) CreateDirectoryByPath(ctx context.Context, credential Credential, query DirectoryPathQuery) (*Directory, error) {
+	return a.resolveDirectory(ctx, credential, query, true)
+}
+
+// createDirectoryLeaf 创建后从根重新核实完整路径，避免使用上游改名或父目录变更后的结果。
+func (a *CookieHTTPAdapter) createDirectoryLeaf(ctx context.Context, credential Credential, query DirectoryPathQuery, parentID, name string) (*Directory, error) {
+	endpoint := *a.sourceListEndpoint
+	endpoint.Path = "/files/add"
+	form := url.Values{"pid": {parentID}, "cname": {name}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), strings.NewReader(form.Encode()))
+	if err != nil {
+		return nil, protocolError("directory request build failed")
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	var result struct {
+		providerErrorCodes
+		State *bool      `json:"state"`
+		CID   jsonUint64 `json:"cid"`
+	}
+	if err := a.doCookieJSON(req, credential, &result, "create_directory", cookieWrite); err != nil {
+		return nil, err
+	}
+	if result.State == nil {
+		return nil, protocolError("directory create state missing")
+	}
+	if !*result.State {
+		return nil, result.rejection(cookieWrite)
+	}
+	dir, err := a.ResolveDirectoryByPath(ctx, credential, query)
+	if errors.Is(err, ErrDirectoryNotFound) {
+		return nil, protocolError("created directory not visible")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if dir.ParentID != parentID || (result.CID.set && strconv.FormatUint(result.CID.value, 10) != dir.ID) {
+		return nil, protocolError("created directory mismatch")
+	}
+	return dir, nil
+}
+
+// resolveDirectory 逐级核实唯一父目录，只有最后一级允许创建。
+func (a *CookieHTTPAdapter) resolveDirectory(ctx context.Context, credential Credential, query DirectoryPathQuery, create bool) (*Directory, error) {
 	if _, err := validateCookieHTTPCredential(credential); err != nil {
 		return nil, err
 	}
@@ -370,7 +445,7 @@ func (a *CookieHTTPAdapter) ResolveDirectoryByPath(
 		entries, err := a.listSourceDirectory(ctx, credential, parentID)
 		if err != nil {
 			if errors.Is(err, ErrSourceFileNotFound) {
-				return nil, ErrDirectoryNotFound
+				return nil, protocolError("directory listing cid mismatch")
 			}
 			return nil, err
 		}
@@ -381,6 +456,9 @@ func (a *CookieHTTPAdapter) ResolveDirectoryByPath(
 			}
 		}
 		if len(matches) == 0 {
+			if create && index == len(normalized.Segments)-1 {
+				return a.createDirectoryLeaf(ctx, credential, query, parentID, segment)
+			}
 			return nil, ErrDirectoryNotFound
 		}
 		if len(matches) != 1 {
@@ -1006,12 +1084,7 @@ func (a *CookieHTTPAdapter) getJSON(
 	params url.Values,
 	credential Credential,
 	target any,
-) (resultErr error) {
-	ctx, observation := observeOperation(ctx, cookieGETStage(endpoint.Path))
-	defer func() { resultErr = observation.finish(ctx, resultErr) }()
-	if err := a.waitDataPlane(ctx, credential); err != nil {
-		return err
-	}
+) error {
 	requestURL := *endpoint
 	if params != nil {
 		requestURL.RawQuery = params.Encode()
@@ -1020,11 +1093,21 @@ func (a *CookieHTTPAdapter) getJSON(
 	if err != nil {
 		return protocolError("request build failed")
 	}
+	return a.doCookieJSON(request, credential, target, cookieGETStage(endpoint.Path), cookieGET)
+}
+
+// doCookieJSON 统一处理目录读写的账号限速、请求观测和安全错误映射。
+func (a *CookieHTTPAdapter) doCookieJSON(request *http.Request, credential Credential, target any, stage string, scope rejectionScope) (resultErr error) {
+	ctx, observation := observeOperation(request.Context(), stage)
+	defer func() { resultErr = observation.finish(ctx, resultErr) }()
+	if err := a.waitDataPlane(ctx, credential); err != nil {
+		return err
+	}
 	request.Header.Set("Accept", "*/*")
 	request.Header.Set("Cookie", credential.Cookie)
 	request.Header.Set("User-Agent", credential.UserAgent)
 
-	response, err := observation.do(a.client, request)
+	response, err := observation.do(a.client, request.WithContext(ctx))
 	if err != nil {
 		return err
 	}
@@ -1050,7 +1133,7 @@ func (a *CookieHTTPAdapter) getJSON(
 			State *bool `json:"state"`
 		}
 		if json.Unmarshal(body, &rejected) == nil && rejected.State != nil && !*rejected.State {
-			return rejected.rejection(cookieGET)
+			return rejected.rejection(scope)
 		}
 		return protocolError("response JSON invalid")
 	}
@@ -1083,61 +1166,19 @@ func (a *CookieHTTPAdapter) listSourceDirectory(
 	entries := make([]sourceListEntry, 0)
 	expectedCount := -1
 	for offset := 0; ; {
-		var response struct {
-			providerErrorCodes
-			State  *bool             `json:"state"`
-			CID    jsonUint64        `json:"cid"`
-			Count  jsonUint64        `json:"count"`
-			Offset jsonUint64        `json:"offset"`
-			Data   []json.RawMessage `json:"data"`
-		}
-		params := url.Values{
-			"aid":           {"1"},
-			"asc":           {"1"},
-			"cid":           {parentID},
-			"count_folders": {"1"},
-			"cur":           {"1"},
-			"fc_mix":        {"1"},
-			"limit":         {strconv.Itoa(pageSize)},
-			"o":             {"file_name"},
-			"offset":        {strconv.Itoa(offset)},
-			"show_dir":      {"1"},
-		}
 		if timing != nil {
 			timing.pages++
 		}
-		if err := a.getJSON(ctx, a.sourceListEndpoint, params, credential, &response); err != nil {
+		response, count, err := a.sourceDirectoryPage(ctx, credential, parentID, pageSize, offset, maxEntries)
+		if err != nil {
 			return nil, err
-		}
-		if response.State == nil {
-			return nil, protocolError("source list response state missing")
-		}
-		if !*response.State {
-			return nil, response.rejection(cookieGET)
-		}
-		if !response.CID.set || !response.Count.set || !response.Offset.set || response.Data == nil ||
-			response.Count.value > math.MaxInt || response.Offset.value > math.MaxInt {
-			return nil, protocolError("source list response fields missing")
-		}
-		if strconv.FormatUint(response.CID.value, 10) != parentID {
-			return nil, ErrSourceFileNotFound
-		}
-		count := int(response.Count.value)
-		if count > maxEntries {
-			return nil, ErrSourceDirectoryTooLarge
 		}
 		if expectedCount < 0 {
 			expectedCount = count
 		} else if expectedCount != count {
 			return nil, protocolError("source list count changed")
 		}
-		if int(response.Offset.value) != offset || offset > count || offset+len(response.Data) > count {
-			return nil, protocolError("source list pagination invalid")
-		}
-		if len(response.Data) == 0 && offset < count {
-			return nil, protocolError("source list page empty")
-		}
-		for _, raw := range response.Data {
+		for _, raw := range response {
 			entry, err := decodeSourceListEntry(raw)
 			if err != nil {
 				return nil, err
@@ -1147,11 +1188,62 @@ func (a *CookieHTTPAdapter) listSourceDirectory(
 			}
 			entries = append(entries, entry)
 		}
-		offset += len(response.Data)
+		offset += len(response)
 		if offset >= count {
 			return entries, nil
 		}
 	}
+}
+
+// sourceDirectoryPage 校验分页和实际目录，防止上游回落到根目录。
+func (a *CookieHTTPAdapter) sourceDirectoryPage(ctx context.Context, credential Credential, parentID string, pageSize, offset, maxEntries int) ([]json.RawMessage, int, error) {
+	var response struct {
+		providerErrorCodes
+		State  *bool             `json:"state"`
+		CID    jsonUint64        `json:"cid"`
+		Count  jsonUint64        `json:"count"`
+		Offset jsonUint64        `json:"offset"`
+		Data   []json.RawMessage `json:"data"`
+	}
+	params := url.Values{
+		"aid":           {"1"},
+		"asc":           {"1"},
+		"cid":           {parentID},
+		"count_folders": {"1"},
+		"cur":           {"1"},
+		"fc_mix":        {"1"},
+		"limit":         {strconv.Itoa(pageSize)},
+		"o":             {"file_name"},
+		"offset":        {strconv.Itoa(offset)},
+		"show_dir":      {"1"},
+	}
+	if err := a.getJSON(ctx, a.sourceListEndpoint, params, credential, &response); err != nil {
+		return nil, 0, err
+	}
+	if response.State == nil {
+		return nil, 0, protocolError("source list response state missing")
+	}
+	if !*response.State {
+		return nil, 0, response.rejection(cookieGET)
+	}
+	if !response.CID.set || !response.Count.set || !response.Offset.set || response.Data == nil ||
+		response.Count.value > math.MaxInt || response.Offset.value > math.MaxInt {
+		return nil, 0, protocolError("source list response fields missing")
+	}
+	if strconv.FormatUint(response.CID.value, 10) != parentID {
+		return nil, 0, ErrSourceFileNotFound
+	}
+	count := int(response.Count.value)
+	if count > maxEntries {
+		return nil, 0, ErrSourceDirectoryTooLarge
+	}
+	if int(response.Offset.value) != offset || offset > count || offset+len(response.Data) > count {
+		return nil, 0, protocolError("source list pagination invalid")
+	}
+	if len(response.Data) == 0 && offset < count {
+		return nil, 0, protocolError("source list page empty")
+	}
+	return response.Data, count, nil
 }
 
 // sourceListEntry is one listed child. invalid is set only for a file whose

@@ -39,6 +39,7 @@ func (closers multiCloser) Close() error {
 }
 
 type appHandlers struct {
+	p115QR              *handlers.P115QRHandler
 	submissions         *handlers.ResourceSubmissionHandler
 	closer              io.Closer
 	auth                *handlers.AuthHandler
@@ -106,9 +107,11 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		active, err := p115AccountService.PeekActiveCredentialByRole(ctx, models.P115AccountRoleSource)
 		return active.Credential.AccountID, active.Credential, err
 	}).WithLibraries(policypkg.NewService(embyint.GetSharedService())).WithNotifier(notifierint.GetSharedBotNotifier())
+	qr := p115accountpkg.NewQRBinding(p115AccountService, os.Getenv("REDIS_URL"), os.Getenv("CONFIG_ENCRYPTION_KEY"))
 	return &appHandlers{
+		p115QR:              &handlers.P115QRHandler{Service: qr},
 		submissions:         &handlers.ResourceSubmissionHandler{Service: submissionService},
-		closer:              multiCloser{leaseCloser, sourceCloser},
+		closer:              multiCloser{leaseCloser, sourceCloser, qr},
 		auth:                handlers.NewAuthHandler(),
 		user:                handlers.NewUserHandler(),
 		redemptionCode:      handlers.NewRedemptionCodeHandler(),

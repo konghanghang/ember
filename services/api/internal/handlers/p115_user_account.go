@@ -17,8 +17,7 @@ const maxP115UserRequestBody = 20 * 1024
 type p115UserAccountService interface {
 	GetPersonalAccount(context.Context, string) (*p115accountpkg.PersonalAccountSummary, error)
 	GetPersonalUsage(context.Context, string) (*p115accountpkg.PersonalUsageSummary, error)
-	CreatePersonalAccount(context.Context, string, string) (*p115accountpkg.PersonalAccountSummary, error)
-	ReplacePersonalCookie(context.Context, string, string) (*p115accountpkg.PersonalAccountSummary, error)
+	BindManualPersonal(context.Context, string, bool, string, p115accountpkg.ManualProof) (*p115accountpkg.PersonalAccountSummary, error)
 	ValidatePersonalAccount(context.Context, string) (*p115accountpkg.PersonalValidationResult, error)
 	UpdatePersonalDirectory(context.Context, string, string) (*p115accountpkg.PersonalAccountSummary, error)
 	UpdatePersonalConcurrency(context.Context, string, int) (*p115accountpkg.PersonalAccountSummary, error)
@@ -47,7 +46,8 @@ type P115UserAccountHandler struct {
 }
 
 type p115UserCookieRequest struct {
-	Cookie string `json:"cookie"`
+	Confirmation string `json:"confirmation"`
+	Cookie       string `json:"cookie"`
 }
 
 type p115UserDirectoryRequest struct {
@@ -81,7 +81,7 @@ func (h *P115UserAccountHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, account)
 }
 
-// Create accepts exactly one write-only Cookie and creates a disabled pending account.
+// Create 在写入个人账号前验证凭证。
 func (h *P115UserAccountHandler) Create(c *gin.Context) {
 	userID, ok := p115CurrentUserID(c)
 	if !ok {
@@ -92,7 +92,7 @@ func (h *P115UserAccountHandler) Create(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	account, err := h.service.CreatePersonalAccount(c.Request.Context(), userID, req.Cookie)
+	account, err := h.service.BindManualPersonal(c.Request.Context(), userID, false, req.Cookie, manualProof(c, ""))
 	if err != nil {
 		handleP115AccountError(c, err)
 		return
@@ -100,7 +100,7 @@ func (h *P115UserAccountHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, account)
 }
 
-// ReplaceCookie resets Provider-derived state using exactly one write-only Cookie.
+// ReplaceCookie 同号刷新或经二次确认后换号。
 func (h *P115UserAccountHandler) ReplaceCookie(c *gin.Context) {
 	userID, ok := p115CurrentUserID(c)
 	if !ok {
@@ -111,7 +111,7 @@ func (h *P115UserAccountHandler) ReplaceCookie(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	account, err := h.service.ReplacePersonalCookie(c.Request.Context(), userID, req.Cookie)
+	account, err := h.service.BindManualPersonal(c.Request.Context(), userID, true, req.Cookie, manualProof(c, req.Confirmation))
 	if err != nil {
 		handleP115AccountError(c, err)
 		return
@@ -119,7 +119,7 @@ func (h *P115UserAccountHandler) ReplaceCookie(c *gin.Context) {
 	c.JSON(http.StatusOK, account)
 }
 
-// Validate explicitly checks the saved personal Cookie without enabling the account.
+// Validate 核实已保存的凭证并检查启用条件。
 func (h *P115UserAccountHandler) Validate(c *gin.Context) {
 	userID, ok := p115CurrentUserID(c)
 	if !ok {

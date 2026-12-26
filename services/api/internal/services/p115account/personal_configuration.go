@@ -66,6 +66,10 @@ func (s *Service) UpdatePersonalDirectory(ctx context.Context, ownerUserID, targ
 	if err != nil {
 		return nil, err
 	}
+	updated, err = s.restoreRequested(ctx, updated)
+	if err != nil {
+		return nil, err
+	}
 	return personalAccountSummary(updated), nil
 }
 
@@ -79,6 +83,10 @@ func (s *Service) UpdatePersonalConcurrency(ctx context.Context, ownerUserID str
 		return nil, ErrMaxConcurrentStreamsInvalid
 	}
 	account, policy, err := s.store.UpdatePersonalConcurrency(ctx, ownerUserID, maxConcurrentStreams)
+	if err != nil {
+		return nil, err
+	}
+	account, err = s.restoreRequested(ctx, account)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +104,7 @@ func (s *Service) SetPersonalEnabled(ctx context.Context, ownerUserID string, en
 	if ownerUserID == "" {
 		return nil, ErrOwnerUserIDRequired
 	}
-	account, policy, err := s.store.SetPersonalEnabled(ctx, ownerUserID, enabled)
+	account, policy, err := s.store.SetPersonalEnabled(ctx, ownerUserID, enabled, nil)
 	if err != nil {
 		return nil, err
 	}

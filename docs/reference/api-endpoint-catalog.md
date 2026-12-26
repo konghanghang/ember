@@ -79,10 +79,13 @@
 | POST | `/api/v1/user/redeem` | 兑换续期 |
 | GET | `/api/v1/user/redeem/:code/validate` | 续期兑换码可用性预验证；实际兑换只续 `registrationPlanGroup` 指定组，拒绝迁移失效码；响应只含 `validityType`、`defaultDays`、`registrationPlanGroupName` |
 | GET | `/api/v1/user/redemptions` | 我的兑换历史 |
-| GET | `/api/v1/user/p115-account` | 当前用户个人 115 playback 安全摘要；不返回 Cookie、内部目录 ID、Provider User-Agent 或 owner |
-| POST | `/api/v1/user/p115-account` | 仅提交 `{cookie}` 创建 `pending + disabled` 个人账号；客户端类型由后端派生 |
-| PUT | `/api/v1/user/p115-account/cookie` | 仅提交 `{cookie}` 替换凭证，清空旧 Provider/目录并回到 `pending + disabled`。开启共享时换到其他 UID 须重新设置并发 |
-| POST | `/api/v1/user/p115-account/validate` | 显式验证当前 Cookie；成功进入 `active + disabled` |
+| GET | `/api/v1/user/p115-account` | 当前用户个人 115 playback 安全摘要，`directoryVerified` 仅在路径及已核实的目录 ID 均存在时为 true；不返回 Cookie、内部目录 ID、Provider User-Agent 或 owner |
+| POST | `/api/v1/user/p115-account/qr/start` | 本人 JWT 发起或刷新扫码 |
+| POST | `/api/v1/user/p115-account/qr/step` | 同一 JWT 查询、确认换号或取消 |
+| POST | `/api/v1/user/p115-account/directory/create` | 确认创建播放目录，另行保存配置 |
+| POST | `/api/v1/user/p115-account` | 个人账号提交 `{cookie}`，后端派生客户端类型。候选凭证先验证再保存 |
+| PUT | `/api/v1/user/p115-account/cookie` | 先验证新 Cookie，换号需二次提交 `confirmation` |
+| POST | `/api/v1/user/p115-account/validate` | 显式验证已保存凭证，成功后按启用意愿和当前条件尝试恢复 |
 | PUT | `/api/v1/user/p115-account/directory` | 提交已有目录路径，由后端解析并原子保存 path/内部 ID |
 | PUT | `/api/v1/user/p115-account/concurrency` | 设置账号总容量 `1..100`。调低时至少为在车人数加一，套餐上限只限制本人使用 |
 | PUT | `/api/v1/user/p115-account/cleanup-capacity` | 设置当前用户个人 playback 账号容量上限，请求与校验同管理端 `cleanup-capacity`；个人账号概要另含 `cleanupCapacityGb`、`transferUsageBytes`、`lastCleanupAt`、`lastCleanupDeletedCount` |
@@ -178,10 +181,13 @@
 | POST | `/api/v1/admin/p115-seats/:id/end` | 按车位 ID 强制下车，允许 `p115Seat.end`。运营必填 `reason`，禁止自涉及受保护目标 |
 | POST | `/api/v1/admin/p115-seats/hosts/:id/close` | 仅超级管理员本人 JWT，按车主用户 ID 解散车队，请求体必须携带列表返回的 `sharingVersion` |
 | GET | `/api/v1/admin/p115-accounts` | 管理员全局 115 账号概要列表（返回 `data`，排除个人/revoked；管理员 playback 同时返回 Redis 用量可用性与计数，以及绑定它的套餐分组 `boundPlanGroups: [{key,name}]`，未被绑定时为空数组） |
-| POST | `/api/v1/admin/p115-accounts` | 创建 `pending + disabled` 管理员账号，Cookie 只写；source 提交 `embyPathPrefix/sourceRootId`，playback 可在验证后通过路径配置（仅管理员 JWT） |
+| POST | `/api/v1/admin/p115-accounts/qr/start` | 本人 JWT 发起或刷新扫码 |
+| POST | `/api/v1/admin/p115-accounts/qr/step` | 同一 JWT 查询、确认换号或取消 |
+| POST | `/api/v1/admin/p115-accounts/:id/directory/create` | 确认创建播放目录，另行保存配置 |
+| POST | `/api/v1/admin/p115-accounts` | 系统账号提交角色和 Cookie 等创建参数，source 可稍后补齐映射。候选凭证先验证再保存 |
 | GET | `/api/v1/admin/p115-accounts/:id` | 查询单个 115 账号概要，不返回 Cookie（仅管理员 JWT） |
-| PUT | `/api/v1/admin/p115-accounts/:id/cookie` | 替换 Cookie，并重置为 `pending + disabled`（仅管理员 JWT） |
-| POST | `/api/v1/admin/p115-accounts/:id/validate` | 只读验证当前 Cookie；成功进入 `active` 但不自动启用（仅管理员 JWT） |
+| PUT | `/api/v1/admin/p115-accounts/:id/cookie` | 先验证新 Cookie，换号需二次提交 `confirmation` |
+| POST | `/api/v1/admin/p115-accounts/:id/validate` | 显式验证已保存凭证，成功后按启用意愿和当前条件尝试恢复 |
 | PUT | `/api/v1/admin/p115-accounts/:id/enabled` | 设置启用状态；启用要求账号已验证为 `active`；playback 可同时启用多个，source 仍只能启用一个，冲突返回 `409`；停用仍被分组绑定的账号不受限（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/source-location` | 更新 source 账号的 `embyPathPrefix/sourceRootId`；playback 调用返回 400（仅管理员 JWT） |
 | PUT | `/api/v1/admin/p115-accounts/:id/playback-config` | 为已验证共享 playback 完整提交 `{targetParentPath,maxConcurrentStreams}`；路径解析与版本条件成立后原子保存（仅管理员 JWT） |
@@ -273,6 +279,16 @@
 - `force=true` 时跳过轻量活跃剧筛选，并强制刷新 TMDB 缓存
 - `POST /api/v1/admin/tv-calendar/refresh` 仍保留，内部复用同步逻辑，作为兼容入口
 - Emby 入库 webhook 在保留 TV Calendar 点亮逻辑的同时，额外回写 `subscriptions`：电影按 `tmdbId` 命中 `APPROVED` 电影订阅；剧集优先按 webhook 自带 `tmdbId + season` 命中指定季订阅，若 webhook 未携带剧集主 TMDB ID，则回退用 `seriesId` 向 Emby 查询主剧 `ProviderIds`，优先走 `Items?Ids=`，未命中时再尝试 `/Items/{id}`，同时允许 `season=0` 的整剧订阅在任意季首个真实剧集入库时转为 `INGESTED`
+
+### 115 账号绑定
+
+个人入口限会员本人，系统入口限超级管理员本人 JWT。绑定响应禁止缓存。完成后重读账号摘要，`enableRequested` 表示启用意愿，实际可用性还需核对 `enabled`、`status` 和配置。详见[扫码兼容合同](./p115-qrcode-binding-contract.md)。
+
+- `qr/start` 传 `device`（`web` 或 `android`），替换时传 `accountId`。系统新建还需 `role`（`source` 或 `playback`）和 `alias`，可带 `userAgent` 及源账号的 `embyPathPrefix`、`sourceRootId`。个人请求不携带系统配置。返回 `sessionId/status/expiresAt` 和 Base64 编码的 `png`。
+- `qr/step` 传 `sessionId` 和 `action`。`poll` 推进 `waiting/scanned/verifying`，首次绑定或同号可直接提交。`confirm_change` 显示脱敏的 `previous/next`，用户选择 `confirm` 或 `cancel`。`committing` 表示已开始提交，此时不能取消。终态为 `completed`（带 `accountId`）、`cancelled`、`expired` 或 `failed`。检查响应状态，HTTP 200 不保证绑定成功。
+- 本地会话失效返回 410，限流或忙返回 429，扫码服务不可用返回 503，上游扫码失败可返回 502。重新发起会替换同一身份与登录会话的旧二维码。已提交但结果不明时先查账号摘要。
+- 手动 PUT 换号返回 409，`code=account_change_required`，携带脱敏的 `previous/next` 与 `confirmation`。确认后在两分钟内使用同一 JWT 重提凭证及确认值。服务端重新验证身份并检查目标账号、配置版本及归属。手动确认无需 Redis。
+- `directory/create` 传 `accountId/configVersion/targetParentPath` 和 `confirmed=true`，管理端账号 ID 必须与路径一致。仅已验证的播放账号可用。`created=true` 表示目录已创建或确认存在，不修改本地账号。再用个人 `directory` 或系统 `playback-config` 保存。远端操作后版本冲突不自动删除目录。
 
 ### 资源投稿
 

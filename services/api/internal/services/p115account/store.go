@@ -239,11 +239,14 @@ func leaseRuntimeProbe(tx *gorm.DB, account *models.P115Account, now, probeUntil
 }
 
 // UpdateSourceLocation changes only a source account while holding its row lock.
-func (s *gormAccountStore) UpdateSourceLocation(ctx context.Context, id, embyPathPrefix, sourceRootID string) (*models.P115Account, error) {
+func (s *gormAccountStore) UpdateSourceLocation(ctx context.Context, id, embyPathPrefix, sourceRootID string, expectedVersion int64) (*models.P115Account, error) {
 	var account models.P115Account
 	err := s.database(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&account).Error; err != nil {
 			return err
+		}
+		if account.ConfigVersion != expectedVersion || account.OwnerUserID != nil || account.Status == models.P115AccountStatusRevoked {
+			return ErrRuntimeStateChanged
 		}
 		if account.Role != models.P115AccountRoleSource {
 			return ErrSourceLocationOnly
@@ -380,6 +383,7 @@ func (s *gormAccountStore) RevokePersonal(ctx context.Context, ownerUserID strin
 			"max_concurrent_streams": nil,
 			"status":                 models.P115AccountStatusRevoked,
 			"enabled":                false,
+			"enable_requested":       false,
 			"last_validated_at":      nil,
 			"last_succeeded_at":      nil,
 			"cooldown_until":         nil,
@@ -532,31 +536,16 @@ func (s *gormAccountStore) completeValidation(
 	return &account, nil
 }
 
-func (s *gormAccountStore) SetEnabled(ctx context.Context, id string, enabled bool) (*models.P115Account, error) {
+func (s *gormAccountStore) SetEnabled(ctx context.Context, id string, enabled bool, restore *models.P115Account) (*models.P115Account, error) {
 	var account models.P115Account
 	err := s.database(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&account).Error; err != nil {
 			return err
 		}
-		if enabled {
-			if err := validateP115AccountEnableState(&account); err != nil {
-				return err
-			}
+		if account.OwnerUserID != nil || account.Status == models.P115AccountStatusRevoked {
+			return ErrAccountNotFound
 		}
-		if account.Enabled == enabled {
-			return nil
-		}
-		if err := tx.Model(&models.P115Account{}).
-			Where("id = ?", id).
-			Updates(map[string]interface{}{
-				"enabled":        enabled,
-				"updated_at":     gorm.Expr("CURRENT_TIMESTAMP"),
-				"config_version": gorm.Expr("config_version + 1"),
-			}).Error; err != nil {
-			return mapP115AccountConstraintError(err)
-		}
-		account.Enabled = enabled
-		return tx.Where("id = ?", id).First(&account).Error
+		return applyLockedEnablement(tx, &account, enabled, restore, nil)
 	})
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrAccountNotFound
@@ -565,6 +554,32 @@ func (s *gormAccountStore) SetEnabled(ctx context.Context, id string, enabled bo
 		return nil, safeP115AccountStoreError(ctx, "set_enabled", err)
 	}
 	return &account, nil
+}
+
+// 自动恢复只消费发起时的账号代次，手工停用也必须取消尚未生效的启用意愿。
+func applyLockedEnablement(tx *gorm.DB, account *models.P115Account, enabled bool, restore *models.P115Account, policy *PersonalPlanPolicy) error {
+	if restore != nil && (!account.EnableRequested || account.ID != restore.ID || account.ConfigVersion != restore.ConfigVersion) {
+		return ErrRuntimeStateChanged
+	}
+	if enabled {
+		if err := validateP115AccountEnableState(account); err != nil {
+			return err
+		}
+		if policy != nil {
+			if _, err := effectivePersonalConcurrentLimit(*account.MaxConcurrentStreams, policy.SimultaneousStreamLimit); err != nil {
+				return err
+			}
+		}
+	}
+	if account.Enabled == enabled && account.EnableRequested == enabled {
+		return nil
+	}
+	if err := tx.Model(&models.P115Account{}).Where("id = ?", account.ID).Updates(map[string]interface{}{
+		"enabled": enabled, "enable_requested": enabled, "updated_at": gorm.Expr("CURRENT_TIMESTAMP"), "config_version": gorm.Expr("config_version + 1"),
+	}).Error; err != nil {
+		return mapP115AccountConstraintError(err)
+	}
+	return tx.Where("id = ?", account.ID).First(account).Error
 }
 
 func (s *gormAccountStore) database(ctx context.Context) *gorm.DB {

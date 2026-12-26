@@ -35,12 +35,11 @@ func (s *stubP115UserAccountService) GetPersonalAccount(ctx context.Context, use
 	return s.getFn(ctx, userID)
 }
 
-func (s *stubP115UserAccountService) CreatePersonalAccount(ctx context.Context, userID, cookie string) (*p115accountpkg.PersonalAccountSummary, error) {
+func (s *stubP115UserAccountService) BindManualPersonal(ctx context.Context, userID string, update bool, cookie string, _ p115accountpkg.ManualProof) (*p115accountpkg.PersonalAccountSummary, error) {
+	if update {
+		return s.replaceFn(ctx, userID, cookie)
+	}
 	return s.createFn(ctx, userID, cookie)
-}
-
-func (s *stubP115UserAccountService) ReplacePersonalCookie(ctx context.Context, userID, cookie string) (*p115accountpkg.PersonalAccountSummary, error) {
-	return s.replaceFn(ctx, userID, cookie)
 }
 
 func (s *stubP115UserAccountService) ValidatePersonalAccount(ctx context.Context, userID string) (*p115accountpkg.PersonalValidationResult, error) {

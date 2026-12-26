@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 )
@@ -26,6 +25,7 @@ type integrationP115PersonalAccountResponse struct {
 	P115PlaybackMode              models.P115PlaybackMode  `json:"p115PlaybackMode"`
 	Status                        models.P115AccountStatus `json:"status"`
 	Enabled                       bool                     `json:"enabled"`
+	EnableRequested               bool                     `json:"enableRequested"`
 	UsageAvailable                bool                     `json:"usageAvailable"`
 	ReservedStreams               *int                     `json:"reservedStreams"`
 	ActiveStreams                 *int                     `json:"activeStreams"`
@@ -33,13 +33,13 @@ type integrationP115PersonalAccountResponse struct {
 }
 
 func TestIntegrationP115PersonalAccountLifecycle(t *testing.T) {
-	const oldCookie = "UID=100_F1_1700000000; CID=old"
-	const newCookie = "UID=200_Z9_1700000000; CID=new"
+	const oldCookie = "UID=100100_F1_1700000000; CID=old"
+	const newCookie = "UID=200200_Z9_1700000000; CID=new"
 	validator := &integrationFakeP115Validator{
 		t: t,
 		outcomes: map[string][]integrationP115ValidationOutcome{
-			oldCookie: {{identity: p115integration.AccountIdentity{ProviderUserID: "100"}}},
-			newCookie: {{identity: p115integration.AccountIdentity{ProviderUserID: "200"}}},
+			oldCookie: validP115Results("100100", 3),
+			newCookie: validP115Results("200200", 3),
 		},
 	}
 	harness := newIntegrationHarnessWithP115Validator(t, validator)
@@ -52,7 +52,7 @@ func TestIntegrationP115PersonalAccountLifecycle(t *testing.T) {
 	assertIntegrationHTTPStatus(t, createdRecorder.Code, http.StatusCreated, createdRecorder.Body.String())
 	created := decodeIntegrationP115PersonalAccount(t, createdRecorder.Body.Bytes())
 	assertNoPersonalP115Secrets(t, createdRecorder.Body.Bytes())
-	if created.Status != models.P115AccountStatusPending || created.Enabled || created.AppType != "android" {
+	if created.Status != models.P115AccountStatusActive || created.Enabled || !created.EnableRequested || created.AppType != "android" {
 		t.Fatalf("created personal account = %+v", created)
 	}
 
@@ -76,6 +76,9 @@ func TestIntegrationP115PersonalAccountLifecycle(t *testing.T) {
 	assertIntegrationHTTPStatus(t, directory.Code, http.StatusOK, directory.Body.String())
 	concurrency := harness.performUserRequest(t, user, http.MethodPut, "/api/v1/user/p115-account/concurrency", []byte(`{"maxConcurrentStreams":3}`))
 	assertIntegrationHTTPStatus(t, concurrency.Code, http.StatusOK, concurrency.Body.String())
+	if !decodeIntegrationP115PersonalAccount(t, concurrency.Body.Bytes()).Enabled {
+		t.Fatal("complete personal configuration must restore requested enablement")
+	}
 	enabled := harness.performUserRequest(t, user, http.MethodPut, "/api/v1/user/p115-account/enabled", []byte(`{"enabled":true}`))
 	assertIntegrationHTTPStatus(t, enabled.Code, http.StatusOK, enabled.Body.String())
 	enabledAccount := decodeIntegrationP115PersonalAccount(t, enabled.Body.Bytes())
@@ -84,14 +87,21 @@ func TestIntegrationP115PersonalAccountLifecycle(t *testing.T) {
 		t.Fatalf("enabled personal account = %+v", enabledAccount)
 	}
 
-	replaced := harness.performUserRequest(t, user, http.MethodPut, "/api/v1/user/p115-account/cookie", []byte(`{"cookie":"`+newCookie+`"}`))
+	const path = "/api/v1/user/p115-account/cookie"
+	token := integrationAdminToken(t, user)
+	body := confirmedP115Change(t, harness, token, path, newCookie)
+	replaced := harness.performAuthenticatedRequest(http.MethodPut, path, body, token)
 	assertIntegrationHTTPStatus(t, replaced.Code, http.StatusOK, replaced.Body.String())
 	replacedAccount := decodeIntegrationP115PersonalAccount(t, replaced.Body.Bytes())
-	if replacedAccount.Status != models.P115AccountStatusPending || replacedAccount.Enabled || replacedAccount.ProviderUserID != nil ||
-		replacedAccount.TargetParentPath != nil || replacedAccount.MaxConcurrentStreams == nil || *replacedAccount.MaxConcurrentStreams != 3 || replacedAccount.AppType != "unknown" {
+	if replacedAccount.Status != models.P115AccountStatusActive || !replacedAccount.Enabled || !replacedAccount.EnableRequested || replacedAccount.ProviderUserID == nil || *replacedAccount.ProviderUserID != "****0200" ||
+		replacedAccount.TargetParentPath == nil || *replacedAccount.TargetParentPath != "/Playback" || replacedAccount.MaxConcurrentStreams == nil || *replacedAccount.MaxConcurrentStreams != 3 || replacedAccount.AppType != "unknown" {
 		t.Fatalf("replaced personal account = %+v", replacedAccount)
 	}
 
+	var stored models.P115Account
+	if err := harness.database.Where("id=?", created.ID).Take(&stored).Error; err != nil || stored.TargetParentID == nil || *stored.TargetParentID != "201" {
+		t.Fatal("replacement did not resolve the old path against the new account")
+	}
 	revalidated := harness.performUserRequest(t, user, http.MethodPost, "/api/v1/user/p115-account/validate", nil)
 	assertIntegrationHTTPStatus(t, revalidated.Code, http.StatusOK, revalidated.Body.String())
 
@@ -104,7 +114,7 @@ func TestIntegrationP115PersonalAccountLifecycle(t *testing.T) {
 	if err := harness.database.Where("id = ?", created.ID).First(&tombstone).Error; err != nil {
 		t.Fatalf("load tombstone: %v", err)
 	}
-	if tombstone.Status != models.P115AccountStatusRevoked || tombstone.Enabled || tombstone.OwnerUserID != nil ||
+	if tombstone.Status != models.P115AccountStatusRevoked || tombstone.Enabled || tombstone.EnableRequested || tombstone.OwnerUserID != nil ||
 		tombstone.CookieCiphertext != nil || tombstone.ProviderUserID != nil || tombstone.TargetParentID != nil ||
 		tombstone.TargetParentPath != nil || tombstone.MaxConcurrentStreams != nil {
 		t.Fatalf("invalid tombstone = %+v", tombstone)
@@ -176,8 +186,8 @@ func TestIntegrationP115PersonalConstraintsAndTombstonePreserveTransfers(t *test
 		t.Fatal("second non-revoked personal account for one owner was accepted")
 	}
 	if err := harness.database.Model(&models.P115Account{}).Where("id = ?", personal.ID).
-		Update("target_parent_path", "/half-configured").Error; err == nil {
-		t.Fatal("personal target path without target id was accepted")
+		Update("target_parent_path", "/half-configured").Error; err != nil {
+		t.Fatalf("disabled account must preserve unresolved directory path: %v", err)
 	}
 	if err := harness.database.Model(&models.P115Account{}).Where("id = ?", personal.ID).
 		Update("enabled", true).Error; err == nil {

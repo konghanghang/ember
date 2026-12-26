@@ -73,6 +73,10 @@ func (s *Service) validateAccount(ctx context.Context, account *models.P115Accou
 	if err != nil {
 		return nil, err
 	}
+	updated, err = s.restoreRequested(ctx, updated)
+	if err != nil {
+		return nil, err
+	}
 	logging.InfoCtx(ctx, "[P115Account] Cookie 验证成功 accountId=%s role=%s status=%s enabled=%t",
 		updated.ID, updated.Role, updated.Status, updated.Enabled)
 	return &ValidationResult{Valid: true, Account: accountSummary(updated)}, nil
@@ -113,6 +117,26 @@ func (s *Service) completeValidationError(ctx context.Context, account *models.P
 	return nil, publicErr
 }
 
+// 仅在配置完整后尝试恢复；存储层锁定最新账号，复核意愿、配置代次和个人套餐。
+func (s *Service) restoreRequested(ctx context.Context, account *models.P115Account) (*models.P115Account, error) {
+	if account.Enabled || !account.EnableRequested || validateP115AccountEnableState(account) != nil {
+		return account, nil
+	}
+	var restored *models.P115Account
+	var err error
+	if account.OwnerUserID != nil {
+		restored, _, err = s.store.SetPersonalEnabled(ctx, *account.OwnerUserID, true, account)
+	} else {
+		restored, err = s.store.SetEnabled(ctx, account.ID, true, account)
+	}
+	// 已保存的配置独立于启用结果，套餐或角色冲突解除后可重新启用。
+	if errors.Is(err, ErrPersonalPlanPolicyUnavailable) || errors.Is(err, ErrRoleAlreadyEnabled) {
+		logging.InfoCtx(ctx, "[P115Account] 配置已保存，暂未启用 accountId=%s role=%s version=%d reason=%v", account.ID, account.Role, account.ConfigVersion, err)
+		return account, nil
+	}
+	return restored, err
+}
+
 // SetEnabled atomically enables only a validated active account or disables any existing account.
 func (s *Service) SetEnabled(ctx context.Context, accountID string, enabled bool) (*AccountSummary, error) {
 	accountID = strings.TrimSpace(accountID)
@@ -122,7 +146,7 @@ func (s *Service) SetEnabled(ctx context.Context, accountID string, enabled bool
 	if _, err := s.getAdminAccount(ctx, accountID); err != nil {
 		return nil, err
 	}
-	account, err := s.store.SetEnabled(ctx, accountID, enabled)
+	account, err := s.store.SetEnabled(ctx, accountID, enabled, nil)
 	if err != nil {
 		return nil, err
 	}

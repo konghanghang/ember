@@ -38,12 +38,11 @@ func (s *stubP115AccountService) Get(ctx context.Context, id string) (*p115accou
 	return s.getFn(ctx, id)
 }
 
-func (s *stubP115AccountService) Create(ctx context.Context, input p115accountpkg.CreateAccountInput) (*p115accountpkg.AccountSummary, error) {
-	return s.createFn(ctx, input)
-}
-
-func (s *stubP115AccountService) ReplaceCookie(ctx context.Context, id string, input p115accountpkg.ReplaceCookieInput) (*p115accountpkg.AccountSummary, error) {
-	return s.replaceFn(ctx, id, input)
+func (s *stubP115AccountService) BindManualAdmin(ctx context.Context, id string, in p115accountpkg.CreateAccountInput, _ p115accountpkg.ManualProof) (*p115accountpkg.AccountSummary, error) {
+	if id != "" {
+		return s.replaceFn(ctx, id, p115accountpkg.ReplaceCookieInput{Cookie: in.Cookie, AppType: in.AppType})
+	}
+	return s.createFn(ctx, in)
 }
 
 func (s *stubP115AccountService) Validate(ctx context.Context, id string) (*p115accountpkg.ValidationResult, error) {

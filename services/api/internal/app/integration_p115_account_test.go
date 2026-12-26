@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
+	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 )
 
 type integrationP115ValidationOutcome struct {
@@ -26,13 +28,17 @@ type integrationFakeP115Validator struct {
 }
 
 type integrationBlockingP115Validator struct {
-	started chan<- p115integration.Credential
-	release <-chan struct{}
-	outcome integrationP115ValidationOutcome
+	blockedCookie string
+	started       chan<- p115integration.Credential
+	release       <-chan struct{}
+	outcome       integrationP115ValidationOutcome
 }
 
 // ValidateCredential pauses after receiving the decrypted credential so tests can replace it concurrently.
 func (v *integrationBlockingP115Validator) ValidateCredential(ctx context.Context, credential p115integration.Credential) (p115integration.AccountIdentity, error) {
+	if credential.Cookie != v.blockedCookie {
+		return p115integration.AccountIdentity{ProviderUserID: "481"}, nil
+	}
 	select {
 	case v.started <- credential:
 	case <-ctx.Done():
@@ -63,10 +69,23 @@ func (v *integrationFakeP115Validator) ValidateCredential(_ context.Context, cre
 	return outcome.identity, outcome.err
 }
 
+// 模拟候选源账号目录核实，空目录同样有效。
+func (*integrationFakeP115Validator) CheckDirectoryByID(context.Context, p115integration.Credential, string) error {
+	return nil
+}
+
+func (*integrationBlockingP115Validator) CheckDirectoryByID(context.Context, p115integration.Credential, string) error {
+	return nil
+}
+
 // ResolveDirectoryByPath returns a deterministic fake directory without contacting 115.
-func (v *integrationFakeP115Validator) ResolveDirectoryByPath(_ context.Context, _ p115integration.Credential, query p115integration.DirectoryPathQuery) (*p115integration.Directory, error) {
+func (v *integrationFakeP115Validator) ResolveDirectoryByPath(_ context.Context, credential p115integration.Credential, query p115integration.DirectoryPathQuery) (*p115integration.Directory, error) {
 	path := "/" + strings.TrimPrefix(strings.TrimSpace(query.RelativePath), "/")
-	return &p115integration.Directory{ID: "200", ParentID: "0", Name: "Playback", Path: path}, nil
+	id := "200"
+	if strings.HasPrefix(credential.Cookie, "UID=200200_") {
+		id = "201"
+	}
+	return &p115integration.Directory{ID: id, ParentID: "0", Name: "Playback", Path: path}, nil
 }
 
 type integrationP115AccountResponse struct {
@@ -80,6 +99,9 @@ type integrationP115AccountResponse struct {
 	TargetParentID   *string                  `json:"targetParentId"`
 	Status           models.P115AccountStatus `json:"status"`
 	Enabled          bool                     `json:"enabled"`
+	EnableRequested  bool                     `json:"enableRequested"`
+	SourceRootID     *string                  `json:"sourceRootId"`
+	EmbyPathPrefix   *string                  `json:"embyPathPrefix"`
 	LastValidatedAt  *time.Time               `json:"lastValidatedAt"`
 	LastSucceededAt  *time.Time               `json:"lastSucceededAt"`
 	LastErrorCode    *string                  `json:"lastErrorCode"`
@@ -87,13 +109,13 @@ type integrationP115AccountResponse struct {
 }
 
 func TestIntegrationP115AccountLifecycle(t *testing.T) {
-	const oldCookie = "UID=source-old_A1; CID=old-cid; SEID=old-seid"
-	const newCookie = "UID=source-new_F1; CID=new-cid; SEID=new-seid"
+	const oldCookie = "UID=501_A1_1700000000; CID=old-cid; SEID=old-seid"
+	const newCookie = "UID=502_F1_1700000001; CID=new-cid; SEID=new-seid"
 	validator := &integrationFakeP115Validator{
 		t: t,
 		outcomes: map[string][]integrationP115ValidationOutcome{
-			oldCookie: {{identity: p115integration.AccountIdentity{ProviderUserID: "115-source-old"}}},
-			newCookie: {{identity: p115integration.AccountIdentity{ProviderUserID: "115-source-new"}}},
+			oldCookie: validP115Results("501", 2),
+			newCookie: validP115Results("502", 3),
 		},
 	}
 	harness := newIntegrationHarnessWithP115Validator(t, validator)
@@ -107,7 +129,7 @@ func TestIntegrationP115AccountLifecycle(t *testing.T) {
 		"sourceRootId":"0"
 	}`)
 	if created.Role != models.P115AccountRoleSource || created.AuthMode != models.P115AuthModeLegacyCookie ||
-		created.Status != models.P115AccountStatusPending || created.Enabled || created.ProviderUserID != nil || created.AppType != "web" {
+		created.Status != models.P115AccountStatusActive || !created.Enabled || !created.EnableRequested || created.ProviderUserID == nil || *created.ProviderUserID != "501" || created.AppType != "web" {
 		t.Fatalf("unexpected created account: %+v", created)
 	}
 
@@ -120,14 +142,14 @@ func TestIntegrationP115AccountLifecycle(t *testing.T) {
 	}
 
 	validated := validateIntegrationP115Account(t, harness, created.ID, http.StatusOK)
-	if !validated.Valid || validated.Account.Status != models.P115AccountStatusActive || validated.Account.Enabled ||
-		validated.Account.ProviderUserID == nil || *validated.Account.ProviderUserID != "115-source-old" ||
+	if !validated.Valid || validated.Account.Status != models.P115AccountStatusActive || !validated.Account.Enabled ||
+		validated.Account.ProviderUserID == nil || *validated.Account.ProviderUserID != "501" ||
 		validated.Account.LastValidatedAt == nil || validated.Account.LastSucceededAt == nil {
 		t.Fatalf("unexpected successful validation: %+v", validated)
 	}
-	if len(validator.calls) != 1 || validator.calls[0].Cookie != oldCookie ||
+	if len(validator.calls) != 2 || validator.calls[0].Cookie != oldCookie ||
 		validator.calls[0].AppType != "web" || validator.calls[0].UserAgent != "Ember Integration Test" {
-		t.Fatalf("unexpected validator credential: %+v", validator.calls)
+		t.Fatal("unexpected validator input")
 	}
 
 	enabled := setIntegrationP115AccountEnabled(t, harness, created.ID, true, http.StatusOK)
@@ -135,17 +157,20 @@ func TestIntegrationP115AccountLifecycle(t *testing.T) {
 		t.Fatalf("unexpected enabled account: %+v", enabled)
 	}
 	disabled := setIntegrationP115AccountEnabled(t, harness, created.ID, false, http.StatusOK)
-	if disabled.Enabled {
+	if disabled.Enabled || disabled.EnableRequested {
 		t.Fatalf("explicit false did not disable account: %+v", disabled)
 	}
 
-	replace := harness.performAdminRequest(http.MethodPut, "/api/v1/admin/p115-accounts/"+created.ID+"/cookie", []byte(`{"cookie":"`+newCookie+`"}`))
+	path := "/api/v1/admin/p115-accounts/" + created.ID + "/cookie"
+	body := confirmedP115Change(t, harness, harness.adminToken, path, newCookie)
+	replace := harness.performAdminRequest(http.MethodPut, path, body)
 	assertIntegrationHTTPStatus(t, replace.Code, http.StatusOK, replace.Body.String())
 	replaced := decodeIntegrationP115Account(t, replace.Body.Bytes())
 	assertNoP115CredentialFields(t, replace.Body.Bytes())
-	if replaced.Status != models.P115AccountStatusPending || replaced.Enabled || replaced.ProviderUserID != nil || replaced.AppType != "android" ||
-		replaced.LastValidatedAt != nil || replaced.LastSucceededAt != nil || replaced.LastErrorCode != nil {
-		t.Fatalf("replacement did not reset validation state: %+v", replaced)
+	if replaced.Status != models.P115AccountStatusActive || replaced.Enabled || replaced.EnableRequested || replaced.ProviderUserID == nil || *replaced.ProviderUserID != "502" || replaced.AppType != "android" ||
+		replaced.LastValidatedAt == nil || replaced.LastSucceededAt == nil || replaced.LastErrorCode != nil ||
+		replaced.SourceRootID != nil || replaced.EmbyPathPrefix == nil || *replaced.EmbyPathPrefix != "/mnt/cloudNAS/115lifetime" {
+		t.Fatal("replacement must retain manual disable and prefix, and invalidate the old source root")
 	}
 	if err := harness.database.Where("id = ?", created.ID).First(&stored).Error; err != nil {
 		t.Fatalf("load replaced 115 account: %v", err)
@@ -155,7 +180,7 @@ func TestIntegrationP115AccountLifecycle(t *testing.T) {
 	}
 
 	revalidated := validateIntegrationP115Account(t, harness, created.ID, http.StatusOK)
-	if !revalidated.Valid || revalidated.Account.ProviderUserID == nil || *revalidated.Account.ProviderUserID != "115-source-new" {
+	if !revalidated.Valid || revalidated.Account.Enabled || revalidated.Account.EnableRequested || revalidated.Account.ProviderUserID == nil || *revalidated.Account.ProviderUserID != "502" {
 		t.Fatalf("unexpected replacement validation: %+v", revalidated)
 	}
 
@@ -175,7 +200,7 @@ func TestIntegrationP115AccountLifecycle(t *testing.T) {
 
 func TestIntegrationP115SourceLocationUpdate(t *testing.T) {
 	harness := newIntegrationHarnessWithP115Validator(t, &integrationFakeP115Validator{t: t})
-	source := createIntegrationP115Account(t, harness, `{
+	source := seedPendingP115Account(t, harness, `{
 		"role":"source",
 		"alias":"source-location",
 		"cookie":"source-location-cookie",
@@ -201,7 +226,7 @@ func TestIntegrationP115SourceLocationUpdate(t *testing.T) {
 		t.Fatalf("source location summary = %+v", summary)
 	}
 
-	playback := createIntegrationP115Account(t, harness, `{
+	playback := seedPendingP115Account(t, harness, `{
 		"role":"playback","alias":"playback-location","cookie":"playback-location-cookie",
 		"appType":"web","userAgent":"itest","targetParentId":"200"
 	}`)
@@ -215,14 +240,15 @@ func TestIntegrationP115AccountEnableConstraints(t *testing.T) {
 	validator := &integrationFakeP115Validator{
 		t: t,
 		outcomes: map[string][]integrationP115ValidationOutcome{
-			"source-a-cookie":   {{identity: p115integration.AccountIdentity{ProviderUserID: "provider-shared"}}},
-			"source-b-cookie":   {{identity: p115integration.AccountIdentity{ProviderUserID: "provider-source-b"}}},
-			"playback-c-cookie": {{identity: p115integration.AccountIdentity{ProviderUserID: "provider-shared"}}},
+			"UID=601_A1_1700000000; CID=active": validP115Results("601", 1),
+			"source-a-cookie":                   {{identity: p115integration.AccountIdentity{ProviderUserID: "provider-shared"}}},
+			"source-b-cookie":                   {{identity: p115integration.AccountIdentity{ProviderUserID: "provider-source-b"}}},
+			"playback-c-cookie":                 {{identity: p115integration.AccountIdentity{ProviderUserID: "provider-shared"}}},
 		},
 	}
 	harness := newIntegrationHarnessWithP115Validator(t, validator)
 
-	sourceA := createIntegrationP115Account(t, harness, `{"role":"source","alias":"source-a","cookie":"source-a-cookie","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/source-a","sourceRootId":"0"}`)
+	sourceA := seedPendingP115Account(t, harness, `{"role":"source","alias":"source-a","cookie":"source-a-cookie","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/source-a","sourceRootId":"0"}`)
 	pendingConflict := harness.performAdminRequest(http.MethodPut, "/api/v1/admin/p115-accounts/"+sourceA.ID+"/enabled", []byte(`{"enabled":true}`))
 	assertIntegrationHTTPStatus(t, pendingConflict.Code, http.StatusConflict, pendingConflict.Body.String())
 	if !strings.Contains(pendingConflict.Body.String(), "115 账号尚未验证为有效状态") {
@@ -231,7 +257,7 @@ func TestIntegrationP115AccountEnableConstraints(t *testing.T) {
 	validateIntegrationP115Account(t, harness, sourceA.ID, http.StatusOK)
 	setIntegrationP115AccountEnabled(t, harness, sourceA.ID, true, http.StatusOK)
 
-	sourceB := createIntegrationP115Account(t, harness, `{"role":"source","alias":"source-b","cookie":"source-b-cookie","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/source-b","sourceRootId":"0"}`)
+	sourceB := seedPendingP115Account(t, harness, `{"role":"source","alias":"source-b","cookie":"source-b-cookie","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/source-b","sourceRootId":"0"}`)
 	validateIntegrationP115Account(t, harness, sourceB.ID, http.StatusOK)
 	roleConflict := harness.performAdminRequest(http.MethodPut, "/api/v1/admin/p115-accounts/"+sourceB.ID+"/enabled", []byte(`{"enabled":true}`))
 	assertIntegrationHTTPStatus(t, roleConflict.Code, http.StatusConflict, roleConflict.Body.String())
@@ -239,7 +265,7 @@ func TestIntegrationP115AccountEnableConstraints(t *testing.T) {
 		t.Fatalf("unexpected role conflict response: %s", roleConflict.Body.String())
 	}
 
-	playbackC := createIntegrationP115Account(t, harness, `{"role":"playback","alias":"playback-c","cookie":"playback-c-cookie","appType":"web","userAgent":"itest","targetParentId":"target-1"}`)
+	playbackC := seedPendingP115Account(t, harness, `{"role":"playback","alias":"playback-c","cookie":"playback-c-cookie","appType":"web","userAgent":"itest","targetParentId":"target-1"}`)
 	providerConflict := harness.performAdminRequest(http.MethodPost, "/api/v1/admin/p115-accounts/"+playbackC.ID+"/validate", nil)
 	assertIntegrationHTTPStatus(t, providerConflict.Code, http.StatusConflict, providerConflict.Body.String())
 	assertNoP115CredentialFields(t, providerConflict.Body.Bytes())
@@ -255,6 +281,15 @@ func TestIntegrationP115AccountEnableConstraints(t *testing.T) {
 		t.Fatalf("provider conflict persisted partial validation state: %+v", rejectedPlayback)
 	}
 
+	// 新绑定的源账号遇到已启用的同角色账号时，返回真实保存状态，避免客户端重复创建。
+	saved := createIntegrationP115Account(t, harness, `{"role":"source","alias":"source-pending-enable","cookie":"UID=601_A1_1700000000; CID=active","userAgent":"itest","embyPathPrefix":"/mnt/source-pending","sourceRootId":"0"}`)
+	if saved.Enabled || !saved.EnableRequested || saved.Status != models.P115AccountStatusActive {
+		t.Fatal("role conflict must return the actual validated but disabled binding")
+	}
+	var persisted models.P115Account
+	if err := harness.database.Where("id=?", saved.ID).Take(&persisted).Error; err != nil || persisted.Enabled || !persisted.EnableRequested || persisted.ProviderUserID == nil || *persisted.ProviderUserID != "601" {
+		t.Fatal("saved source was lost or incorrectly enabled")
+	}
 	var enabledCount int64
 	if err := harness.database.Model(&models.P115Account{}).Where("enabled = true").Count(&enabledCount).Error; err != nil {
 		t.Fatalf("count enabled accounts: %v", err)
@@ -274,8 +309,8 @@ func TestIntegrationP115AccountConcurrentEnableKeepsOneAccountPerRole(t *testing
 	}
 	harness := newIntegrationHarnessWithP115Validator(t, validator)
 
-	sourceA := createIntegrationP115Account(t, harness, `{"role":"source","alias":"concurrent-a","cookie":"concurrent-source-a","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/concurrent-a","sourceRootId":"0"}`)
-	sourceB := createIntegrationP115Account(t, harness, `{"role":"source","alias":"concurrent-b","cookie":"concurrent-source-b","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/concurrent-b","sourceRootId":"0"}`)
+	sourceA := seedPendingP115Account(t, harness, `{"role":"source","alias":"concurrent-a","cookie":"concurrent-source-a","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/concurrent-a","sourceRootId":"0"}`)
+	sourceB := seedPendingP115Account(t, harness, `{"role":"source","alias":"concurrent-b","cookie":"concurrent-source-b","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/concurrent-b","sourceRootId":"0"}`)
 	validateIntegrationP115Account(t, harness, sourceA.ID, http.StatusOK)
 	validateIntegrationP115Account(t, harness, sourceB.ID, http.StatusOK)
 
@@ -320,8 +355,8 @@ func TestIntegrationP115AccountConcurrentEnableKeepsOneAccountPerRole(t *testing
 }
 
 func TestIntegrationP115AccountReplacementWinsOverInFlightValidation(t *testing.T) {
-	const oldCookie = "UID=concurrent-old_A1; CID=old; SEID=old"
-	const newCookie = "UID=concurrent-new_A1; CID=new; SEID=new"
+	const oldCookie = "UID=481_A1_1700000000; CID=old; SEID=old"
+	const newCookie = "UID=481_A1_1700000001; CID=new; SEID=new"
 	started := make(chan p115integration.Credential, 1)
 	release := make(chan struct{})
 	defer func() {
@@ -332,14 +367,15 @@ func TestIntegrationP115AccountReplacementWinsOverInFlightValidation(t *testing.
 		}
 	}()
 	validator := &integrationBlockingP115Validator{
-		started: started,
-		release: release,
+		blockedCookie: oldCookie,
+		started:       started,
+		release:       release,
 		outcome: integrationP115ValidationOutcome{
 			identity: p115integration.AccountIdentity{ProviderUserID: "provider-stale-validation"},
 		},
 	}
 	harness := newIntegrationHarnessWithP115Validator(t, validator)
-	account := createIntegrationP115Account(t, harness, `{"role":"source","alias":"concurrent-replace","cookie":"`+oldCookie+`","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/concurrent-replace","sourceRootId":"0"}`)
+	account := seedPendingP115Account(t, harness, `{"role":"source","alias":"concurrent-replace","cookie":"`+oldCookie+`","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/concurrent-replace","sourceRootId":"0"}`)
 
 	type validationHTTPResult struct {
 		status int
@@ -380,8 +416,8 @@ func TestIntegrationP115AccountReplacementWinsOverInFlightValidation(t *testing.
 	detail := harness.performAdminRequest(http.MethodGet, "/api/v1/admin/p115-accounts/"+account.ID, nil)
 	assertIntegrationHTTPStatus(t, detail.Code, http.StatusOK, detail.Body.String())
 	finalAccount := decodeIntegrationP115Account(t, detail.Body.Bytes())
-	if finalAccount.Status != models.P115AccountStatusPending || finalAccount.Enabled ||
-		finalAccount.ProviderUserID != nil || finalAccount.LastValidatedAt != nil || finalAccount.LastSucceededAt != nil {
+	if finalAccount.Status != models.P115AccountStatusActive || finalAccount.Enabled ||
+		finalAccount.ProviderUserID == nil || *finalAccount.ProviderUserID != "481" || finalAccount.LastValidatedAt == nil || finalAccount.LastSucceededAt == nil {
 		t.Fatalf("stale validation overwrote replacement state: %+v", finalAccount)
 	}
 }
@@ -401,7 +437,7 @@ func TestIntegrationP115AccountValidationFailuresAndAdminAPIKey(t *testing.T) {
 	}
 	harness := newIntegrationHarnessWithP115Validator(t, validator)
 
-	rejected := createIntegrationP115Account(t, harness, `{"role":"source","alias":"rejected","cookie":"`+rejectedCookie+`","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/rejected","sourceRootId":"0"}`)
+	rejected := seedPendingP115Account(t, harness, `{"role":"source","alias":"rejected","cookie":"`+rejectedCookie+`","appType":"web","userAgent":"itest","embyPathPrefix":"/mnt/rejected","sourceRootId":"0"}`)
 	rejectedResult := validateIntegrationP115Account(t, harness, rejected.ID, http.StatusOK)
 	if rejectedResult.Valid || rejectedResult.Account.Status != models.P115AccountStatusExpired ||
 		rejectedResult.Account.Enabled || rejectedResult.Account.LastErrorCode == nil ||
@@ -409,7 +445,7 @@ func TestIntegrationP115AccountValidationFailuresAndAdminAPIKey(t *testing.T) {
 		t.Fatalf("unexpected rejected validation state: %+v", rejectedResult)
 	}
 
-	unstable := createIntegrationP115Account(t, harness, `{"role":"playback","alias":"unstable","cookie":"`+unstableCookie+`","appType":"web","userAgent":"itest","targetParentId":"target-2"}`)
+	unstable := seedPendingP115Account(t, harness, `{"role":"playback","alias":"unstable","cookie":"`+unstableCookie+`","appType":"web","userAgent":"itest","targetParentId":"target-2"}`)
 	validateIntegrationP115Account(t, harness, unstable.ID, http.StatusOK)
 	configureIntegrationP115Playback(t, harness, unstable.ID, "/Playback", 3)
 	setIntegrationP115AccountEnabled(t, harness, unstable.ID, true, http.StatusOK)
@@ -442,6 +478,46 @@ func TestIntegrationP115AccountValidationFailuresAndAdminAPIKey(t *testing.T) {
 	if !strings.Contains(forbidden.Body.String(), "API Key 不能管理 115 账号") {
 		t.Fatalf("unexpected API key rejection: %s", forbidden.Body.String())
 	}
+
+	// 空载荷确保授权通过后只触发参数校验。拒绝路径必须在业务层前拦截并记录审计。
+	member := harness.seedUser(t, models.User{Username: "qrmember", Email: "qrmember@example.org"})
+	operator := harness.seedUser(t, models.User{Username: "qroperator", Email: "qroperator@example.org", IsOperator: true})
+	actors := map[string]string{member.ID: integrationAdminToken(t, member), operator.ID: integrationAdminToken(t, operator), "api_key": generatedResp.Data.APIKey}
+	for action, suffix := range map[string]string{"StartP115QR": "qr/start", "StepP115QR": "qr/step", "CreateDirectory": unstable.ID + "/directory/create"} {
+		path := "/api/v1/admin/p115-accounts/" + suffix
+		for id, token := range actors {
+			w := harness.performAuthenticatedRequest(http.MethodPost, path, []byte(`{}`), token)
+			assertIntegrationHTTPStatus(t, w.Code, http.StatusForbidden, w.Body.String())
+			var n int64
+			err := harness.database.Model(&models.AdminOperationLog{}).Where("operator_id=? AND action=? AND result='denied'", id, action).Count(&n).Error
+			if err != nil || n != 1 {
+				t.Fatalf("missing denial audit for %s: n=%d err=%v", action, n, err)
+			}
+		}
+		w := harness.performAdminRequest(http.MethodPost, path, []byte(`{}`))
+		assertIntegrationHTTPStatus(t, w.Code, http.StatusBadRequest, w.Body.String())
+	}
+}
+
+// 预置升级前仍未验证的账号，单独验证后续启停、并发及失效保护。
+func seedPendingP115Account(t *testing.T, h *integrationHarness, body string) integrationP115AccountResponse {
+	t.Helper()
+	var in p115accountpkg.CreateAccountInput
+	if err := json.Unmarshal([]byte(body), &in); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := p115accountpkg.NewService(h.database, os.Getenv("CONFIG_ENCRYPTION_KEY"), &integrationFakeP115Validator{t: t})
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := svc.Create(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if account.Status != models.P115AccountStatusPending || account.Enabled {
+		t.Fatal("invalid pending fixture")
+	}
+	return integrationP115AccountResponse{ID: account.ID}
 }
 
 func createIntegrationP115Account(t *testing.T, harness *integrationHarness, body string) integrationP115AccountResponse {

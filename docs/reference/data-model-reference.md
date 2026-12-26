@@ -614,14 +614,15 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 | AuthMode | enum | authMode | 当前固定 `legacy_cookie` |
 | OwnerUserID | *string(25) | ownerUserId | 个人 playback 的 Ember 用户；管理员账号与 revoked tombstone 为空，外键 `ON DELETE RESTRICT` |
 | ProviderUserID | *string(64) | providerUserId | 验证后写入的 115 用户标识，可空 |
-| ConfigVersion | int64 | config_version | 内部配置/凭证代次，默认 1；控制面修改递增，运行期健康不递增，JSON 不输出 |
+| ConfigVersion | int64 | configVersion | 配置和凭证版本，默认 1，控制面修改递增，健康回写不递增，摘要用于创建目录时校验 |
+| EnableRequested | bool | enableRequested | `enable_requested` 记录启用意愿，实际启用另看 `enabled` |
 | CookieCiphertext | *text | cookie_ciphertext | `CONFIG_ENCRYPTION_KEY` 加密密文；仅 revoked 可空，JSON 永不序列化 |
 | AppType | *string(32) | appType | Cookie `UID.ssoent` 派生的客户端类型；个人未知编码固定 `unknown`，revoked 清空 |
 | UserAgent | *string(512) | userAgent | Provider 请求 User-Agent；个人固定 `Mozilla/5.0`，管理员保留显式值，revoked 清空 |
 | EmbyPathPrefix | *string(4096) | embyPathPrefix | source 账号对应的 Emby 绝对挂载前缀；playback 必须为空 |
 | SourceRootID | *string(64) | sourceRootId | source 账号的 115 根目录 ID；playback 必须为空 |
 | TargetParentID | *string(64) | targetParentId | playback 目标目录运行时真相；source/revoked 必须为空 |
-| TargetParentPath | *string(4096) | targetParentPath | playback 目标目录规范化路径快照；个人账号与 ID 同空或同非空 |
+| TargetParentPath | *string(4096) | targetParentPath | playback 目标目录规范化路径快照；停用时可仅保留路径待复核。个人摘要的 `directoryVerified` 由路径与 ID 是否均存在派生 |
 | MaxConcurrentStreams | *int | maxConcurrentStreams | playback 账号并发配置；source/revoked 必须为空，enabled playback 必须为正数 |
 | CleanupCapacityGB | *int | cleanupCapacityGb | playback 容量清理上限（GB，1024 进制）；NULL 表示不清理，数据库 CHECK 非空时 `>= 200`。只写本列不改 `updated_at` / `config_version`。迁移 `20261209_01_p115_playback_cleanup.sql` |
 | LastCleanupAt | *time.Time | lastCleanupAt | 最近一次容量清理检查完成时间（含未超上限的检查） |
@@ -641,11 +642,12 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 - Cookie 只能通过 `services/p115account` 使用 `p115-cookie` purpose 派生密钥加密写入；安全摘要不包含明文或密文字段
 - 管理员 source 至多一条启用记录，管理员 playback 可启用多条；每个 owner 至多一条非 revoked 个人 playback
 - 同一个非空 `provider_user_id` 不能出现在两个非 revoked 账号中；个人账号与管理员 source 不能复用同一 Provider UID
-- `source` 必须保持 playback 目录/并发为空；个人 playback 的 path/ID 必须同空或同非空，任何 enabled playback 必须具备完整目录和正整数并发
-- 新建或重新启用 `source` 必须同时设置 `emby_path_prefix + source_root_id`；两者属于账号的一对一运行配置，不另建路径映射表
+- `source` 必须保持 playback 目录/并发为空；个人 playback 停用时可保留路径并清空未核实的 ID，任何 enabled playback 必须具备完整目录和正整数并发
+- 启用 `source` 必须同时设置 `emby_path_prefix + source_root_id`；两者属于账号的一对一运行配置，不另建路径映射表
 - 历史 source 账号不自动猜路径或回填；字段允许成对为空，但运行期加载和重新启用会失败关闭，直到管理员显式补齐
 - `emby_path_prefix` 必须是非根目录的绝对 Unix 路径，不执行 `path.Clean`；`source_root_id` 必须是规范十进制 ID
-- Cookie 轮换会清空 Provider 用户、验证时间、成功时间、冷却和错误，并回到 `pending + disabled`
+- [启用意愿迁移](../../infrastructure/database/20261226_09_p115_enable_requested.sql)只对空值回填 `enabled AND status <> 'revoked'`，重放保留后续意愿。停用的源账号可保留前缀而清空未核实的根 ID。
+- 新绑定默认请求启用。凭证轮换先验证后保存，重置冷却与错误并保留启用意愿。失效只关闭实际启用，主动停用取消自动恢复。
 - 启用前必须同时满足 `active`、非空 `provider_user_id` 和非空 `last_validated_at`；检查与更新在事务行锁内完成
 - 验证回写必须匹配发起请求时的 Cookie 密文，防止并发轮换后旧验证结果覆盖新凭证状态
 - DirectPlay 运行期回写同时匹配加载凭证时的 Cookie 密文、`config_version` 和 `updated_at`；旧请求不能覆盖 Cookie 轮换、显式验证、手工启停或更新后的健康结果
