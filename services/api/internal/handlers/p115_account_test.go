@@ -137,14 +137,14 @@ func TestP115AccountHandlerReplaceCookieBindsOptionalAppType(t *testing.T) {
 func TestP115AccountHandlerUpdatesSourceLocation(t *testing.T) {
 	handler := &P115AccountHandler{service: &stubP115AccountService{
 		updateSourceLocationFn: func(_ context.Context, id string, input p115accountpkg.SourceLocationInput) (*p115accountpkg.AccountSummary, error) {
-			if id != "source_1" || input.EmbyPathPrefix != "/mnt/cloudNAS/115lifetime" || input.SourceRootID != "0" {
+			if input.DirectoryRevision == nil || input.AccountID != id || input.ConfigVersion != 7 || id != "source_1" || input.EmbyPathPrefix != "/mnt/cloudNAS/115lifetime" || input.SourceRootID != "0" {
 				t.Fatalf("unexpected source location input: id=%q input=%+v", id, input)
 			}
 			return &p115accountpkg.AccountSummary{ID: id, Role: models.P115AccountRoleSource}, nil
 		},
 	}}
 	ctx, recorder := newTestConfigContext(http.MethodPut, "/api/v1/admin/p115-accounts/source_1/source-location",
-		[]byte(`{"embyPathPrefix":"/mnt/cloudNAS/115lifetime","sourceRootId":"0"}`))
+		[]byte(`{"embyPathPrefix":"/mnt/cloudNAS/115lifetime","sourceRootId":"0","accountId":"source_1","configVersion":7}`))
 	ctx.Params = gin.Params{{Key: "id", Value: "source_1"}}
 	handler.UpdateSourceLocation(ctx)
 	if recorder.Code != http.StatusOK {
@@ -155,14 +155,14 @@ func TestP115AccountHandlerUpdatesSourceLocation(t *testing.T) {
 func TestP115AccountHandlerUpdatesPlaybackConfigAsOneRequest(t *testing.T) {
 	handler := &P115AccountHandler{service: &stubP115AccountService{
 		updatePlaybackConfigFn: func(_ context.Context, id string, input p115accountpkg.PlaybackConfigInput) (*p115accountpkg.AccountSummary, error) {
-			if id != "playback_1" || input.TargetParentPath != "/Ember/Playback" || input.MaxConcurrentStreams != 3 {
+			if input.DirectoryRevision == nil || input.AccountID != id || input.ConfigVersion != 7 || id != "playback_1" || input.TargetParentPath != "/Ember/Playback" || input.MaxConcurrentStreams != 3 {
 				t.Fatalf("unexpected playback config input: id=%q input=%+v", id, input)
 			}
 			return &p115accountpkg.AccountSummary{ID: id, Role: models.P115AccountRolePlayback}, nil
 		},
 	}}
 	ctx, recorder := newTestConfigContext(http.MethodPut, "/api/v1/admin/p115-accounts/playback_1/playback-config",
-		[]byte(`{"targetParentPath":"/Ember/Playback","maxConcurrentStreams":3}`))
+		[]byte(`{"targetParentPath":"/Ember/Playback","maxConcurrentStreams":3,"accountId":"playback_1","configVersion":7}`))
 	ctx.Params = gin.Params{{Key: "id", Value: "playback_1"}}
 	handler.UpdatePlaybackConfig(ctx)
 	if recorder.Code != http.StatusOK {

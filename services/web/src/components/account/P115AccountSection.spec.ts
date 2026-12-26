@@ -245,11 +245,35 @@ describe('P115AccountSection', () => {
     await findButton(view, '重新核实目录').trigger('click')
     await flushPromises()
     expect(withDirectoryCreation).toHaveBeenCalledWith(false, pending, '/Playback', expect.any(Function))
-    expect(updatePersonalP115Directory).toHaveBeenCalledWith('/Playback')
+    expect(updatePersonalP115Directory).toHaveBeenCalledWith('/Playback', { accountId: pending.id, configVersion: 3 })
     expect(view.text()).not.toContain('待核实')
     await findButton(view, '启用账号').trigger('click')
     await flushPromises()
     expect(setPersonalP115Enabled).toHaveBeenCalledWith(true)
+  })
+
+  it('目录创建前后两次保存都带原账号版本，冲突后重读新账号的目录', async () => {
+    const current = personalAccount({ status: 'active', configVersion: 3 })
+    vi.mocked(getPersonalP115Account)
+      .mockResolvedValueOnce(current)
+      .mockResolvedValueOnce(personalAccount({ status: 'active', configVersion: 4, targetParentPath: '/Other' }))
+    vi.mocked(updatePersonalP115Directory)
+      .mockRejectedValueOnce({ response: { status: 400, data: { code: 'directory_not_found' } } })
+      .mockRejectedValueOnce({ response: { status: 409 } })
+    withDirectoryCreation.mockImplementationOnce(async (_admin, _account, _path, save) => {
+      await save().catch(() => {})
+      current.configVersion = 4
+      return save()
+    })
+    const view = mountView()
+    await flushPromises()
+    await view.get('input[placeholder="例如：/Ember/Playback"]').setValue('/Current')
+    await findButton(view, '保存目录').trigger('click')
+    await flushPromises()
+    const expected = ['/Current', { accountId: current.id, configVersion: 3 }]
+    expect(vi.mocked(updatePersonalP115Directory).mock.calls).toEqual([expected, expected])
+    expect(getPersonalP115Account).toHaveBeenCalledTimes(2)
+    expect(view.get<HTMLInputElement>('input[placeholder="例如：/Ember/Playback"]').element.value).toBe('/Other')
   })
 
   it('手动绑定只要求 Cookie，创建成功后清空并重新读取完整摘要', async () => {

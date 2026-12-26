@@ -1270,11 +1270,15 @@ export interface ReplaceP115AccountCookieRequest {
 }
 
 export interface UpdateP115SourceLocationRequest {
+  accountId?: string
+  configVersion?: number
   embyPathPrefix: string
   sourceRootId: string
 }
 
 export interface UpdateP115PlaybackConfigRequest {
+  accountId?: string
+  configVersion?: number
   targetParentPath: string
   maxConcurrentStreams: number
 }

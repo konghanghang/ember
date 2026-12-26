@@ -11,6 +11,7 @@ import (
 	"time"
 
 	p115 "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/security/secretbox"
 	"github.com/redis/go-redis/v9"
@@ -24,7 +25,8 @@ var (
 	ErrQRExpired     = errors.New("二维码已失效，请刷新")
 )
 
-type qrLogin interface {
+// QRLogin 只在服务端与 115 通信，登录凭证不经过 Web。
+type QRLogin interface {
 	Start(context.Context, string) (p115.QRChallenge, error)
 	Poll(context.Context, p115.QRChallenge) (string, error)
 	Finish(context.Context, p115.QRChallenge) (string, error)
@@ -39,13 +41,13 @@ type QRBinding struct {
 	client   *redis.Client
 	box      credentialCipher
 	accounts qrAccounts
-	login    qrLogin
+	login    QRLogin
 }
 
-func NewQRBinding(s *Service, redisURL, key string) *QRBinding {
-	q := &QRBinding{accounts: s, login: p115.NewQRLoginClient()}
+func NewQRBinding(s *Service, redisURL, key string, login QRLogin) *QRBinding {
+	q := &QRBinding{accounts: s, login: login}
 	opts, err := redis.ParseURL(redisURL)
-	if err != nil {
+	if err != nil || login == nil {
 		return q
 	}
 	box, err := secretbox.NewDerived(key, "p115-qr-session")
@@ -77,11 +79,29 @@ func (s QRScope) owner() string {
 	}
 	return s.UserID
 }
+
+// 每个会员只有一个个人绑定目标，跨登录会话更新时也要能废弃旧二维码。
 func (s QRScope) key() string {
+	if !s.Admin {
+		return fmt.Sprintf("ember:p115:qr:owner:%x", sha256.Sum256([]byte(s.UserID)))
+	}
 	return fmt.Sprintf("ember:p115:qr:%x", sha256.Sum256([]byte(fmt.Sprintf("%t:%s:%s", s.Admin, s.UserID, s.Session))))
 }
 
+// InvalidatePersonal 只清理临时授权，Redis 故障不得阻断已提交的手动绑定或解绑。
+func (q *QRBinding) InvalidatePersonal(ctx context.Context, userID string) {
+	if q.client == nil || userID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer cancel()
+	if err := q.client.Del(ctx, QRScope{UserID: userID}.key()).Err(); err != nil {
+		logging.InfoCtx(ctx, "[P115Account] 清理扫码会话失败 userId=%s errorType=%T", userID, err)
+	}
+}
+
 type QRResult struct {
+	Replay    bool      `json:"-"`
 	SessionID string    `json:"sessionId"`
 	Status    string    `json:"status"`
 	ExpiresAt time.Time `json:"expiresAt"`
@@ -93,6 +113,7 @@ type QRResult struct {
 
 // Redis 只存密文。挑战、授权结果和管理端配置不能随状态查询响应下发。
 type qrState struct {
+	Login     string
 	Scope     string
 	Result    QRResult
 	Challenge p115.QRChallenge
@@ -201,7 +222,7 @@ func (q *QRBinding) Start(ctx context.Context, scope QRScope, id, device string,
 	if prev.Result.Status == "committing" {
 		return QRResult{}, ErrQRBusy
 	}
-	state := qrState{Input: in, AccountID: id, Version: version, Result: QRResult{SessionID: rand.Text(), Status: "starting", ExpiresAt: time.Now().Add(qrLifetime)}}
+	state := qrState{Login: scope.Session, Input: in, AccountID: id, Version: version, Result: QRResult{SessionID: rand.Text(), Status: "starting", ExpiresAt: time.Now().Add(qrLifetime)}}
 	// 先作废旧会话，再获取新码，刷新失败也不能让旧挑战继续完成绑定。
 	ticket, err := q.save(ctx, key, raw, state)
 	if err != nil {
@@ -230,16 +251,17 @@ func (q *QRBinding) Step(ctx context.Context, scope QRScope, id, action string) 
 		return QRResult{}, err
 	}
 	r := state.Result
-	if id == "" || id != r.SessionID || !r.ExpiresAt.After(time.Now()) {
+	if state.Login != scope.Session || id == "" || id != r.SessionID || !r.ExpiresAt.After(time.Now()) {
 		return QRResult{}, ErrQRExpired
 	}
 	switch r.Status {
 	case "completed", "cancelled", "expired", "failed", "committing":
+		r.Replay = true
 		return r, nil
 	}
 	if action == "cancel" {
 		result := QRResult{SessionID: id, Status: "cancelled", ExpiresAt: r.ExpiresAt}
-		_, err = q.save(ctx, key, raw, qrState{Result: result})
+		_, err = q.save(ctx, key, raw, qrState{Login: state.Login, Result: result})
 		return result, err
 	}
 	if action == "confirm" {
@@ -271,7 +293,7 @@ func (q *QRBinding) Step(ctx context.Context, scope QRScope, id, action string) 
 		return q.collect(ctx, key, raw, state, scope.owner())
 	}
 	if status == "cancelled" || status == "expired" {
-		state = qrState{Result: r}
+		state = qrState{Login: state.Login, Result: r}
 	}
 	state.Result.Status = status
 	if status != r.Status {
@@ -284,7 +306,7 @@ func (q *QRBinding) Step(ctx context.Context, scope QRScope, id, action string) 
 
 func (q *QRBinding) collect(ctx context.Context, key, raw string, state qrState, owner string) (QRResult, error) {
 	state.Result.Status = "verifying"
-	ticket, err := q.save(ctx, key, raw, qrState{Result: state.Result})
+	ticket, err := q.save(ctx, key, raw, qrState{Login: state.Login, Result: state.Result})
 	if err != nil {
 		return QRResult{}, err
 	}
@@ -304,7 +326,7 @@ func (q *QRBinding) collect(ctx context.Context, key, raw string, state qrState,
 	}
 	if err != nil {
 		state.Result.Status = "failed"
-		_, _ = q.save(ctx, key, ticket, qrState{Result: state.Result})
+		_, _ = q.save(ctx, key, ticket, qrState{Login: state.Login, Result: state.Result})
 		return QRResult{}, err
 	}
 	if !c.Different {
@@ -312,13 +334,13 @@ func (q *QRBinding) collect(ctx context.Context, key, raw string, state qrState,
 	}
 	state.Result.Status = "confirm_change"
 	state.Result.Previous, state.Result.Next = c.Previous, c.Next
-	_, err = q.save(ctx, key, ticket, qrState{Result: state.Result, Candidate: c})
+	_, err = q.save(ctx, key, ticket, qrState{Login: state.Login, Result: state.Result, Candidate: c})
 	return state.Result, err
 }
 
 func (q *QRBinding) commit(ctx context.Context, key, raw string, state qrState) (QRResult, error) {
 	result := QRResult{SessionID: state.Result.SessionID, Status: "committing", ExpiresAt: state.Result.ExpiresAt}
-	ticket, err := q.save(ctx, key, raw, qrState{Result: result})
+	ticket, err := q.save(ctx, key, raw, qrState{Login: state.Login, Result: result})
 	if err != nil {
 		return QRResult{}, err
 	}
@@ -327,10 +349,10 @@ func (q *QRBinding) commit(ctx context.Context, key, raw string, state qrState) 
 	account, err := q.accounts.CommitBinding(ctx, state.Candidate)
 	if err != nil {
 		result.Status = "failed"
-		_, _ = q.save(ctx, key, ticket, qrState{Result: result})
+		_, _ = q.save(ctx, key, ticket, qrState{Login: state.Login, Result: result})
 		return QRResult{}, err
 	}
 	result.AccountID, result.Status = account.ID, "completed"
-	_, _ = q.save(ctx, key, ticket, qrState{Result: result})
+	_, _ = q.save(ctx, key, ticket, qrState{Login: state.Login, Result: result})
 	return result, nil
 }

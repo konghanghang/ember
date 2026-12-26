@@ -27,6 +27,7 @@ import type {
   P115AccountStatus,
   P115QRInput,
 } from '@/types/api'
+import { isConflictError } from '@/utils/api-error'
 import { formatDateTime } from '@/utils/date'
 import {
   P115_ACCOUNT_STATUS_LABELS,
@@ -39,6 +40,7 @@ import {
 } from '@/utils/p115'
 import P115TransferTasksPanel from './P115TransferTasksPanel.vue'
 
+type ConfigTarget = Pick<P115Account, 'id' | 'configVersion'>
 type AccountAction = 'validate' | 'enable'
 type P115Tab = 'accounts' | 'transfers'
 
@@ -91,12 +93,12 @@ const replacementAppType = ref('')
 const replaceSubmitting = ref(false)
 
 const sourceLocationDialogVisible = ref(false)
-const sourceLocationAccount = ref<P115Account | null>(null)
+const sourceLocationAccount = ref<ConfigTarget | null>(null)
 const sourceLocationForm = ref<P115SourceLocationForm>({ embyPathPrefix: '', sourceRootId: '' })
 const sourceLocationSubmitting = ref(false)
 
 const playbackConfigDialogVisible = ref(false)
-const playbackConfigAccount = ref<P115Account | null>(null)
+const playbackConfigAccount = ref<ConfigTarget | null>(null)
 const playbackConfigForm = ref<P115PlaybackConfigForm>({ targetParentPath: '', maxConcurrentStreams: 1 })
 const playbackConfigSubmitting = ref(false)
 
@@ -374,10 +376,15 @@ function configured(account: P115Account): boolean {
   return account.role === 'source' ? hasSourceLocation(account) : hasPlaybackConfig(account)
 }
 
+/** 旧版摘要不带配置版本时，仍按旧接口保存，不伪造版本。 */
+function configGuard({ id, configVersion }: ConfigTarget) {
+  return configVersion === undefined ? {} : { accountId: id, configVersion }
+}
+
 /** 打开 source 位置弹窗，只回填后端允许公开的路径摘要。 */
 function openSourceLocationDialog(account: P115Account): void {
   if (account.role !== 'source' || isAccountBusy(account.id)) return
-  sourceLocationAccount.value = account
+  sourceLocationAccount.value = { id: account.id, configVersion: account.configVersion }
   sourceLocationForm.value = {
     embyPathPrefix: account.embyPathPrefix || '',
     sourceRootId: account.sourceRootId || '',
@@ -395,17 +402,21 @@ function closeSourceLocationDialog(): void {
 /** 保存 source 账号的一对一运行路径配置并刷新安全摘要。 */
 async function submitSourceLocation(): Promise<void> {
   if (!sourceLocationReady.value || !sourceLocationAccount.value || sourceLocationSubmitting.value) return
+  const account = sourceLocationAccount.value
   sourceLocationSubmitting.value = true
   try {
-    await updateP115AccountSourceLocation(sourceLocationAccount.value.id, {
+    await updateP115AccountSourceLocation(account.id, {
+      ...configGuard(account),
       embyPathPrefix: sourceLocationForm.value.embyPathPrefix.trim(),
       sourceRootId: sourceLocationForm.value.sourceRootId.trim(),
     })
-    closeSourceLocationDialog()
+    if (sourceLocationAccount.value === account) closeSourceLocationDialog()
     ElMessage.success('源目录配置已保存')
     await loadAccounts()
-  } catch {
-    // request 拦截器已展示后端的路径或角色错误，保留输入便于修正。
+  } catch (error) {
+    if (!isConflictError(error)) return
+    if (sourceLocationAccount.value === account) closeSourceLocationDialog()
+    await loadAccounts()
   } finally {
     sourceLocationSubmitting.value = false
   }
@@ -414,7 +425,7 @@ async function submitSourceLocation(): Promise<void> {
 /** 打开共享 playback 配置弹窗，不向管理员暴露 Provider 内部目录 ID。 */
 function openPlaybackConfigDialog(account: P115Account): void {
   if (account.role !== 'playback' || account.status !== 'active' || isAccountBusy(account.id)) return
-  playbackConfigAccount.value = account
+  playbackConfigAccount.value = { id: account.id, configVersion: account.configVersion }
   playbackConfigForm.value = {
     targetParentPath: account.targetParentPath || '',
     maxConcurrentStreams: account.maxConcurrentStreams || 1,
@@ -432,18 +443,23 @@ function closePlaybackConfigDialog(): void {
 /** 目录解析和并发上限由后端以一个原子动作保存。 */
 async function submitPlaybackConfig(): Promise<void> {
   if (!playbackConfigReady.value || !playbackConfigAccount.value || playbackConfigSubmitting.value) return
+  const account = playbackConfigAccount.value
+  const input = {
+    ...configGuard(account),
+    targetParentPath: playbackConfigForm.value.targetParentPath.trim(),
+    maxConcurrentStreams: playbackConfigForm.value.maxConcurrentStreams,
+  }
   playbackConfigSubmitting.value = true
   try {
-    const account = playbackConfigAccount.value
-    const targetParentPath = playbackConfigForm.value.targetParentPath.trim()
-    const { maxConcurrentStreams } = playbackConfigForm.value
-    await withDirectoryCreation(true, account, targetParentPath, () =>
-      updateP115AccountPlaybackConfig(account.id, { targetParentPath, maxConcurrentStreams }))
-    closePlaybackConfigDialog()
+    await withDirectoryCreation(true, account, input.targetParentPath, () =>
+      updateP115AccountPlaybackConfig(account.id, input))
+    if (playbackConfigAccount.value === account) closePlaybackConfigDialog()
     ElMessage.success('播放账号配置已保存')
     await loadAccounts()
-  } catch {
-    // request 拦截器已展示目录解析或账号竞态错误，保留输入便于修正。
+  } catch (error) {
+    if (!isConflictError(error)) return
+    if (playbackConfigAccount.value === account) closePlaybackConfigDialog()
+    await loadAccounts()
   } finally {
     playbackConfigSubmitting.value = false
   }

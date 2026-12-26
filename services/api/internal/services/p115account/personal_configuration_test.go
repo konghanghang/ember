@@ -46,7 +46,7 @@ func TestServiceUpdatePersonalDirectoryUsesOwnedActiveCredential(t *testing.T) {
 	service := newServiceWithDependencies(store, fakeCredentialCipher{})
 	service.directoryResolver = resolver
 
-	result, err := service.UpdatePersonalDirectory(context.Background(), "user-1", " Playback ")
+	result, err := service.UpdatePersonalDirectory(context.Background(), "user-1", " Playback ", nil)
 	if err != nil {
 		t.Fatalf("UpdatePersonalDirectory() error = %v", err)
 	}
@@ -69,7 +69,7 @@ func TestServiceUpdatePersonalDirectoryRejectsPendingAccountWithoutProviderCall(
 	service := newServiceWithDependencies(store, fakeCredentialCipher{})
 	service.directoryResolver = resolver
 
-	_, err := service.UpdatePersonalDirectory(context.Background(), "user-1", "/Playback")
+	_, err := service.UpdatePersonalDirectory(context.Background(), "user-1", "/Playback", nil)
 	if !errors.Is(err, ErrAccountUnavailable) || resolver.calls != 0 {
 		t.Fatalf("UpdatePersonalDirectory() error=%v resolverCalls=%d", err, resolver.calls)
 	}

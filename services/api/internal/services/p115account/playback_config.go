@@ -14,6 +14,7 @@ const p115RootDirectoryID = "0"
 // PlaybackConfigInput atomically replaces an administrator playback account's
 // resolved target directory and account-wide concurrent stream limit.
 type PlaybackConfigInput struct {
+	*DirectoryRevision
 	TargetParentPath     string `json:"targetParentPath"`
 	MaxConcurrentStreams int    `json:"maxConcurrentStreams"`
 }
@@ -39,6 +40,9 @@ func (s *Service) UpdatePlaybackConfig(ctx context.Context, accountID string, in
 	account, err := s.getAdminAccount(ctx, accountID)
 	if err != nil {
 		return nil, err
+	}
+	if !input.DirectoryRevision.matches(account) {
+		return nil, ErrRuntimeStateChanged
 	}
 	if account.Role != models.P115AccountRolePlayback {
 		return nil, ErrPlaybackConfigOnly

@@ -19,7 +19,7 @@ type p115UserAccountService interface {
 	GetPersonalUsage(context.Context, string) (*p115accountpkg.PersonalUsageSummary, error)
 	BindManualPersonal(context.Context, string, bool, string, p115accountpkg.ManualProof) (*p115accountpkg.PersonalAccountSummary, error)
 	ValidatePersonalAccount(context.Context, string) (*p115accountpkg.PersonalValidationResult, error)
-	UpdatePersonalDirectory(context.Context, string, string) (*p115accountpkg.PersonalAccountSummary, error)
+	UpdatePersonalDirectory(context.Context, string, string, *p115accountpkg.DirectoryRevision) (*p115accountpkg.PersonalAccountSummary, error)
 	UpdatePersonalConcurrency(context.Context, string, int) (*p115accountpkg.PersonalAccountSummary, error)
 	SetPersonalEnabled(context.Context, string, bool) (*p115accountpkg.PersonalAccountSummary, error)
 	RevokePersonalAccount(context.Context, string) error
@@ -51,6 +51,7 @@ type p115UserCookieRequest struct {
 }
 
 type p115UserDirectoryRequest struct {
+	*p115accountpkg.DirectoryRevision
 	TargetParentPath *string `json:"targetParentPath"`
 }
 
@@ -144,7 +145,7 @@ func (h *P115UserAccountHandler) UpdateDirectory(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	account, err := h.service.UpdatePersonalDirectory(c.Request.Context(), userID, *req.TargetParentPath)
+	account, err := h.service.UpdatePersonalDirectory(c.Request.Context(), userID, *req.TargetParentPath, req.DirectoryRevision)
 	if err != nil {
 		handleP115AccountError(c, err)
 		return

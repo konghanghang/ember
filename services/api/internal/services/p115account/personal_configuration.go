@@ -23,7 +23,7 @@ type PersonalPlanPolicy struct {
 
 // UpdatePersonalDirectory resolves an existing directory with the user's
 // active credential and conditionally stores the path/ID pair.
-func (s *Service) UpdatePersonalDirectory(ctx context.Context, ownerUserID, targetParentPath string) (*PersonalAccountSummary, error) {
+func (s *Service) UpdatePersonalDirectory(ctx context.Context, ownerUserID, targetParentPath string, revision *DirectoryRevision) (*PersonalAccountSummary, error) {
 	ownerUserID = strings.TrimSpace(ownerUserID)
 	if ownerUserID == "" {
 		return nil, ErrOwnerUserIDRequired
@@ -38,6 +38,9 @@ func (s *Service) UpdatePersonalDirectory(ctx context.Context, ownerUserID, targ
 	account, err := s.store.GetByOwner(ctx, ownerUserID)
 	if err != nil {
 		return nil, err
+	}
+	if !revision.matches(account) {
+		return nil, ErrRuntimeStateChanged
 	}
 	if account.Status != models.P115AccountStatusActive {
 		return nil, ErrAccountUnavailable

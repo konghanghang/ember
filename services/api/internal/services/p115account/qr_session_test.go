@@ -164,8 +164,11 @@ func TestQRSessionOwnerAndConfirmation(t *testing.T) {
 		t.Fatal("foreign login confirmed change")
 	}
 	f.step(t, id, "confirm", "completed")
-	_, _ = f.q.Step(t.Context(), f.scope, id, "confirm")
-	_, _ = f.q.Step(t.Context(), f.scope, id, "poll")
+	for _, action := range []string{"confirm", "poll"} {
+		if r, err := f.q.Step(t.Context(), f.scope, id, action); err != nil || !r.Replay {
+			t.Fatal("terminal replay reported as new write")
+		}
+	}
 	if f.commits.Load() != 1 || f.finishes.Load() != 1 {
 		t.Fatal("replayed binding")
 	}
@@ -286,4 +289,37 @@ func TestQRSessionCancelDuringPoll(t *testing.T) {
 		t.Fatal("late poll did not return")
 	}
 	f.step(t, id, "poll", "cancelled")
+}
+
+func TestQRSessionPersonalInvalidationAcrossLogins(t *testing.T) {
+	f := newQRSessionFixture(t)
+	id := f.start(t, "")
+	old := f.scope
+	f.scope.Session = "other-session"
+	next := f.start(t, "")
+	if _, err := f.q.Step(t.Context(), old, id, "poll"); !errors.Is(err, ErrQRExpired) {
+		t.Fatal("old session was not superseded")
+	}
+	if _, err := f.q.Step(t.Context(), old, next, "poll"); !errors.Is(err, ErrQRExpired) {
+		t.Fatal("old login took over new session")
+	}
+	f.q.InvalidatePersonal(t.Context(), old.UserID)
+	if _, err := f.q.Step(t.Context(), f.scope, next, "poll"); !errors.Is(err, ErrQRExpired) || f.finishes.Load() != 0 {
+		t.Fatal("personal write did not fence old challenge")
+	}
+}
+
+func TestQRSessionRedisFailureStopsAuthorization(t *testing.T) {
+	f := newQRSessionFixture(t)
+	id := f.start(t, "")
+	f.server.SetError("ERR unavailable")
+	if _, err := f.q.Step(t.Context(), f.scope, id, "poll"); !errors.Is(err, ErrQRUnavailable) {
+		t.Fatal("poll did not fail closed")
+	}
+	if _, err := f.q.Start(t.Context(), f.scope, "", "web", CreateAccountInput{}); !errors.Is(err, ErrQRUnavailable) {
+		t.Fatal("start did not fail closed")
+	}
+	if f.polls.Load() != 0 || f.finishes.Load() != 0 || f.commits.Load() != 0 {
+		t.Fatal("redis failure reached provider")
+	}
 }

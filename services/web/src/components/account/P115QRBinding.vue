@@ -36,11 +36,31 @@ function clear() {
 }
 
 /** 先废弃当前页面的异步结果。已提交的操作需以重新读取的账号摘要为准。 */
-function cancel(notify = true) {
+function abandon(notify = true) {
   const active = session.value
   clear()
   if (notify && active && active.status !== 'committing') {
     void stepP115QR(!!props.admin, active.sessionId, 'cancel').catch(() => {})
+  }
+}
+
+// 取消可能与服务端的最终提交交错，以返回的状态为准。
+async function cancel() {
+  const active = session.value
+  if (!active || locked.value) return
+  const current = ++generation
+  polling = false
+  confirming.value = true
+  try {
+    const result = await stepP115QR(!!props.admin, active.sessionId, 'cancel')
+    if (current === generation) accept(result)
+  } catch {
+    if (current === generation) {
+      clear()
+      message.value = '取消结果未确认，请刷新账号查看绑定状态'
+    }
+  } finally {
+    if (current === generation) confirming.value = false
   }
 }
 
@@ -64,7 +84,9 @@ function fail(error: unknown) {
   const response = (error as { response?: { status?: number; data?: { error?: string } } })?.response
   const reason = response?.data?.error
   if (!response || response.status === 429 || response.status === 502) {
-    if (session.value && !confirming.value) {
+    if (session.value) {
+      // 确认请求超时后只轮询原会话，不能自动重新发起换号。
+      if (confirming.value) session.value.status = 'committing'
       message.value = '查询暂时中断，正在重试'
       nextPoll = Date.now() + 4000
       return
@@ -96,9 +118,10 @@ async function advance(action: 'poll' | 'confirm') {
 function tick() {
   if (!session.value || document.hidden) return
   seconds.value = Math.ceil((Date.parse(session.value.expiresAt) - Date.now()) / 1000)
-  if (seconds.value <= 0 && !locked.value) {
-    cancel()
-    message.value = labels.expired
+  if (seconds.value <= 0 && !confirming.value && !polling) {
+    const pending = locked.value || status.value === 'verifying'
+    abandon(!pending)
+    message.value = pending ? '绑定结果未确认，请刷新账号查看' : labels.expired
     return
   }
   if (status.value !== 'confirm_change' && Date.now() >= nextPoll) void advance('poll')
@@ -106,7 +129,10 @@ function tick() {
 
 async function start() {
   if (props.disabled || starting.value || locked.value) return
-  cancel()
+  const previous = session.value
+  const previousImage = image.value
+  // 刷新由服务端原子替换会话，不与取消请求争用旧状态。
+  clear()
   const current = generation
   const token = auth.token
   starting.value = true
@@ -125,7 +151,20 @@ async function start() {
     timer = setInterval(tick, 500)
     tick()
   } catch (error) {
-    if (current === generation) fail(error)
+    if (current !== generation) return
+    const code = (error as { response?: { status?: number } })?.response?.status
+    if (previous && code === 429) {
+      // 上游可能正在提交旧绑定，刷新被拒时继续核对原会话。
+      session.value = previous
+      image.value = previousImage
+      message.value = '正在核对原扫码状态'
+      nextPoll = Date.now() + 1000
+      timer = setInterval(tick, 500)
+      tick()
+    } else {
+      fail(error)
+      if (previous) message.value = '刷新二维码失败，请先刷新账号核对绑定状态'
+    }
   } finally {
     if (current === generation) starting.value = false
   }
@@ -138,12 +177,12 @@ function resume() {
   }
 }
 
-watch(() => JSON.stringify(props.input), () => cancel())
-watch(() => auth.token, () => cancel(false))
+watch(() => JSON.stringify(props.input), () => abandon())
+watch(() => auth.token, () => abandon(false))
 onMounted(() => document.addEventListener('visibilitychange', resume))
 onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', resume)
-  cancel()
+  abandon()
 })
 </script>
 
@@ -152,7 +191,7 @@ onBeforeUnmount(() => {
     <label class="flex items-center justify-between gap-3">
       登录设备
       <select v-model="device" class="form-select rounded-xl border border-gray-200 bg-white px-3 py-2"
-        :disabled="disabled || starting || locked" @change="cancel()">
+        :disabled="disabled || starting || locked" @change="abandon()">
         <option value="web">Web</option>
         <option value="android">Android</option>
       </select>

@@ -48,6 +48,13 @@ describe('personal 115 account API', () => {
     ])
   })
 
+  it('目录保存绑定当前账号和版本', async () => {
+    await updatePersonalP115Directory('/media', { accountId: 'old', configVersion: 8 })
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({
+      data: { accountId: 'old', configVersion: 8, targetParentPath: '/media' },
+    }))
+  })
+
   it('容量上限显式提交数值或 null', async () => {
     await updatePersonalP115CleanupCapacity(500)
     await updatePersonalP115CleanupCapacity(null)

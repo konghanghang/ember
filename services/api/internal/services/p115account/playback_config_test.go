@@ -34,6 +34,30 @@ func (r *fakeDirectoryResolver) ResolveDirectoryByPath(
 	return r.directory, r.err
 }
 
+func TestDirectorySaveRejectsStaleRevisionBeforeLookup(t *testing.T) {
+	for _, rev := range []DirectoryRevision{{AccountID: "old", ConfigVersion: 7}, {AccountID: "current", ConfigVersion: 6}, {AccountID: "current"}, {ConfigVersion: 7}, {}} {
+		account := &models.P115Account{ID: "current", ConfigVersion: 7, Role: models.P115AccountRolePlayback, Status: models.P115AccountStatusActive, OwnerUserID: stringPointer("member")}
+		store := &fakeAccountStore{accounts: map[string]*models.P115Account{"current": account}}
+		service := newServiceWithDependencies(store, fakeCredentialCipher{})
+		resolver := &fakeDirectoryResolver{}
+		service.directoryResolver = resolver
+		if _, err := service.UpdatePersonalDirectory(t.Context(), "member", "/Playback", &rev); !errors.Is(err, ErrRuntimeStateChanged) {
+			t.Fatalf("personal %v: %v", rev, err)
+		}
+		account.OwnerUserID = nil
+		if _, err := service.UpdatePlaybackConfig(t.Context(), "current", PlaybackConfigInput{DirectoryRevision: &rev, TargetParentPath: "/Playback", MaxConcurrentStreams: 2}); !errors.Is(err, ErrRuntimeStateChanged) {
+			t.Fatalf("admin %v: %v", rev, err)
+		}
+		account.Role = models.P115AccountRoleSource
+		if _, err := service.UpdateSourceLocation(t.Context(), "current", SourceLocationInput{DirectoryRevision: &rev, EmbyPathPrefix: "/media", SourceRootID: "0"}); !errors.Is(err, ErrRuntimeStateChanged) {
+			t.Fatalf("source %v: %v", rev, err)
+		}
+		if resolver.calls != 0 {
+			t.Fatal("stale save contacted provider")
+		}
+	}
+}
+
 // TestDirectorySaveConfigurationGuard keeps health observations independent of
 // directory lookup while still rejecting a concurrent control-plane generation.
 func TestDirectorySaveConfigurationGuard(t *testing.T) {
@@ -60,7 +84,7 @@ func TestDirectorySaveConfigurationGuard(t *testing.T) {
 				}
 				var err error
 				if personal {
-					_, err = service.UpdatePersonalDirectory(context.Background(), "user-1", "/Playback")
+					_, err = service.UpdatePersonalDirectory(context.Background(), "user-1", "/Playback", &DirectoryRevision{AccountID: account.ID, ConfigVersion: 7})
 				} else {
 					_, err = service.UpdatePlaybackConfig(context.Background(), account.ID, PlaybackConfigInput{TargetParentPath: "/Playback", MaxConcurrentStreams: 3})
 				}

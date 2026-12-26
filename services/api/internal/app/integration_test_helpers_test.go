@@ -20,6 +20,7 @@ import (
 	"github.com/konghang/ember/backend/internal/handlers"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/p115account"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
@@ -34,6 +35,7 @@ const integrationDatabaseURLEnv = "EMBER_INTEGRATION_DATABASE_URL"
 // 约束：只用于仓内集成测试，不触发真实外部链路；未来需要 Emby / MoviePilot /
 // Telegram 时，在用例内通过 settings 指向 httptest fake server。
 type integrationHarness struct {
+	qr          *handlers.P115QRHandler
 	submissions *handlers.ResourceSubmissionHandler
 	router      *gin.Engine
 	database    *gorm.DB
@@ -111,9 +113,13 @@ func newIntegrationHarnessWithP115Validator(t *testing.T, validator p115integrat
 		t.Fatalf("newAppHandlers(): %v", err)
 	}
 	handlers.submissions.Service.WithNotifier(nil)
+	// 扫码成功路径须由用例显式注入模拟上游，禁止集成测试访问真实登录站点。
+	handlers.p115QR.Service = &p115account.QRBinding{}
+	t.Cleanup(func() { handlers.closer.Close() })
 	registerRoutes(router, handlers)
 
 	return &integrationHarness{
+		qr:          handlers.p115QR,
 		submissions: handlers.submissions,
 		router:      router,
 		database:    appDB,

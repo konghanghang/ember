@@ -41,7 +41,7 @@ func TestIntegrationP115SeatSwap(t *testing.T) {
 		t.Helper()
 		_, err := accounts.ValidatePersonalAccount(ctx, owner.ID)
 		must(err)
-		_, err = accounts.UpdatePersonalDirectory(ctx, owner.ID, "/Playback")
+		_, err = accounts.UpdatePersonalDirectory(ctx, owner.ID, "/Playback", nil)
 		must(err)
 		_, err = accounts.UpdatePersonalConcurrency(ctx, owner.ID, limit)
 		must(err)

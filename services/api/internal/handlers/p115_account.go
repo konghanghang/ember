@@ -43,11 +43,13 @@ type createP115AccountRequest struct {
 }
 
 type updateP115SourceLocationRequest struct {
+	*p115accountpkg.DirectoryRevision
 	EmbyPathPrefix string `json:"embyPathPrefix"`
 	SourceRootID   string `json:"sourceRootId"`
 }
 
 type updateP115PlaybackConfigRequest struct {
+	*p115accountpkg.DirectoryRevision
 	TargetParentPath     *string `json:"targetParentPath"`
 	MaxConcurrentStreams *int    `json:"maxConcurrentStreams"`
 }
@@ -132,8 +134,9 @@ func (h *P115AccountHandler) UpdateSourceLocation(c *gin.Context) {
 		return
 	}
 	account, err := h.service.UpdateSourceLocation(c.Request.Context(), c.Param("id"), p115accountpkg.SourceLocationInput{
-		EmbyPathPrefix: req.EmbyPathPrefix,
-		SourceRootID:   req.SourceRootID,
+		DirectoryRevision: req.DirectoryRevision,
+		EmbyPathPrefix:    req.EmbyPathPrefix,
+		SourceRootID:      req.SourceRootID,
 	})
 	if err != nil {
 		handleP115AccountError(c, err)
@@ -153,6 +156,7 @@ func (h *P115AccountHandler) UpdatePlaybackConfig(c *gin.Context) {
 		return
 	}
 	account, err := h.service.UpdatePlaybackConfig(c.Request.Context(), c.Param("id"), p115accountpkg.PlaybackConfigInput{
+		DirectoryRevision:    req.DirectoryRevision,
 		TargetParentPath:     *req.TargetParentPath,
 		MaxConcurrentStreams: *req.MaxConcurrentStreams,
 	})

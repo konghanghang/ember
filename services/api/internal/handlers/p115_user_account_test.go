@@ -20,7 +20,7 @@ type stubP115UserAccountService struct {
 	replaceFn     func(context.Context, string, string) (*p115accountpkg.PersonalAccountSummary, error)
 	validateFn    func(context.Context, string) (*p115accountpkg.PersonalValidationResult, error)
 	revokeFn      func(context.Context, string) error
-	directoryFn   func(context.Context, string, string) (*p115accountpkg.PersonalAccountSummary, error)
+	directoryFn   func(context.Context, string, string, *p115accountpkg.DirectoryRevision) (*p115accountpkg.PersonalAccountSummary, error)
 	concurrencyFn func(context.Context, string, int) (*p115accountpkg.PersonalAccountSummary, error)
 	enabledFn     func(context.Context, string, bool) (*p115accountpkg.PersonalAccountSummary, error)
 	usageFn       func(context.Context, string) (*p115accountpkg.PersonalUsageSummary, error)
@@ -50,8 +50,8 @@ func (s *stubP115UserAccountService) RevokePersonalAccount(ctx context.Context, 
 	return s.revokeFn(ctx, userID)
 }
 
-func (s *stubP115UserAccountService) UpdatePersonalDirectory(ctx context.Context, userID, path string) (*p115accountpkg.PersonalAccountSummary, error) {
-	return s.directoryFn(ctx, userID, path)
+func (s *stubP115UserAccountService) UpdatePersonalDirectory(ctx context.Context, userID, path string, revision *p115accountpkg.DirectoryRevision) (*p115accountpkg.PersonalAccountSummary, error) {
+	return s.directoryFn(ctx, userID, path, revision)
 }
 
 func (s *stubP115UserAccountService) UpdatePersonalConcurrency(ctx context.Context, userID string, max int) (*p115accountpkg.PersonalAccountSummary, error) {
@@ -152,10 +152,29 @@ func TestP115UserAccountHandlerLifecycleDelegatesCurrentUser(t *testing.T) {
 	}
 }
 
+func TestP115PersonalDirectoryConflict(t *testing.T) {
+	handler := &P115UserAccountHandler{service: &stubP115UserAccountService{
+		directoryFn: func(_ context.Context, userID, path string, revision *p115accountpkg.DirectoryRevision) (*p115accountpkg.PersonalAccountSummary, error) {
+			if revision == nil || revision.AccountID != "old" || revision.ConfigVersion != 7 || userID != "user-1" {
+				t.Fatalf("revision=%+v", revision)
+			}
+			return nil, p115accountpkg.ErrRuntimeStateChanged
+		},
+	}}
+	ctx, res := newP115UserContext(http.MethodPut, "/api/v1/user/p115-account/directory", []byte(`{"targetParentPath":"/Playback","accountId":"old","configVersion":7}`))
+	handler.UpdateDirectory(ctx)
+	if res.Code != http.StatusConflict {
+		t.Fatalf("status=%d", res.Code)
+	}
+}
+
 func TestP115UserAccountHandlerConfiguresDirectoryConcurrencyAndEnabled(t *testing.T) {
 	var calls []string
 	service := &stubP115UserAccountService{
-		directoryFn: func(_ context.Context, userID, path string) (*p115accountpkg.PersonalAccountSummary, error) {
+		directoryFn: func(_ context.Context, userID, path string, revision *p115accountpkg.DirectoryRevision) (*p115accountpkg.PersonalAccountSummary, error) {
+			if revision != nil {
+				t.Fatal("unexpected revision for legacy caller")
+			}
 			calls = append(calls, "directory:"+userID+":"+path)
 			return &p115accountpkg.PersonalAccountSummary{ID: "personal"}, nil
 		},
@@ -188,7 +207,7 @@ func TestP115UserAccountHandlerConfiguresDirectoryConcurrencyAndEnabled(t *testi
 
 func TestP115UserAccountHandlerRejectsPartialConfigurationDTOs(t *testing.T) {
 	service := &stubP115UserAccountService{
-		directoryFn: func(context.Context, string, string) (*p115accountpkg.PersonalAccountSummary, error) {
+		directoryFn: func(context.Context, string, string, *p115accountpkg.DirectoryRevision) (*p115accountpkg.PersonalAccountSummary, error) {
 			t.Fatal("directory service called")
 			return nil, nil
 		},

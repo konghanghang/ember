@@ -107,7 +107,7 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		active, err := p115AccountService.PeekActiveCredentialByRole(ctx, models.P115AccountRoleSource)
 		return active.Credential.AccountID, active.Credential, err
 	}).WithLibraries(policypkg.NewService(embyint.GetSharedService())).WithNotifier(notifierint.GetSharedBotNotifier())
-	qr := p115accountpkg.NewQRBinding(p115AccountService, os.Getenv("REDIS_URL"), os.Getenv("CONFIG_ENCRYPTION_KEY"))
+	qr := p115accountpkg.NewQRBinding(p115AccountService, os.Getenv("REDIS_URL"), os.Getenv("CONFIG_ENCRYPTION_KEY"), p115integration.NewQRLoginClient())
 	return &appHandlers{
 		p115QR:              &handlers.P115QRHandler{Service: qr},
 		submissions:         &handlers.ResourceSubmissionHandler{Service: submissionService},

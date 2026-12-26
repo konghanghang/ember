@@ -286,9 +286,9 @@
 
 - `qr/start` 传 `device`（`web` 或 `android`），替换时传 `accountId`。系统新建还需 `role`（`source` 或 `playback`）和 `alias`，可带 `userAgent` 及源账号的 `embyPathPrefix`、`sourceRootId`。个人请求不携带系统配置。返回 `sessionId/status/expiresAt` 和 Base64 编码的 `png`。
 - `qr/step` 传 `sessionId` 和 `action`。`poll` 推进 `waiting/scanned/verifying`，首次绑定或同号可直接提交。`confirm_change` 显示脱敏的 `previous/next`，用户选择 `confirm` 或 `cancel`。`committing` 表示已开始提交，此时不能取消。终态为 `completed`（带 `accountId`）、`cancelled`、`expired` 或 `failed`。检查响应状态，HTTP 200 不保证绑定成功。
-- 本地会话失效返回 410，限流或忙返回 429，扫码服务不可用返回 503，上游扫码失败可返回 502。重新发起会替换同一身份与登录会话的旧二维码。已提交但结果不明时先查账号摘要。
+- 本地会话失效返回 410，限流或忙返回 429，扫码服务不可用返回 503，上游扫码失败可返回 502。个人账号重新发起会替换本人的旧二维码，不同 JWT 不可接手。管理端按登录会话隔离。已提交但结果不明时先查账号摘要。
 - 手动 PUT 换号返回 409，`code=account_change_required`，携带脱敏的 `previous/next` 与 `confirmation`。确认后在两分钟内使用同一 JWT 重提凭证及确认值。服务端重新验证身份并检查目标账号、配置版本及归属。手动确认无需 Redis。
-- `directory/create` 传 `accountId/configVersion/targetParentPath` 和 `confirmed=true`，管理端账号 ID 必须与路径一致。仅已验证的播放账号可用。`created=true` 表示目录已创建或确认存在，不修改本地账号。再用个人 `directory` 或系统 `playback-config` 保存。远端操作后版本冲突不自动删除目录。
+- `directory/create` 传 `accountId/configVersion/targetParentPath` 和 `confirmed=true`，管理端账号 ID 必须与路径一致。仅已验证的播放账号可用。`created=true` 表示目录已创建或确认存在，不修改本地账号。再用个人 `directory` 或系统 `playback-config` 保存。个人目录、后台播放配置及源位置保存同时携带 `accountId` 与 `configVersion`。两者均省略时兼容旧客户端，部分缺失或版本不匹配时返回 409。远端操作后版本冲突不自动删除目录。
 
 ### 资源投稿
 

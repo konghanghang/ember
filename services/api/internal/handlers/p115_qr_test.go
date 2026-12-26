@@ -43,3 +43,5 @@ func TestP115QRPersonalScope(t *testing.T) {
 		t.Fatal("invalid request reached provider")
 	}
 }
+
+func (*qrStub) InvalidatePersonal(context.Context, string) {}

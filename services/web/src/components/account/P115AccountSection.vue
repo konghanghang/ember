@@ -218,13 +218,18 @@ async function handleValidate(): Promise<void> {
 async function handleDirectory(): Promise<void> {
   const path = targetParentPath.value.trim()
   if (!account.value || !path || !isValidated.value || isBusy.value) return
+  // 创建确认期间可能发生换绑，两次保存都要以提交时的同一账号版本为准。
+  const { id: accountId, configVersion } = account.value
+  const snapshot = configVersion === undefined ? undefined : { accountId, configVersion }
   activeAction.value = 'directory'
   try {
-    await withDirectoryCreation(false, account.value, path, () => updatePersonalP115Directory(path))
+    await withDirectoryCreation(false, account.value, path, () => snapshot
+      ? updatePersonalP115Directory(path, snapshot)
+      : updatePersonalP115Directory(path))
     ElMessage.success('目标目录已保存')
     await loadAccount()
-  } catch {
-    // request 拦截器已展示目录解析失败原因，保留路径便于修正。
+  } catch (error) {
+    if (isHTTPStatus(error, 409)) await loadAccount()
   } finally {
     activeAction.value = null
   }

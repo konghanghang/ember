@@ -162,7 +162,7 @@ func TestIntegrationDirectorySaveIgnoresHealthButRejectsControlChanges(t *testin
 			}
 			save := func() error {
 				if personal {
-					_, err := manager.UpdatePersonalDirectory(ctx, owner, "/Playback")
+					_, err := manager.UpdatePersonalDirectory(ctx, owner, "/Playback", nil)
 					return err
 				}
 				_, err := manager.UpdatePlaybackConfig(ctx, account.ID, p115account.PlaybackConfigInput{TargetParentPath: "/Playback", MaxConcurrentStreams: 3})

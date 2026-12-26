@@ -372,6 +372,62 @@ describe('P115AccountsView', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('115 账号已添加')
   })
 
+  it('源目录使用开窗时的账号与配置版本，冲突后关闭旧弹窗，重新读取摘要', async () => {
+    const original = account({ configVersion: 7 })
+    vi.mocked(getP115Accounts).mockResolvedValueOnce({ data: [original] })
+      .mockResolvedValueOnce({ data: [account({ configVersion: 9, sourceRootId: '28' })] })
+    vi.mocked(updateP115AccountSourceLocation).mockRejectedValueOnce({ response: { status: 409 } })
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '配置源目录').trigger('click')
+    original.configVersion = 8
+    await findButton(wrapper, '保存源目录').trigger('click')
+    await flushPromises()
+    expect(updateP115AccountSourceLocation).toHaveBeenCalledWith('p115_source', {
+      accountId: 'p115_source', configVersion: 7, embyPathPrefix: original.embyPathPrefix, sourceRootId: '0',
+    })
+    expect(getP115Accounts).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="form-dialog"]').exists()).toBe(false)
+    await findButton(wrapper, '配置源目录').trigger('click')
+    expect(wrapper.get<HTMLInputElement>('input[placeholder="例如：0"]').element.value).toBe('28')
+  })
+
+  it('公共播放目录首存与确认创建后重试沿用同一版本，冲突后回查而不再次写入', async () => {
+    const original = account({ id: 'playback', role: 'playback', status: 'active', configVersion: 11,
+      targetParentPath: '/Playback', maxConcurrentStreams: 3 })
+    vi.mocked(getP115Accounts).mockResolvedValue({ data: [original] })
+    vi.mocked(updateP115AccountPlaybackConfig).mockRejectedValueOnce({ response: { status: 400, data: { code: 'directory_not_found' } } })
+      .mockRejectedValueOnce({ response: { status: 409 } })
+    binding.withDirectoryCreation.mockImplementationOnce(async (_admin, _account, _path, save) => {
+      await save().catch(() => {})
+      original.configVersion = 13
+      return save()
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '配置播放账号').trigger('click')
+    original.configVersion = 12
+    await findButton(wrapper, '保存播放配置').trigger('click')
+    await flushPromises()
+    expect(binding.withDirectoryCreation).toHaveBeenCalledWith(true, expect.objectContaining({ id: 'playback', configVersion: 11 }), '/Playback', expect.any(Function))
+    const write = ['playback', { accountId: 'playback', configVersion: 11, targetParentPath: '/Playback', maxConcurrentStreams: 3 }]
+    expect(vi.mocked(updateP115AccountPlaybackConfig).mock.calls).toEqual([write, write])
+    expect(getP115Accounts).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-test="form-dialog"]').exists()).toBe(false)
+  })
+
+  it('目录校验失败时保留当前输入，不清空弹窗', async () => {
+    vi.mocked(updateP115AccountSourceLocation).mockRejectedValueOnce({ response: { status: 400 } })
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '配置源目录').trigger('click')
+    await wrapper.get('input[placeholder="例如：0"]').setValue('21')
+    await findButton(wrapper, '保存源目录').trigger('click')
+    await flushPromises()
+    expect(wrapper.get<HTMLInputElement>('input[placeholder="例如：0"]').element.value).toBe('21')
+    expect(getP115Accounts).toHaveBeenCalledTimes(1)
+  })
+
   it('共享播放账号通过路径和并发整体配置，页面不要求内部目录 ID', async () => {
     vi.mocked(getP115Accounts)
       .mockResolvedValueOnce({ data: [account({ id: 'playback', role: 'playback', status: 'active', embyPathPrefix: undefined, sourceRootId: undefined })] })

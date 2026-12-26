@@ -153,8 +153,19 @@ type SourceLocation struct {
 	SourceRootID   string
 }
 
+// DirectoryRevision 绑定用户确认时的账号和配置版本，旧客户端同时省略两字段时为空。
+type DirectoryRevision struct {
+	AccountID     string `json:"accountId"`
+	ConfigVersion int64  `json:"configVersion"`
+}
+
+func (r *DirectoryRevision) matches(account *models.P115Account) bool {
+	return r == nil || (r.AccountID != "" && r.AccountID == account.ID && r.ConfigVersion > 0 && r.ConfigVersion == account.ConfigVersion)
+}
+
 // SourceLocationInput updates the source account's local Emby prefix and 115 root.
 type SourceLocationInput struct {
+	*DirectoryRevision
 	EmbyPathPrefix string `json:"embyPathPrefix"`
 	SourceRootID   string `json:"sourceRootId"`
 }
@@ -434,6 +445,9 @@ func (s *Service) UpdateSourceLocation(ctx context.Context, accountID string, in
 	current, err := s.getAdminAccount(ctx, accountID)
 	if err != nil {
 		return nil, err
+	}
+	if !input.DirectoryRevision.matches(current) {
+		return nil, ErrRuntimeStateChanged
 	}
 	if current.Role != models.P115AccountRoleSource {
 		return nil, ErrSourceLocationOnly

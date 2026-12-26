@@ -239,11 +239,11 @@ export function replacePersonalP115Cookie(cookie: string, confirmation?: string)
 }
 
 /** 解析并保存已经存在的个人 playback 目标目录。 */
-export function updatePersonalP115Directory(targetParentPath: string): Promise<PersonalP115Account> {
+export function updatePersonalP115Directory(targetParentPath: string, revision?: { accountId: string; configVersion: number }): Promise<PersonalP115Account> {
   return request({
     url: '/user/p115-account/directory',
     method: 'put',
-    data: { targetParentPath }
+    data: { targetParentPath, ...revision }
   })
 }
 

@@ -15,6 +15,7 @@ import (
 
 type P115QRHandler struct {
 	Service interface {
+		InvalidatePersonal(context.Context, string)
 		Start(context.Context, p.QRScope, string, string, p.CreateAccountInput) (p.QRResult, error)
 		Step(context.Context, p.QRScope, string, string) (p.QRResult, error)
 	}
@@ -72,7 +73,7 @@ func (h *P115QRHandler) StepP115QR(c *gin.Context) {
 	if r.AccountID != "" {
 		audit.Target(c.Request.Context(), "p115-accounts", r.AccountID, "")
 	}
-	if err == nil && req.Action == "poll" && r.Status != "completed" && r.Status != "failed" {
+	if err == nil && (r.Replay || (req.Action == "poll" && r.Status != "completed" && r.Status != "failed")) {
 		c.Set("p115QRReadOnly", true)
 	}
 	sendQRResult(c, r, err)
@@ -94,5 +95,13 @@ func sendQRResult(c *gin.Context, r p.QRResult, err error) {
 		c.JSON(502, gin.H{"error": "115 扫码暂不可用，请重试"})
 	default:
 		handleP115AccountError(c, err)
+	}
+}
+
+// 首次绑定没有旧账号版本，手动变更后需同步废弃尚未确认的扫码。
+func (h *P115QRHandler) InvalidatePersonalQR(c *gin.Context) {
+	c.Next()
+	if c.Writer.Status() >= 200 && c.Writer.Status() < 300 {
+		h.Service.InvalidatePersonal(c.Request.Context(), c.GetString("userID"))
 	}
 }
