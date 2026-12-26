@@ -1,8 +1,18 @@
 # 115 共享车位实现方案
 
-> 状态：口径已确认，待开发；分两期交付（第一期私家车位，第二期公共车位）
+> 状态：私家车位方案已确认，前置验收未完成。公共车位部分规则待确认
 > 负责人：Ember
-> 更新时间：2026-12-17（对齐简化运营口径：第一期仅上私家车位，第二期补充最低公共车位数与无空位限售护栏）
+> 复核版本：v2.8.0
+> 更新时间：2026-12-26
+
+## 进度摘要
+
+| 阶段 | 进度 |
+| --- | --- |
+| 方案 | 第一期私家车位，第二期公共车位。分期范围与出口条件见第 6 节 |
+| 前置 | 已有个人与系统账号路由。个人账号、Redis 租约与转存配额仅部分实测，第一期编码前须完成下文前置验收 |
+| 开发 | 两期车位模型、迁移、API、Web、Bot 均未开始 |
+| 验证 | 车位专项测试、真实车主带乘客验证和第一期 14 天观察均未开始 |
 
 ## 背景
 
@@ -40,9 +50,9 @@ Ember 的 115 直连播放目前只有两种账号来源：
 
 ## 当前事实
 
-以 `v2.7.0` 为实施基线。
+按 [v2.8.0](../../releases/v2.8.0.md) 复核现有播放链路。下文车位表、路由及并发规则均为拟开发内容。
 
-- [管理员多播放账号与套餐分组绑定](../../archive/plan/architecture/p115-admin-playback-accounts.md)已实现并归档。车位路由需另设显式分支，管理员仍不能作为车主或乘客。
+- [管理员多播放账号与套餐分组绑定](../../archive/plan/architecture/p115-admin-playback-accounts.md)已实现并归档。车位路由需另设显式分支，超级管理员不能作为车主或乘客。
 
 - 相关文档：[Emby 4.9 系列播放代理 API 合同](../../reference/emby-playback-proxy-contract.md)（§2、§4.6、§4.7、§8、§9）、[115 Cookie 直连播放端到端流程](../../reference/p115-playback-end-to-end-flow.md)、[115 直连播放运维与稳定性（阶段二）](../../archive/plan/architecture/p115-direct-play-operations.md)、[系统架构](../../system-architecture.md) §5.16.1 / §5.24、[配置参考](../../reference/configuration-reference.md)。
 - Gateway 门控：签发 302 前须通过合同 §8 的全部身份与访问检查；115 只是可选加速，合法用户不能因 115 条件不满足而失去 Emby 正常播放（§2）。§8 写明“Redis 用户索引只用于展示和归因，不新增 Gateway 用户级总并发门控”。
@@ -51,16 +61,24 @@ Ember 的 115 直连播放目前只有两种账号来源：
 - 套餐模式：`plan_groups.p115_playback_mode`（`varchar(20)`）受约束 `ck_plan_groups_p115_playback_mode CHECK IN ('personal','system')`（`20260903_01` migration）。校验点：`services/payment/plan_groups.go`（分组保存，允许原地修改模式）、`services/p115account/personal_store.go` 的 `validatePersonalPlanPolicy`（`GetPersonalAccount`、`GetPersonalUsage` 依赖）、`personal_configuration.go`；Web `types/api.ts` 模式类型、`PlanGroupsView.vue` 的 `isValidP115Policy` 与标签、`components/account/P115AccountSection.vue`（账号中心 115 页签，`/console/p115` 只是重定向到 `/console/account`）。
 - 播放路由：`ResolvePlaybackRoute` 读取 `users.plan_group`（缺省取默认分组）的策略。`personal` 查本人账号，有效并发为 `min(账号配置, 正数 SimultaneousStreamLimit)`。`system` 只查 `plan_groups.p115_playback_account_id` 指定的管理员播放账号，未绑定或不可用时不借用其他账号。
 - 权益投影：`entitlement.Resolve` 按分组等级选最高有效分组；`projectLocked` 只在授予、调整和每日过期任务（默认 `CRON_SCHEDULE=0 2 * * *`）时把结果投影到 `users.plan_group` 与 `users.resource_access_granted`，Gateway 以后者判断过期。`GrantLocked` 按 `sourceKey` 幂等；新建 holding 不带观看保号作废标记，会恢复作废权益；永久覆盖返回 `ErrAlreadyOwned`，等级未就绪返回 `ErrGroupsNotReady`。注册会按默认分组授予权益。
-- 并发租约：Redis Lua（reserve / transition / release / stop / confirm / usage）与 `MemoryLeaseStore` 只按账号占用准入；会话值严格为 4 段 `account|user|state|expiresAt`，Lua 与 `decodeLeaseSession` 均严格匹配；transition 无条件续活已有租约。
+- 并发租约：Redis Lua（reserve / transition / release / stop / confirm / usage）与 `MemoryLeaseStore` 只按账号占用准入；会话值严格为 4 段 `account|user|state|expiresAt`，Lua 与 `decodeLeaseSession` 均严格匹配；准备、活跃、暂停的 TTL 分别为 30 秒、2 分钟、5 分钟。
+- [预约脚本](../../../services/api/internal/services/p115quota/redis_lease.go)和[确认脚本](../../../services/api/internal/services/p115quota/redis_confirmation.go)在有设备指纹时使用 `KEYS[6]` 关联设备。确认时记录会话指纹，同设备新会话预约时可回收同账号、同用户的旧准备或暂停租约，不顶替活跃租约。
+- 实时会话保留 115 和本地硬盘标签的优先级。Gateway 回退路径为空或已展开时，可用 Emby 条目路径的 `.strm` 后缀识别 STRM。播放来源标签不能证明使用了车位或完成了转存。
 - 转存额度：`validateTransferScopes` 最多 2 个附加范围，小时 `1..100`、每日 `1..1000`。兼容模式固定使用 `compat-user-<userId>` 与 `compat-account-<Provider UID HMAC>`；任一附加范围被拒都返回 `ErrCompatibilityQuotaExceeded`。
 - 账号运行期写入：健康回写以 `config_version + updated_at` 做 CAS；`config_version` 变化会使已准入路由与下载缓存失效；清理任务为此使用 `UpdateColumns` 写结果。
-- 容量清理：只扫描 `cleanup_capacity_gb IS NOT NULL`（非空时至少 200）的 `active` 账号；账号上有任何租约时整体跳过；`last_accessed_at` 在 24 小时内的文件不删，复用文件时按分钟刷新访问时间。`playback_transfer_tasks` 不记录用户 ID。
+- 容量清理：只扫描 `cleanup_capacity_gb IS NOT NULL`（非空时至少 200）的 `active` 账号；账号上有任何租约时整体跳过；`last_accessed_at` 在 24 小时内的文件不删，复用文件时按分钟刷新访问时间。`playback_transfer_tasks.user_id` 记录发起转存的用户，历史空值不回填。区分发起人、账号所有者和文件复用者，跨用户复用后的归属仍需[实测](../../reference/p115-playback-end-to-end-flow.md#122-直连运维验收)。
 - 进程：API、Gateway、清理定时任务各自构造 `p115account.Service`；Cookie 失效、`error` 等运行期状态变化发生在 Gateway 进程。
 - 告警：`p115alert` 只在 `expired` 时通知个人账号所有者，`error`、`cooling_down` 只通知管理员。
 - 设备：`emby_access_tokens` 记录 `user_id`、`device_id`、`last_seen_at`。
 - 删除：用户物理删除；个人账号解绑写 revoked tombstone 并清空 `owner_user_id`（`RESTRICT`）；删除顺序为 Token 撤销 → tombstone → Emby 删除 → Ember 用户删除。
 - 定时任务受 `CRON_ENABLED` 控制，调度器 `SkipIfStillRunning`；schema 校验依赖 `db/db.go` 的 `tableChecks` 与列/索引指纹。
-- 验证现状：已观察到个人与管理员账号的直链签发、共享账号合计并发限制、暂停与恢复、停止释放租约及新增转存计额。仍需核对个人并发上限变化、不同账号隔离、租约自然过期、配额临界值与晚到提交、Redis 故障及恢复等场景。逐项证据见[端到端参考 12.1](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)。
+- 验证现状：已观察到个人与管理员账号的直链签发、共享账号合计并发限制、同一 `sessionRef` 短暂停后恢复、显式停止释放租约及新增转存计额。仍需核对个人并发上限变化、不同账号隔离、同设备新会话回收、暂停后连续 5 分钟未续租时的自然过期、配额临界值与晚到提交、Redis 故障及恢复等场景。逐项证据见[端到端参考 12.1](../../reference/p115-playback-end-to-end-flow.md#121-个人账号与-redis-待验收清单)。
+
+### 运营权限与审计
+
+[运营管理员](../../reference/api-endpoint-catalog.md#4-管理路由与运营授权)仍使用 `role=user`，现有运营权限不含 115 账号和转存任务管理。既有超级管理员限制继续有效。运营能否以个人身份参与车位、能否管理他人车位须分别确认，不能仅凭角色字段推断。
+
+实施时核对 Web 菜单、API 和 Bot 的身份与目标范围。对强制下车等管理动作验证越权拒绝、撤权后旧入口失效、审计中的操作人、目标和结果。不得在审计中保存 Cookie、邀请码或直链。
 
 ## 术语与判定数据源
 
@@ -85,7 +103,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 - **路由实时判定**：读投影 `users.plan_group` 与 `users.resource_access_granted`，与 Gateway 现有门控同源。
 - **对账、采样、结算与钩子**：对用户 holdings 实时执行 `entitlement.Resolve(now)`，判定“有效分组”“类型权益是否有效”“是否作废”。车位服务复用 `Reconcile` 的等级补全逻辑（抽为共用 helper）；遇到 `ErrGroupsNotReady` 时跳过该用户并记日志，**不据此结束车位、不出队**，结算记 `failed`。
 - 分配与健康采样同时要求投影模式与实时模式都匹配车位类型，避免投影延迟期间分配给路由上仍走其他模式的乘客或多计车主健康。
-- 管理员永远不作为车主或乘客；车位模式不能被设为默认分组或注册分组，因此 `plan_group` 为空的用户不会落入车位模式。
+- 超级管理员永远不作为车主或乘客；车位模式不能被设为默认分组或注册分组，因此 `plan_group` 为空的用户不会落入车位模式。
 
 ## 方案设计
 
@@ -213,7 +231,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 1. 乘客先通过合同 §8 的全部门控与 PlaybackInfo 证明（含 §4.7 补查），车位逻辑不放宽任何既有检查；读取投影分组，模式为车位模式时用一次联表查询取齐其 `active` 车位、车主用户、车主账号与车主分组策略，不为车位判定新增额外数据库往返；`personal` / `system` 用户不执行该查询。
 2. 车位不可服务或不存在时回退 Emby，决策日志新增固定枚举 `fallback/direct_play/seat_missing`（无车位或排队）与 `seat_unavailable`（车位不可服务），附 `seatId`。
 3. 账号归属校验：账号 `owner` 必须等于车位的 `host_user_id`；其余条件沿用 `validatePlaybackRouteAccount`。
-4. 并发准入（Redis 单脚本原子判定）：账号总占用 `<` 车主有效路数；账号乘客合计 `<` 车主有效路数 − 1；乘客本人占用 `<` 乘客分组正数 `SimultaneousStreamLimit`（0 不限）。**角色由“会话指纹在账号乘客索引中且分数大于当前时间”判定，会话值格式不变**。乘客索引是与账号 leases 同分数（过期时间）的 ZSET，作为第 6 个 key 传给 reserve / transition / release / stop / confirm / usage 全部脚本：乘客会话在所有写入账号 leases 分数的位置（reserve 新建与续期、confirm、transition）同步 ZADD 并与其他索引一起 PEXPIRE，在 release / stop / 过期清理路径同步删除；`MemoryLeaseStore` 同样实现。部署前已存在的会话不在索引中，按车主处理；回滚时旧代码忽略该索引。拒绝沿用 `fallback/direct_play/account_concurrency_exceeded`，补充 `concurrencyScope=account|passengers|passenger`。
+4. 并发准入（Redis 单脚本原子判定）：账号总占用 `<` 车主有效路数；账号乘客合计 `<` 车主有效路数 − 1；乘客本人占用 `<` 乘客分组正数 `SimultaneousStreamLimit`（0 不限）。**角色由“会话指纹在账号乘客索引中且分数大于当前时间”判定，会话值格式不变**。乘客索引是与账号 leases 同分数（过期时间）的 ZSET，作为独立键传给 reserve / transition / release / stop / confirm / usage，逐脚本核对键位，避免与可选设备键冲突：乘客会话在所有写入账号 leases 分数的位置（reserve 新建与续期、confirm、transition）同步 ZADD 并与其他索引一起 PEXPIRE，在 release / stop / 同设备旧租约回收 / 过期清理路径同步删除；`MemoryLeaseStore` 同样实现。部署前已存在的会话不在索引中，按车主处理；回滚时旧代码忽略该索引。拒绝沿用 `fallback/direct_play/account_concurrency_exceeded`，补充 `concurrencyScope=account|passengers|passenger`。
 5. 转存准入：乘客本人分组额度为总额；附加范围为 `seat-account-<accountId>`（全车乘客小时/每日总量，按账号 ID 计；同一 115 账号解绑重绑后额度重新计算，属于接受的边界）与兼容模式下的 `compat-user-<乘客>`，不使用车主的 `compat-account-*`，附加范围仍不超过 2 个。车主本人转存只走自己的额度与原兼容范围。范围拒绝按类型返回独立错误与日志码（`seat_quota_exceeded` / `compatibility_quota_exceeded`）。
 6. 转存写入车主目标目录，任务 `playback_account_id` 记车主账号，转存日志带 `seatId` 与乘客 `userId`；随后复用查重、302 与容量清理。
 
@@ -316,6 +334,7 @@ Ember 的 115 直连播放目前只有两种账号来源：
 API（`services/api`：`go test ./...`、`go vet ./...`、`go build ./...`，先写失败测试，外部依赖全部 fake）必须覆盖：
 
 - 路由：车位可服务各分支、车位判定只执行一次查询且 `personal` / `system` 不执行、归属校验、车位模式永不选中管理员共享账号、旧模式值回退、`personal` / `system` 回归；新增 `reasonCode` 与 `concurrencyScope` 的固定枚举合同测试；§4.7 补查后乘客角色不丢失。
+- 设备重播：覆盖有、无设备指纹两条路径。回收旧准备或暂停租约时同时释放乘客占用，旧活跃会话及其他设备的占用保持不变，确认操作不得覆盖乘客索引。
 - 并发：乘客合计、车主保留 1 路、乘客本人上限；Lua 与 `MemoryLeaseStore` 在全部脚本上的乘客索引一致性与释放路径；乘客播放超过 30 秒与超过 16 分钟后乘客合计和车主保留路不变；部署前旧会话按车主处理、回滚兼容。
 - 转存：车位范围与兼容模式叠加、车主兼容额度不受乘客影响、错误码区分。
 - 状态流转：规则表每一行及优先级，含乘客删除与 Emby 硬禁用、车主禁用、乘客转为车主、替换 Cookie 关闭共享，含 `private_seat` 到期回落到默认 `system` 分组时进入保留期、车主 `personal` 到期回落时进入宽限、容量降为 0 走宽限、超额算法、互转、排队与排除期、用户删除。

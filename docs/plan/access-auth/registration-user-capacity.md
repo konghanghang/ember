@@ -1,8 +1,17 @@
 # 自助注册人数上限实现方案
 
-> 状态：草稿
+> 状态：草稿，容量统计口径待确认
 > 负责人：Ember
-> 更新时间：2026-06-17
+> 复核版本：v2.8.0
+> 更新时间：2026-12-26
+
+## 进度摘要
+
+| 阶段 | 进度 |
+| --- | --- |
+| 方案 | 待确认运营是否占名额、满员时验证码接口行为和并发边界 |
+| 前置 | 注册模式、邀请码、邮箱校验及后台配置已有实现 |
+| 开发与验证 | 本计划新增能力尚未开发，专项测试和部署验收未开始 |
 
 ## 背景
 
@@ -36,7 +45,7 @@ Ember 当前支持开放注册、邀请码注册、邮箱验证码和注册邮�
 - 相关文档：
   - `docs/system-architecture.md`
   - `docs/reference/api-response-standard.md`
-  - `docs/reference/web-design-guide.md`
+  - [前端设计规范](../../reference/web-design-guide.md)
   - `docs/reference/configuration-reference.md`
 - 相关服务 / 页面 / 模型：
   - `services/api/internal/config/config.go`
@@ -51,10 +60,16 @@ Ember 当前支持开放注册、邀请码注册、邮箱验证码和注册邮�
   - `/api/v1/register/mode` 返回注册模式、开放注册默认试用天数、邮箱验证码开关和注册邮箱域名白名单。
   - 注册 Service 会依次校验请求、邮箱域名、邮箱验证码、注册模式 / 邀请码、用户名和邮箱唯一性，然后创建 Emby 用户并落库。
   - 设置中心通过 `ConfigService` 暴露 `business` 分组，已有 `registration_mode`、`default_trial_days`、`email_verification` 和 `registration_allowed_email_domains`。
-  - `users` 表通过 `role` 区分 `admin` 和普通 `user`，通过 `is_active`、`expires_at`、`emby_disabled` 等字段表达状态。
+  - `users` 表用 `role=admin` 标识超级管理员，`role=user` 下通过 `is_operator` 区分普通用户和运营管理员，通过 `is_active`、`expires_at`、`emby_disabled` 等字段表达状态。
 - 现有限制：
   - 当前没有公开容量状态，注册页无法在提交前判断是否满员。
   - 当前注册链路没有容量前置检查，若未来只做前端限制会被直接调用 API 绕过。
+
+### 权限与审计
+
+容量设置沿用超级管理员的配置入口，普通用户和运营均不能读取管理配置或修改上限。公开注册接口按方案只增加容量汇总字段，不能暴露用户明细。自助注册拦截不产生管理操作审计。
+
+按[运营管理员与操作审计](../../system-architecture.md#运营管理员与操作审计)验证普通用户直调、运营越权及撤权后旧会话、超级管理员正常操作。Web 的入口、控件和请求与 API 授权一致。管理写入和越权拒绝记审计，正常查询不记审计。
 
 ## 方案设计
 
@@ -82,7 +97,7 @@ Ember 当前支持开放注册、邀请码注册、邮箱验证码和注册邮�
 - 邮箱验证码和邮箱域名白名单继续按现有规则执行。
 - 管理员后台创建用户不受自助注册人数上限限制。
 
-前端实现必须遵守 Ember 风格；设计与交互基线以 `docs/reference/web-design-guide.md` 为准。注册页和设置中心只保留用户决策必要信息，不新增解释型长文案。
+前端实现必须遵守 Ember 风格；设计与交互基线以 [前端设计规范](../../reference/web-design-guide.md) 为准。注册页和设置中心只保留用户决策必要信息，不新增解释型长文案。
 
 ### 2. 数据与模型
 
@@ -106,20 +121,12 @@ registration_user_limit
 - `validate`: 整数范围校验
 - `description`: `达到上限后注册页停止提交新账号；0 表示不限制`
 
-容量统计口径固定为：
+容量统计口径（草稿）
 
-```sql
-role = 'user'
-```
+- 原条件 `role = 'user'` 会同时统计普通用户和运营管理员。若排除运营，还需限定 `is_operator = false`，任免也会改变名额占用。是否计入运营待确认。
+- 两种方案均排除超级管理员，已过期、已禁用、Emby 已禁用和未绑定 Telegram 的普通用户均占名额，删除后释放。后台创建跳过自助注册门控，后续统计按同一口径处理。
 
-语义：
-
-- 只统计普通用户。
-- 排除管理员。
-- 包含已过期、已禁用、Emby 已禁用、未绑定 Telegram 的普通用户。
-- 只有删除普通用户才释放名额。
-
-这个口径足够简单，后台显示、注册页状态和后端拦截可以保持一致。不要第一版引入“有效用户数”这类动态口径，否则过期检查、封禁、Emby 同步失败都会影响容量判断。
+后台显示、注册页状态和后端拦截须共用同一统计条件。不要第一版引入“有效用户数”这类动态口径，否则过期检查、封禁、Emby 同步失败都会影响容量判断。
 
 ### 3. 接口与边界
 
@@ -146,7 +153,7 @@ GET /api/v1/register/mode
 字段语义：
 
 - `registrationLimit`: 当前自助注册人数上限；`0` 表示不限制。
-- `registeredUserCount`: 当前普通用户数量，按 `role='user'` 统计。
+- `registeredUserCount`: 按最终确认口径统计的已占用名额。
 - `registrationFull`: 当 `registrationLimit > 0 && registeredUserCount >= registrationLimit` 时为 `true`。
 
 修改注册接口行为：
@@ -167,7 +174,7 @@ POST /api/v1/user/register
 
 1. 注册页进入时请求 `/api/v1/register/mode`。
 2. 后端读取 `registration_user_limit`。
-3. 后端统计 `users.role = 'user'` 数量。
+3. 后端按统一口径统计已占用名额。
 4. 后端返回 `registrationLimit`、`registeredUserCount` 和 `registrationFull`。
 5. 前端根据 `registrationFull` 控制表单、验证码按钮和邀请码预验证按钮。
 
@@ -214,20 +221,18 @@ POST /api/v1/user/register
 
 ### 编译 / 测试
 
-- `cd services/api && go test ./...`
-- `cd services/api && go build ./...`
-- `cd services/web && npm run test`
-- `cd services/web && npm run build`
+- 在 `services/api` 执行 `go test ./...`、`go vet ./...` 和 `go build ./...`。
+- 在 `services/web` 执行 `npm run test` 和 `npm run build`。
 
 ### 重点测试用例
 
 API：
 
 - `registration_user_limit=0` 时允许注册继续进入现有流程。
-- 当前普通用户数小于上限时允许注册继续进入现有流程。
-- 当前普通用户数等于上限时注册返回“当前注册名额已满”，且不调用 Emby 创建用户。
-- 当前普通用户数大于上限时注册返回“当前注册名额已满”。
-- 管理员用户不计入容量。
+- 已占用名额数小于上限时允许注册继续进入现有流程。
+- 已占用名额数等于上限时注册返回“当前注册名额已满”，且不调用 Emby 创建用户。
+- 已占用名额数大于上限时注册返回“当前注册名额已满”。
+- 超级管理员不计入容量，按确认口径验证运营任免前后的名额变化。
 - 已过期 / 已禁用普通用户仍计入容量。
 - 邀请码模式满员时不消耗邀请码。
 - `/register/mode` 返回 `registrationLimit`、`registeredUserCount`、`registrationFull`，且列表字段仍使用现有命名风格。
@@ -242,7 +247,7 @@ Web：
 手工验证：
 
 - 设置上限为 `0`，注册页显示正常注册入口。
-- 设置上限为当前普通用户数，刷新注册页后显示满员状态。
+- 设置上限为已占用名额数，刷新注册页后显示满员状态。
 - 删除一个普通用户后，刷新注册页恢复可注册状态。
 
 ## 落地后文档处理

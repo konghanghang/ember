@@ -1,8 +1,17 @@
 # Emby 策略同步任务列表实现方案
 
-> 状态：草稿，待确认（页面位置与任务表清理规则未确认）
+> 状态：草稿，页面位置、清理规则与运营可见范围待确认
 > 负责人：Ember
-> 更新时间：2026-12-12
+> 复核版本：v2.8.0
+> 更新时间：2026-12-26
+
+## 进度摘要
+
+| 阶段 | 进度 |
+| --- | --- |
+| 方案 | 任务列表只读，展示位置、清理范围及运营授权待确认 |
+| 前置 | 任务与批次已存在，可重试失败任务。表规模和增长速度未证实 |
+| 开发与验证 | 本计划新增能力尚未开发，专项测试和部署验收未开始 |
 
 ## 背景
 
@@ -23,8 +32,6 @@
 
 ## 当前事实
 
-以 2026-12-12 `master` 代码为准：
-
 - 相关文档：[系统架构](../../system-architecture.md)、[Web 信息架构](../../reference/web-information-architecture.md)（§3.4 管理端计费中心）、[API 目录](../../reference/api-endpoint-catalog.md)、[数据模型参考](../../reference/data-model-reference.md)。
 - 模型：`models.EmbyPolicySyncTask`（`emby_policy_sync_tasks`）字段为 `id`、`batch_id`（可空）、`user_id`、`emby_id`、`plan_group_key`、`reason`、`status`、`attempts`、`last_error`（最长 500）、`next_retry_at`、`created_at`、`updated_at`；`models.EmbyPolicySyncBatch`（`emby_policy_sync_batches`）保存批次汇总计数。
 - 状态：`pending`、`processing`、`synced`、`failed`（`services/policy/media_library_settings.go`）。
@@ -34,10 +41,17 @@
   - 批次详情 `GET /api/v1/admin/emby-policy-sync-batches/:id` 返回汇总计数与最多 20 个失败用户（含 `last_error`），`PlanGroupsView.vue` 展示前 5 个。
   - 用户管理列表（`services/user/admin.go`）用子查询推导用户的同步状态：存在 `processing` / `pending` 任务，或存在非批次的 `failed` 任务时分别显示对应状态；存在批次内 `failed` 任务时显示批次失败并给出批次 ID。
   - 批次汇总（`refreshBatchStatus`）每次从该批次的任务行重新计数并回写批次表。
-- 现有查询统一排除管理员用户，并排除错误文本含 Emby 管理员保护提示的失败任务。
+- 批次失败查询按 `users.role = 'user'` 纳入普通用户和运营管理员，排除超级管理员，并排除错误文本含 Emby 管理员保护提示的失败任务。
 - 清理：只有删除套餐分组时连带删除该分组的任务与批次，没有定期清理。
 - 管理端计费中心 `/console/billing` 有五个分段：付费方案、支付记录、兑换码、兑换记录、套餐分组（`PaymentCenterView.vue`）。
-- 未证实：较早的 `failed` 任务在同一用户后续同步成功后是否被更新或移除；表的实际行数与增长速度。两项在实施前核对。
+- [完整策略同步](../../../services/api/internal/services/policy/effective_policy.go)成功或因 Emby 管理员保护跳过时调用 [`resolveFailedUserPolicySyncTasks`](../../../services/api/internal/services/policy/media_library_settings.go)，将该用户 `batch_id IS NULL` 的 `failed` 行更新为 `synced`，清空 `last_error` 并更新 `updated_at`。记录仍保留，批次失败行不受此方法影响。任务表实际行数与增长速度未证实，制定清理规则前核对。
+
+### 权限与审计
+
+- 运营仅可凭 `user.syncRetry` 对普通用户的已有失败任务执行单用户重试，不能对本人或其他管理人员操作。强制应用当前策略、查看批次详情与批量重试失败任务仍限超级管理员权限。个人账号入口不授予管理查询能力。
+- 新列表默认不向运营开放。若后续授权，须另行明确查询范围和权限点，服务端限制筛选、统计、用户名及错误信息，前端同步限制直达、分段与批次跳转。`lastError` 长度截断不能替代脱敏。
+
+按[运营管理员与操作审计](../../system-architecture.md#运营管理员与操作审计)验证普通用户直调、运营越权及撤权后旧会话、超级管理员正常操作。Web 的入口、控件和请求与 API 授权一致。管理写入和越权拒绝记审计，正常查询不记审计。
 
 ## 方案设计
 
@@ -57,7 +71,7 @@
 任务表清理（实施时确定规则后落地）需要先满足以下约束：
 
 - `pending` 与 `processing` 任务不清理。
-- `failed` 任务参与用户管理页的同步状态推导，清理会让用户状态从“失败”变为“已同步”或“待同步”；只能清理不再代表用户当前状态的失败任务，判定条件依赖上面未证实的第一项。
+- `failed` 任务参与用户管理页的同步状态推导，清理会让用户状态从“失败”变为“已同步”或“待同步”；只能清理不再代表用户当前状态的失败任务，须分别核对非批次状态与批次汇总。
 - 批次汇总从任务行重新计数：批次内任务被清理后，若该批次再次刷新（例如重试失败项），计数会变小。清理批次内任务时须保证该批次不会再被刷新，或改为连同已结束的旧批次一起清理。
 - 清理须走定时任务并受 `CRON_ENABLED` 控制，时间边界使用 `CRON_TIMEZONE`；涉及异步任务与用户可见状态，必须先补测试。
 - 候选规则（待确认）：保留最近 N 天的终态任务；超过 N 天的 `synced` 非批次任务直接删除；超过 N 天且已结束的批次连同其任务一起删除；`failed` 任务按核对结论决定是否纳入。
@@ -65,10 +79,10 @@
 
 ### 3. 接口与边界
 
-- 新增 `GET /api/v1/admin/emby-policy-sync-tasks`（管理员 JWT）。
+- 新增 `GET /api/v1/admin/emby-policy-sync-tasks`（草案限定超级管理员 JWT，需 `AdminOnly` 后追加 `AdminSessionOnly` 排除 API Key）。
   - 参数：`page`、`pageSize`（上限 100）、`status`、`planGroup`、`reason`、`keyword`、`batchId`。
   - 响应：`data`、`total`、`page`、`pageSize`；每项为 `id`、`batchId`、`userId`、`username`、`planGroupKey`、`planGroupName`、`reason`、`status`、`attempts`、`lastError`、`nextRetryAt`、`createdAt`、`updatedAt`。
-  - 过滤口径与现有查询一致：只含普通用户，排除 Emby 管理员保护类失败。
+  - 过滤口径与现有查询一致：按 `role=user` 选取任务所属会员（包括运营），排除 Emby 管理员保护类失败。
   - `lastError` 沿用表内已截断的文本，与批次详情接口暴露范围一致。
 - 分层：查询放 `services/policy`，handler 只做参数绑定与响应拼装。
 - 不新增 Internal API，不影响 Bot。
@@ -99,7 +113,7 @@
 
 ### 编译/测试
 
-- API（工作目录 `services/api`）：`go test ./...`、`go vet ./...`、`go build ./...`；覆盖筛选、分页上限、排序、管理员与保护类失败的排除、返回字段。清理落地时覆盖保留期边界、活动任务不清理、批次计数不被破坏、用户同步状态不因清理改变。
+- API（工作目录 `services/api`）：`go test ./...`、`go vet ./...`、`go build ./...`；覆盖筛选、分页上限、排序、超级管理员与保护类失败的排除、返回字段。清理落地时覆盖保留期边界、活动任务不清理、批次计数不被破坏、用户同步状态不因清理改变。
 - Web（工作目录 `services/web`）：`npm run test`、`npm run build`；覆盖列表加载、筛选、分页、空状态、批次跳转带入筛选。
 
 ### 手工验证
@@ -113,8 +127,9 @@
 - 已完成：现状核对、方案编写。
 - 待确认：
   - 页面位置：建议计费中心第六个分段，尚未确认。
-  - 任务表清理规则：保留天数、`failed` 任务与旧批次是否清理；实施时结合两项未证实事实的核对结果确定。
-- 剩余：确认上述两项；列表接口与页面；清理任务；测试；参考文档同步。
+  - 任务表清理规则：保留天数、`failed` 任务与旧批次是否清理；结合任务规模、增长速度及批次状态确定。
+  - 运营可见的任务对象、筛选范围与返回字段。
+- 剩余：确认上述事项；列表接口与页面；清理任务；测试；参考文档同步。
 - 归档条件：列表与清理均完成实现、测试与文档同步；若清理经核对后决定不做，写明结论与重新评估条件。
 
 ## 落地后文档处理

@@ -1,8 +1,17 @@
 # 用户资源投稿与积分兑换隐藏库实现方案
 
-> 状态：口径已确认，待开发
+> 状态：业务口径已确认，待开发
 > 负责人：Ember
-> 更新时间：2026-12-17
+> 复核版本：v2.8.0
+> 更新时间：2026-12-26
+
+## 进度摘要
+
+| 阶段 | 进度 |
+| --- | --- |
+| 方案 | 已确定人工确认入库发分、逐库兑换和续期规则。运营授权范围待确认 |
+| 前置 | 已有媒体库模板、个人偏好、Policy 同步与失败重试，尚无按用户叠加隐藏库的能力 |
+| 开发与验证 | 投稿、账本、授权、迁移、API、Web 与 Bot 通知均未开发，测试和实机验收未开始 |
 
 ## 背景
 
@@ -36,11 +45,17 @@
 - 相关文档：[系统架构](../../system-architecture.md)、[前端设计指南](../../reference/web-design-guide.md)、[API 响应规范](../../reference/api-response-standard.md)、[配置参考](../../reference/configuration-reference.md)。
 - 现有媒体库与 Policy 同步链路：
   - `services/api/internal/services/policy/effective_policy.go`：`ApplyEffectiveUserPolicy` 在用户级锁内重算并同步 Emby Policy；`resolveEnabledLibraryIDs` 当前只读取 `plan_group_media_libraries`（排除 `boxsets` 合集库）并与 `user_media_library_preferences` 合并；`targetDisabled := !user.ResourceAccessGranted || user.EmbyAccessDisabled` 统一控制账号启停。
-  - `services/api/internal/services/policy/media_library_settings.go`：用户自主开关媒体库时校验 `ErrLibraryOutsideTemplate`（只允许选择当前分组模板内的库）；`ApplyEffectiveUserPolicyOrRecordFailure` 失败时写入单用户失败记录供后台重试。
+  - `services/api/internal/services/policy/media_library_settings.go`：用户自主开关媒体库时校验 `ErrLibraryOutsideTemplate`（只允许选择当前分组模板内的库）。同步失败由 `effective_policy.go` 的 `ApplyEffectiveUserPolicyOrRecordFailure` 记录，运营可凭 `user.syncRetry` 重试已有失败任务。
 - 现有定时任务与通知：
   - 定时任务统一受 `CRON_ENABLED` 与全局时区 `CRON_TIMEZONE` 控制。
   - Go `BotNotifier` 通过 Internal API 向 `services/bot` 推送通知。
 - 现有限制：数据库中尚无投稿表、积分账本表、隐藏库配置表及用户隐藏库授权表。
+
+### 投稿审核与授权边界
+
+- 按[运营管理员与操作审计](../../system-architecture.md#运营管理员与操作审计)，运营保留 `role=user` 的个人身份，投稿和兑换按本人权益及额度校验。用户端只能查询本人的记录。Bot 只通知结果，不提供审核入口。
+- 管理端按原方案使用超级管理员本人 JWT，路由需同时检查 `AdminOnly` 和 `AdminSessionOnly`。运营能否查看投稿及分享信息、审核他人投稿、调整发分或余额、管理隐藏库与授权须逐项确认，默认不开放。现有求片审批与同步重试权限均不覆盖这些动作。
+- 若开放运营审核，须在服务端按实际投稿人隔离本人投稿，禁止自审、自行发分和调整本人积分。Web 入口、按钮与请求按服务端权限显示。管理写入与越权拒绝记录操作者、动作、目标和结果，普通查询不记管理审计。积分流水单独保留，审计与日志不得写入分享链接或提取码。
 
 ## 方案设计
 
@@ -103,7 +118,7 @@
 - `GET /api/v1/user/hidden-libraries`：查询已启用的隐藏库列表及本人当前解锁状态与到期时间。
 - `POST /api/v1/user/hidden-libraries/:libraryId/redeem`：消耗积分兑换或续期 30 天（幂等处理并发，成功后立即同步 Emby Policy）。
 
-管理 API（管理员 JWT）：
+管理 API（超级管理员本人 JWT）：
 
 - `GET /api/v1/admin/resource-submissions`：按状态/关键词分页查询投稿列表，附带查重标识。
 - `POST /api/v1/admin/resource-submissions/:id/approve`：审核通过（`{points, reviewNote}`，事务内标记通过 + 发分入账）。
@@ -164,6 +179,7 @@
 ### 编译/测试
 
 - API（`services/api`：`go test ./...`、`go vet ./...`、`go build ./...`，先写失败测试，外部依赖全部 mock）：
+  - 权限与审计覆盖普通用户跨账号访问、运营越权和本人投稿、撤权后旧会话、Admin API Key 限制及超级管理员审批，验证敏感字段脱敏。
   - 投稿：链接归一化与查重、TMDB 查重、每日上限（按 `CRON_TIMEZONE` 跨日重置）、驳回后允许修正重提、并发审核不重复发分。
   - 积分与兑换：余额不足拒绝、并发兑换不扣负、分组已包含该库拒绝兑换、续期顺延 30 天、过期后再兑从当前时间起算、非有效会员/禁用账号拒绝兑换。
   - Policy 叠加：`resolveEnabledLibraryIDs` 并集计算、历史偏好不隐藏新解锁隐藏库、续费/换组重算不覆盖有效隐藏库、基础会员到期禁用时不放行隐藏库、隐藏库到期回收后立即从 Emby `EnabledFolders` 移除、Emby 同步失败落入重试记录。
