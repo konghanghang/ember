@@ -228,7 +228,9 @@ const syncLibraryOptions = computed(() => {
       libraries.set(library.id, library)
     }
   }
-  return Array.from(libraries.values()).sort((a, b) => a.name.localeCompare(b.name))
+  // 手工选择同样排除个人授权，防止从 Emby 全量目录重新混入模板。
+  const excluded = new Set(syncPreview.value?.excludedLibraryIds)
+  return Array.from(libraries.values()).filter(item => !excluded.has(item.id)).sort((a, b) => a.name.localeCompare(b.name))
 })
 
 const selectedSyncLibraryKey = computed(() => buildLibraryKey(selectedSyncLibraryIds.value))
@@ -1209,6 +1211,9 @@ const entitlementUser = ref<UserInfo | null>(null)
       width="920px"
     >
       <div v-if="syncPreview && syncPreviewGroup" class="space-y-5">
+        <p v-if="syncPreview.excludedLibraryIds?.length" class="text-sm text-amber-700">
+          已排除 {{ syncPreview.excludedLibraryIds.length }} 个仅个人解锁的媒体库
+        </p>
         <div class="grid gap-3 md:grid-cols-4">
           <div class="rounded-2xl border border-gray-100 bg-gray-50 px-4 py-3">
             <div class="text-xs font-medium text-gray-500">套餐组</div>

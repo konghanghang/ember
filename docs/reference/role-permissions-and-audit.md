@@ -63,6 +63,7 @@
 
 - 任免运营、查看操作审计、管理 API Key、115 账号、播放转存任务和关闭整队仅允许超级管理员本人登录。创建或修改套餐分组时，只要指定 `p115SeatHostEnabled`，也须超级管理员本人登录。
 - 投稿审核、积分查询及调账拒绝共享 Key。`POST /api/v1/admin/users/:id/points/adjust` 只允许超级管理员本人操作。运营不能调账或覆盖投稿基础分。资源投稿配置仅超级管理员本人可见、可写。运营不能选择接收账号、修改目录或浏览源盘。
+- 会员（含运营）可在个人积分中心查询和兑换本人隐藏库。投稿管理的「隐藏库管理」与「兑换记录」只接受超级管理员本人 JWT。`GET /api/v1/admin/hidden-libraries`、`PUT /api/v1/admin/hidden-libraries/:libraryId`、`GET /api/v1/admin/hidden-library-grants` 和 `POST /api/v1/admin/hidden-library-grants/:id/revoke` 均不向运营和 API Key 开放。
 - 车位查询和单人退车同时要求 JWT 和对应权限点，允许运营本人登录，排除 API Key。`AdminSessionOnly` 单独使用只检查凭证类型。
 
 **Telegram** 通过 [Internal API](./bot-architecture-reference.md#运营授权与审计) 按实际发送者校验。服务认证、Telegram 群管理员、Bot 全局管理员、独立审批人和 Ember 运营分别判定。
@@ -81,6 +82,7 @@
 - 任免运营、管理端单张和批量发码、获授权的 Bot 发码、投稿入库发分及人工调账，成功记录与业务写入同事务。审计写入失败时相应业务回滚。其他已执行的外部动作遇到审计写入失败，只记录排障日志，不自动重放。
 - 转存、核对及驳回分别查 `TransferResourceSubmission`、`ReconcileResourceSubmission`、`RejectResourceSubmission`。按投稿 ID 关联转存尝试及结果，分享链接和提取码不得进入审计。核对成功不代表已入库。
 - 确认入库发分查 `ApproveResourceSubmission`，人工调账查 `AdjustUserPoints`。按 `pointDetails.ledgerId` 对照积分流水，核对目标用户、变动额、变动后余额。发分同时记录基础分与额外奖励，包含零奖励。调账原样重放复用原成功审计。
+- 隐藏库配置与提前撤销分别查 `SaveHiddenLibrary` 和 `RevokeHiddenLibraryGrant`。运营查询他人流水可核对扣分，响应省略兑换详情 `redemption`。本人兑换与续期查积分流水，到期回收查授权状态与 Policy 同步任务。
 - 发码审计的可选 `issueDetails` 包含数量 `count`、分组 `registrationPlanGroup`、权益类型 `validityType`、天数 `defaultDays`、使用次数上限 `maxUses`、兑换截止时间 `expiresAt` 和内部 ID 列表 `codeIds`。批量发码可用任一内部 ID 筛选整批记录。失败仅写可确认的参数和安全错误摘要，禁止记录明文码、备注和原始错误。
 
 | 现象 | 核对顺序 |
@@ -101,5 +103,6 @@
 | 播放权限调整 | 收回运营的实时会话和播放历史查询，整个播放中心仅超级管理员可进入 |
 | 投稿与转存 | 增加会员投稿、运营审核他人投稿以及本人 JWT 限制。源账号配置仍仅超级管理员本人可写 |
 | 入库与积分 | 运营可确认他人投稿入库并发分、查其他会员积分，调账仅超级管理员本人可用。Bot 仅查询本人积分 |
+| 隐藏库 | 会员可兑换与续期。Bot 只打开个人 Mini App。配置、授权查询和提前撤销限超级管理员本人 |
 
 后续变更同步维护上表及涉及的菜单、接口、目标、字段、凭证类型与审计规则。验收覆盖普通会员直调、运营允许与拒绝、撤权后旧会话和旧按钮、超级管理员与 API Key 的差异。架构背景见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -148,13 +149,14 @@ type UserMediaLibrarySettings struct {
 }
 
 type MediaLibrarySyncPreviewResult struct {
-	PlanGroupKey    string                           `json:"planGroupKey"`
-	TotalUsers      int                              `json:"totalUsers"`
-	ScannedUsers    int                              `json:"scannedUsers"`
-	Consistent      bool                             `json:"consistent"`
-	Candidates      []MediaLibrarySyncCandidate      `json:"candidates"`
-	DifferenceUsers []MediaLibrarySyncDifferenceUser `json:"differenceUsers"`
-	FailedItems     []MediaLibrarySyncFailedItem     `json:"failedItems"`
+	ExcludedLibraryIDs []string                         `json:"excludedLibraryIds,omitempty"`
+	PlanGroupKey       string                           `json:"planGroupKey"`
+	TotalUsers         int                              `json:"totalUsers"`
+	ScannedUsers       int                              `json:"scannedUsers"`
+	Consistent         bool                             `json:"consistent"`
+	Candidates         []MediaLibrarySyncCandidate      `json:"candidates"`
+	DifferenceUsers    []MediaLibrarySyncDifferenceUser `json:"differenceUsers"`
+	FailedItems        []MediaLibrarySyncFailedItem     `json:"failedItems"`
 }
 
 type MediaLibrarySyncCandidate struct {
@@ -429,15 +431,15 @@ func (s *Service) UpdatePlanGroupEmbyPolicyTemplate(ctx context.Context, key str
 }
 
 func (s *Service) GetUserMediaLibrarySettings(userID string) (*UserMediaLibrarySettings, error) {
-	user, group, libraries, preferences, err := s.loadUserLibraryContext(userID)
+	user, group, access, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
 	}
-	return s.buildUserMediaLibrarySettings(user, group, libraries, preferences)
+	return s.buildUserMediaLibrarySettings(user, group, access)
 }
 
 func (s *Service) SaveUserMediaLibraryPreferences(ctx context.Context, userID string, enabledLibraryIDs []string) (*UserMediaLibrarySettings, error) {
-	user, group, libraries, _, err := s.loadUserLibraryContext(userID)
+	user, group, access, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -447,6 +449,7 @@ func (s *Service) SaveUserMediaLibraryPreferences(ctx context.Context, userID st
 	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return nil, err
 	}
+	libraries := access.libraries
 	enabledSet, err := normalizeEnabledSet(enabledLibraryIDs, libraries)
 	if err != nil {
 		return nil, err
@@ -461,7 +464,7 @@ func (s *Service) SaveUserMediaLibraryPreferences(ctx context.Context, userID st
 }
 
 func (s *Service) ResetUserMediaLibraryPreferences(ctx context.Context, userID string) (*UserMediaLibrarySettings, error) {
-	user, group, _, _, err := s.loadUserLibraryContext(userID)
+	user, group, _, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -483,7 +486,7 @@ func (s *Service) ResetUserMediaLibraryPreferences(ctx context.Context, userID s
 // ApplyUserCurrentPolicy 立即对单个用户应用当前有效的 Emby Policy，并返回最新媒体库设置。
 // 若写 Emby 失败但失败状态已成功记账，仍返回 200 与最新状态，让前端能明确展示“同步失败”。
 func (s *Service) ApplyUserCurrentPolicy(ctx context.Context, userID, reason string) (*UserMediaLibrarySettings, error) {
-	user, group, _, _, err := s.loadUserLibraryContext(userID)
+	user, group, _, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +508,7 @@ func (s *Service) ApplyUserCurrentPolicy(ctx context.Context, userID, reason str
 // SyncUserMediaLibraryPreferencesFromEmby 将用户当前 Emby Policy 中的媒体库集合保存为个人偏好。
 // 只在用户所属分组模板范围内写入 preferences，不能借由 Emby 当前状态扩大分组权限。
 func (s *Service) SyncUserMediaLibraryPreferencesFromEmby(ctx context.Context, userID string) (*UserMediaLibrarySettings, error) {
-	user, group, libraries, _, err := s.loadUserLibraryContext(userID)
+	user, group, access, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
 	}
@@ -515,6 +518,7 @@ func (s *Service) SyncUserMediaLibraryPreferencesFromEmby(ctx context.Context, u
 	if err := s.ensureNoActiveUserTasks(ctx, user.ID); err != nil {
 		return nil, err
 	}
+	libraries := access.libraries[:access.templateCount]
 	libraryIDs, err := s.readCurrentUserPolicyLibraryIDs(user.EmbyID, planGroupLibraryIDs(libraries))
 	if err != nil {
 		return nil, err
@@ -537,7 +541,7 @@ func (s *Service) GetTelegramMediaLibrarySettings(telegramID int64) (*UserMediaL
 }
 
 func (s *Service) ToggleTelegramMediaLibrary(ctx context.Context, telegramID int64, libraryID string) (*UserMediaLibrarySettings, error) {
-	user, group, libraries, preferences, err := s.loadTelegramLibraryContext(telegramID)
+	user, group, access, err := s.loadTelegramLibraryContext(telegramID)
 	if err != nil {
 		return nil, err
 	}
@@ -551,14 +555,11 @@ func (s *Service) ToggleTelegramMediaLibrary(ctx context.Context, telegramID int
 	if libraryID == "" {
 		return nil, ErrLibraryOutsideTemplate
 	}
-	groupSet := make(map[string]struct{}, len(libraries))
-	for _, library := range libraries {
-		groupSet[library.LibraryID] = struct{}{}
-	}
-	if _, ok := groupSet[libraryID]; !ok {
+	libraries := access.libraries
+	if _, ok := idSet(planGroupLibraryIDs(libraries))[libraryID]; !ok {
 		return nil, ErrLibraryOutsideTemplate
 	}
-	enabledSet := enabledSetFromPreferences(libraries, preferences)
+	enabledSet := access.enabled
 	if _, enabled := enabledSet[libraryID]; enabled {
 		delete(enabledSet, libraryID)
 	} else {
@@ -802,11 +803,17 @@ func (s *Service) BuildPlanGroupMediaLibrarySyncPreview(key string) (*MediaLibra
 	}
 	optionByID := mediaLibraryOptionMap(libraryOptions)
 	allLibraryIDs := mediaLibraryOptionIDs(libraryOptions)
+	excludedIDs, err := excludedPersonalLibraries(s.db, group.Key)
+	if err != nil {
+		return nil, err
+	}
+	excluded := idSet(excludedIDs)
 	result := &MediaLibrarySyncPreviewResult{
-		PlanGroupKey: group.Key,
-		TotalUsers:   len(users),
-		Candidates:   []MediaLibrarySyncCandidate{},
-		FailedItems:  []MediaLibrarySyncFailedItem{},
+		ExcludedLibraryIDs: excludedIDs,
+		PlanGroupKey:       group.Key,
+		TotalUsers:         len(users),
+		Candidates:         []MediaLibrarySyncCandidate{},
+		FailedItems:        []MediaLibrarySyncFailedItem{},
 	}
 	candidates := map[string]*MediaLibrarySyncCandidate{}
 	for _, user := range users {
@@ -821,6 +828,7 @@ func (s *Service) BuildPlanGroupMediaLibrarySyncPreview(key string) (*MediaLibra
 			continue
 		}
 		result.ScannedUsers++
+		libraryIDs = slices.DeleteFunc(libraryIDs, func(id string) bool { _, blocked := excluded[id]; return blocked })
 		key := strings.Join(libraryIDs, "\x00")
 		candidate, ok := candidates[key]
 		if !ok {
@@ -932,6 +940,18 @@ func (s *Service) ApplyPlanGroupMediaLibrarySync(ctx context.Context, key string
 	tx := s.db.Begin()
 	if tx.Error != nil {
 		return nil, tx.Error
+	}
+	// 导入请求可能来自过期预览，写模板前重新排除个人授权。
+	excludedIDs, err := excludedPersonalLibraries(tx, group.Key)
+	if err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	for _, id := range excludedIDs {
+		if slices.Contains(normalizedIDs, id) {
+			tx.Rollback()
+			return nil, ErrLibraryIDInvalid
+		}
 	}
 	if err := tx.Where("plan_group_key = ?", group.Key).Delete(&models.PlanGroupMediaLibrary{}).Error; err != nil {
 		tx.Rollback()
@@ -1314,37 +1334,30 @@ func (s *Service) refreshBatchStatus(batchID string) error {
 		}).Error
 }
 
-func (s *Service) loadUserLibraryContext(userID string) (*models.User, *models.PlanGroup, []models.PlanGroupMediaLibrary, []models.UserMediaLibraryPreference, error) {
+func (s *Service) loadUserLibraryContext(userID string) (*models.User, *models.PlanGroup, *libraryAccess, error) {
 	var user models.User
 	if err := s.db.Where("id = ?", userID).First(&user).Error; err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	planGroupKey, err := resolveEffectivePlanGroupKey(s.db, user.PlanGroup)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	group, err := getPlanGroupByKey(s.db, planGroupKey)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
-	var libraries []models.PlanGroupMediaLibrary
-	if err := s.db.Where("plan_group_key = ?", group.Key).
-		Where("LOWER(COALESCE(library_type, '')) <> ?", systemCollectionLibraryType).
-		Order("sort_order ASC, library_name ASC, library_id ASC").
-		Find(&libraries).Error; err != nil {
-		return nil, nil, nil, nil, err
+	access, err := loadLibraryAccess(s.db, user.ID, group.Key)
+	if err != nil {
+		return nil, nil, nil, err
 	}
-	var preferences []models.UserMediaLibraryPreference
-	if err := s.db.Where("user_id = ?", user.ID).Find(&preferences).Error; err != nil {
-		return nil, nil, nil, nil, err
-	}
-	return &user, group, libraries, preferences, nil
+	return &user, group, access, nil
 }
 
-func (s *Service) loadTelegramLibraryContext(telegramID int64) (*models.User, *models.PlanGroup, []models.PlanGroupMediaLibrary, []models.UserMediaLibraryPreference, error) {
+func (s *Service) loadTelegramLibraryContext(telegramID int64) (*models.User, *models.PlanGroup, *libraryAccess, error) {
 	user, err := s.findUserByTelegramID(telegramID)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, err
 	}
 	return s.loadUserLibraryContext(user.ID)
 }
@@ -1352,14 +1365,13 @@ func (s *Service) loadTelegramLibraryContext(telegramID int64) (*models.User, *m
 func (s *Service) buildUserMediaLibrarySettings(
 	user *models.User,
 	group *models.PlanGroup,
-	libraries []models.PlanGroupMediaLibrary,
-	preferences []models.UserMediaLibraryPreference,
+	access *libraryAccess,
 ) (*UserMediaLibrarySettings, error) {
-	enabledSet := enabledSetFromPreferences(libraries, preferences)
-	customized := len(preferences) > 0
+	libraries := access.libraries
+	enabledSet := access.enabled
 	items := make([]UserMediaLibraryItem, 0, len(libraries))
 	enabledCount := 0
-	for _, library := range libraries {
+	for i, library := range libraries {
 		_, enabled := enabledSet[library.LibraryID]
 		if enabled {
 			enabledCount++
@@ -1368,7 +1380,7 @@ func (s *Service) buildUserMediaLibrarySettings(
 			ID:              library.LibraryID,
 			Name:            library.LibraryName,
 			Type:            library.LibraryType,
-			InGroupTemplate: true,
+			InGroupTemplate: i < access.templateCount,
 			Enabled:         enabled,
 		})
 	}
@@ -1381,9 +1393,9 @@ func (s *Service) buildUserMediaLibrarySettings(
 		EmbyID:            user.EmbyID,
 		PlanGroup:         group.Key,
 		PlanGroupName:     group.Name,
-		Customized:        customized,
+		Customized:        access.customized,
 		Libraries:         items,
-		TemplateCount:     len(libraries),
+		TemplateCount:     access.templateCount,
 		EnabledCount:      enabledCount,
 		PolicySyncStatus:  status,
 		PendingSyncTaskID: taskID,
@@ -1446,7 +1458,12 @@ func (s *Service) replaceUserPreferences(userID string, libraries []models.PlanG
 }
 
 func replaceUserPreferencesTx(tx *gorm.DB, userID string, libraries []models.PlanGroupMediaLibrary, enabledSet map[string]struct{}) error {
-	if err := tx.Where("user_id = ?", userID).Delete(&models.UserMediaLibraryPreference{}).Error; err != nil {
+	// 模板反向导入或个人授权已到期时，保留本次写入范围之外的个人库偏好。
+	protected := tx.Model(&models.UserHiddenLibraryGrant{}).Select("library_id").Where("user_id = ?", userID)
+	if len(libraries) > 0 {
+		protected = protected.Where("library_id NOT IN ?", planGroupLibraryIDs(libraries))
+	}
+	if err := tx.Where("user_id = ? AND library_id NOT IN (?)", userID, protected).Delete(&models.UserMediaLibraryPreference{}).Error; err != nil {
 		return err
 	}
 	if enabledSetMatchesTemplate(libraries, enabledSet) {

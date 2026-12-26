@@ -616,6 +616,26 @@ describe('AccountCenterView 媒体库偏好', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('媒体库偏好已保存')
   })
 
+  it('空分组模板也可展示、开关和保存个人兑换的库', async () => {
+    const result = mediaLibrarySettingsWith([['unlock', '隐藏电影', true]]) as Awaited<ReturnType<typeof getUserMediaLibraries>>
+    result.data.templateCount = 0
+    result.data.libraries[0]!.inGroupTemplate = false
+    vi.mocked(getUserMediaLibraries).mockResolvedValueOnce(result)
+    const wrapper = mountView()
+    await flushPromises()
+    await switchAccountTab(wrapper, '媒体库偏好')
+    const card = wrapper.get('[data-library-id="unlock"]')
+    expect(card.text()).toContain('积分兑换')
+    expect(wrapper.text()).toContain('1 / 1')
+    await card.trigger('click')
+    expect(setupStateOf(wrapper).selectedMediaLibraryIds).toEqual([])
+    await card.trigger('click')
+    expect(setupStateOf(wrapper).selectedMediaLibraryIds).toEqual(['unlock'])
+    await wrapper.findAll('button').find(item => item.text().includes('保存偏好'))!.trigger('click')
+    await flushPromises()
+    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['unlock'])
+  })
+
   it('勾选卡片按首页顺序排列，未启用的库排在其后', async () => {
     vi.mocked(getUserMediaLibraries).mockResolvedValueOnce(mediaLibrarySettingsWith([
       ['lib_anime', '动漫', false],

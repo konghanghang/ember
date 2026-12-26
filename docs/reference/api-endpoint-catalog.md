@@ -48,9 +48,9 @@
 | GET | `/api/v1/media/stats` | 媒体统计（`data` 字段使用 `movieCount/seriesCount/episodeCount`） |
 | GET | `/api/v1/media/latest` | 最新入库 |
 | GET | `/api/v1/media/posters/:itemId` | 最近入库封面代理（需登录） |
-| GET | `/api/v1/user/media-libraries` | 当前登录用户媒体库偏好与分组模板 |
+| GET | `/api/v1/user/media-libraries` | 当前用户可选库与偏好，`inGroupTemplate` 区分套餐内和仅个人授权的库 |
 | PUT | `/api/v1/user/media-libraries` | 保存当前登录用户媒体库偏好（请求体 `{enabledLibraryIds}`） |
-| DELETE | `/api/v1/user/media-libraries/preferences` | 清除当前登录用户媒体库偏好，恢复分组默认 |
+| DELETE | `/api/v1/user/media-libraries/preferences` | 清除当前登录用户媒体库偏好，按当前套餐和有效个人授权恢复默认 |
 | GET | `/api/v1/user/media-libraries/order` | 当前登录用户首页媒体库顺序（按 Emby `Views` 实时返回，`id` 为媒体库 `Guid`；Emby 不可用返回 `503`） |
 | PUT | `/api/v1/user/media-libraries/order` | 保存首页媒体库顺序到 Emby `OrderedViews`（请求体 `{libraryIds}` 为媒体库 `Guid`，须与当前可见库一一对应，否则 `400`） |
 | GET | `/api/v1/rankings/latest` | 最新已生成的整期排行（`period`）；当前周期生成后立即可读，空榜也有批次 |
@@ -100,6 +100,8 @@
 | GET | `/api/v1/user/emby/config` | Emby 服务器地址 |
 | GET | `/api/v1/user/media/stats` | 媒体库统计 |
 | GET | `/api/v1/user/points` | 当前会员的积分余额与分页流水，不接受指定其他账号 |
+| GET | `/api/v1/user/hidden-libraries` | 会员本人可兑换库和未到期授权，含余额、资格和同步状态 |
+| POST | `/api/v1/user/hidden-libraries/:libraryId/redeem` | 按 `pointsPerMonth`、`durationDays`、`version`、`idempotencyKey` 兑换或续期一个周期 |
 | GET | `/api/v1/user/resource-submissions` | 本人分页记录及 `remaining`、`dailyLimit`、`basePoints`、`enabled`，与 Bot 共用额度 |
 | POST | `/api/v1/user/resource-submissions` | 提交 `shareText`、`title`、`mediaType`（`movie`、`tv` 或 `other`）及确认的 `basePoints`，可附 `password`、正整数 `tmdbId` 和 `note`。分享重复拒绝，基础分变更须重新确认 |
 | GET | `/api/v1/user/subscriptions` | 我的订阅 |
@@ -166,6 +168,10 @@
 | POST | `/api/v1/admin/resource-submissions/:id/approve` | 仅 `awaiting_import`，提交 `expectedStatus`、`expectedAttemptId`、非负整数 `bonusPoints` 和可选 `reviewNote`。返回 `id/status/basePoints/awardedPoints`，仅追加时含 `bonusPoints`。个人投稿记录不展示通过备注 |
 | GET | `/api/v1/admin/users/:id/points` | 本人 JWT 与 `submission.review`，查询其他会员的余额与流水 |
 | POST | `/api/v1/admin/users/:id/points/adjust` | 仅超级管理员本人 JWT，提交 `delta`、`reason` 与 `idempotencyKey`，返回该笔流水 |
+| GET | `/api/v1/admin/hidden-libraries` | 隐藏库配置、有效授权人数和周期 |
+| PUT | `/api/v1/admin/hidden-libraries/:libraryId` | 保存 `enabled`、`pointsPerMonth`、`description`、`sortOrder` |
+| GET | `/api/v1/admin/hidden-library-grants` | 按 `username`、`libraryId`、`status` 筛选授权，支持 `page`、`pageSize` |
+| POST | `/api/v1/admin/hidden-library-grants/:id/revoke` | 提交授权 `version` 和 `reason` 提前撤销 |
 | POST | `/api/v1/admin/resource-submissions/:id/reject` | `reviewNote` 必填。允许驳回待审核、明确失败及待确认入库的记录，不删除已接收文件 |
 | GET | `/api/v1/admin/p115-seats` | 本人 JWT，允许 `p115Seat.read`。`keyword` 搜索车主或乘客，返回 `data/total/page/pageSize`，含空车队和暂停中的车队 |
 | POST | `/api/v1/admin/p115-seats/:id/end` | 按车位 ID 强制下车，允许 `p115Seat.end`。运营必填 `reason`，禁止自涉及受保护目标 |
@@ -280,6 +286,12 @@
 - 审核详情的 `bonusLimit` 是可追加上限，基础分取受理时的快照。确认时重验权限、尝试及状态，重复确认返回 409，不重复发分。管理写入与审计规则见[运营权限](./role-permissions-and-audit.md#审计与排查)。
 - 调账须给出原因和非零整数 `delta`，绝对值最多 1000000。`idempotencyKey` 长 8–100 位，限英文字母、数字、下划线和短横线。同一操作者原样重试返回原流水，同键变更目标、金额或原因返回 409。新调账使用新键。余额不能为负，越界返回 409。
 
+### 隐藏库兑换与授权
+
+- 个人目录返回 `data/balance/enabled/eligible/durationDays/businessTimezone/syncStatus`。授权时间已到、回收尚未入队时，个人目录和管理端授权记录的 `syncStatus` 为 `awaiting_expiry`。`included` 表示套餐已覆盖，不能再扣分。`version` 随授权变化，首次兑换传 0。续期按未到期的原期限顺延，过期或撤销后从当前时间起算。
+- 会员无资格或全局关闭返回 `403`。价格、周期、授权版本变化或余额不足返回 `409`，刷新后重新确认。超时重试沿用原请求标识与参数，`idempotencyKey` 由 8–100 位英文字母、数字、下划线或短横线组成。兑换回执含授权 ID、库 ID、版本、到期时间、`balanceAfter` 与 `syncStatus`。入账后同步失败只重试 Policy。
+- 隐藏库管理接口仅接受超级管理员本人 JWT。每期价格 1–1000000，排序值 0–1000000，说明最多 500 字。停售保留未到期授权。历史用户导入分组模板时，预览返回 `excludedLibraryIds`，应用时重新排除个人解锁库。
+
 ### 缺集分类与复核
 
 - 明细和聚合列表省略 `category` 时不限制分类。指定分类时只查未收口工单。`ACTIONABLE` 为 Web 默认待补范围，包含 `MIDDLE`（中间）、`TAIL`（末尾）和 `UNKNOWN`（未分类）。也可分别筛选这三类或选择 `COMPILATION`（疑似合集）、`NUMBERING`（疑似编号异常）、`REVIEW`（待复核）。`sort=priority` 将中间缺集排在前面，聚合列表按剧排序。
@@ -303,7 +315,7 @@
 | POST | `/api/v1/internal/admin/group-action-failure` | 上报群管外部调用失败，不触发重试 |
 | PUT | `/api/v1/internal/subscriptions/:id/approve` | 审批通过，查询参数 `adminTelegramId` 指定实际操作者 |
 | PUT | `/api/v1/internal/subscriptions/:id/reject` | 审批拒绝，查询参数 `adminTelegramId` 指定实际操作者，请求体必须携带 `reason` |
-| GET | `/api/v1/internal/settings/:key` | 仅允许读取已注册、允许内部访问的非敏感配置。五项投稿配置返回 403，未知 key 返回 404 |
+| GET | `/api/v1/internal/settings/:key` | 仅允许读取已注册、允许内部访问的非敏感配置。七项投稿及隐藏库配置返回 403，未知 key 返回 404 |
 | GET | `/api/v1/internal/media/stats` | 读取内部媒体统计（Bot 复用；`data` 字段使用 `movieCount/seriesCount/episodeCount`） |
 | GET | `/api/v1/internal/tmdb/search?query=&type=` | Bot 使用的 TMDB 搜索代理（InternalAuth，服务端缓存；响应 `{data,total}`） |
 | GET | `/api/v1/internal/tmdb/tv/:id/seasons` | Bot 使用的 TMDB 剧集季列表代理（InternalAuth，服务端缓存） |
@@ -323,7 +335,7 @@
 | POST | `/api/v1/internal/telegram/server-info` | Bot 查询 Emby 地址、用户名及个人 115 只读脱敏摘要 |
 | POST | `/api/v1/internal/telegram/media-libraries` | Bot 查询绑定用户媒体库偏好 |
 | PUT | `/api/v1/internal/telegram/media-libraries/:libraryId/toggle` | Bot 切换单个媒体库显示状态 |
-| DELETE | `/api/v1/internal/telegram/media-libraries/preferences` | Bot 恢复分组默认媒体库偏好 |
+| DELETE | `/api/v1/internal/telegram/media-libraries/preferences` | Bot 按当前套餐和有效个人授权恢复媒体库默认偏好 |
 | POST | `/api/v1/internal/telegram/media-libraries/order` | Bot 按 `telegramId` 读取用户首页媒体库顺序 |
 | PUT | `/api/v1/internal/telegram/media-libraries/order` | Bot 按 `telegramId` 保存完整顺序（`{telegramId, libraryIds}`，集合不一致 `400`，Emby 不可用 `503`） |
 | POST | `/api/v1/internal/telegram/reject-request/enqueue` | Bot 入队拒绝待确认记录（请求体必须携带 `chatId`、`adminUserId`、`subscriptionId`） |

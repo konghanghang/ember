@@ -302,51 +302,20 @@ func (s *Service) loadPolicyTemplate(planGroupKey string) (models.PlanGroupEmbyP
 }
 
 func (s *Service) resolveEnabledLibraryIDs(ctx context.Context, userID, planGroupKey string) ([]string, error) {
-	var groupLibraries []models.PlanGroupMediaLibrary
-	if err := s.db.
-		Where("plan_group_key = ?", planGroupKey).
-		Where("LOWER(COALESCE(library_type, '')) <> ?", systemCollectionLibraryType).
-		Order("sort_order ASC, library_name ASC, library_id ASC").
-		Find(&groupLibraries).Error; err != nil {
-		return nil, normalizePolicyError("读取分组媒体库模板失败", err)
+	access, err := loadLibraryAccess(s.db.WithContext(ctx), userID, planGroupKey)
+	if err != nil {
+		return nil, err
 	}
-	if len(groupLibraries) == 0 {
+	if access.templateCount == 0 {
 		logging.InfoCtx(ctx, "[Policy] 分组媒体库模板为空：userID=%s planGroup=%s", userID, planGroupKey)
-		return []string{}, nil
 	}
-
-	groupSet := make(map[string]struct{}, len(groupLibraries))
-	groupOrder := make([]string, 0, len(groupLibraries))
-	for _, library := range groupLibraries {
-		groupSet[library.LibraryID] = struct{}{}
-		groupOrder = append(groupOrder, library.LibraryID)
-	}
-
-	var preferences []models.UserMediaLibraryPreference
-	if err := s.db.Where("user_id = ?", userID).Find(&preferences).Error; err != nil {
-		return nil, normalizePolicyError("读取用户媒体库偏好失败", err)
-	}
-	if len(preferences) == 0 {
-		return groupOrder, nil
-	}
-
-	enabledPreferenceSet := make(map[string]struct{}, len(preferences))
-	for _, preference := range preferences {
-		if preference.Enabled {
-			enabledPreferenceSet[preference.LibraryID] = struct{}{}
+	ids := make([]string, 0, len(access.libraries))
+	for _, library := range access.libraries {
+		if _, enabled := access.enabled[library.LibraryID]; enabled {
+			ids = append(ids, library.LibraryID)
 		}
 	}
-
-	finalIDs := make([]string, 0, len(groupOrder))
-	for _, libraryID := range groupOrder {
-		if _, inGroup := groupSet[libraryID]; !inGroup {
-			continue
-		}
-		if _, enabled := enabledPreferenceSet[libraryID]; enabled {
-			finalIDs = append(finalIDs, libraryID)
-		}
-	}
-	return finalIDs, nil
+	return ids, nil
 }
 
 func shouldApplyEffectivePolicyToUser(user *models.User) bool {

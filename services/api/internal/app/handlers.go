@@ -10,6 +10,7 @@ import (
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/handlers"
+	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
@@ -103,7 +104,7 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 	submissionService := resourcepoints.New(db.DB, os.Getenv("CONFIG_ENCRYPTION_KEY"), businessTimezone, p115integration.NewShareClient(), func(ctx context.Context) (string, p115integration.Credential, error) {
 		active, err := p115AccountService.PeekActiveCredentialByRole(ctx, models.P115AccountRoleSource)
 		return active.Credential.AccountID, active.Credential, err
-	})
+	}).WithLibraries(policypkg.NewService(embyint.GetSharedService()))
 	return &appHandlers{
 		submissions:         &handlers.ResourceSubmissionHandler{Service: submissionService},
 		closer:              multiCloser{leaseCloser, sourceCloser},

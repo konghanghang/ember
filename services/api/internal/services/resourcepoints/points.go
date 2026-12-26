@@ -75,6 +75,10 @@ func replayLedger(tx *gorm.DB, l *models.PointLedger) (bool, error) {
 	if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", "points:"+l.IdempotencyKey).Error; err != nil {
 		return false, err
 	}
+	return existingLedger(tx, l)
+}
+
+func existingLedger(tx *gorm.DB, l *models.PointLedger) (bool, error) {
 	var old models.PointLedger
 	err := tx.Where("idempotency_key=?", l.IdempotencyKey).Take(&old).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -210,6 +214,10 @@ func (s *Service) Points(ctx context.Context, q Query, m Member, actor *models.U
 			return err
 		}
 		page.TotalPages = int((page.Total + int64(page.PageSize) - 1) / int64(page.PageSize))
+		// 运营可核对扣分，个人授权详情仅本人和超级管理员可查。
+		if actor != nil && !actor.IsAdmin() {
+			ledger = ledger.Omit("Redemption")
+		}
 		return ledger.Order("created_at DESC,id DESC").Limit(page.PageSize).Offset((page.Page - 1) * page.PageSize).Find(&page.Data).Error
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	return page, err

@@ -16,17 +16,18 @@ func (UserPointBalance) TableName() string { return "user_point_balances" }
 
 // PointLedger 记录交易结果。删除会员后只保留不可逆请求摘要和交易数字，不保存自由文本。
 type PointLedger struct {
-	ID             string    `json:"id" gorm:"column:id;primaryKey"`
-	UserID         string    `json:"-" gorm:"column:user_id"`
-	ReasonType     string    `json:"reasonType" gorm:"column:reason_type"`
-	RefID          string    `json:"refId" gorm:"column:ref_id"`
-	Delta          int64     `json:"delta" gorm:"column:delta"`
-	BalanceAfter   int64     `json:"balanceAfter" gorm:"column:balance_after"`
-	BasePoints     int       `json:"basePoints,omitempty" gorm:"column:base_points"`
-	BonusPoints    int       `json:"bonusPoints,omitempty" gorm:"column:bonus_points"`
-	IdempotencyKey string    `json:"-" gorm:"column:idempotency_key"`
-	RequestHash    string    `json:"-" gorm:"column:request_hash"`
-	CreatedAt      time.Time `json:"createdAt" gorm:"column:created_at;autoCreateTime"`
+	Redemption     *LibraryReceipt `json:"redemption,omitempty" gorm:"column:redemption;serializer:json;type:jsonb"`
+	ID             string          `json:"id" gorm:"column:id;primaryKey"`
+	UserID         string          `json:"-" gorm:"column:user_id"`
+	ReasonType     string          `json:"reasonType" gorm:"column:reason_type"`
+	RefID          string          `json:"refId" gorm:"column:ref_id"`
+	Delta          int64           `json:"delta" gorm:"column:delta"`
+	BalanceAfter   int64           `json:"balanceAfter" gorm:"column:balance_after"`
+	BasePoints     int             `json:"basePoints,omitempty" gorm:"column:base_points"`
+	BonusPoints    int             `json:"bonusPoints,omitempty" gorm:"column:bonus_points"`
+	IdempotencyKey string          `json:"-" gorm:"column:idempotency_key"`
+	RequestHash    string          `json:"-" gorm:"column:request_hash"`
+	CreatedAt      time.Time       `json:"createdAt" gorm:"column:created_at;autoCreateTime"`
 }
 
 func (PointLedger) TableName() string { return "point_ledger" }

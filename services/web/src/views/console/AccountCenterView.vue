@@ -298,8 +298,8 @@ const setMediaLibrarySelection = (libraryId: string, selected: string | number |
  * 整卡切换媒体库勾选：卡片已有 hover/cursor 语义，点击空白处也必须生效。
  * checkbox 自身变更走 setMediaLibrarySelection，并在模板里 stop 冒泡避免双切。
  */
-const toggleMediaLibraryCard = (libraryId: string, inGroupTemplate: boolean) => {
-  if (!inGroupTemplate || mediaLibrarySyncing.value) return
+const toggleMediaLibraryCard = (libraryId: string) => {
+  if (mediaLibrarySyncing.value) return
   const nextSelected = !selectedMediaLibraryIdSet.value.has(libraryId)
   setMediaLibrarySelection(libraryId, nextSelected)
 }
@@ -420,7 +420,7 @@ const handleConfirmEmailChange = async () => {
   }
 }
 
-/** 保存用户在分组模板范围内的媒体库启用集合，提交给后端做完整快照。 */
+/** 保存套餐及个人解锁范围内的媒体库启用集合，提交给后端做完整快照。 */
 const handleSaveMediaLibraries = async () => {
   if (selectedMediaLibraryIds.value.length === 0) {
     try {
@@ -453,7 +453,7 @@ const handleSaveMediaLibraries = async () => {
   }
 }
 
-/** 清除自定义偏好，让当前用户重新继承所属分组的媒体库模板。 */
+/** 清除自定义偏好，按有效授权恢复默认勾选。 */
 const handleResetMediaLibraries = async () => {
   resettingMediaLibraries.value = true
   try {
@@ -991,9 +991,9 @@ onMounted(() => {
             <p class="text-sm text-gray-600">
               {{ mediaLibrarySettings.planGroupName || '当前分组' }}
               ·
-              {{ hasMediaLibraryPreferences ? '自定义' : '跟随分组模板' }}
+              {{ hasMediaLibraryPreferences ? '自定义' : mediaLibrarySettings.libraries.some(library => !library.inGroupTemplate) ? '默认偏好' : '跟随分组模板' }}
               ·
-              {{ mediaLibrarySettings.enabledCount }} / {{ mediaLibrarySettings.templateCount }}
+              {{ mediaLibrarySettings.enabledCount }} / {{ mediaLibrarySettings.libraries.length }}
             </p>
             <div class="flex flex-wrap items-center gap-2">
               <span
@@ -1078,12 +1078,12 @@ onMounted(() => {
                 :key="library.id"
                 :data-library-id="library.id"
                 class="flex min-h-[4.75rem] items-start gap-3 rounded-2xl border border-gray-200 bg-gray-50/60 p-4 transition-colors"
-                :class="!library.inGroupTemplate || mediaLibrarySyncing ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-ember/40 hover:bg-ember/5'"
-                @click="toggleMediaLibraryCard(library.id, library.inGroupTemplate)"
+                :class="mediaLibrarySyncing ? 'cursor-not-allowed opacity-60' : 'cursor-pointer hover:border-ember/40 hover:bg-ember/5'"
+                @click="toggleMediaLibraryCard(library.id)"
               >
                 <el-checkbox
                   :model-value="selectedMediaLibraryIdSet.has(library.id)"
-                  :disabled="!library.inGroupTemplate || mediaLibrarySyncing"
+                  :disabled="mediaLibrarySyncing"
                   :aria-label="library.name"
                   size="large"
                   @click.stop
@@ -1091,7 +1091,7 @@ onMounted(() => {
                 />
                 <span class="min-w-0 flex-1">
                   <span class="block truncate text-sm font-semibold text-gray-900">{{ library.name }}</span>
-                  <span class="mt-1 block text-xs text-gray-500">{{ formatMediaLibrarySummary(library) }}</span>
+                  <span class="mt-1 block text-xs text-gray-500"><span v-if="!library.inGroupTemplate" class="text-ember">积分兑换 · </span>{{ formatMediaLibrarySummary(library) }}</span>
                 </span>
               </div>
             </div>

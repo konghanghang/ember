@@ -6,14 +6,16 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
 from telegram.ext import ContextTypes
 
 from app.clients import api_client
 from app.formatters.message_formatter import format_points_bonus, format_user_points, make_menu_back_keyboard
 from app.handlers.admin_ops_handler import has_access_prompt
 from app.handlers.self_service_handler import has_pending_resubmit
+from app.runtime_settings import runtime_settings_service
 
 logger = logging.getLogger(__name__)
 
@@ -209,7 +211,7 @@ async def _show_history(query, page: int) -> None:
     await query.edit_message_text("\n".join(lines), reply_markup=_paging("list", page, payload["totalPages"]))
 
 
-def _paging(action: str, page: int, total_pages: int) -> InlineKeyboardMarkup:
+def _paging(action: str, page: int, total_pages: int, *, library_app: WebAppInfo | None = None) -> InlineKeyboardMarkup:
     """投稿和积分翻页只传页码，账号始终按点击者重新查询。"""
     nav = []
     if page > 1:
@@ -217,8 +219,23 @@ def _paging(action: str, page: int, total_pages: int) -> InlineKeyboardMarkup:
     if page < total_pages:
         nav.append(InlineKeyboardButton("下一页", callback_data=f"submit:{action}:{page + 1}"))
     rows = [nav] if nav else []
+    if library_app:
+        rows.append([InlineKeyboardButton("🎁 隐藏库兑换与续期", web_app=library_app)])
     rows.append([InlineKeyboardButton("↩ 返回主菜单", callback_data="menu:home")])
     return InlineKeyboardMarkup(rows)
+
+
+async def library_web_app() -> WebAppInfo | None:
+    """只提供 Mini App 导航，会员鉴权和兑换确认由 Web 与 API 完成。"""
+    try:
+        root = (await runtime_settings_service.get_mini_app_url()).rstrip("/")
+        url = urlsplit(root)
+        if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
+            return None
+        return WebAppInfo(url=f"{root}/console/resource-submissions?tab=libraries")
+    except Exception as err:
+        logger.warning("隐藏库入口配置不可用 errorType=%s", type(err).__name__)
+        return None
 
 
 async def _show_points(query, page: int) -> None:
@@ -228,8 +245,12 @@ async def _show_points(query, page: int) -> None:
         text = _display((payload or {}).get("error"), "积分服务暂时不可用，请稍后重试。")
         await query.edit_message_text(text, reply_markup=make_menu_back_keyboard())
         return
+    library_app = await library_web_app()
+    text = format_user_points(payload)
+    if not library_app:
+        text += "\n\n请前往 Web 积分中心兑换或续期隐藏库。"
     await query.edit_message_text(
-        format_user_points(payload), reply_markup=_paging("points", page, payload["totalPages"])
+        text, reply_markup=_paging("points", page, payload["totalPages"], library_app=library_app)
     )
 
 

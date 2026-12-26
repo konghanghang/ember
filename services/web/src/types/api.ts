@@ -175,6 +175,7 @@ export interface UserMediaLibraryOrder {
 }
 
 export interface MediaLibrarySyncPreviewResult {
+  excludedLibraryIds?: string[]
   planGroupKey: PlanGroup
   totalUsers: number
   scannedUsers: number
@@ -344,6 +345,76 @@ export interface Submission {
 }
 
 export type SubmissionActionResult = Pick<Submission, 'id' | 'status' | 'attemptId' | 'receivedIds' | 'failedIds' | 'transferError' | 'awardedPoints'>
+
+export type LibraryGrantStatus = 'active' | 'expired' | 'revoked'
+export type LibrarySyncStatus = 'awaiting_expiry' | 'pending' | 'processing' | 'synced' | 'failed' | 'unknown'
+
+export interface HiddenLibraryConfig {
+  pointsPerMonth: number
+  description: string
+  sortOrder: number
+  enabled: boolean
+}
+
+interface HiddenLibrary extends HiddenLibraryConfig {
+  libraryId: string
+  libraryName: string
+  libraryType: string
+  unavailable: boolean
+}
+
+export interface ManagedHiddenLibrary extends HiddenLibrary {
+  activeCount?: number
+}
+
+export interface RedeemableLibrary extends HiddenLibrary {
+  included: boolean
+  expiresAt?: string
+  status: LibraryGrantStatus | 'none'
+  version: number
+}
+
+export interface LibraryCatalog {
+  data: RedeemableLibrary[]
+  durationDays: number
+  balance: number
+  businessTimezone: string
+  eligible: boolean
+  enabled: boolean
+  syncStatus: LibrarySyncStatus
+}
+
+export interface LibraryRedemption {
+  pointsPerMonth: number
+  durationDays: number
+  version: number
+  idempotencyKey: string
+}
+
+export interface GrantReceipt {
+  id: string
+  libraryId: string
+  version: number
+  expiresAt: string
+  syncStatus: LibrarySyncStatus
+}
+
+export interface LibraryGrant extends GrantReceipt {
+  userId: string
+  username: string
+  libraryName: string
+  status: LibraryGrantStatus
+  revokeReason?: string
+}
+
+export interface LibraryGrantPage {
+  data: LibraryGrant[]
+  page: number
+  pageSize: number
+  total: number
+  totalPages: number
+  businessTimezone: string
+}
 
 export interface PointEntry {
   id: string

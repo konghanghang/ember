@@ -536,6 +536,7 @@ describe('UsersView', () => {
       data: [
         { id: 'lib_a', name: '电影', type: 'Movie' },
         { id: 'lib_b', name: '剧集', type: 'Series' },
+        { id: 'personal', name: '个人限定', type: 'Movies' },
       ],
     })
     vi.mocked(previewPlanGroupMediaLibrarySync).mockResolvedValue({
@@ -575,6 +576,7 @@ describe('UsersView', () => {
           },
         ],
         failedItems: [],
+        excludedLibraryIds: ['personal'],
       },
     })
     vi.mocked(applyPlanGroupMediaLibrarySync).mockResolvedValue({
@@ -588,6 +590,7 @@ describe('UsersView', () => {
     const wrapper = await mountView()
     const vm = wrapper.vm as unknown as {
       queryParams: { planGroup: string }
+      syncLibraryOptions: { id: string }[]
       selectedSyncLibraryIds: string[]
       selectedPreferenceUserIds: string[]
       handleSyncHistoryLibraries: () => Promise<void>
@@ -597,6 +600,8 @@ describe('UsersView', () => {
     vm.queryParams.planGroup = 'VIP'
     await vm.handleSyncHistoryLibraries()
 
+    expect(wrapper.text()).toContain('已排除 1 个仅个人解锁的媒体库')
+    expect(vm.syncLibraryOptions.map(option => option.id)).not.toContain('personal')
     expect(vm.selectedSyncLibraryIds).toEqual(['lib_a'])
     expect(vm.selectedPreferenceUserIds).toEqual(['user_2'])
 

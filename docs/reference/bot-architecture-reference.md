@@ -88,6 +88,7 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 - 在驳回、重提和访问限制原因处理前识别私聊分享。存在待办或待办查询失败时保留原操作，拒绝把分享写入原因。群聊不响应投稿。
 - [Internal API](./api-endpoint-catalog.md#5-内部服务路由internalauth-中间件bot-调用)按发送者及实际绑定确定归属，转发来源不参与授权。查询和提交与 Web 共用同一会员额度。确认超时先查「我的投稿」，不自动重发。审核、转存、确认入库及调账均在 Web 管理端完成，Bot 不持有 115 凭证。
 - 「我的积分」通过 `GET /api/v1/internal/telegram/points` 查询本人余额和流水。`submit:points:<页码>` 每次按点击者重新核对绑定，每页 5 条，按 `businessTimezone` 展示时间。已通过的「我的投稿」显示到账总额，仅实际追加时显示其中的额外奖励。
+- 「我的积分」在 Mini App 入口可用时提供「隐藏库兑换与续期」，打开 `/console/resource-submissions?tab=libraries`。若不可用，提示前往 Web 积分中心。Bot 不接收兑换参数或代扣积分，Web 重新校验会员身份并提交本次确认。
 
 ### 拒绝审批 Internal API 升级边界
 

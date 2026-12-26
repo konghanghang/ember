@@ -300,9 +300,9 @@
 | UpdatedAt | time.Time | updatedAt | 自动 |
 
 **设计要点**：
-- 无记录表示跟随分组模板
-- 一旦保存偏好，记录是当前分组模板内所有库的完整快照；关闭全部库会写入全 false 快照
-- 最终可见库为 `planGroup` 模板与启用偏好的交集
+- 不含个人兑换的会员沿用原模板偏好规则。当前可选范围为套餐模板和有效个人授权的并集。同一库仅展示一次，`inGroupTemplate` 表示是否属于套餐模板。
+- 保留用户显式关闭的选择，新增的有效兑换库缺少偏好时默认开启。套餐模板为空也要计算有效个人授权。关闭全部库会写入全 false 快照。
+- 反向导入套餐模板时隔离个人授权，详见[隐藏库配置与授权](#225-隐藏库配置与授权)。
 
 ### 2.8.5 EmbyPolicySyncBatch / EmbyPolicySyncTask
 
@@ -746,8 +746,17 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 [积分迁移](../../infrastructure/database/20261226_06_resource_points.sql)扩展投稿和管理审计，新增[余额与流水模型](../../services/api/internal/models/resource_points.go)。已有投稿不补发积分。
 
 - `user_point_balances` 以 `user_id` 为主键。`balance` 不得为负，用户删除时级联删除余额。
-- `point_ledger` 保存非零变动 `delta`、变动后余额 `balance_after`、`reason_type` 和 `ref_id`。`submission_approved` 为单次投稿发分，`admin_adjust` 为人工调账。基础分及额外奖励记在同一笔流水中，`hidden_library_redeem` 为后续兑换预留。
+- `point_ledger` 保存非零变动 `delta`、变动后余额 `balance_after`、`reason_type` 和 `ref_id`。`submission_approved` 为单次投稿发分，`admin_adjust` 为人工调账。基础分及额外奖励记在同一笔流水中，`hidden_library_redeem` 为隐藏库兑换或续期扣分。
 - `idempotency_key` 唯一，结合 `request_hash` 识别重复交易。流水不写分享凭据或自由文本，用户删除时通过 `ON DELETE SET NULL` 解除用户关联，保留交易记录。
+
+### 2.25 隐藏库配置与授权
+
+[隐藏库迁移](../../infrastructure/database/20261226_07_hidden_libraries.sql)新增[配置与授权模型](../../services/api/internal/models/hidden_library.go)，扩展积分流水，不回填历史记录。
+
+- `hidden_library_configs` 按 `library_id` 存储库名、类型、说明、排序和每期价格 `points_per_month`。停售（`enabled=false`）仅阻止新购和续期。Emby 成功返回的清单缺少已配置库时，管理列表标记不可用，兑换拒绝扣分。此时管理员显式保存停售才写入 `unavailable=true`，后续重算排除该附加库。清单查询失败不更新配置。
+- `user_hidden_library_grants` 按 `(user_id, library_id)` 唯一，续期原地更新。仅 `status=active` 且 `expires_at` 在未来的授权可以叠加。`version` 隔离旧的撤销操作与过期扫描，`expired` 和 `revoked` 保留历史归属。用户删除时级联清除授权，已有授权引用的配置不能直接删除。
+- `point_ledger.redemption` 为可空 JSONB，保存授权 ID、库、版本、兑换天数及原、新到期时间。与 `delta`、`balance_after` 一起重放原交易结果，避免拿后续续期结果代替原收据。
+- [个人授权与模板隔离](../../services/api/internal/services/policy/hidden_library.go)在分组反向导入时排除模板以外的个人兑换库，覆盖已过期、已撤销但远端仍可能残留的库。管理员主动配置的套餐库不因同一用户曾兑换而剔除。
 
 ## 分组权益改版（2026-10-04）
 

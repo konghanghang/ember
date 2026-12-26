@@ -61,6 +61,7 @@ export interface ConsoleNavSection {
 
 /** 只出现在快速跳转里的中心页子 tab，不占侧边栏位置 */
 export interface ConsoleShortcut {
+  exactRole?: 'user'
   permission?: string
   title: string
   /** 所属页面，用于在列表里区分同名条目 */
@@ -137,8 +138,11 @@ export const consoleNavSections: ConsoleNavSection[] = [
 ]
 
 export const consoleShortcuts: ConsoleShortcut[] = [
-  { title: '资源投稿', parent: '积分中心', to: '/console/resource-submissions?tab=submissions', icon: Upload, section: 'personal' },
-  { title: '积分明细', parent: '积分中心', to: '/console/resource-submissions?tab=points', icon: Coin, section: 'personal' },
+  { title: '资源投稿', exactRole: 'user', parent: '积分中心', to: '/console/resource-submissions?tab=submissions', icon: Upload, section: 'personal' },
+  { title: '隐藏库兑换', exactRole: 'user', parent: '积分中心', to: '/console/resource-submissions?tab=libraries', icon: Ticket, section: 'personal' },
+  { title: '隐藏库管理', parent: '投稿管理', to: '/console/submission-review?tab=libraries', icon: Film, section: 'admin' },
+  { title: '兑换记录', parent: '投稿管理', to: '/console/submission-review?tab=grants', icon: Document, section: 'admin' },
+  { title: '积分明细', exactRole: 'user', parent: '积分中心', to: '/console/resource-submissions?tab=points', icon: Coin, section: 'personal' },
   { title: '积分管理', permission: 'submission.review', parent: '投稿管理', to: '/console/submission-review?tab=points', icon: Coin, section: 'admin' },
   { title: '付费方案', permission: 'billing.plan.read', parent: '计费中心', to: '/console/billing?tab=plans', icon: Goods, section: 'admin' },
   { title: '支付记录', parent: '计费中心', to: '/console/billing?tab=payments', icon: CreditCard, section: 'admin' },
@@ -185,7 +189,7 @@ export function visibleNavSections(viewer: NavViewer): ConsoleNavSection[] {
 /** 按身份过滤后的快速跳转附加条目 */
 export function visibleShortcuts(viewer: NavViewer): ConsoleShortcut[] {
   return consoleShortcuts.filter((shortcut) => shortcut.section === 'personal'
-    ? viewer.role === 'user'
+    ? !shortcut.exactRole || viewer.role === shortcut.exactRole
     : canManage(viewer, shortcut.permission))
 }
 

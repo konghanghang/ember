@@ -282,6 +282,8 @@ docker compose logs ember-api ember-bot | grep -F 'traceId=<id>'
 - [ ] **结果不明**　按 `submissionId` 和 `attemptId` 对照 `[Submission]` 日志及转存尝试。若 `transferring` 超过两分钟，检查 `CRON_ENABLED` 和每分钟恢复任务。管理端加载列表、详情或发起转存也会按需恢复，不依赖定时任务开启。不要按接收目录已空判断失败，整理工具可能已移走文件。
 - [ ] **核对与重试**　多项接收即使整体返回成功也需核对。取得接收回执或可匹配的整理记录后，逐项标明本次尝试中已接收及明确失败的文件，证据不完整时保留待核对。仅可按明确失败项的完整集合重试。`awaiting_import` 仍需独立核实实际入库才能确认发分。
 - [ ] **入库与积分**　核对[积分迁移](../../infrastructure/database/20261226_06_resource_points.sql)和额外奖励上限。对照投稿受理时的基础分、到账总分、Web 与 Bot 余额、流水及审计。确认同一投稿只发一次，零奖励不显示额外奖励。核对运营不能调账，超级管理员复用同一调账请求时只记一次。
+- [ ] **兑换与隔离**　核对[隐藏库迁移](../../infrastructure/database/20261226_07_hidden_libraries.sql)。从 Web 和 Mini App 核对扣分、有效期及同键重试。确认运营和共享 Key 无法管理隐藏库，套餐已含时不扣分，个人解锁库不进入历史用户导入模板。
+- [ ] **回收与重算**　按 `[HiddenLibrary]` 日志对照授权版本、到期时间与 `emby_policy_sync_tasks`。停售保留已购期限，撤销和每 30 分钟回收后核对 Emby 实际可见性及套餐重叠库。关闭 `CRON_ENABLED` 时不能依赖自动回收。远端失败只重试同步。
 
 ### 115 私家车位
 

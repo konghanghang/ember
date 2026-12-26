@@ -68,6 +68,19 @@ describe('consoleNavigation', () => {
     expect(links({ ...user, can: key => key === 'submission.review' })).toContain('/console/submission-review?tab=points')
   })
 
+  it('隐藏库设置及授权只供超级管理员，运营仍能使用个人兑换', () => {
+    const operator = visibleShortcuts({ isAdmin: false, role: 'user', can: key => key === 'submission.review' }).map(x => x.to)
+    const admin = visibleShortcuts({ isAdmin: true, role: 'admin' }).map(x => x.to)
+    expect(operator).toContain('/console/resource-submissions?tab=libraries')
+    expect(admin).not.toContain('/console/resource-submissions?tab=libraries')
+    expect(admin).toContain('/console/subscriptions/new')
+    for (const tab of ['libraries', 'grants']) {
+      const path = '/console/submission-review?tab=' + tab
+      expect(admin).toContain(path)
+      expect(operator).not.toContain(path)
+    }
+  })
+
   it('车队权限只开放车位管理，不能查看系统 115 账号', () => {
     const viewer = { role: 'user', isAdmin: false, can: (p: string) => p === 'p115Seat.read' }
     const items = paths(visibleNavSections(viewer))

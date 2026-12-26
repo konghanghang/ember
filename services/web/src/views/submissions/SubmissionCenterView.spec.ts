@@ -38,6 +38,9 @@ function show(review = false) {
         'el-input': input, 'el-input-number': input, 'el-icon': true,
         EmberFormDialog: { template: '<section><slot /><slot name="footer" /></section>' },
         EmberSegmentTabs: { template: '<button @click="$emit(\'change\', \'submissions\')">投稿记录</button>' },
+        HiddenLibraryShop: { template: '<div>个人兑换页</div>' },
+        HiddenLibrarySettings: { template: '<div>配置页</div>' },
+        HiddenLibraryGrants: { template: '<div>授权页</div>' },
         ResourceSubmissionsView: { template: '<button @click="$emit(\'points\', {userId:\'other\', username:\'member\', canReview:true})">查积分</button>' },
       },
     },
@@ -63,6 +66,29 @@ describe('积分账户', () => {
     api.mockResolvedValue(ledger)
   })
   afterEach(() => w.unmount())
+
+  it('个人可从 Mini App 深链进入兑换，运营在后台回落到投稿审核', async () => {
+    route.query.tab = 'libraries'
+    await show()
+    expect(w.text()).toContain('个人兑换页')
+    await w.setProps({ review: true })
+    await flushPromises()
+    expect(w.text()).toContain('查积分')
+    expect(w.text()).not.toContain('配置页')
+    expect(route.query.tab).toBe('submissions')
+    auth.isAdmin = true
+    auth.isUser = false
+    route.query.tab = 'libraries'
+    await flushPromises()
+    expect(w.text()).toContain('配置页')
+    route.query.tab = 'grants'
+    await flushPromises()
+    expect(w.text()).toContain('授权页')
+    auth.isAdmin = false
+    await flushPromises()
+    expect(w.text()).not.toContain('授权页')
+    expect(api).not.toHaveBeenCalled()
+  })
 
   it('个人直达明细只请求本人积分，展示实际到账、非零奖励和业务时间', async () => {
     await show()

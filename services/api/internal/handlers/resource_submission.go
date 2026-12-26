@@ -25,11 +25,11 @@ func submissionResponse(c *gin.Context, value any, err error) {
 	status := http.StatusBadRequest
 	switch err {
 	case rp.ErrInvalid, rp.ErrShare:
-	case rp.ErrBinding, rp.ErrForbidden, rp.ErrDisabled:
+	case rp.ErrMemberRequired, rp.ErrBinding, rp.ErrForbidden, rp.ErrDisabled:
 		status = http.StatusForbidden
 	case rp.ErrRateLimit, rp.ErrQuota:
 		status = http.StatusTooManyRequests
-	case rp.ErrBalance, rp.ErrRequestConflict, rp.ErrConflict, rp.ErrPoints, rp.ErrDuplicate:
+	case rp.ErrLibraryMissing, rp.ErrOfferChanged, rp.ErrBalance, rp.ErrRequestConflict, rp.ErrConflict, rp.ErrPoints, rp.ErrDuplicate:
 		status = http.StatusConflict
 	case rp.ErrNotFound:
 		status = http.StatusNotFound

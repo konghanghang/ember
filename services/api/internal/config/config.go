@@ -1332,8 +1332,8 @@ func getConfigDefinitions() []ConfigDefinition {
 		},
 		{
 			Key: submissionEnabledKey, DisableEnvFallback: true,
-			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "开放资源投稿",
-			Description: "允许会员通过网页和 Telegram 私聊提交 115 分享",
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "开放资源投稿与隐藏库兑换",
+			Description: "关闭后暂停新投稿、兑换和续期，保留已有投稿审核及隐藏库授权和到期回收",
 			Type:        ConfigValueBoolean, DefaultValue: "true", Editable: true, Validate: validateBoolean, Normalize: normalizeBoolean,
 		},
 		{
@@ -1359,6 +1359,18 @@ func getConfigDefinitions() []ConfigDefinition {
 			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "115 投稿接收目录",
 			Description: "填写源账号下已有的绝对目录，须与整理工具监听目录一致",
 			Type:        ConfigValueString, DefaultValue: "/最近接收", Editable: true, Validate: validateSubmissionDir,
+		},
+		{
+			Key: hiddenLibraryDurationKey, DisableEnvFallback: true,
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "隐藏库兑换有效天数",
+			Description: "每次兑换或续期增加的天数，修改不影响已生效的授权",
+			Type:        ConfigValueInteger, DefaultValue: "30", Editable: true, MinValue: intPtr(1), MaxValue: intPtr(365), Validate: validateIntRange(1, 365),
+		},
+		{
+			Key: hiddenLibraryRemindKey, DisableEnvFallback: true,
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "隐藏库到期提前提醒天数",
+			Description: "设为 0 关闭临期提醒，不影响到期回收",
+			Type:        ConfigValueInteger, DefaultValue: "3", Editable: true, MinValue: intPtr(0), MaxValue: intPtr(15), Validate: validateIntRange(0, 15),
 		},
 		{
 			Key:            "stripe_allowed_payment_methods",

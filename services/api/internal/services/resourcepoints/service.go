@@ -43,15 +43,16 @@ type ShareProvider interface {
 }
 
 type Service struct {
-	db       *gorm.DB
-	client   ShareProvider
-	source   func(context.Context) (string, p115.Credential, error)
-	settings func(context.Context) (config.ResourceSubmissionSettings, error)
-	loc      *time.Location
-	box      *secretbox.Box
-	flights  singleflight.Group
-	recent   sync.Map
-	slots    chan struct{}
+	libraries LibraryPolicy
+	db        *gorm.DB
+	client    ShareProvider
+	source    func(context.Context) (string, p115.Credential, error)
+	settings  func(context.Context) (config.ResourceSubmissionSettings, error)
+	loc       *time.Location
+	box       *secretbox.Box
+	flights   singleflight.Group
+	recent    sync.Map
+	slots     chan struct{}
 }
 
 func New(database *gorm.DB, key string, loc *time.Location, client ShareProvider, source func(context.Context) (string, p115.Credential, error)) *Service {

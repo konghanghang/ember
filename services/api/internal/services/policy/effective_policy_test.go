@@ -168,6 +168,7 @@ func TestApplyEffectiveUserPolicyNotifiesOnlyOnAutoDisableTransition(t *testing.
 			mock.ExpectQuery(`SELECT \* FROM "plan_group_media_libraries" WHERE plan_group_key = \$1 AND LOWER\(COALESCE\(library_type, ''\)\) <> \$2 ORDER BY sort_order ASC, library_name ASC, library_id ASC`).
 				WithArgs("DISK_FREE", systemCollectionLibraryType).
 				WillReturnRows(mediaLibraryRows())
+			mock.ExpectQuery("SELECT .*user_hidden_library_grants").WillReturnRows(sqlmock.NewRows([]string{"library_id", "active"}))
 			mock.ExpectQuery(`SELECT \* FROM "user_media_library_preferences" WHERE user_id = \$1`).
 				WithArgs("user_1").
 				WillReturnRows(sqlmock.NewRows([]string{"id", "user_id", "library_id", "enabled"}))

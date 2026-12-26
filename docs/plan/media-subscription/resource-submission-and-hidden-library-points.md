@@ -1,8 +1,8 @@
 # 用户资源投稿与积分兑换隐藏库实现方案
 
-> 状态：第二阶段入库确认与积分账本待产品验收，隐藏库授权与审核通知待开发
+> 状态：第三阶段隐藏库兑换与授权回收待产品验收，审核和临期通知待开发
 > 负责人：Ember
-> 复核基线：`9bfcf67e`（含第一阶段投稿与转存）
+> 复核基线：`5c12faae`（含第二阶段入库与积分）
 > 更新时间：2026-12-26
 
 ## 进度摘要
@@ -10,16 +10,16 @@
 | 阶段 | 进度 |
 | --- | --- |
 | 方案 | Web 或 Bot 私聊投稿 → 提交时验证分享 → 人工发起 115 转存 → Symedia 整理 → 人工确认入库发分 → 积分逐库兑换或续期 |
-| 前置 | 已有媒体库模板、个人偏好、Policy 同步与失败重试，尚无按用户叠加隐藏库的能力 |
-| 开发与验证 | 第二阶段在投稿与转存基础上提供人工确认入库发分、Web 与 Bot 本人积分查询、管理端流水查询及超管调账。一次性工具的独立样本不能替代[产品验收](#手工验证) |
+| 前置 | 复用媒体库模板、个人偏好、Policy 同步与失败重试，在用户级叠加限时授权 |
+| 开发与验证 | 第三阶段在投稿及积分基础上支持逐库兑换与续期、授权叠加、到期回收及 Mini App 入口。一次性工具的独立样本不能替代[产品验收](#手工验证) |
 
 ## 背景
 
-当前站点媒体资源总量偏少，仅靠管理员单方面搜集整理效率有限；同时站点中存在部分未向普通套餐分组开放的“隐藏媒体库”，目前缺少面向用户的激励与自助解锁机制：
+本计划解决由管理员独立搜集资源、用户缺少投稿激励和自助解锁途径的问题。
 
-- 用户手里有优质 115 分享资源时，没有标准化的投稿入口和激励闭环。
+- 会员可通过 Web 或 Bot 私聊提交 115 分享，入库后获得积分。
 - 积分如果缺少立即可感知的消耗场景，冷启动期难以形成持续投稿动力；而直接抵扣月费会侵蚀基础订阅现金流。
-- 现有 Emby 媒体库可见性只来自套餐分组模板（`plan_group_media_libraries`）与用户个人开关偏好（`user_media_library_preferences`），不支持在不改套餐分组的前提下按用户叠加限时隐藏库权限。
+- 会员有时只需要临时访问某个未包含在套餐内的库，兑换这类权限不应改变整个分组的媒体库模板。
 
 本方案引入“资源投稿 → 人工审核确认入库后发分 → 积分按月兑换/续期隐藏库”的完整闭环。
 
@@ -40,8 +40,8 @@
 
 - 相关文档：[系统架构](../../system-architecture.md)、[前端设计指南](../../reference/web-design-guide.md)、[API 响应规范](../../reference/api-response-standard.md)、[配置参考](../../reference/configuration-reference.md)。
 - 现有媒体库与 Policy 同步链路：
-  - `services/api/internal/services/policy/effective_policy.go`：`ApplyEffectiveUserPolicy` 在用户级锁内重算并同步 Emby Policy；`resolveEnabledLibraryIDs` 当前只读取 `plan_group_media_libraries`（排除 `boxsets` 合集库）并与 `user_media_library_preferences` 合并；`targetDisabled := !user.ResourceAccessGranted || user.EmbyAccessDisabled` 统一控制账号启停。
-  - `services/api/internal/services/policy/media_library_settings.go`：用户自主开关媒体库时校验 `ErrLibraryOutsideTemplate`（只允许选择当前分组模板内的库）。同步失败由 `effective_policy.go` 的 `ApplyEffectiveUserPolicyOrRecordFailure` 记录，运营可凭 `user.syncRetry` 重试已有失败任务。
+  - `services/api/internal/services/policy/effective_policy.go`：`ApplyEffectiveUserPolicy` 在用户级锁内重算并同步 Emby Policy；`resolveEnabledLibraryIDs` 合并套餐模板与个人有效附加库，排除系统合集库后应用 `user_media_library_preferences`；`targetDisabled := !user.ResourceAccessGranted || user.EmbyAccessDisabled` 统一控制账号启停。
+  - `services/api/internal/services/policy/media_library_settings.go`：用户自主开关媒体库时校验 `ErrLibraryOutsideTemplate`（仅允许当前分组模板和有效个人授权包含的库）。同步失败由 `effective_policy.go` 的 `ApplyEffectiveUserPolicyOrRecordFailure` 记录，运营可凭 `user.syncRetry` 重试已有失败任务。
 - 现有定时任务与通知：
   - 定时任务统一受 `CRON_ENABLED` 与全局时区 `CRON_TIMEZONE` 控制。
   - [Bot 消息入口](../../../services/bot/app/server.py)通过 Internal API 提交和查询本人投稿，保持与原有私聊待办及群关键词处理隔离。
@@ -60,7 +60,7 @@
 
 ### 投稿审核与授权边界
 
-下表为完整目标，隐藏库管理、兑换与通知留待后续阶段。当前仓库的实际授权范围以[角色权限与操作审计](../../reference/role-permissions-and-audit.md)为准。
+下表为完整目标，审核和临期通知留待第四阶段。当前仓库的实际授权范围以[角色权限与操作审计](../../reference/role-permissions-and-audit.md)为准。
 
 | 动作 | 普通会员 | 运营管理员 | 超级管理员 |
 | --- | --- | --- | --- |
@@ -79,7 +79,7 @@
 
 ### 1. 用户可见行为
 
-Web 入口为[资源投稿和投稿管理](../../reference/web-information-architecture.md#资源投稿与投稿管理)。当前可确认入库发分并查询积分，隐藏库和审核通知属于后续阶段。
+Web 入口为[资源投稿和投稿管理](../../reference/web-information-architecture.md#资源投稿与投稿管理)。当前可确认入库发分、查询积分及兑换隐藏库，主动通知属于后续阶段。
 
 #### Web 与 Bot 投稿
 
@@ -87,7 +87,7 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 - **Bot 私聊**。已绑定会员可直接发送或转发包含 115 分享的消息，也可从私聊菜单进入。识别后显示可用的资源名称、今日剩余额度和基础积分，提供「确认投稿」「补充信息」「取消」。不要求额外填表，名称缺失时可在确认后从分享详情补全，类型缺省为「其他」，TMDB ID 与备注选填。缺少必要的分享凭据时提示补充。
 - **确认边界**。识别消息只生成待确认草稿，不占投稿名额、不查 115。仅本人点击确认才提交。取消、过期或重复点击不能新增投稿。群聊和无关消息不触发投稿。
 - **私聊冲突**。在[现有文本处理器](../../../services/bot/app/handlers/telegram_handler.py)消费内容前识别 115 分享。若正在等待求片驳回原因、重提备注或访问限制原因，保留原待办，提示先完成或取消后再发送。不得将分享写入原因、备注或转发给第三人，也不创建投稿。无法确认待办状态时同样不消费分享。普通非分享文本沿用现有处理顺序。
-- **本人查询与兑换**。Web 和 Bot 均可查看本人投稿进度、驳回原因、积分余额和分页流水。后续接入的 Bot「隐藏库兑换」「续期」打开现有 Mini App 对应 Web 页面，沿用会员身份校验和兑换确认流程。Mini App 不可用时提示前往 Web，不在聊天中扣分。
+- **本人查询与兑换**。Web 和 Bot 均可查看本人投稿进度、驳回原因、积分余额和分页流水。Bot「我的积分」中的「隐藏库兑换与续期」打开 Mini App 积分中心的隐藏库分段，沿用会员身份校验和兑换确认流程。Mini App 不可用时提示前往 Web，不在聊天中扣分。
 
 #### 奖励展示
 
@@ -105,7 +105,7 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 
 - **投稿审核**。按状态、关键词筛选。相同类型与 TMDB ID 的其他未驳回投稿或已入库求片仅作提示，不实时查询 Emby。分享根目录的文件和文件夹默认全选，支持取消部分选择，至少选一项，不展开子目录。审核人可驳回、转存、查看进度和核对结果。确认实际入库后才能通过并发分。用户侧将转存中、待核对和转存失败显示为「审核中」，待确认入库显示为「资源整理中」。
 - **积分管理**。运营可查用户流水，只有超级管理员可人工调账，须填写原因。
-- **独立隐藏库管理页**。由超级管理员在「投稿管理」内选择 Emby 媒体库，配置兑换开关、每期积分、排序与说明，查看有效授权人数及兑换记录，必要时提前撤销授权。允许与套餐分组模板重叠。投稿参数在系统设置维护。
+- **隐藏库管理与兑换记录**。由超级管理员在「投稿管理」内选择 Emby 媒体库，配置兑换开关、每期积分、排序与说明，查看有效授权人数及兑换记录，必要时提前撤销授权。允许与套餐分组模板重叠。投稿参数在系统设置维护。
 - **兑换与偏好**。积分中心卡片显示库名、说明、价格、状态和到期时间。当前套餐已提供的库标记「套餐已包含」，不提供兑换或续期，即使用户主动隐藏该库也不能重复扣分。新授权默认开启，允许在媒体库管理中自主开关。兑换后区分待处理、处理中、已同步和失败待人工重试。
 
 **必须保持不变**
@@ -116,7 +116,7 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 
 ### 2. 数据与模型
 
-[投稿与尝试](../../reference/data-model-reference.md#223-资源投稿与转存尝试)、[余额与流水](../../reference/data-model-reference.md#224-积分余额与流水)已有迁移，隐藏库兑换及授权相关结构留待后续阶段。
+模型与迁移见[投稿与尝试](../../reference/data-model-reference.md#223-资源投稿与转存尝试)、[余额与流水](../../reference/data-model-reference.md#224-积分余额与流水)和[隐藏库配置与授权](../../reference/data-model-reference.md#225-隐藏库配置与授权)。
 
 每阶段同步幂等 SQL 迁移、GORM 列映射、表及索引指纹。
 
@@ -129,20 +129,20 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 - `user_point_balances`（用户积分余额表，行锁防并发超扣）：
   - `user_id`（PK，FK `users` `CASCADE`）、`balance`（`bigint NOT NULL DEFAULT 0 CHECK (balance >= 0)`）、`updated_at`。
 - `point_ledger`（积分流水账本表，不可物理删除）：
-  - `id`（PK）、`user_id`（账号删除时保留脱敏流水，避免级联删除）、`delta`（非 0 `bigint`）、`balance_after`、`reason_type`、`ref_id`、`idempotency_key`、`request_hash`、发分时的基础分和额外奖励快照、`created_at`。调账原因记入管理审计。后续兑换还需保存库、期限和价格快照。
+  - `id`（PK）、`user_id`（账号删除时保留脱敏流水，避免级联删除）、`delta`（非 0 `bigint`）、`balance_after`、`reason_type`、`ref_id`、`idempotency_key`、`request_hash`、发分时的基础分和额外奖励快照、`created_at`。调账原因记入管理审计。兑换流水以 `delta` 记录实际扣分，`redemption` 保存库、期限和授权版本。
 - `hidden_library_configs`（可兑换隐藏库配置表）：
-  - `library_id`（PK，Emby 媒体库 ID）、`library_name`、`library_type`、`enabled`、`points_per_month`（`bigint CHECK (points_per_month > 0)`）、`description`、`sort_order`、`created_at`、`updated_at`。
+  - `library_id`（PK，Emby 媒体库 ID）、`library_name`、`library_type`、`enabled`、`unavailable`、`points_per_month`（`bigint CHECK (points_per_month > 0)`）、`description`、`sort_order`、`created_at`、`updated_at`。
 - `user_hidden_library_grants`（用户隐藏库授权表）：
   - `id`（PK）、`user_id`（FK `users` `CASCADE`）、`library_id`（FK `hidden_library_configs` `RESTRICT`）、`expires_at`（`timestamptz`）、`version`（每次授权变更递增）、`status`（`active|expired|revoked`）、`last_redeemed_at`、`expiry_notified_for`（可空 `timestamptz`，记录已发送到期前提醒对应的 `expires_at`，防重复提醒）、`revoked_at`、`revoke_reason`、`created_at`、`updated_at`。
   - 唯一键：`(user_id, library_id)`（同一库续期原地顺延 `expires_at` 并置为 `active`）；索引：`(status, expires_at)` 供定时回收与临期扫描。
 
 #### 运行期配置
 
-[投稿配置](../../reference/configuration-reference.md#28-资源投稿)包含开关、每日上限、基础分、额外奖励上限和接收目录。隐藏库周期及提醒天数为后续建议。
+[投稿配置](../../reference/configuration-reference.md#28-资源投稿)包括投稿开关与额度、奖励、接收目录及隐藏库周期。提醒天数已纳入设置，临期通知待第四阶段接入。
 
 | 键 | 默认 | 范围 | 含义 |
 |---|---|---|---|
-| `RESOURCE_SUBMISSION_ENABLED` | `true` | bool | 控制新投稿，保留已有记录查询与审核 |
+| `RESOURCE_SUBMISSION_ENABLED` | `true` | bool | 控制新投稿、隐藏库兑换和续期，保留已有记录查询、审核、存量授权及到期回收 |
 | `RESOURCE_SUBMISSION_DAILY_LIMIT` | `5` | 1..50 | 单用户每日最大投稿数（按 `CRON_TIMEZONE` 自然日计） |
 | `RESOURCE_SUBMISSION_DEFAULT_POINTS` | `10` | 1..10000 | 新投稿受理时锁定的基础分，审核人员不可修改 |
 | `RESOURCE_SUBMISSION_BONUS_LIMIT` | `100` | 0..10000 | 仅限制每次额外奖励，0 表示只能发基础分 |
@@ -152,7 +152,7 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 
 ### 3. 接口与边界
 
-已接入的投稿接口见[API 端点目录](../../reference/api-endpoint-catalog.md)。下列隐藏库与通知接口为后续方案。
+已接入的投稿、积分及隐藏库接口见[API 端点目录](../../reference/api-endpoint-catalog.md)。通知接口为后续方案。
 
 用户 API（普通用户 JWT，列表使用 `data`，字段 camelCase）：
 
@@ -160,7 +160,7 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 - `GET /api/v1/user/resource-submissions`：分页查询本人投稿记录与今日剩余额度。
 - `GET /api/v1/user/points`：查询当前积分余额与积分流水（分页）。Bot 经 `GET /api/v1/internal/telegram/points` 按发送者查本人。
 - `GET /api/v1/user/hidden-libraries`：查询可兑换隐藏库及本人当前授权与到期时间。已停售但仍有效的授权继续展示，不提供续期按钮。
-- `POST /api/v1/user/hidden-libraries/:libraryId/redeem`：消耗积分兑换或续期一个周期，默认 30 天（幂等处理并发，成功后立即同步 Emby Policy）。
+- `POST /api/v1/user/hidden-libraries/:libraryId/redeem`：消耗积分兑换或续期一个周期，默认 30 天（提交价格、周期、授权版本与幂等键，成功后尝试同步 Emby Policy）。
 
 Bot 通过 [Internal API](../../reference/bot-architecture-reference.md#资源投稿) 提交投稿、查询本人记录及积分余额和流水。服务端以当前 Telegram 操作者查找绑定账号，转发消息的原作者不参与归属判断。未绑定先引导绑定，确认时复核账号与草稿归属，解绑、换绑后旧按钮不能代投。回调只携带短标识，不携带分享原文或提取码。Bot 不读取 115 凭证。
 
@@ -182,12 +182,12 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 
 内部边界：
 
-- 新服务包 `services/api/internal/services/resourcepoints`（或拆分为 `submission` + `points` 两个清晰文件，避免大而全）：负责投稿校验与审核、分享接收编排、积分余额与账本原子变更、隐藏库兑换/续期/撤销/过期回收编排。
-- **统一计算媒体库权限**。以套餐模板库与本人有效附加库（`active` 且未到期）的并集作为可选范围，排除系统合集库，重叠库只展示一次，保留两种来源。停售不会使已有授权失效。`resolveEnabledLibraryIDs` 在合并前不能因分组模板为空而提前返回。
+- `services/api/internal/services/resourcepoints` 负责投稿校验与审核、分享接收编排、积分余额与账本原子变更、隐藏库兑换/续期/撤销/过期回收编排。
+- **统一计算媒体库权限**。以套餐模板库与本人有效附加库（`active`、未到期且配置未标记为不可用）的并集作为可选范围，排除系统合集库，重叠库只展示一次，保留两种来源。停售不会使已有授权失效。`resolveEnabledLibraryIDs` 在合并前不能因分组模板为空而提前返回。
   - [媒体库设置服务](../../../services/api/internal/services/policy/media_library_settings.go)的展示、保存、重置、Telegram 开关、从 Emby 导入及分组迁移使用相同的来源判定。`InGroupTemplate` 按真实模板归属填写。保存时按并集校验，缺少偏好记录的新解锁库默认开启，明确关闭优先。仅修改普通库或批量重建模板偏好时保留隐藏库的显式选择。主动重置按当前可用范围恢复默认。
-  - 从用户 Emby 权限反向聚合套餐模板时，预览与应用均排除仅由个人兑换获得的库，包含到期或撤销后尚未同步移除的残留。来源无法确认时单列提示，不默认加入模板。不能按隐藏库配置一律剔除，已有套餐授权和管理员主动配置同库仍有效。
+  - 从用户 Emby 权限反向聚合套餐模板时，预览与应用均排除仅由个人兑换获得的库，包含到期或撤销后尚未同步移除的残留。预览返回 `excludedLibraryIds` 并提示排除数量。不能按隐藏库配置一律剔除，已有套餐授权和管理员主动配置同库仍有效。
 
-- 通知：`BotNotifier` 新增投稿审核结果通知与隐藏库到期前提醒方法，Bot 侧新增对应 `/notify/*` 路由与文案模板。
+- 第四阶段通知计划由 `BotNotifier` 新增投稿审核结果通知与隐藏库到期前提醒方法，Bot 侧新增对应 `/notify/*` 路由与文案模板。
 
 ### 4. 关键流程
 
@@ -215,7 +215,7 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 
 1. 允许所有有效会员兑换。校验 Ember 账号启用、已绑定 Emby、基础权益有效且未禁止 Emby 访问。核实目标库存在且开放兑换，套餐已包含该库时拒绝扣分。
 2. 兑换、主动续期和人工调账携带请求标识。按操作者、动作和请求标识识别重试，绑定目标与参数。相同请求返回原交易结果，不再执行扣分或校验变更后的余额。相同标识改换目标、金额或周期时拒绝，新的主动续期使用新标识。并发重复请求只能有一笔成功入账。
-3. 事务内按用户、余额、授权的固定顺序加锁，复核当前会员资格、套餐覆盖范围、配置启停、价格和周期。价格或周期与确认页不一致时重新确认。余额足够才扣分并写流水。人工调账也要在同一事务中写余额、含原因的流水和管理审计，余额不能为负。
+3. 事务内依次锁定用户、库配置、授权及余额，复核当前会员资格、套餐覆盖范围、配置启停、价格和周期。价格或周期与确认页不一致时重新确认。余额足够才扣分并写流水。人工调账也要在同一事务中写余额、含原因的流水和管理审计，余额不能为负。
 4. 同一用户同一库只保留一条当前授权。仍有效时从原到期时间顺延一个周期，否则从当前时间起算。每期取确认时的 `HIDDEN_LIBRARY_DURATION_DAYS`，默认 30 天。重新兑换时清除旧撤销状态，保留历史流水。兑换、续期、撤销和到期回收串行修改同一授权，递增版本。
 
 **Emby 权限同步与恢复**
@@ -225,8 +225,8 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 
 **隐藏库到期回收与临期提醒**
 
-- 定时任务使用 `CRON_TIMEZONE`。扫描 `active` 且已到期的授权，回收前按授权 ID、版本、原到期时间、当前状态复核并检查仍已到期。只有成功更新才写同步任务。旧撤销按钮也要验证授权版本，冲突时提示刷新，不能撤销新购权益。
-- 每日扫描提醒窗口内的有效授权，按授权 ID、版本、原到期时间及仍在临期窗口内的有效状态复核，以 `expiry_notified_for` 对当前到期时间去重。发送前复查是否已续期或撤销，过时提醒跳过。提醒天数为 0 时禁用。
+- 定时任务使用 `CRON_TIMEZONE`。每 30 分钟扫描 `active` 且已到期的授权，回收前按授权 ID、版本、原到期时间、当前状态复核并检查仍已到期。只有成功更新才写同步任务。旧撤销按钮也要验证授权版本，冲突时提示刷新，不能撤销新购权益。
+- 第四阶段再接入提醒。计划每日扫描提醒窗口内的有效授权，按授权 ID、版本、原到期时间及仍在临期窗口内的有效状态复核，以 `expiry_notified_for` 对当前到期时间去重。发送前复查是否已续期或撤销，过时提醒跳过。提醒天数为 0 时禁用。
 - 部署验收记录扫描间隔及实际回收延迟。`CRON_ENABLED=false` 时不能依赖自动回收、提醒及定时补偿。即使本地已排除到期授权，仍需核对 Emby 同步结果才能确认远端访问已收回。
 
 ### 5. 失败路径与边界条件
@@ -234,16 +234,16 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 - **转存结果未知**。请求超时或进程中断后，先核对 115 接收结果及整理记录，避免重复接收。Symedia 可能已移走文件，仅凭接收目录为空不能判定失败。开启 `CRON_ENABLED` 后每分钟检查超过两分钟的 `transferring` 记录，按当前尝试转为待核对。管理端列表、详情及发起转存时也按需恢复，覆盖进程中断或定时任务未启用的场景。保存原始选择范围和每项的已接收、未接收或未知结论，核对依据可来自接收回执或可匹配的整理记录。未知项保留待核对，已接收项跨尝试保留且禁止重发。每次结果回写、超时恢复和人工核对均校验当前尝试 ID 和原状态，旧回执不能覆盖新尝试或已确认结论。
 
 - **并发重复审核 / 重复兑换**：投稿行锁 + `point_ledger.idempotency_key` 唯一约束保证不会重复发分；用户余额行锁 + `CHECK (balance >= 0)` 保证并发兑换不会扣成负数。
-- **用户已拥有该库（分组模板已含该库）**：兑换接口直接拒绝并提示“当前套餐已包含该媒体库”，避免误扣积分。
+- **用户已拥有该库（分组模板已含该库）**：个人目录标记套餐已包含，提交兑换时服务端拒绝扣分。
 - **管理员停用某隐藏库配置**：停止新兑换与续期，但不强制没收已兑换用户剩余有效期；如需立即收回，超级管理员可显式执行撤销。
 - **区分账号状态**。`is_active=false` 阻止 Ember 登录和新兑换，不改变现有 Emby 禁用计算。基础权益失效或 `emby_access_disabled=true` 时沿用现有 Emby 访问限制。附加授权持续计时，恢复后只合并仍有效的授权。
-- **媒体库失效**。现有 Policy 重算不能保证自动剔除已删除的库。配置及兑换前核实库是否存在，查证失败时暂停本次扣分，区分临时不可用与已确认删除。确认删除后停止该库新兑换、提示管理员处理存量授权，并在重算时排除该失效附加库。临时异常不得清除配置或授权。
+- **媒体库失效**。Emby 成功返回清单但缺少已配置库时，管理列表显示不可用，兑换拒绝扣分。管理员显式保存停售才会持久化 `unavailable=true`，在后续 Policy 重算时排除该附加库。清单查询失败不改变配置和授权。
 
 - **Bot 通知失败**：全部为事务提交后 fire-and-forget，记日志不回滚主业务；未绑定 Telegram 的用户跳过并记日志。
 
 ## 影响范围
 
-以下覆盖整个计划，第二阶段尚不涉及隐藏库、Policy 重算及结果通知。
+以下覆盖整个计划，第三阶段不发送审核结果和临期提醒。
 
 - API：新增 migration 与 GORM 模型（`tableChecks` 与指纹登记）；新服务包 `resourcepoints`；`policy` 包 `resolveEnabledLibraryIDs` 与偏好保存白名单扩展；115 分享接收适配与设置中心配置；用户、管理和 Bot Internal API handler/路由；隐藏库到期回收与提醒定时任务；`BotNotifier` 扩展；关键路径日志（`userId`、`submissionId`、`libraryId`、`delta`、`expiresAt`）。
 - Web：新增用户端资源投稿、积分流水与隐藏库兑换页面/分段；管理端投稿审核页、隐藏库配置与授权管理页；`types/api.ts` 补充接口类型。前端实现必须遵守 Ember 风格，设计与交互基线以 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md) 为准，提示文案保持克制。
@@ -292,16 +292,20 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 - [ ] 验证只发基础分与追加奖励，用户侧发放前及无追加时均无额外奖励提示。多项按一次投稿发分，重复确认不重复入账，核对 Web、Bot 的余额和流水及管理审计。
 - [ ] 运营不得自审或调账。超级管理员同键同参调账复用原结果，修改金额后重试被拒绝，余额保持不变。
 
-后续阶段验收
+第三阶段验收
 
-- [ ] 验证运营不能改价或撤销授权。由 Bot 菜单进入 Mini App 兑换和续期，验证套餐已包含时不扣分。核对审核通知与已到账奖励。
+- [ ] 验证运营不能改价或撤销授权。由 Bot 菜单进入 Mini App 兑换和续期，验证套餐已包含时不扣分。验证 Mini App 未启用时仍可从 Web 操作。
 - [ ] 不同套餐的有效会员均能逐库兑换，套餐已包含的库不扣分。核对多库并存、提前续期顺延 30 天、过期后重新起算，以及 Emby 客户端实际可见性。
 - [ ] 单独禁用 Ember 登录时禁止新兑换，不据此改变 Emby 访问。会员过期或禁止 Emby 访问时无法播放，附加权限仍按原期限计时。续费、换组或重算后保留仍有效的授权和个人偏好。停售保留已购时长，到期或撤销后只移除附加授权，套餐自身包含的库仍可用。
 - [ ] 核对同组其他会员在反向同步前后均未取得个人兑换库。记录到期扫描、任务处理和 Emby 实际移除权限的时间，验证失败任务恢复后未重复扣分。
 
+第四阶段验收
+
+- [ ] 核对审核通知与已到账奖励、驳回原因，以及临期提醒去重、续期后旧提醒失效和通知失败时的业务状态。
+
 ## 实施进度
 
-- 已完成业务规则讨论和计划审查，12 项审查意见已纳入设计和验证范围（2026-12-26）。已实现投稿、转存核对、人工确认入库、积分账本及对应迁移。外部接收与自动入库已有单样本证据，产品端到端验收未完成。
+- 已完成业务规则讨论和计划审查，12 项审查意见已纳入设计和验证范围（2026-12-26）。已实现投稿、转存核对、人工确认入库、积分账本、隐藏库授权及对应迁移。外部接收与自动入库已有单样本证据，产品端到端验收未完成。
 - 建议按下列顺序开发，权限、审计和测试随对应功能实现。各阶段是开发顺序，不代表独立上线。
 
 | 阶段 | 工作内容 |

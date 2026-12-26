@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from app.clients import api_client
+from app.runtime_settings import runtime_settings_service
 from app.handlers import admin_ops_handler, resource_submission, self_service_handler, telegram_handler
 
 SHARE = "https://115cdn.com/s/test123?password=abcd"
@@ -37,6 +38,7 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         """所有 Internal API 请求使用本地替身。"""
         self.enterContext(patch.dict(resource_submission._drafts, clear=True))
+        self.mini_app = self.enterContext(patch.object(runtime_settings_service, "get_mini_app_url", AsyncMock(return_value="")))
         self.approvers = self.enterContext(patch.object(api_client, "approval_recipients", AsyncMock(return_value=())))
         self.peek = self.enterContext(patch.object(api_client, "peek_pending_reject", AsyncMock(return_value=None)))
         self.listing = self.enterContext(patch.object(api_client, "get_resource_submissions", AsyncMock(return_value=PAGE)))
@@ -207,6 +209,35 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("abcd", text)
         self.assertIn("submit:points:1", buttons(q.edit_message_text))
         self.assertIn("submit:points:3", buttons(q.edit_message_text))
+
+    async def test_points_open_library_tab_with_web_app_without_chat_redemption(self):
+        """私聊通过受控的 Mini App 地址跳转；按钮不携带用户数据或扣分回调。"""
+        page = dict(data=[], page=1, totalPages=0, balance=30, userId="member")
+        self.mini_app.return_value = "https://ember.example.com/"
+        with patch.object(api_client, "get_user_points", AsyncMock(return_value=page)):
+            q = callback("submit:points:1")
+            await self.click(q)
+        markup = q.edit_message_text.await_args.kwargs["reply_markup"]
+        links = [button for row in markup.inline_keyboard for button in row if getattr(button, "web_app", None)]
+        self.assertEqual(len(links), 1)
+        self.assertEqual(links[0].web_app.url, "https://ember.example.com/console/resource-submissions?tab=libraries")
+        self.assertIsNone(links[0].callback_data)
+        self.assertNotIn("前往 Web", q.edit_message_text.await_args.args[0])
+        self.submit.assert_not_awaited()
+
+    async def test_points_fallback_keeps_balance_and_navigation(self):
+        """Mini App 未启用或配置不可用时保留积分和翻页，不构造普通 URL。"""
+        page = dict(data=[], page=1, totalPages=2, balance=30)
+        self.mini_app.side_effect = ["", RuntimeError("unavailable"), "http://ember.example.com"]
+        with patch.object(api_client, "get_user_points", AsyncMock(return_value=page)):
+            for _ in range(3):
+                q = callback("submit:points:1")
+                await self.click(q)
+                text = q.edit_message_text.await_args.args[0]
+                self.assertIn("当前积分：30", text)
+                self.assertIn("前往 Web", text)
+                self.assertIn("submit:points:2", buttons(q.edit_message_text))
+                self.assertNotIn(None, buttons(q.edit_message_text))
 
     async def test_points_empty_and_binding_error(self):
         """区分空账本、解绑以及暂时读取失败。"""

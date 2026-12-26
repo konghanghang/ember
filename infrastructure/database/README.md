@@ -26,6 +26,7 @@
 - [20261226_04_redemption_issue_audit.sql](./20261226_04_redemption_issue_audit.sql) 为 `admin_operation_logs` 增加可空的 `issue_details`，保存签发权益和内部 ID。可重复执行，无需回填
 - [20261226_05_resource_submissions.sql](./20261226_05_resource_submissions.sql) 新增资源投稿、转存尝试及未驳回分享唯一索引，可重复执行，无需回填
 - [20261226_06_resource_points.sql](./20261226_06_resource_points.sql) 增加投稿发分、积分余额、交易流水和审计明细。可重复执行，无需回填
+- [20261226_07_hidden_libraries.sql](./20261226_07_hidden_libraries.sql) 增加隐藏库定价、会员授权、到期索引与积分兑换回执。可重复执行，无需回填
 - `archive/`：仅供追溯，不参与任何运行时链路
 
 当前升级支持窗口：

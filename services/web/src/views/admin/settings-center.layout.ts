@@ -130,6 +130,11 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
           'RESOURCE_SUBMISSION_BONUS_LIMIT',
           'RESOURCE_SUBMISSION_RECEIVE_DIR'
         ]
+      },
+      {
+        id: 'hidden-library',
+        title: '隐藏库兑换',
+        keys: ['HIDDEN_LIBRARY_DURATION_DAYS', 'HIDDEN_LIBRARY_EXPIRY_REMIND_DAYS']
       }
     ]
   },

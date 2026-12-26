@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Coin, Files, Upload } from '@element-plus/icons-vue'
+import { Coin, Document, Files, Film, Upload } from '@element-plus/icons-vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
 import EmberSegmentTabs from '@/components/ember/layout/EmberSegmentTabs.vue'
 import { useAuthStore } from '@/store/auth'
 import type { Submission } from '@/types/api'
 import ResourceSubmissionsView from './ResourceSubmissionsView.vue'
 import PointsView from './PointsView.vue'
+import HiddenLibraryShop from './HiddenLibraryShop.vue'
+import HiddenLibraryGrants from './HiddenLibraryGrants.vue'
+import HiddenLibrarySettings from './HiddenLibrarySettings.vue'
 
 const props = defineProps<{ review?: boolean }>()
 const route = useRoute()
@@ -17,9 +20,11 @@ const allowed = computed(() => props.review ? auth.can('submission.review') : au
 const title = computed(() => props.review ? '投稿管理' : '积分中心')
 const tabs = computed(() => [
   { key: 'submissions', label: props.review ? '投稿审核' : '资源投稿', icon: props.review ? Files : Upload },
+  ...(!props.review || auth.isAdmin ? [{ key: 'libraries', label: props.review ? '隐藏库管理' : '隐藏库兑换', icon: Film }] : []),
   { key: 'points', label: props.review ? '积分管理' : '积分明细', icon: Coin },
+  ...(props.review && auth.isAdmin ? [{ key: 'grants', label: '兑换记录', icon: Document }] : []),
 ])
-const activeTab = computed(() => route.query.tab === 'points' ? 'points' : 'submissions')
+const activeTab = computed(() => tabs.value.find(t => t.key === route.query.tab)?.key ?? 'submissions')
 const member = ref<{ id: string; username: string }>()
 
 /** 保留来源参数，分段切换不携带用户身份或分享信息。 */
@@ -36,9 +41,9 @@ function openPoints(row: Submission) {
 }
 
 watch([allowed, () => props.review, () => auth.currentUserId, () => auth.token], () => { member.value = undefined })
-watch(() => route.query.tab, tab => {
+watch([() => route.query.tab, tabs, allowed], ([tab]) => {
   if (tab !== 'points') member.value = undefined
-  if (tab !== undefined && tab !== 'submissions' && tab !== 'points') setTab('submissions')
+  if (tab !== undefined && tab !== activeTab.value) setTab('submissions')
 }, { immediate: true })
 </script>
 
@@ -50,6 +55,9 @@ watch(() => route.query.tab, tab => {
       </template>
     </EmberPageHeaderCard>
     <ResourceSubmissionsView v-if="activeTab === 'submissions'" :review="review" @points="openPoints" />
-    <PointsView v-else :review="review" :initial-member="member" />
+    <HiddenLibraryShop v-else-if="activeTab === 'libraries' && !review" />
+    <HiddenLibrarySettings v-else-if="activeTab === 'libraries' && review && auth.isAdmin" />
+    <HiddenLibraryGrants v-else-if="activeTab === 'grants' && review && auth.isAdmin" />
+    <PointsView v-else-if="activeTab === 'points'" :review="review" :initial-member="member" />
   </div>
 </template>

@@ -1002,7 +1002,9 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - [Web 积分中心](./reference/web-information-architecture.md#资源投稿与投稿管理)与 [Bot 私聊](./reference/bot-architecture-reference.md#资源投稿)经各自的认证入口调用 `services/resourcepoints`。按 Ember 会员共用 `CRON_TIMEZONE` 自然日额度。提交时匿名读取顶层分享，受理时锁定基础分。分享标识跨入口查重，同一 TMDB 的不同分享只提示。
 - 超级管理员或具有 `submission.review` 的运营通过本人 JWT 审核，运营不能自审。服务端先认领转存尝试，再复查所选条目并按[分享接收合同](./reference/p115-share-receive-contract.md)将其接收到 115 源账号的[指定目录](./reference/configuration-reference.md#28-资源投稿)。外部请求不占用数据库事务。投稿不使用 Gateway 播放租约、播放转存额度或缓存清理任务。
 - [投稿与尝试记录](./reference/data-model-reference.md#223-资源投稿与转存尝试)区分接收成功、明确失败和结果未知。未知时先核对，已接收项不得重发。接收成功仅进入待确认入库，后续整理由外部工具承担。只有人工核实入库后才可将 `awaiting_import` 改为 `approved`。
-- [积分入账](./reference/data-model-reference.md#224-积分余额与流水)按投稿计一次，取受理时的基础分和审核人追加的积分。锁定投稿和用户余额，在同一事务写入通过状态、余额、流水及成功审计。仅超级管理员本人可以调账。Web 与 Bot 查询同一积分账户，隐藏库兑换及审核结果主动推送尚未接入。
+- [积分入账](./reference/data-model-reference.md#224-积分余额与流水)按投稿计一次，取受理时的基础分和审核人追加的积分。锁定投稿和用户余额，在同一事务写入通过状态、余额、流水及成功审计。仅超级管理员本人可以调账。Web 与 Bot 查询同一积分账户，Bot「我的积分」可打开 Mini App 兑换页。审核结果和临期通知尚未接入。
+- 会员兑换或续期[隐藏库](./reference/data-model-reference.md#225-隐藏库配置与授权)时，按确认的价格、周期与授权版本复核权益。扣分、流水、授权与 `pending` Policy 任务同事务提交。撤销、到期回收也与同步任务同事务，提交后立即尝试消费。远端失败时重试同步，不重复扣分。
+- `services/policy` 将套餐模板与个人有效授权合并后应用偏好。停售保留已购期限，套餐已含的库不能重复兑换。历史用户权限导入预览和应用均排除仅有个人授权来源的库，含已过期或已撤销但远端尚未移除的库。隐藏库配置、查看全部授权和提前撤销仅限超级管理员本人。
 
 ---
 
@@ -1017,7 +1019,7 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - 公开路由：登录、注册、验证码发送、Webhook
 - 统一认证路由：当前登录用户可访问的个人信息、订阅、TMDB 搜索代理、兑换、支付、追剧日历、排行等能力
 - 用户路由包含 `/user/resource-submissions`、`/user/points` 等会员专属入口及兼容别名
-- 管理员路由：用户管理、单用户 Emby Policy 同步失败重试、配置中心、Admin API Key 管理、投稿审核、支付与兑换后台、媒体质量、设备、追剧日历同步、cron 手动触发
+- 管理员路由：用户管理、单用户 Emby Policy 同步失败重试、配置中心、Admin API Key 管理、投稿审核、隐藏库管理、支付与兑换后台、媒体质量、设备、追剧日历同步、cron 手动触发
 - 内部服务路由：Bot 通过 `InternalAuth` 访问的审批、配置、媒体统计、TMDB 代理和 Telegram 内部能力
 
 ### 6.2 关键约束
@@ -1138,6 +1140,7 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度
 | 周榜生成 | `RANKING_WEEKLY_SCHEDULE`（默认 `30 20 * * 0`）| `CRON_ENABLED` + `RANKING_CRON_ENABLED` | 从 Emby 生成周播放排行 |
 | 追剧日历同步 | `TV_CALENDAR_SYNC_SCHEDULE`（默认 `0 */12 * * *`） | `CRON_ENABLED` | 同步 TMDB/Emby 追剧日历缓存 |
 | 投稿转存恢复 | `* * * * *` | `CRON_ENABLED` | 每次最多检查 100 条超过两分钟仍在转存的投稿，仅转为待核对，不重发接收请求。管理端列表、详情及发起转存也会按需恢复 |
+| 隐藏库到期回收 | `*/30 * * * *` | `CRON_ENABLED` | 复核已到期的活动授权，更新状态并按最新权益重新同步 Policy |
 | Emby Policy 同步 | `@every 1m` | `CRON_ENABLED` | 领取 pending Policy 同步任务，回收超时 processing 任务 |
 
 补充说明：

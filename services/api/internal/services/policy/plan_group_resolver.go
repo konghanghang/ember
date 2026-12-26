@@ -64,6 +64,11 @@ func getDefaultPlanGroup(tx *gorm.DB) (*models.PlanGroup, error) {
 	return &group, nil
 }
 
+// ResolveEffectivePlanGroupKey 在当前事务中校验指定分组，未指定时使用默认分组。
+func ResolveEffectivePlanGroupKey(tx *gorm.DB, explicit *string) (string, error) {
+	return resolveEffectivePlanGroupKey(tx, explicit)
+}
+
 func resolveEffectivePlanGroupKey(tx *gorm.DB, explicitPlanGroup *string) (string, error) {
 	if explicitPlanGroup != nil {
 		key, err := normalizePlanGroupKey(*explicitPlanGroup, false)
