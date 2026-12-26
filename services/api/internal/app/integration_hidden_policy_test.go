@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,9 +75,35 @@ func TestIntegrationHiddenLibraryPolicy(t *testing.T) {
 	check(member, policyBaseGUID, policyBonusGUID)
 	check(other, policyBaseGUID)
 
+	// 旧窗口看不到刚兑换的库，不能把缺失的 ID 当成主动关闭。
+	if _, err := svc.SaveUserMediaLibraryPreferences(ctx, member.ID, []string{}, []string{policyBaseGUID}); !errors.Is(err, policy.ErrLibraryScopeChanged) {
+		t.Fatalf("stale save: %v", err)
+	}
+	stale := `{"availableLibraryIds":["removed"],"enabledLibraryIds":["removed"]}`
+	res := h.performAuthenticatedRequest("PUT", "/api/v1/user/media-libraries", []byte(stale), integrationAdminToken(t, member))
+	if res.Code != 409 || !strings.Contains(res.Body.String(), "library_scope_changed") {
+		t.Fatalf("stale scope was not rejected: %d", res.Code)
+	}
+	check(member, policyBaseGUID, policyBonusGUID)
+
 	// 个人关闭后，Telegram 切换普通库和从远端导入均应保留关闭偏好。
-	_, err := svc.SaveUserMediaLibraryPreferences(ctx, member.ID, []string{policyBaseGUID})
+	_, err := svc.SaveUserMediaLibraryPreferences(ctx, member.ID, []string{policyBaseGUID}, []string{policyBonusGUID, policyBaseGUID})
 	must(err)
+	list := h.performAdminRequest("GET", "/api/v1/admin/users?search=holder", nil)
+	if list.Code != 200 || !strings.Contains(list.Body.String(), `"mediaLibraryEnabledCount":1`) {
+		t.Fatal("admin list must count enabled template library after personal opt-out")
+	}
+	// 只关闭个人库不得固定当前套餐。扩容或换组后新模板项仍默认可见。
+	const added = "00000000000000000000000000000003"
+	h.seedPlanGroupLibraries(t, models.PlanGroupMediaLibrary{PlanGroupKey: group.Key, LibraryID: added, LibraryName: "新增", LibraryType: "movies", SortOrder: 2})
+	check(member, policyBaseGUID, added)
+	next := h.seedPlanGroup(t, models.PlanGroup{Key: "NEXT", Name: "新套餐"})
+	h.seedPlanGroupTemplate(t, models.PlanGroupEmbyPolicyTemplate{PlanGroupKey: next.Key, SimultaneousStreamLimit: 1})
+	h.seedPlanGroupLibraries(t, models.PlanGroupMediaLibrary{PlanGroupKey: next.Key, LibraryID: added, LibraryName: "新增", LibraryType: "movies"})
+	must(h.database.Model(&models.User{}).Where("id=?", member.ID).Update("plan_group", next.Key).Error)
+	check(member, added)
+	must(h.database.Model(&models.User{}).Where("id=?", member.ID).Update("plan_group", group.Key).Error)
+	must(h.database.Where("plan_group_key=? AND library_id=?", group.Key, added).Delete(&models.PlanGroupMediaLibrary{}).Error)
 	_, err = svc.ToggleTelegramMediaLibrary(ctx, telegramID, policyBaseGUID)
 	must(err)
 	check(member)

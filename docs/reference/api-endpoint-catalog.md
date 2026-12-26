@@ -49,7 +49,7 @@
 | GET | `/api/v1/media/latest` | 最新入库 |
 | GET | `/api/v1/media/posters/:itemId` | 最近入库封面代理（需登录） |
 | GET | `/api/v1/user/media-libraries` | 当前用户可选库与偏好，`inGroupTemplate` 区分套餐内和仅个人授权的库 |
-| PUT | `/api/v1/user/media-libraries` | 保存当前登录用户媒体库偏好（请求体 `{enabledLibraryIds}`） |
+| PUT | `/api/v1/user/media-libraries` | 保存偏好。`enabledLibraryIds` 为已启用项，可选 `availableLibraryIds` 为加载时全部可选库 ID（含关闭项）。集合变化返回 409 `library_scope_changed`，刷新后重新确认。省略该字段时按当前可用范围整体保存 |
 | DELETE | `/api/v1/user/media-libraries/preferences` | 清除当前登录用户媒体库偏好，按当前套餐和有效个人授权恢复默认 |
 | GET | `/api/v1/user/media-libraries/order` | 当前登录用户首页媒体库顺序（按 Emby `Views` 实时返回，`id` 为媒体库 `Guid`；Emby 不可用返回 `503`） |
 | PUT | `/api/v1/user/media-libraries/order` | 保存首页媒体库顺序到 Emby `OrderedViews`（请求体 `{libraryIds}` 为媒体库 `Guid`，须与当前可见库一一对应，否则 `400`） |
@@ -284,7 +284,7 @@
 
 - 本人、管理和 Telegram 积分查询共用 `page`、`pageSize`，返回 `userId`、`balance`、`data`、`total`、`page`、`pageSize`、`totalPages` 和 `businessTimezone`。每次请求的余额、总数和本页明细从同一数据库快照读取。无流水时余额为 0，`data` 为空数组。流水中的 `delta` 是本笔合计，`balanceAfter` 是当时余额，`bonusPoints` 不再另外加算。
 - 审核详情的 `bonusLimit` 是可追加上限，基础分取受理时的快照。确认时重验权限、尝试及状态，重复确认返回 409，不重复发分。管理写入与审计规则见[运营权限](./role-permissions-and-audit.md#审计与排查)。
-- 调账须给出原因和非零整数 `delta`，绝对值最多 1000000。`idempotencyKey` 长 8–100 位，限英文字母、数字、下划线和短横线。同一操作者原样重试返回原流水，同键变更目标、金额或原因返回 409。新调账使用新键。余额不能为负，越界返回 409。
+- 调账须给出原因和非零整数 `delta`，绝对值最多 1000000。`idempotencyKey` 长 8–100 位，限英文字母、数字、下划线和短横线。同一操作者原样重试返回原流水，同键变更目标、金额或原因返回 409。新调账使用新键。余额不能为负。调账业务校验拒绝返回 400 `invalid_adjustment`，余额越界返回 409 `point_balance_out_of_range`。Web 仅依据这两个 `code` 解锁待核对输入并刷新余额，超时重试使用原键。
 
 ### 隐藏库兑换与授权
 

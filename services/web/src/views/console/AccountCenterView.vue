@@ -422,7 +422,10 @@ const handleConfirmEmailChange = async () => {
 
 /** 保存套餐及个人解锁范围内的媒体库启用集合，提交给后端做完整快照。 */
 const handleSaveMediaLibraries = async () => {
-  if (selectedMediaLibraryIds.value.length === 0) {
+  if (!mediaLibrarySettings.value) return
+  const availableLibraryIds = mediaLibrarySettings.value.libraries.map(library => library.id)
+  const enabledLibraryIds = [...selectedMediaLibraryIds.value]
+  if (enabledLibraryIds.length === 0) {
     try {
       await ElMessageBox.confirm(
         '保存后将关闭所有媒体库显示，Emby 客户端中不会保留任何已启用媒体库。确定继续吗？',
@@ -441,11 +444,16 @@ const handleSaveMediaLibraries = async () => {
 
   savingMediaLibraries.value = true
   try {
-    const res = await updateUserMediaLibraries(selectedMediaLibraryIds.value)
+    const res = await updateUserMediaLibraries(enabledLibraryIds, availableLibraryIds)
     applyMediaLibrarySettings(res.data)
     showMediaLibrarySaveResult(res.data, '媒体库偏好已保存')
   } catch (error) {
-    if (isConflictError(error)) {
+    if (!isConflictError(error)) return
+    const code = (error as { response?: { data?: { code?: string } } }).response?.data?.code
+    if (code === 'library_scope_changed') {
+      // 请求拦截器已展示范围变化提示，重新加载后由用户确认新选择。
+      await loadMediaLibraries()
+    } else {
       ElMessage.warning('媒体库权限正在同步，稍后再保存')
     }
   } finally {

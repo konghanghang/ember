@@ -163,11 +163,11 @@ export function getUserMediaLibraries(): Promise<{ data: UserMediaLibrarySetting
   })
 }
 
-export function updateUserMediaLibraries(enabledLibraryIds: string[]): Promise<{ data: UserMediaLibrarySettings }> {
+export function updateUserMediaLibraries(enabledLibraryIds: string[], availableLibraryIds: string[]): Promise<{ data: UserMediaLibrarySettings }> {
   return request({
     url: '/user/media-libraries',
     method: 'put',
-    data: { enabledLibraryIds }
+    data: { enabledLibraryIds, availableLibraryIds }
   })
 }
 

@@ -612,7 +612,7 @@ describe('AccountCenterView 媒体库偏好', () => {
     await saveButton!.trigger('click')
     await flushPromises()
 
-    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['lib_movie'])
+    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['lib_movie'], ['lib_movie', 'lib_series'])
     expect(ElMessage.success).toHaveBeenCalledWith('媒体库偏好已保存')
   })
 
@@ -633,7 +633,7 @@ describe('AccountCenterView 媒体库偏好', () => {
     expect(setupStateOf(wrapper).selectedMediaLibraryIds).toEqual(['unlock'])
     await wrapper.findAll('button').find(item => item.text().includes('保存偏好'))!.trigger('click')
     await flushPromises()
-    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['unlock'])
+    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['unlock'], ['unlock'])
   })
 
   it('勾选卡片按首页顺序排列，未启用的库排在其后', async () => {
@@ -744,8 +744,8 @@ describe('AccountCenterView 媒体库偏好', () => {
     await saveButton!.trigger('click')
     await flushPromises()
 
-    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['lib_movie'])
-    expect(updateUserMediaLibraries).not.toHaveBeenCalledWith(['lib_movie', 'lib_series'])
+    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['lib_movie'], ['lib_movie', 'lib_series'])
+    expect(updateUserMediaLibraries).toHaveBeenCalledTimes(1)
   })
 
   it('保存偏好后如果 Emby 同步失败只提示本地已保存', async () => {
@@ -772,7 +772,7 @@ describe('AccountCenterView 媒体库偏好', () => {
     await saveButton!.trigger('click')
     await flushPromises()
 
-    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['lib_movie'])
+    expect(updateUserMediaLibraries).toHaveBeenCalledWith(['lib_movie'], ['lib_movie', 'lib_series'])
     expect(ElMessage.warning).toHaveBeenCalledWith('本地已保存，Emby 同步失败，请联系管理员处理')
     expect(ElMessage.success).not.toHaveBeenCalledWith('媒体库偏好已保存')
   })
@@ -829,7 +829,7 @@ describe('AccountCenterView 媒体库偏好', () => {
         type: 'warning',
       }),
     )
-    expect(updateUserMediaLibraries).toHaveBeenCalledWith([])
+    expect(updateUserMediaLibraries).toHaveBeenCalledWith([], ['lib_movie', 'lib_series'])
   })
 
   it('取消空媒体库集合确认不会提交保存', async () => {
@@ -907,6 +907,30 @@ describe('AccountCenterView 媒体库偏好', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('已同步到 Emby')
   })
 
+  it('可选范围改变时重新加载偏好，不把旧选择自动覆盖到新范围', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await switchAccountTab(wrapper, '媒体库偏好')
+    vi.mocked(updateUserMediaLibraries).mockRejectedValueOnce({
+      response: { status: 409, data: { code: 'library_scope_changed', error: '可选媒体库已变化，请刷新后重新保存' } },
+    })
+    vi.mocked(getUserMediaLibraries).mockResolvedValueOnce(mediaLibrarySettingsWith([
+      ['lib_series', '剧集', true],
+      ['unlock', '隐藏电影', false],
+    ]))
+    const saveButton = wrapper.findAll('button').find(item => item.text().includes('保存偏好'))!
+    await saveButton.trigger('click')
+    await flushPromises()
+
+    expect(getUserMediaLibraries).toHaveBeenCalledTimes(2)
+    expect(updateUserMediaLibraries).toHaveBeenCalledTimes(1)
+    expect(setupStateOf(wrapper).selectedMediaLibraryIds).toEqual(['lib_series'])
+    expect(ElMessage.warning).not.toHaveBeenCalledWith('媒体库权限正在同步，稍后再保存')
+    await saveButton.trigger('click')
+    await flushPromises()
+    expect(updateUserMediaLibraries).toHaveBeenLastCalledWith(['lib_series'], ['lib_series', 'unlock'])
+  })
+
   it('保存遇到 409 时提示媒体库权限正在同步', async () => {
     vi.mocked(updateUserMediaLibraries).mockRejectedValueOnce({ response: { status: 409 } })
 
@@ -919,6 +943,7 @@ describe('AccountCenterView 媒体库偏好', () => {
     await flushPromises()
 
     expect(ElMessage.warning).toHaveBeenCalledWith('媒体库权限正在同步，稍后再保存')
+    expect(getUserMediaLibraries).toHaveBeenCalledTimes(1)
   })
 
   it('点击媒体库行可切换勾选，并展示未保存更改提示', async () => {

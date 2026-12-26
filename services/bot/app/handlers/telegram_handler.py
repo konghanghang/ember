@@ -233,6 +233,12 @@ def _is_disabling_last_library(settings: dict[str, Any], library_id: str) -> boo
     return enabled_count == 1
 
 
+def _library_label(item: dict[str, Any], library_id: str) -> str:
+    """仅对 API 明确标记的个人兑换库加前缀，长名称截断时保留来源。"""
+    name = str(item.get("name") or library_id).strip()
+    return f"个人兑换 · {name}" if item.get("inGroupTemplate") is False else name
+
+
 def _format_library_settings(settings: dict[str, Any]) -> tuple[str, InlineKeyboardMarkup]:
     """渲染用户媒体库设置文本与 inline keyboard，按钮只携带后端可校验的 libraryId。"""
     libraries = settings.get("libraries", [])
@@ -242,15 +248,17 @@ def _format_library_settings(settings: dict[str, Any]) -> tuple[str, InlineKeybo
     plan_group_name = escape(str(settings.get("planGroupName") or settings.get("planGroup") or "-"))
     customized = bool(settings.get("customized", False))
     enabled_count = int(settings.get("enabledCount", 0) or 0)
-    template_count = int(settings.get("templateCount", len(libraries)) or 0)
+    libraries = [item for item in libraries if isinstance(item, dict) and str(item.get("id") or "").strip()]
+    has_personal = any(item.get("inGroupTemplate") is False for item in libraries)
+    default_label = "默认偏好" if has_personal else "跟随分组默认"
     sync_status = str(settings.get("policySyncStatus") or "").lower()
 
     lines = [
         "📚 <b>媒体库显示设置</b>",
         "",
         f"分组：<b>{plan_group_name}</b>",
-        f"状态：{'自定义偏好' if customized else '跟随分组默认'}",
-        f"已启用：<b>{enabled_count}</b> / {template_count}",
+        f"状态：{'自定义偏好' if customized else default_label}",
+        f"已启用：<b>{enabled_count}</b> / {len(libraries)}",
         _library_sync_hint(sync_status),
     ]
 
@@ -259,23 +267,19 @@ def _format_library_settings(settings: dict[str, Any]) -> tuple[str, InlineKeybo
 
     keyboard_rows: list[list[InlineKeyboardButton]] = []
     for item in libraries:
-        if not isinstance(item, dict):
-            continue
-        library_id = str(item.get("id") or "").strip()
-        if not library_id:
-            continue
-        name = str(item.get("name") or library_id).strip()
+        library_id = str(item["id"]).strip()
+        name = _library_label(item, library_id)
         enabled = bool(item.get("enabled", False))
         marker = "✅" if enabled else "⬜"
         custom_marker = " *" if customized else ""
-        button_text = f"{marker} {name}{custom_marker}"
+        button_text = f"{marker} {name}"[:64 - len(custom_marker)] + custom_marker
         token = _encode_library_token(library_id)
         keyboard_rows.append(
-            [InlineKeyboardButton(button_text[:64], callback_data=f"{LIBRARY_CALLBACK_PREFIX}{token}")]
+            [InlineKeyboardButton(button_text, callback_data=f"{LIBRARY_CALLBACK_PREFIX}{token}")]
         )
 
     keyboard_rows.append([
-        InlineKeyboardButton("↩️ 恢复分组默认", callback_data=LIBRARY_RESET_CALLBACK),
+        InlineKeyboardButton("↩️ 恢复默认偏好" if has_personal else "↩️ 恢复分组默认", callback_data=LIBRARY_RESET_CALLBACK),
         InlineKeyboardButton("🔀 调整顺序", callback_data=LIBRARY_ORDER_OPEN_CALLBACK),
     ])
     return "\n".join(lines), InlineKeyboardMarkup(keyboard_rows)
@@ -288,7 +292,7 @@ def _format_library_disable_confirmation(
     """渲染关闭最后一个媒体库前的确认消息，确认后才调用后端 toggle。"""
     text, _keyboard = _format_library_settings(settings)
     library = _find_library_setting(settings, library_id) or {}
-    library_name = escape(str(library.get("name") or library_id))
+    library_name = escape(_library_label(library, library_id))
     token = _encode_library_token(library_id, LIBRARY_DISABLE_CONFIRM_PREFIX)
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("确认关闭全部媒体库", callback_data=f"{LIBRARY_DISABLE_CONFIRM_PREFIX}{token}")],

@@ -19,7 +19,8 @@ type updatePlanGroupLibrariesRequest struct {
 }
 
 type updateUserLibrariesRequest struct {
-	EnabledLibraryIDs []string `json:"enabledLibraryIds"`
+	EnabledLibraryIDs   []string `json:"enabledLibraryIds"`
+	AvailableLibraryIDs []string `json:"availableLibraryIds"`
 }
 
 type updateUserViewOrderRequest struct {
@@ -64,6 +65,8 @@ func handlePolicyError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": policypkg.ErrViewOrderMismatch.Error()})
 	case errors.Is(err, policypkg.ErrViewOrderUnavailable):
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": policypkg.ErrViewOrderUnavailable.Error()})
+	case errors.Is(err, policypkg.ErrLibraryScopeChanged):
+		c.JSON(http.StatusConflict, gin.H{"code": "library_scope_changed", "error": err.Error()})
 	case errors.Is(err, policypkg.ErrActivePolicySyncTask),
 		errors.Is(err, policypkg.ErrDefaultViewOrderBatchRunning):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
@@ -208,7 +211,7 @@ func (h *UserHandler) UpdateUserMediaLibraries(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数错误"})
 		return
 	}
-	resp, err := newPolicyService().SaveUserMediaLibraryPreferences(c.Request.Context(), userID.(string), req.EnabledLibraryIDs)
+	resp, err := newPolicyService().SaveUserMediaLibraryPreferences(c.Request.Context(), userID.(string), req.EnabledLibraryIDs, req.AvailableLibraryIDs)
 	if err != nil {
 		handlePolicyError(c, err)
 		return

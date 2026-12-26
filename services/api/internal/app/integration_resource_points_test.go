@@ -132,7 +132,9 @@ func TestIntegrationResourcePoints(t *testing.T) {
 	}
 	request("PUT", "/api/v1/admin/users/"+op.ID+"/operator", `{"isOperator":false}`, h.adminToken, 200)
 	request("GET", read, "", operator, 403)
-	request("POST", adjust, `{"delta":0,"reason":"test","idempotencyKey":"invalid-zero"}`, h.adminToken, 400)
+	if !strings.Contains(string(request("POST", adjust, `{"delta":0,"reason":"test","idempotencyKey":"invalid-zero"}`, h.adminToken, 400)), `"code":"invalid_adjustment"`) {
+		t.Fatal("missing adjustment validation code")
+	}
 	request("POST", adjust, `{"delta":1,"reason":"","idempotencyKey":"invalid-note"}`, h.adminToken, 400)
 	request("POST", adjust, `{"delta":1,"reason":"manual","idempotencyKey":"short"}`, h.adminToken, 400)
 	a, b := parallelPointRequests(h, adjust, h.adminToken, credit, credit)
@@ -143,7 +145,7 @@ func TestIntegrationResourcePoints(t *testing.T) {
 	request("POST", adjust, strings.Replace(credit, ":5", ":6", 1), h.adminToken, 409)
 	const debit = `{"delta":-15,"reason":"manual","idempotencyKey":"debit-request-1"}`
 	a, b = parallelPointRequests(h, adjust, h.adminToken, debit, strings.Replace(debit, "request-1", "request-2", 1))
-	if a.Code != 200 || b.Code != 409 {
+	if a.Code != 200 || b.Code != 409 || !strings.Contains(b.Body.String(), `"code":"point_balance_out_of_range"`) {
 		t.Fatalf("concurrent debit %d %d", a.Code, b.Code)
 	}
 	if err := json.Unmarshal(request("POST", adjust, credit, h.adminToken, 200), &br); err != nil || br.ID != ar.ID || br.BalanceAfter != 25 {

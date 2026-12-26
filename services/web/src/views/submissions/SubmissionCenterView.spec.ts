@@ -135,7 +135,8 @@ describe('积分账户', () => {
     expect(api).toHaveBeenCalledOnce()
   })
 
-  it('调账超时关闭后重新核对余额，重新打开只允许重放原键', async () => {
+  /** 以一次无响应的扣减请求进入待核对状态。 */
+  async function timeoutAdjustment() {
     auth.isAdmin = true
     auth.isUser = false
     route.query.tab = 'submissions'
@@ -147,6 +148,53 @@ describe('积分账户', () => {
     await w.get('[data-test="reason"]').setValue('调整')
     api.mockRejectedValueOnce(new Error('timeout'))
     await click('确认调整')
+  }
+
+  it.each([
+    [400, 'invalid_adjustment'],
+    [409, 'point_balance_out_of_range'],
+  ])('未知结果重试获明确拒绝 %i 后保留输入、刷新余额并为修正生成新键', async (status, code) => {
+    await timeoutAdjustment()
+    api.mockRejectedValueOnce({ response: { status, data: { code } } })
+      .mockResolvedValueOnce({ ...ledger, userId: 'other', balance: 5 })
+    await click('重试调账')
+    expect(w.text()).not.toContain('核对上次调账')
+    expect(w.text()).toContain('当前余额 5 积分')
+    const input = w.get<HTMLInputElement>('[data-test="delta"]')
+    expect(input.element.value).toBe('-30')
+    expect(w.get<HTMLInputElement>('[data-test="reason"]').element.value).toBe('调整')
+    expect(w.get<HTMLButtonElement>('[data-test="save-points"]').element.disabled).toBe(true)
+    await input.setValue('-5')
+    await click('确认调整')
+    const writes = api.mock.calls.filter(([config]) => config.method === 'post')
+    expect(writes).toHaveLength(3)
+    expect(writes[0]).toEqual(writes[1])
+    expect(writes[2]?.[0].data.idempotencyKey).not.toBe(writes[0]?.[0].data.idempotencyKey)
+  })
+
+  it('拒绝后刷新失败保留输入，重新获取余额前不允许提交', async () => {
+    await timeoutAdjustment()
+    api.mockRejectedValueOnce({ response: { status: 409, data: { code: 'point_balance_out_of_range' } } })
+      .mockRejectedValueOnce(new Error('timeout'))
+    await click('重试调账')
+    expect(w.get<HTMLInputElement>('[data-test="delta"]').element.value).toBe('-30')
+    expect(w.get<HTMLButtonElement>('[data-test="save-points"]').element.disabled).toBe(true)
+    await click('刷新余额')
+    expect(w.get<HTMLButtonElement>('[data-test="save-points"]').element.disabled).toBe(false)
+  })
+
+  it('鉴权、非余额冲突和未知错误不释放待核对的交易', async () => {
+    await timeoutAdjustment()
+    for (const status of [401, 403, 409, 400, 502]) {
+      api.mockRejectedValueOnce({ response: { status, data: { error: '重复请求的参数不一致' } } })
+      await click('重试调账')
+      expect(w.text()).toContain('核对上次调账')
+      expect(api.mock.calls.at(-1)).toEqual(api.mock.calls[1])
+    }
+  })
+
+  it('调账超时关闭后重新核对余额，重新打开只允许重放原键', async () => {
+    await timeoutAdjustment()
     api.mockResolvedValue({ ...ledger, userId: 'other', balance: 0 })
     await click('取消')
     expect(api).toHaveBeenLastCalledWith({ method: 'get', url: '/admin/users/other/points', params: { page: 1, pageSize: 20 } })

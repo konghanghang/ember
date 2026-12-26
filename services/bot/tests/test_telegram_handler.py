@@ -1005,6 +1005,40 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
         message.reply_text.assert_awaited_once_with("⚠️ 请在私聊中使用此命令")
         settings_mock.assert_not_awaited()
 
+    def test_library_settings_count_available_and_mark_personal_grants(self) -> None:
+        """套餐与个人兑换库共用分母，长库名不吞来源或自定义标志。"""
+        personal = {"id": "reward", "name": "<影视>" + "资源" * 50, "enabled": True, "inGroupTemplate": False}
+        settings = {
+            "templateCount": 1, "enabledCount": 2, "customized": True,
+            "libraries": [{"id": "movie", "name": "电影", "enabled": True, "inGroupTemplate": True}, personal],
+        }
+        text, keyboard = telegram_handler._format_library_settings(settings)
+        self.assertIn("已启用：<b>2</b> / 2", text)
+        self.assertNotIn("个人兑换", keyboard.inline_keyboard[0][0].text)
+        button = keyboard.inline_keyboard[1][0]
+        self.assertIn("个人兑换", button.text)
+        self.assertTrue(button.text.endswith(" *"))
+        self.assertLessEqual(len(button.text), 64)
+        self.assertEqual(telegram_handler._decode_library_token(
+            button.callback_data.removeprefix(telegram_handler.LIBRARY_CALLBACK_PREFIX)), "reward")
+        settings.update(templateCount=0, enabledCount=1, customized=False, libraries=[personal])
+        text, keyboard = telegram_handler._format_library_settings(settings)
+        self.assertIn("已启用：<b>1</b> / 1", text)
+        self.assertNotIn("分组默认", text + keyboard.inline_keyboard[-1][0].text)
+        confirm, _ = telegram_handler._format_library_disable_confirmation(settings, "reward")
+        self.assertIn("个人兑换", confirm)
+        self.assertIn("&lt;影视&gt;", confirm)
+
+    def test_library_settings_legacy_payload_uses_group_label(self) -> None:
+        """仅明确标记为非模板时显示兑换来源，旧字段保持原文案。"""
+        text, keyboard = telegram_handler._format_library_settings({
+            "enabledCount": 1, "libraries": [{"id": "movie", "name": "电影", "enabled": True}],
+        })
+        self.assertIn("跟随分组默认", text)
+        self.assertIn("已启用：<b>1</b> / 1", text)
+        self.assertEqual(keyboard.inline_keyboard[0][0].text, "✅ 电影")
+        self.assertEqual(keyboard.inline_keyboard[-1][0].text, "↩️ 恢复分组默认")
+
     async def test_library_callback_uses_short_token_for_long_library_id(self) -> None:
         long_library_id = "library/" + ("x" * 120)
         settings = {

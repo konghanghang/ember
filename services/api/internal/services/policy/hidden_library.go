@@ -68,9 +68,8 @@ func mergeLibraryAccess(libraries []models.PlanGroupMediaLibrary, grants []perso
 	hasTemplatePrefs := false
 	for _, pref := range prefs {
 		explicit[pref.LibraryID] = pref.Enabled
-		_, inGroup := template[pref.LibraryID]
 		_, fromGrant := personal[pref.LibraryID]
-		if inGroup || !fromGrant {
+		if !fromGrant {
 			hasTemplatePrefs = true
 		}
 	}

@@ -184,7 +184,7 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 
 - `services/api/internal/services/resourcepoints` 负责投稿校验与审核、分享接收编排、积分余额与账本原子变更、隐藏库兑换/续期/撤销/过期回收编排。
 - **统一计算媒体库权限**。以套餐模板库与本人有效附加库（`active`、未到期且配置未标记为不可用）的并集作为可选范围，排除系统合集库，重叠库只展示一次，保留两种来源。停售不会使已有授权失效。`resolveEnabledLibraryIDs` 在合并前不能因分组模板为空而提前返回。
-  - [媒体库设置服务](../../../services/api/internal/services/policy/media_library_settings.go)的展示、保存、重置、Telegram 开关、从 Emby 导入及分组迁移使用相同的来源判定。`InGroupTemplate` 按真实模板归属填写。保存时按并集校验，缺少偏好记录的新解锁库默认开启，明确关闭优先。仅修改普通库或批量重建模板偏好时保留隐藏库的显式选择。主动重置按当前可用范围恢复默认。
+  - [媒体库设置服务](../../../services/api/internal/services/policy/media_library_settings.go)的展示、保存、重置、Telegram 开关、从 Emby 导入及分组迁移使用相同的来源判定。`InGroupTemplate` 按真实模板归属填写。保存时按并集校验，缺少偏好记录的新解锁库默认开启，明确关闭优先。仅修改普通库或批量重建模板偏好时保留隐藏库的显式选择。仅关闭个人库时，新增套餐库继续默认开启。Web 保存前按加载时的可选库范围校验，若兑换或到期使范围变化，先刷新再确认。Bot 以全部可选库为分母。主动重置按当前可用范围恢复默认。
   - 从用户 Emby 权限反向聚合套餐模板时，预览与应用均排除仅由个人兑换获得的库，包含到期或撤销后尚未同步移除的残留。预览返回 `excludedLibraryIds` 并提示排除数量。不能按隐藏库配置一律剔除，已有套餐授权和管理员主动配置同库仍有效。
 
 - `BotNotifier` 向 Bot 的 `/notify/resource-submission` 和 `/notify/hidden-library-expiry` 发送审核结果和隐藏库临期提醒。
@@ -306,6 +306,7 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 
 - 已完成业务规则讨论和计划审查，12 项审查意见已纳入设计和验证范围（2026-12-26）。已实现投稿、转存核对、人工确认入库、积分账本、隐藏库授权、对应迁移及 Bot 通知。外部接收与自动入库已有单样本证据，产品端到端验收未完成。
 - 本地 PostgreSQL 集成测试 `TestIntegrationResourceSubmissionToLibrary` 使用模拟 115 和 Emby，验证转存后未发分不能兑换、运营确认入库后同一会员用到账积分兑换、两笔流水与实际余额一致。`TestIntegrationResourceNotifications` 和 `TestIntegrationHiddenLibraryReminders` 使用模拟通知器验证事务回滚不发送、投递失败不回滚、并发去重和续期后的新提醒。
+- 调账重试仅在明确的参数或余额校验拒绝后解除输入锁定，刷新余额后允许更正。网络结果未知时保留原请求标识。
 - 各阶段的开发进度与真实环境验收分开记录。
 
 | 阶段 | 工作内容 |

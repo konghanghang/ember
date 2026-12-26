@@ -133,3 +133,14 @@ func TestPersonalGrantExpiryKeepsNewTemplateLibrary(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateIncludesDisabledPersonalLibrary(t *testing.T) {
+	template := []models.PlanGroupMediaLibrary{{LibraryID: "base"}, {LibraryID: "bonus"}}
+	prefs := []models.UserMediaLibraryPreference{{LibraryID: "bonus", Enabled: false}}
+	for _, active := range []bool{true, false} {
+		access := mergeLibraryAccess(template, []personalLibrary{{LibraryID: "bonus", Active: active}}, prefs)
+		if _, ok := access.enabled["base"]; !ok || len(access.enabled) != 1 {
+			t.Fatalf("personal opt-out changed template access: %v", access.enabled)
+		}
+	}
+}

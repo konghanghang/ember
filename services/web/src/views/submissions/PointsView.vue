@@ -161,8 +161,9 @@ watch([allowed, canSearch, () => props.review, () => auth.currentUserId, () => a
           :page-sizes="[10, 20, 50, 100]" layout="total, sizes, prev, pager, next" @size-change="firstPage" @current-change="load" />
       </template>
     </EmberTableCard>
-    <AdjustPointsDialog v-if="adjusting && auth.isAdmin && review && member && account" :member="member" :balance="account.balance"
+    <AdjustPointsDialog v-if="adjusting && auth.isAdmin && review && member" :member="member" :balance="account?.balance" :refreshing="loading"
       :pending="unresolved.get(member.id)" @pending="unresolved.set(member.id, $event)"
+      @rejected="unresolved.delete(member.id); firstPage()" @refresh="firstPage"
       @close="closeAdjustment(member.id)" @saved="unresolved.delete(member.id); adjusting = false; firstPage()" />
   </div>
 </template>

@@ -185,5 +185,15 @@ func (h *ResourceSubmissionHandler) AdjustUserPoints(c *gin.Context) {
 		return
 	}
 	v, err := h.Service.Adjust(c.Request.Context(), submissionActor(c), c.Param("id"), req)
-	submissionResponse(c, v, err)
+	// 仅明确未入账的业务拒绝允许前端解除待核对状态。
+	switch err {
+	case rp.ErrInvalid:
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusBadRequest, gin.H{"code": "invalid_adjustment", "error": err.Error()})
+	case rp.ErrBalance:
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusConflict, gin.H{"code": "point_balance_out_of_range", "error": err.Error()})
+	default:
+		submissionResponse(c, v, err)
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -34,6 +35,7 @@ const (
 var (
 	ErrLibraryClientUnavailable = errors.New("Emby 媒体库客户端不可用")
 	ErrLibraryIDInvalid         = errors.New("媒体库不在当前 Emby 媒体库列表中")
+	ErrLibraryScopeChanged      = errors.New("可选媒体库已变化，请刷新后重新保存")
 	ErrLibraryOutsideTemplate   = errors.New("只能选择当前分组模板内的媒体库")
 	ErrActivePolicySyncTask     = errors.New("该用户或分组存在未完成的 Emby Policy 同步任务，请等待同步完成")
 	ErrUserEmbyNotBound         = errors.New("用户未绑定 Emby 账号")
@@ -438,7 +440,7 @@ func (s *Service) GetUserMediaLibrarySettings(userID string) (*UserMediaLibraryS
 	return s.buildUserMediaLibrarySettings(user, group, access)
 }
 
-func (s *Service) SaveUserMediaLibraryPreferences(ctx context.Context, userID string, enabledLibraryIDs []string) (*UserMediaLibrarySettings, error) {
+func (s *Service) SaveUserMediaLibraryPreferences(ctx context.Context, userID string, enabledLibraryIDs, availableLibraryIDs []string) (*UserMediaLibrarySettings, error) {
 	user, group, access, err := s.loadUserLibraryContext(userID)
 	if err != nil {
 		return nil, err
@@ -450,11 +452,15 @@ func (s *Service) SaveUserMediaLibraryPreferences(ctx context.Context, userID st
 		return nil, err
 	}
 	libraries := access.libraries
+	// 旧客户端未传范围时沿用全量保存。新版页面不能覆盖加载后新增或失效的库。
+	if availableLibraryIDs != nil && !maps.Equal(idSet(availableLibraryIDs), idSet(planGroupLibraryIDs(libraries))) {
+		return nil, ErrLibraryScopeChanged
+	}
 	enabledSet, err := normalizeEnabledSet(enabledLibraryIDs, libraries)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.replaceUserPreferences(user.ID, libraries, enabledSet); err != nil {
+	if err := s.replaceUserPreferences(user.ID, libraries, access.templateCount, enabledSet); err != nil {
 		return nil, err
 	}
 	if err := s.applyPolicyOrRecordFailure(ctx, user, group.Key, "user_media_library_preferences_update"); err != nil {
@@ -523,7 +529,7 @@ func (s *Service) SyncUserMediaLibraryPreferencesFromEmby(ctx context.Context, u
 	if err != nil {
 		return nil, err
 	}
-	if err := s.replaceUserPreferences(user.ID, libraries, idSet(libraryIDs)); err != nil {
+	if err := s.replaceUserPreferences(user.ID, libraries, len(libraries), idSet(libraryIDs)); err != nil {
 		return nil, err
 	}
 	if err := s.applyPolicyOrRecordFailure(ctx, user, group.Key, "admin_user_media_library_preferences_sync_from_emby"); err != nil {
@@ -565,7 +571,7 @@ func (s *Service) ToggleTelegramMediaLibrary(ctx context.Context, telegramID int
 	} else {
 		enabledSet[libraryID] = struct{}{}
 	}
-	if err := s.replaceUserPreferences(user.ID, libraries, enabledSet); err != nil {
+	if err := s.replaceUserPreferences(user.ID, libraries, access.templateCount, enabledSet); err != nil {
 		return nil, err
 	}
 	if err := s.applyPolicyOrRecordFailure(ctx, user, group.Key, "telegram_media_library_toggle"); err != nil {
@@ -974,7 +980,7 @@ func (s *Service) ApplyPlanGroupMediaLibrarySync(ctx context.Context, key string
 		libraries = append(libraries, record)
 	}
 	for _, item := range preferenceUsers {
-		if err := replaceUserPreferencesTx(tx, item.user.ID, libraries, idSet(item.libraryIDs)); err != nil {
+		if err := replaceUserPreferencesTx(tx, item.user.ID, libraries, len(libraries), idSet(item.libraryIDs)); err != nil {
 			tx.Rollback()
 			return nil, err
 		}
@@ -1445,19 +1451,19 @@ func (s *Service) ensureNoActiveUserTasks(ctx context.Context, userID string) er
 	return nil
 }
 
-func (s *Service) replaceUserPreferences(userID string, libraries []models.PlanGroupMediaLibrary, enabledSet map[string]struct{}) error {
+func (s *Service) replaceUserPreferences(userID string, libraries []models.PlanGroupMediaLibrary, templateCount int, enabledSet map[string]struct{}) error {
 	tx := s.db.Begin()
 	if tx.Error != nil {
 		return tx.Error
 	}
-	if err := replaceUserPreferencesTx(tx, userID, libraries, enabledSet); err != nil {
+	if err := replaceUserPreferencesTx(tx, userID, libraries, templateCount, enabledSet); err != nil {
 		tx.Rollback()
 		return err
 	}
 	return tx.Commit().Error
 }
 
-func replaceUserPreferencesTx(tx *gorm.DB, userID string, libraries []models.PlanGroupMediaLibrary, enabledSet map[string]struct{}) error {
+func replaceUserPreferencesTx(tx *gorm.DB, userID string, libraries []models.PlanGroupMediaLibrary, templateCount int, enabledSet map[string]struct{}) error {
 	// 模板反向导入或个人授权已到期时，保留本次写入范围之外的个人库偏好。
 	protected := tx.Model(&models.UserHiddenLibraryGrant{}).Select("library_id").Where("user_id = ?", userID)
 	if len(libraries) > 0 {
@@ -1466,11 +1472,13 @@ func replaceUserPreferencesTx(tx *gorm.DB, userID string, libraries []models.Pla
 	if err := tx.Where("user_id = ? AND library_id NOT IN (?)", userID, protected).Delete(&models.UserMediaLibraryPreference{}).Error; err != nil {
 		return err
 	}
-	if enabledSetMatchesTemplate(libraries, enabledSet) {
-		return nil
-	}
-	for _, library := range libraries {
+	// 套餐全开时跟随模板扩容和换组，个人库只需记录主动关闭的项。
+	followTemplate := enabledSetMatchesTemplate(libraries[:templateCount], enabledSet)
+	for i, library := range libraries {
 		_, enabled := enabledSet[library.LibraryID]
+		if (i < templateCount && followTemplate) || (i >= templateCount && enabled) {
+			continue
+		}
 		preference := models.UserMediaLibraryPreference{
 			UserID:    userID,
 			LibraryID: library.LibraryID,

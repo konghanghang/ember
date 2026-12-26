@@ -87,25 +87,24 @@ func buildUsersWithPlanGroupSelect(query *gorm.DB) *gorm.DB {
 				WHERE libs.plan_group_key = COALESCE(users."plan_group", default_pg.key)
 				  AND LOWER(COALESCE(libs.library_type, '')) <> 'boxsets'
 			) AS "mediaLibraryTemplateCount",
-			CASE
-				WHEN EXISTS (
-					SELECT 1 FROM user_media_library_preferences prefs
-					WHERE prefs.user_id = users.id
-				) THEN (
-					SELECT COUNT(*) FROM user_media_library_preferences prefs
-					JOIN plan_group_media_libraries libs
-					  ON libs.library_id = prefs.library_id
-					 AND libs.plan_group_key = COALESCE(users."plan_group", default_pg.key)
-					 AND LOWER(COALESCE(libs.library_type, '')) <> 'boxsets'
-					WHERE prefs.user_id = users.id
-					  AND prefs.enabled = true
-				)
-				ELSE (
-					SELECT COUNT(*) FROM plan_group_media_libraries libs
-					WHERE libs.plan_group_key = COALESCE(users."plan_group", default_pg.key)
-					  AND LOWER(COALESCE(libs.library_type, '')) <> 'boxsets'
-				)
-			END AS "mediaLibraryEnabledCount",
+			(
+				SELECT COUNT(*) FROM plan_group_media_libraries libs
+				LEFT JOIN user_media_library_preferences pref
+				  ON pref.user_id = users.id AND pref.library_id = libs.library_id
+				WHERE libs.plan_group_key = COALESCE(users."plan_group", default_pg.key)
+				  AND LOWER(COALESCE(libs.library_type, '')) <> 'boxsets'
+				  -- 与 Policy 一致，个人兑换库的偏好不能单独构成套餐快照。
+				  AND COALESCE(pref.enabled, EXISTS (
+					SELECT 1 FROM user_hidden_library_grants g
+					WHERE g.user_id = users.id AND g.library_id = libs.library_id
+				  ) OR NOT EXISTS (
+					SELECT 1 FROM user_media_library_preferences p
+					WHERE p.user_id = users.id AND NOT EXISTS (
+						SELECT 1 FROM user_hidden_library_grants g
+						WHERE g.user_id = p.user_id AND g.library_id = p.library_id
+					)
+				  ))
+			) AS "mediaLibraryEnabledCount",
 			CASE
 				WHEN users.role <> 'user' THEN 'synced'
 				WHEN EXISTS (
