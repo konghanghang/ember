@@ -22,6 +22,7 @@
    - [Emby 4.9.3.0 会话列表 API 合同](./emby-sessions-api-contract.md)
    - [Emby Gateway 客户端兼容矩阵](./emby-client-compatibility-matrix.md)
    - [115 Cookie 直连播放端到端流程参考](./p115-playback-end-to-end-flow.md)
+   - [115 账号绑定与扫码兼容合同](./p115-qrcode-binding-contract.md)
    - [115 Cookie 播放兼容合同](./p115-cookie-playback-contract.md)
    - [115 投稿分享接收合同](./p115-share-receive-contract.md)
    - [115 OpenAPI 直连、查重与秒传合同](./p115-direct-play-contract.md)
