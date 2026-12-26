@@ -121,16 +121,24 @@ func TestPausedPlaybackKeepsItsValidatedMedia(t *testing.T) {
 	if _, err := s.ResolveMediaPath(context.Background(), r); err != nil {
 		t.Fatal(err)
 	}
-	e := PlaybackSessionEvent{UserID: r.UserID, MappingID: r.MappingID, DeviceID: r.DeviceID, PlaySessionID: r.PlaySessionID, IsProgress: true, IsPaused: true}
+	e := PlaybackSessionEvent{UserID: r.UserID, MappingID: r.MappingID, DeviceID: r.DeviceID, PlaySessionID: r.PlaySessionID, IsProgress: true}
+	for i := 0; i < 8; i++ {
+		if result, err := s.HandlePlaybackSessionEvent(context.Background(), e); err != nil || !result.Found {
+			t.Fatal("fixture did not keep active")
+		}
+		now = now.Add(time.Minute)
+	}
+	e.IsPaused = true
 	if result, err := s.HandlePlaybackSessionEvent(context.Background(), e); err != nil || !result.Found {
 		t.Fatal("fixture did not pause")
 	}
-	now = now.Add(11 * time.Minute)
+	// 此时距初始解析已超过 10m 的 mediaResolutionFreshnessTTL，但在 PausedTTL(5m) 内仍可复用。
+	now = now.Add(p115quota.PausedTTL - time.Minute)
 	p.resolveErr = p115.ErrSourceFileNotFound
 	if _, err := s.ResolveMediaPath(context.Background(), r); err != nil {
 		t.Fatalf("valid paused session lost cache: %v", err)
 	}
-	now = now.Add(4 * time.Minute)
+	now = now.Add(2 * time.Minute)
 	if _, err := s.ResolveMediaPath(context.Background(), r); err == nil {
 		t.Fatal("video request renewed expired paused activity")
 	}

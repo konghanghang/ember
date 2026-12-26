@@ -43,7 +43,7 @@
 - 个人与共享 playback 复用同一运行期健康状态机：先按套餐路由选择不解密 Cookie 的精确账号元数据，Redis 准入成功后再按 account ID/owner 加载凭证。冷却未到期时 fallback；到期后 PostgreSQL 行锁只发放一个 1 分钟半开探测，成功恢复 `active`，只有再次遇到限流或风控才重新冷却，其他结算规则见 §7.2。Redis 失败不消耗半开机会，两次读取间的停用、解绑、Cookie 替换或控制面配置更新均失败关闭并只释放本次新 reservation。
 - 个人账号 Cookie 替换回到 `pending + disabled`，清空旧 Provider UID 和目标目录 path/ID，保留待下次启用重新按套餐复验的并发配置；旧目录 ID 禁止跨 Provider 账号沿用。只有 `enabled` playback 必须同时具备 `active`、Cookie、Provider UID、成对目录 path/ID 和正整数并发配置；未配置完成的 pending/disabled 记录允许目录和并发为空。
 - 个人账号解绑使用不可复活的 `revoked` tombstone：在同一事务清空 owner、Cookie、Provider、`appType/UserAgent`、source/playback 目录、并发和健康等运行期数据，但保留账号 ID、role、后端固定 alias、auth mode、revoked/disabled 状态和时间供 transfer provenance 引用；owner 外键使用 `ON DELETE RESTRICT`，确保未完成 tombstone 的活动个人账号会阻止直接删除用户，revoked 状态则保证已清空 owner 的 tombstone 不会被共享账号加载器选中。
-- Redis 同时维护账号/用户的占用与真实活跃索引：合格 GET 在 302 前只建立 `30s reservation` 并参与账号并发准入，HEAD 无既有租约时直接 fallback；成功 Playing/Progress 才晋级为 `active` 并刷新 `2m` TTL，暂停继续占用并刷新 `15m` TTL，Stopped 成功转发后释放。成功事件的租约更新使用保留请求上下文值的 `WithoutCancel + 2s timeout`，客户端在 Emby 接受后断连不取消这次更新；未成功转发仍不更新。Sorted Set 的过期 member 每次脚本按 Gateway 可注入时钟清理并不再计数，account/user `leases + active` 另使用 `16m` Key TTL 回收无后续请求的空闲索引。三类业务 TTL 首期使用代码常量，不增加环境变量或后台配置；用户索引只用于展示、归因和后续治理，不参与第二套并发门控。
+- Redis 同时维护账号/用户的占用与真实活跃索引：合格 GET 在 302 前只建立 `30s reservation` 并参与账号并发准入，HEAD 无既有租约时直接 fallback；同设备（`ServerID + UserID + MappingID + DeviceID`）携带新 `PlaySessionId` 发起准入时，会先在同一播放账号下原子回收该设备残留的 `reservation` / `paused` 旧租约（不顶替 `active` 态，避免客户端起播重发 `PlaybackInfo` 或暂停切集时与自己抢并发名额）；成功 Playing/Progress 才晋级为 `active` 并刷新 `2m` TTL，暂停继续占用并刷新 `5m` TTL，Stopped 成功转发后释放。成功事件的租约更新使用保留请求上下文值的 `WithoutCancel + 2s timeout`，客户端在 Emby 接受后断连不取消这次更新；未成功转发仍不更新。Sorted Set 的过期 member 每次脚本按 Gateway 可注入时钟清理并不再计数，account/user `leases + active` 及同设备指针另使用 `6m` Key TTL 回收无后续请求的空闲索引。三类业务 TTL 首期使用代码常量，不增加环境变量或后台配置；用户索引只用于展示、归因和后续治理，不参与第二套并发门控。
 - Redis 账号索引键使用规范化 Provider UID 的服务端用途隔离 HMAC，不使用数据库账号 ID、owner 或 Ember 用户 ID，也不暴露原始 Provider UID；解绑只擦除持久凭证并停止新 `302`，不删除仍可能对应已签发 CDN URL 的 Redis 占用。同一真实 115 账号以新数据库 ID 重新绑定时仍命中旧租约，不同 Provider UID 不继承；现有会话由成功 `Stopped` 或 TTL 收口。
 - Redis 可用且命令成功时，当前 Key 是占用和转存用量的唯一真相源；Key 不存在按零处理。不锁定或探测 Redis 版本，只使用 Lua/Sorted Set/TTL 通用能力；首期只支持单 Gateway，所有 score 和套餐窗口使用 Gateway 可注入时钟与全局 `CRON_TIMEZONE`，不承诺多 Gateway、Redis Cluster 或跨主机时钟兼容。Redis 重启或数据丢失后的计数重置是已接受行为，不增加 epoch、恢复等待、数据库重建或历史补偿。
 - 套餐组提供用户小时/每日转存限额，默认每小时 `5`、每天 `10`；小时范围固定 `1..100`，每日范围固定 `1..1000`，`0` 非法，越界直接拒绝且不截断，两者不要求大小关系。只有目标缺失且秒传、目标复核均成功的新文件消耗一次额度，预存命中、重复请求和失败不消耗。并发防穿透使用固定 `5m` 且不续租的 pending reservation，pending/succeeded 复用同一 opaque `transferAttemptId` 并幂等完成。失败或预存命中立即删除 pending，进程崩溃后最多保留 5 分钟；pending 已过期但外部转存晚到成功时仍补记一次 succeeded，记录固定诊断码且不删除文件、不污染账号健康。succeeded 提交使用独立 `2s` 总预算有限重试，只有记账成功才继续 `302`；最终失败时保留文件和 pending、本次公共 fallback，不建立数据库补偿或从 transfer 历史重建 Redis。
@@ -60,7 +60,7 @@
 
 继承显式起播意图的内部媒体证明，在视频准入阶段使用其记录的原客户端会话建立 115 租约；后续客户端事件无需会话翻译，原样转发 Emby 后更新相同租约。媒体证明仍按补查会话验证，日志以 `playback_lease_session_bound` 关联原会话与 proof 的脱敏引用。此修复解决收到事件却找不到对应租约的问题，不证明客户端为何出现上报空档；超过 reservation/active/paused 原 TTL 的租约仍不复活。升级前已使用内部会话建立的旧租约不会被迁移，应停止并重新起播建立新租约。
 
-媒体证明过期后，新的内部补查可以继续关联原播放会话：proof 缓存同一锁下保存全局最多 4096 条、每个 mapping 最多 64 条身份/媒体匹配记录，满载优先淘汰同 mapping 最旧关联并接纳新记录，既有 115 关联只有成功准入的有效视频证明才能建立；尚未准入 115 的回退活动按下文“已接受播放事件与媒体证明恢复”处理，不创建 Redis 租约。初始窗口为 reservation 的 30 秒；真实事件转发成功且租约更新命中后，按 active 2 分钟或 paused 15 分钟更新窗口。视频读取和缓存命中不延长该活动窗口，Stopped、租约缺失、更新的客户端证明或过期会清除关联；晚到的旧候选不能恢复停止关联。新 proof 仍须独立满足媒体合同，只继承会话身份，绝不重新授予或延长 30 秒转存许可。多个候选会话或媒体身份不一致时不猜测匹配。关联不写数据库或 Redis，进程重启后需重新建立。
+媒体证明过期后，新的内部补查可以继续关联原播放会话：proof 缓存同一锁下保存全局最多 4096 条、每个 mapping 最多 64 条身份/媒体匹配记录，满载优先淘汰同 mapping 最旧关联并接纳新记录，既有 115 关联只有成功准入的有效视频证明才能建立；尚未准入 115 的回退活动按下文“已接受播放事件与媒体证明恢复”处理，不创建 Redis 租约。初始窗口为 reservation 的 30 秒；真实事件转发成功且租约更新命中后，按 active 2 分钟或 paused 5 分钟更新窗口。视频读取和缓存命中不延长该活动窗口，Stopped、租约缺失、更新的客户端证明或过期会清除关联；晚到的旧候选不能恢复停止关联。新 proof 仍须独立满足媒体合同，只继承会话身份，绝不重新授予或延长 30 秒转存许可。多个候选会话或媒体身份不一致时不猜测匹配。关联不写数据库或 Redis，进程重启后需重新建立。
 
 ### 1.3 新增转存起播许可
 
@@ -80,7 +80,7 @@ DirectPlay 先保留现有缓存/目标查重行为；内容锁内再次确认�
 
 事件旁路与认证旁路采用相同的有界 JSON 容错原则：在完成本地身份门控后，Content-Type 缺失或误标不单独阻止合法 JSON DTO 的解析；未知正文格式、重复关键逻辑字段、编码或超过 64 KiB 的正文不参与本地流转，原请求仍透明转发。只有 Emby 成功接受才记录活动或处理租约，诊断只输出固定 Content-Type 分类。该内部合同不证明任意客户端真实使用上述格式。
 
-对尚未准入 115、但有当前合法媒体证明的同一身份/设备/客户端/条目/source/session，成功事件可以建立回退播放活动关联：active `2m`、paused `15m`，事件续活，视频 GET 不续期。关联支持固定流在 proof 过期后使用本人 Token 重新核验，不能创建 Redis 租约或严格转存许可。已准入 115 的会话保持 Redis 驱动，丢失租约不能降级成无需租约的活动；Stopped、客户端替换、过期和旧发布代次均不可恢复已停止关联。
+对尚未准入 115、但有当前合法媒体证明的同一身份/设备/客户端/条目/source/session，成功事件可以建立回退播放活动关联：active `2m`、paused `5m`，事件续活，视频 GET 不续期。关联支持固定流在 proof 过期后使用本人 Token 重新核验，不能创建 Redis 租约或严格转存许可。已准入 115 的会话保持 Redis 驱动，丢失租约不能降级成无需租约的活动；Stopped、客户端替换、过期和旧发布代次均不可恢复已停止关联。
 
 #### 首次转存策略
 
@@ -800,7 +800,7 @@ Gateway 使用自有 Emby 连接池及门控后的精确图片缓存；客户端
 | P115-03：个人账号并发 | 分别核对配置上限、正数套餐上限、套餐值 `0`、套餐降低后的有效值与越界拒绝；降级保留数据库配置值，新准入按较小有效值收紧，达到占用上限只 fallback。对照 configured/effective/套餐值、reserved/active/occupied 及请求结果。 | 未验收。配置校验和运行期上限有 fake/race 覆盖。个人账号播放成功不能证明动态调整上限和超限处理。套餐值 `0` 只表示 Ember 内部无有限套餐上限。 |
 | P115-04：管理员账号合计并发 | 两个或多个 `system` 用户共用同一个绑定账号时，核对跨用户合计上限、个人绑定不影响选路、管理员账号不与单个套餐比较；绑定到不同账号的分组各自计数、互不占用；降低上限不终止旧播放，新准入等待占用下降。记录账号与用户统计及最终决策。 | 部分验证。不同用户共用账号时，已观察到合计占用达到有效上限、本人无占用的请求因 `account_concurrency_exceeded` 改走本地媒体。不同账号隔离、个人绑定与套餐上限的影响、降低上限后的行为仍待对照。 |
 | P115-05：HEAD 与事件时序 | 分别记录 HEAD 无租约/已有同会话租约、首次 GET、Playing、暂停 Progress、恢复 Progress、Stopped、预加载未播放；HEAD 不建 reservation/转存、不续租，只有 Emby 成功接受且命中既有会话的事件更新租约。对照客户端事件间隔、上游结果和脱敏 sessionRef，不从 `204` 单独推断 Redis 已更新。 | 部分验证。同进程、同 `sessionRef` 已关联到直链 GET、起播、暂停、恢复与停止对应的 `playback_lease_updated`。仍需核对 HEAD 有无前置租约、预加载未起播和上游拒绝时的行为。 |
-| P115-06：三类 TTL 与计数 | 对照 `reservation=30s`、`active=2m`、`paused=15m` 的晋级、续期和到期，覆盖预读未起播、事件中断、无 Stopped、暂停后恢复；确认 reservation 单列“准备中”，active/paused 才计活跃，过期占用释放，空闲索引按 `16m` Key TTL 回收。 | 部分验证。已有 `active`、`paused`、恢复和显式停止释放记录。租约自然到期、预留与活跃计数边界、空闲索引回收仍只有自动化证据。 |
+| P115-06：三类 TTL 与计数 | 对照 `reservation=30s`、`active=2m`、`paused=5m` 的晋级、续期和到期，覆盖预读未起播、事件中断、无 Stopped、暂停后恢复；确认 reservation 单列“准备中”，active/paused 才计活跃，过期占用释放，空闲索引按 `6m` Key TTL 回收。 | 部分验证。已有 `active`、`paused`、恢复和显式停止释放记录。租约自然到期、预留与活跃计数边界、空闲索引回收仍只有自动化证据。 |
 | P115-07：成功转存配额 | 在有效起播/兼容准入下，分别核对第 5/6 个滚动小时请求、第 10/11 个自然日请求，以及预存命中、重复请求和失败退款；只给新成功文件计一次，超限不秒传，时间边界使用实际 `CRON_TIMEZONE`。记录每用户用量、目标复核和配额事件，避免把两种窗口混用。 | 部分验证。已有新文件转存、`transfer_quota_committed` 且 `added=true` 的记录，也观察到目标复用。小时与自然日限额、复用和重复请求不多计、失败退款仍需受控对照。 |
 | P115-08：pending 与晚到成功 | 核对固定 `5m` pending 不续期、失败释放和到期释放；pending 过期后的成功仍幂等补记一次。对照 `transfer_pending_expired_before_commit`、`transfer_quota_committed`、用量与目标状态；核对独立 `2s` succeeded 提交预算、重试成功与最终失败 fallback，失败保留外部文件及尚存 pending，不签发未记账 `302`。 | 未验收。观察到正常提交，未观察到 `pendingExpiredBeforeCommit=true`。晚到成功、重复完成、取消和提交预算耗尽仍由 fake 回归覆盖。 |
 | P115-09：Redis 故障回退 | 获得对应故障操作授权后，核对短暂不可用、超时或脚本失败时只停止新的 115 加速，无未计数的新直链，不污染账号健康、不消耗半开探测机会。对照 `redis_unavailable`、账号状态与 Emby 实际响应；需要验证回退可播放时，使用 Emby 确有可读媒体的测试条目。 | 未验收。没有真实 Redis 故障下的播放证据。账号并发超限或个人账号缺失导致的回退均不覆盖本项。 |

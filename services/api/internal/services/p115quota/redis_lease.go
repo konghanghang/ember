@@ -52,6 +52,22 @@ if existing then
   redis.call('DEL', KEYS[5])
 end
 
+if KEYS[6] and KEYS[6] ~= '' then
+  local prevFp = redis.call('GET', KEYS[6])
+  if prevFp and prevFp ~= '' and prevFp ~= ARGV[3] then
+    local prevKey = '{p115}:session:' .. prevFp
+    local prevRaw = redis.call('GET', prevKey)
+    if prevRaw then
+      local pAcc, pUser, pState, pExp = string.match(prevRaw, '^([^|]+)|([^|]+)|([^|]+)|([0-9]+)$')
+      if pAcc and pUser and pState and pExp and pAcc == ARGV[1] and pUser == ARGV[2] and
+        (pState == 'reservation' or pState == 'paused') then
+        for index = 1, 4 do redis.call('ZREM', KEYS[index], prevFp) end
+        redis.call('DEL', prevKey)
+      end
+    end
+  end
+end
+
 local accountReserved, accountActive, accountOccupied = counts(KEYS[1], KEYS[3])
 if accountOccupied >= tonumber(ARGV[5]) then
   local userReserved, userActive, userOccupied = counts(KEYS[2], KEYS[4])
@@ -170,7 +186,11 @@ func (s *RedisLeaseStore) Reserve(ctx context.Context, request ReserveRequest, n
 	}
 	expiresAt := now.Add(ReservationTTL)
 	raw := encodeLeaseSession(request.PlaybackAccountKey, request.UserID, LeaseStateReservation, expiresAt)
-	values, err := reserveLeaseScript.Run(ctx, s.client, leaseKeys(request.PlaybackAccountKey, request.UserID, request.SessionFingerprint),
+	keys := leaseKeys(request.PlaybackAccountKey, request.UserID, request.SessionFingerprint)
+	if request.DeviceFingerprint != "" {
+		keys = append(keys, deviceKey(request.DeviceFingerprint))
+	}
+	values, err := reserveLeaseScript.Run(ctx, s.client, keys,
 		request.PlaybackAccountKey, request.UserID, request.SessionFingerprint, now.UnixMilli(), request.MaxConcurrentStreams,
 		expiresAt.UnixMilli(), ReservationTTL.Milliseconds(), LeaseIndexTTL.Milliseconds(), raw).Slice()
 	if err != nil {
@@ -402,6 +422,7 @@ func accountActiveKey(accountKey string) string {
 }
 func userActiveKey(userID string) string   { return redisLeasePrefix + ":active:user:" + userID }
 func sessionKey(fingerprint string) string { return redisLeasePrefix + ":session:" + fingerprint }
+func deviceKey(fingerprint string) string  { return redisLeasePrefix + ":device:" + fingerprint }
 
 func encodeLeaseSession(accountKey, userID string, state LeaseState, expiresAt time.Time) string {
 	return accountKey + "|" + userID + "|" + string(state) + "|" + strconv.FormatInt(expiresAt.UnixMilli(), 10)

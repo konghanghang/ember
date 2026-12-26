@@ -137,11 +137,12 @@ func TestSupplementedVideoLeaseUsesClientLifecycle(t *testing.T) {
 	if usageAfterRefresh.OccupiedStreams != 1 {
 		t.Fatal("proof refresh reserved a second playback slot")
 	}
+	h.now = h.now.Add(100 * time.Second)
 	event("/Sessions/Playing/Progress", "session-1", true)
 	if h.result.State != p115quota.LeaseStatePaused {
 		t.Fatal("pause lost")
 	}
-	h.now = h.now.Add(7 * time.Minute)
+	h.now = h.now.Add(p115quota.PausedTTL - time.Minute)
 	g.ServeHTTP(httptest.NewRecorder(), newVideoRequest(http.MethodGet, "/Videos/item-1/stream?MediaSourceId=source-1&Static=true"))
 	if h.sessions[len(h.sessions)-1] != "session-1" {
 		t.Fatal("paused playback lost its original session after proof expiry")

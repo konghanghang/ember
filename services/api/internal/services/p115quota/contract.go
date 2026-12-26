@@ -15,13 +15,14 @@ import (
 const (
 	ReservationTTL        = 30 * time.Second
 	ActiveTTL             = 2 * time.Minute
-	PausedTTL             = 15 * time.Minute
-	LeaseIndexTTL         = 16 * time.Minute
+	PausedTTL             = 5 * time.Minute
+	LeaseIndexTTL         = 6 * time.Minute
 	TransferPendingTTL    = 5 * time.Minute
 	TransferPendingKeyTTL = 6 * time.Minute
 
 	playbackAccountKeyPurpose = "p115-playback-account-key"
 	sessionFingerprintPurpose = "p115-playback-session-fingerprint"
+	deviceFingerprintPurpose  = "p115-playback-device-fingerprint"
 )
 
 var (
@@ -48,10 +49,20 @@ type SessionIdentity struct {
 	PlaySessionID string
 }
 
+// DeviceIdentity identifies one client device under a specific Ember user and
+// token mapping, independent of PlaySessionID.
+type DeviceIdentity struct {
+	ServerID  string
+	UserID    string
+	MappingID string
+	DeviceID  string
+}
+
 // KeyDeriver creates purpose-separated opaque identifiers for Redis keys.
 type KeyDeriver struct {
 	accountHasher *tokenhash.Hasher
 	sessionHasher *tokenhash.Hasher
+	deviceHasher  *tokenhash.Hasher
 }
 
 // NewKeyDeriver derives Redis key material from the deployment encryption root.
@@ -64,7 +75,11 @@ func NewKeyDeriver(rootKey string) (*KeyDeriver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &KeyDeriver{accountHasher: accountHasher, sessionHasher: sessionHasher}, nil
+	deviceHasher, err := tokenhash.New(rootKey, deviceFingerprintPurpose)
+	if err != nil {
+		return nil, err
+	}
+	return &KeyDeriver{accountHasher: accountHasher, sessionHasher: sessionHasher, deviceHasher: deviceHasher}, nil
 }
 
 // PlaybackAccountKey hashes a canonical positive decimal Provider UID. Database
@@ -84,7 +99,21 @@ func (d *KeyDeriver) PlaybackAccountKey(providerUserID string) (string, error) {
 // SessionFingerprint hashes a length-prefixed identity tuple so field
 // boundaries remain unambiguous without exposing raw session identifiers.
 func (d *KeyDeriver) SessionFingerprint(identity SessionIdentity) (string, error) {
-	fields := []string{identity.ServerID, identity.UserID, identity.MappingID, identity.DeviceID, identity.PlaySessionID}
+	return hashIdentityFields(d.sessionHasher, []string{
+		identity.ServerID, identity.UserID, identity.MappingID, identity.DeviceID, identity.PlaySessionID,
+	})
+}
+
+// DeviceFingerprint hashes the device-level identity tuple so a new play
+// session on the same device can atomically reclaim its own stale reservation
+// or paused lease without exposing raw DeviceID values in Redis keys.
+func (d *KeyDeriver) DeviceFingerprint(identity DeviceIdentity) (string, error) {
+	return hashIdentityFields(d.deviceHasher, []string{
+		identity.ServerID, identity.UserID, identity.MappingID, identity.DeviceID,
+	})
+}
+
+func hashIdentityFields(hasher *tokenhash.Hasher, fields []string) (string, error) {
 	for _, field := range fields {
 		if field == "" || strings.TrimSpace(field) != field || strings.ContainsAny(field, "\r\n") {
 			return "", ErrSessionIdentityInvalid
@@ -94,7 +123,7 @@ func (d *KeyDeriver) SessionFingerprint(identity SessionIdentity) (string, error
 	for _, field := range fields {
 		encoded += fmt.Sprintf("%d:%s", len(field), field)
 	}
-	digest, err := d.sessionHasher.Sum(encoded)
+	digest, err := hasher.Sum(encoded)
 	if err != nil {
 		return "", err
 	}

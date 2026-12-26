@@ -29,6 +29,9 @@ if state == 'reservation' and ARGV[7] == '1' then
   for index = 1, 4 do redis.call('PEXPIRE', KEYS[index], tonumber(ARGV[6])) end
   redis.call('SET', KEYS[5], accountKey .. '|' .. userId .. '|' .. state .. '|' .. expiresAt, 'PX', tonumber(ARGV[8]))
 end
+if KEYS[6] and KEYS[6] ~= '' then
+  redis.call('SET', KEYS[6], ARGV[3], 'PX', tonumber(ARGV[6]))
+end
 local accountOccupied = tonumber(redis.call('ZCOUNT', KEYS[1], '(' .. now, '+inf'))
 local accountActive = tonumber(redis.call('ZCOUNT', KEYS[3], '(' .. now, '+inf'))
 local userOccupied = tonumber(redis.call('ZCOUNT', KEYS[2], '(' .. now, '+inf'))
@@ -49,7 +52,11 @@ func (s *RedisLeaseStore) Confirm(ctx context.Context, request ConfirmRequest, n
 	if request.RenewReservation {
 		renew = "1"
 	}
-	values, err := confirmLeaseScript.Run(ctx, s.client, leaseKeys(request.PlaybackAccountKey, request.UserID, request.SessionFingerprint),
+	keys := leaseKeys(request.PlaybackAccountKey, request.UserID, request.SessionFingerprint)
+	if request.DeviceFingerprint != "" {
+		keys = append(keys, deviceKey(request.DeviceFingerprint))
+	}
+	values, err := confirmLeaseScript.Run(ctx, s.client, keys,
 		request.PlaybackAccountKey, request.UserID, request.SessionFingerprint, now.UnixMilli(), now.Add(ReservationTTL).UnixMilli(), LeaseIndexTTL.Milliseconds(), renew, ReservationTTL.Milliseconds()).Slice()
 	if err != nil {
 		return ConfirmResult{}, mapRedisLeaseError(ctx, err)

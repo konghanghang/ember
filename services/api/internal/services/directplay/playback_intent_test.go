@@ -183,8 +183,6 @@ func TestSenPlayerReuseWithoutTransfer(t *testing.T) {
 			wantOccupied := 1
 			if test.wantErr != nil {
 				wantOccupied = 0
-			} else if test.warm && test.method == http.MethodGet {
-				wantOccupied = 2
 			}
 			if err != nil || usage.OccupiedStreams != wantOccupied || usage.ActiveStreams != 0 {
 				t.Fatalf("reservation usage=%+v error=%v, want occupied=%d active=0", usage, err, wantOccupied)

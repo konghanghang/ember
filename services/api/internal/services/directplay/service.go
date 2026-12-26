@@ -137,6 +137,7 @@ type playbackAccountRouter interface {
 type leaseKeyDeriver interface {
 	PlaybackAccountKey(string) (string, error)
 	SessionFingerprint(p115quota.SessionIdentity) (string, error)
+	DeviceFingerprint(p115quota.DeviceIdentity) (string, error)
 }
 
 // TransferProvider intentionally omits DeleteFile so the phase-one service
@@ -465,6 +466,13 @@ func (service *Service) resolveRoutedMediaPath(
 	if err != nil {
 		return RedirectCandidate{}, ErrInvalidRequest
 	}
+	deviceFingerprint, err := service.keyDeriver.DeviceFingerprint(p115quota.DeviceIdentity{
+		ServerID: service.serverID, UserID: request.UserID, MappingID: request.MappingID,
+		DeviceID: request.DeviceID,
+	})
+	if err != nil {
+		return RedirectCandidate{}, ErrInvalidRequest
+	}
 	finishSessionWait := observeStep(ctx, "sessionWait")
 	releaseSession, err := service.sessionRequests.acquire(ctx, fingerprint)
 	finishSessionWait()
@@ -489,6 +497,9 @@ func (service *Service) resolveRoutedMediaPath(
 	createdReservation := false
 	activeSession := ""
 	confirmationRequest := p115quota.ConfirmRequest{PlaybackAccountKey: accountKey, UserID: request.UserID, SessionFingerprint: fingerprint, RenewReservation: request.Method == http.MethodGet}
+	if request.Method == http.MethodGet {
+		confirmationRequest.DeviceFingerprint = deviceFingerprint
+	}
 	if request.Method == http.MethodHead {
 		finishAdmission := observeStep(ctx, "leaseAdmission")
 		confirmation, leaseErr := service.leases.Confirm(ctx, confirmationRequest, now)
@@ -509,7 +520,7 @@ func (service *Service) resolveRoutedMediaPath(
 		finishAdmission := observeStep(ctx, "leaseAdmission")
 		admission, leaseErr := service.leases.Reserve(ctx, p115quota.ReserveRequest{
 			PlaybackAccountKey: accountKey, UserID: request.UserID, SessionFingerprint: fingerprint,
-			MaxConcurrentStreams: route.EffectiveMaxConcurrentStreams,
+			DeviceFingerprint: deviceFingerprint, MaxConcurrentStreams: route.EffectiveMaxConcurrentStreams,
 		}, now)
 		finishAdmission()
 		if leaseErr != nil {

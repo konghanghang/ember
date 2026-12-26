@@ -145,7 +145,9 @@ func TestRoutedResolveMediaPathEnforcesAccountLimitAndReleasesFailedCandidate(t 
 	if _, err := service.ResolveMediaPath(context.Background(), routedMediaPathRequest("GET", "session-1")); err != nil {
 		t.Fatalf("ResolveMediaPath(first) error = %v", err)
 	}
-	limited, err := service.ResolveMediaPath(context.Background(), routedMediaPathRequest("GET", "session-2"))
+	second := routedMediaPathRequest("GET", "session-2")
+	second.DeviceID = "device-2"
+	limited, err := service.ResolveMediaPath(context.Background(), second)
 	if !errors.Is(err, ErrAccountConcurrencyExceeded) {
 		t.Fatalf("ResolveMediaPath(limit) error = %v", err)
 	}
@@ -532,5 +534,50 @@ func TestRoutedTransferCommitFailureFallsBackAndKeepsPending(t *testing.T) {
 	}, service.now())
 	if err != nil || usage.Pending != 1 || usage.HourlyUsed != 0 {
 		t.Fatalf("failed commit usage = %+v, %v", usage, err)
+	}
+}
+
+func TestRoutedSameDeviceNewPlaySessionReclaimsReservationAndPaused(t *testing.T) {
+	accounts := &fakeRoutedAccountRuntime{route: routedPlaybackFixture()}
+	accounts.route.EffectiveMaxConcurrentStreams = 1
+	provider := newFakeProvider()
+	leases := p115quota.NewMemoryLeaseStore()
+	service := newRoutedDirectPlayForTest(t, accounts, provider, leases)
+
+	first := routedMediaPathRequest("GET", "session-1")
+	if _, err := service.ResolveMediaPath(context.Background(), first); err != nil {
+		t.Fatalf("ResolveMediaPath(session-1) error = %v", err)
+	}
+	// 同设备在 session-1 仍是 reservation 时换 session-2 重试，应回收 session-1 并成功准入。
+	second := routedMediaPathRequest("GET", "session-2")
+	candidate, err := service.ResolveMediaPath(context.Background(), second)
+	if err != nil {
+		t.Fatalf("ResolveMediaPath(session-2 replace reservation) error = %v", err)
+	}
+	if candidate.Routing.AccountUsage.OccupiedStreams != 1 {
+		t.Fatalf("occupied streams after reservation replace = %+v, want 1", candidate.Routing.AccountUsage)
+	}
+
+	// session-2 暂停后，同设备换 session-3 应回收 paused 租约并成功准入。
+	if _, err := service.HandlePlaybackSessionEvent(context.Background(), PlaybackSessionEvent{
+		UserID: second.UserID, MappingID: second.MappingID, DeviceID: second.DeviceID, PlaySessionID: second.PlaySessionID,
+		IsProgress: true, IsPaused: true,
+	}); err != nil {
+		t.Fatalf("HandlePlaybackSessionEvent(paused) error = %v", err)
+	}
+	third := routedMediaPathRequest("GET", "session-3")
+	if _, err := service.ResolveMediaPath(context.Background(), third); err != nil {
+		t.Fatalf("ResolveMediaPath(session-3 replace paused) error = %v", err)
+	}
+
+	// session-3 处于 active 时，同设备换 session-4 不得顶替，必须触发并发上限。
+	if _, err := service.HandlePlaybackSessionEvent(context.Background(), PlaybackSessionEvent{
+		UserID: third.UserID, MappingID: third.MappingID, DeviceID: third.DeviceID, PlaySessionID: third.PlaySessionID,
+	}); err != nil {
+		t.Fatalf("HandlePlaybackSessionEvent(active) error = %v", err)
+	}
+	fourth := routedMediaPathRequest("GET", "session-4")
+	if _, err := service.ResolveMediaPath(context.Background(), fourth); !errors.Is(err, ErrAccountConcurrencyExceeded) {
+		t.Fatalf("ResolveMediaPath(session-4 replace active) error = %v, want ErrAccountConcurrencyExceeded", err)
 	}
 }

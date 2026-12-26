@@ -25,6 +25,7 @@ type ReserveRequest struct {
 	PlaybackAccountKey   string
 	UserID               string
 	SessionFingerprint   string
+	DeviceFingerprint    string
 	MaxConcurrentStreams int
 }
 
@@ -62,6 +63,7 @@ type ConfirmRequest struct {
 	PlaybackAccountKey string
 	UserID             string
 	SessionFingerprint string
+	DeviceFingerprint  string
 	RenewReservation   bool
 }
 
@@ -117,6 +119,7 @@ func (s *MemoryLeaseStore) Confirm(ctx context.Context, request ConfirmRequest, 
 	if request.RenewReservation && session.State == LeaseStateReservation {
 		session = s.renewReservationLocked(session, now)
 	}
+	s.setDevicePointerLocked(request.DeviceFingerprint, request.SessionFingerprint, now)
 	return ConfirmResult{Found: true, Session: session, Account: s.accountUsageLocked(session.PlaybackAccountKey, now), User: s.userUsageLocked(session.UserID, now)}, nil
 }
 
@@ -134,7 +137,10 @@ func (s *MemoryLeaseStore) renewReservationLocked(session LeaseSession, now time
 
 // validateConfirmRequest rejects invalid identities before any lease operation.
 func validateConfirmRequest(request ConfirmRequest) error {
-	if !opaqueDigestPattern.MatchString(request.PlaybackAccountKey) || !opaqueDigestPattern.MatchString(request.SessionFingerprint) || !internalIDPattern.MatchString(request.UserID) {
+	if !opaqueDigestPattern.MatchString(request.PlaybackAccountKey) ||
+		!opaqueDigestPattern.MatchString(request.SessionFingerprint) ||
+		(request.DeviceFingerprint != "" && !opaqueDigestPattern.MatchString(request.DeviceFingerprint)) ||
+		!internalIDPattern.MatchString(request.UserID) {
 		return ErrLeaseIdentityInvalid
 	}
 	return nil
@@ -149,12 +155,18 @@ type memoryLeaseSession struct {
 	LeaseSession
 }
 
+type memoryDevicePointer struct {
+	sessionFingerprint string
+	expiresAt          time.Time
+}
+
 // MemoryLeaseStore is a concurrency-safe deterministic fake for Gateway and
 // service tests. It mirrors Redis score expiry and physical index TTLs.
 type MemoryLeaseStore struct {
 	*MemoryTransferQuotaStore
 	mu            sync.Mutex
 	sessions      map[string]memoryLeaseSession
+	devices       map[string]memoryDevicePointer
 	accountLeases map[string]*memoryLeaseIndex
 	accountActive map[string]*memoryLeaseIndex
 	userLeases    map[string]*memoryLeaseIndex
@@ -167,6 +179,7 @@ func NewMemoryLeaseStore() *MemoryLeaseStore {
 	return &MemoryLeaseStore{
 		MemoryTransferQuotaStore: NewMemoryTransferQuotaStore(),
 		sessions:                 make(map[string]memoryLeaseSession),
+		devices:                  make(map[string]memoryDevicePointer),
 		accountLeases:            make(map[string]*memoryLeaseIndex),
 		accountActive:            make(map[string]*memoryLeaseIndex),
 		userLeases:               make(map[string]*memoryLeaseIndex),
@@ -196,6 +209,8 @@ func (s *MemoryLeaseStore) Reserve(ctx context.Context, request ReserveRequest, 
 			User: s.userUsageLocked(existing.UserID, now),
 		}, nil
 	}
+	// 同设备带新 PlaySessionId 起播时，先回收该设备在同一账号上已确认发放的 reservation/paused 旧租约，不顶替 active 或在途请求。
+	s.reclaimStaleDeviceLeaseLocked(request, now)
 	accountUsage := s.accountUsageLocked(request.PlaybackAccountKey, now)
 	if accountUsage.OccupiedStreams >= request.MaxConcurrentStreams {
 		return ReserveResult{
@@ -347,11 +362,48 @@ func (s *MemoryLeaseStore) UserUsage(ctx context.Context, userID string, now tim
 func validateReserveRequest(request ReserveRequest) error {
 	if !opaqueDigestPattern.MatchString(request.PlaybackAccountKey) ||
 		!opaqueDigestPattern.MatchString(request.SessionFingerprint) ||
+		(request.DeviceFingerprint != "" && !opaqueDigestPattern.MatchString(request.DeviceFingerprint)) ||
 		!internalIDPattern.MatchString(request.UserID) ||
 		request.MaxConcurrentStreams < 1 {
 		return ErrLeaseIdentityInvalid
 	}
 	return nil
+}
+
+func (s *MemoryLeaseStore) reclaimStaleDeviceLeaseLocked(request ReserveRequest, now time.Time) {
+	if request.DeviceFingerprint == "" {
+		return
+	}
+	pointer, ok := s.devices[request.DeviceFingerprint]
+	if !ok {
+		return
+	}
+	if !pointer.expiresAt.After(now) {
+		delete(s.devices, request.DeviceFingerprint)
+		return
+	}
+	if pointer.sessionFingerprint == "" || pointer.sessionFingerprint == request.SessionFingerprint {
+		return
+	}
+	prev, exists := s.sessionLocked(pointer.sessionFingerprint, now)
+	if !exists {
+		return
+	}
+	if prev.PlaybackAccountKey == request.PlaybackAccountKey &&
+		prev.UserID == request.UserID &&
+		(prev.State == LeaseStateReservation || prev.State == LeaseStatePaused) {
+		s.deleteSessionLocked(prev)
+	}
+}
+
+func (s *MemoryLeaseStore) setDevicePointerLocked(deviceFingerprint, sessionFingerprint string, now time.Time) {
+	if deviceFingerprint == "" {
+		return
+	}
+	s.devices[deviceFingerprint] = memoryDevicePointer{
+		sessionFingerprint: sessionFingerprint,
+		expiresAt:          now.Add(LeaseIndexTTL),
+	}
 }
 
 func (s *MemoryLeaseStore) sessionLocked(fingerprint string, now time.Time) (LeaseSession, bool) {

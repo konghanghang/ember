@@ -67,13 +67,14 @@ func TestFallbackPlaybackActivityRevalidates(t *testing.T) {
 			}
 			for i := 0; i < 7; i++ {
 				send("/Progress")
-				if kind == "early_stop" && i == 0 {
+				if kind == "early_stop" && i == 3 {
 					send("/Stopped")
 				}
 				clock.Advance(time.Minute)
 			}
 			if kind == "paused" {
-				clock.Advance(7 * time.Minute)
+				// 循环末尾已推进 1m，此处再推进 PausedTTL-2m 使总间隔大于 ActiveTTL 且小于 PausedTTL。
+				clock.Advance(p115quota.PausedTTL - 2*time.Minute)
 			}
 			if kind == "expired" {
 				clock.Advance(3 * time.Minute)

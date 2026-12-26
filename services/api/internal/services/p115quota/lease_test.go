@@ -206,3 +206,97 @@ func TestMemoryLeaseStoreRejectsInvalidAndCanceledRequests(t *testing.T) {
 		t.Fatalf("AccountUsage(canceled) error = %v", err)
 	}
 }
+
+func TestMemoryLeaseStoreReclaimsSameDeviceReservationAndPausedOnly(t *testing.T) {
+	store := NewMemoryLeaseStore()
+	now := time.Date(2026, 9, 4, 0, 0, 0, 0, time.UTC)
+	accountKey := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	deviceA := "1111111111111111111111111111111111111111111111111111111111111111"
+	deviceB := "2222222222222222222222222222222222222222222222222222222222222222"
+	sess1 := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	sess2 := "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+	sess3 := "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+	sess4 := "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+
+	// 1. 未 Confirm 的在途 reservation 不会被并发新会话误杀；Confirm 后才可被同设备新 PlaySessionId 顶替。
+	if _, err := store.Reserve(context.Background(), ReserveRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess1,
+		DeviceFingerprint: deviceA, MaxConcurrentStreams: 1,
+	}, now); err != nil {
+		t.Fatalf("Reserve(sess1) error = %v", err)
+	}
+	if _, err := store.Reserve(context.Background(), ReserveRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess2,
+		DeviceFingerprint: deviceA, MaxConcurrentStreams: 1,
+	}, now.Add(time.Second)); !errors.Is(err, ErrAccountConcurrencyExceeded) {
+		t.Fatalf("Reserve(sess2 while sess1 unconfirmed) error = %v, want ErrAccountConcurrencyExceeded", err)
+	}
+	if _, err := store.Confirm(context.Background(), ConfirmRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess1,
+		DeviceFingerprint: deviceA, RenewReservation: true,
+	}, now.Add(time.Second)); err != nil {
+		t.Fatalf("Confirm(sess1) error = %v", err)
+	}
+	res2, err := store.Reserve(context.Background(), ReserveRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess2,
+		DeviceFingerprint: deviceA, MaxConcurrentStreams: 1,
+	}, now.Add(2*time.Second))
+	if err != nil || !res2.Created || res2.Account.OccupiedStreams != 1 || res2.Account.ReservedStreams != 1 {
+		t.Fatalf("Reserve(sess2 replace reservation) = %+v, %v", res2, err)
+	}
+	if _, found, err := store.Session(context.Background(), sess1, now.Add(2*time.Second)); err != nil || found {
+		t.Fatalf("reclaimed sess1 should be removed, found=%t err=%v", found, err)
+	}
+
+	// 2. 同设备已 Confirm 的 paused 态被新 PlaySessionId 顶替，且旧会话晚到的 Stop 不误删新会话。
+	if _, err := store.Confirm(context.Background(), ConfirmRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess2,
+		DeviceFingerprint: deviceA, RenewReservation: true,
+	}, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("Confirm(sess2) error = %v", err)
+	}
+	if _, err := store.Advance(context.Background(), sess2, LeaseStatePaused, now.Add(3*time.Second)); err != nil {
+		t.Fatalf("Advance(sess2 paused) error = %v", err)
+	}
+	res3, err := store.Reserve(context.Background(), ReserveRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess3,
+		DeviceFingerprint: deviceA, MaxConcurrentStreams: 1,
+	}, now.Add(4*time.Second))
+	if err != nil || !res3.Created || res3.Account.OccupiedStreams != 1 || res3.Account.ActiveStreams != 0 || res3.Account.ReservedStreams != 1 {
+		t.Fatalf("Reserve(sess3 replace paused) = %+v, %v", res3, err)
+	}
+	if _, err := store.Confirm(context.Background(), ConfirmRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess3,
+		DeviceFingerprint: deviceA, RenewReservation: true,
+	}, now.Add(4*time.Second)); err != nil {
+		t.Fatalf("Confirm(sess3) error = %v", err)
+	}
+	if stopped, err := store.Stop(context.Background(), sess2, now.Add(4*time.Second)); err != nil || stopped.Found {
+		t.Fatalf("late Stop(sess2) should be no-op, got %+v, %v", stopped, err)
+	}
+	if _, found, err := store.Session(context.Background(), sess3, now.Add(4*time.Second)); err != nil || !found {
+		t.Fatalf("sess3 should survive late Stop(sess2), found=%t err=%v", found, err)
+	}
+
+	// 3. 不同设备不能顶替 reservation/paused。
+	if _, err := store.Reserve(context.Background(), ReserveRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess4,
+		DeviceFingerprint: deviceB, MaxConcurrentStreams: 1,
+	}, now.Add(5*time.Second)); !errors.Is(err, ErrAccountConcurrencyExceeded) {
+		t.Fatalf("Reserve(other device) error = %v, want ErrAccountConcurrencyExceeded", err)
+	}
+
+	// 4. 同设备 active 态不能被顶替。
+	if _, err := store.Advance(context.Background(), sess3, LeaseStateActive, now.Add(6*time.Second)); err != nil {
+		t.Fatalf("Advance(sess3 active) error = %v", err)
+	}
+	if _, err := store.Reserve(context.Background(), ReserveRequest{
+		PlaybackAccountKey: accountKey, UserID: "user-1", SessionFingerprint: sess4,
+		DeviceFingerprint: deviceA, MaxConcurrentStreams: 1,
+	}, now.Add(7*time.Second)); !errors.Is(err, ErrAccountConcurrencyExceeded) {
+		t.Fatalf("Reserve(replace active) error = %v, want ErrAccountConcurrencyExceeded", err)
+	}
+	if s, found, err := store.Session(context.Background(), sess3, now.Add(7*time.Second)); err != nil || !found || s.State != LeaseStateActive {
+		t.Fatalf("active sess3 must stay intact, got %+v found=%t err=%v", s, found, err)
+	}
+}

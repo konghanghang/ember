@@ -144,6 +144,7 @@ func TestDownloadCacheNeverBypassesAdmission(t *testing.T) {
 			case "source":
 				accounts.sourceErr = p115account.ErrAccountUnavailable
 			case "limit":
+				request.DeviceID = "device-2"
 				accounts.route.EffectiveMaxConcurrentStreams = 1
 				want = ErrAccountConcurrencyExceeded
 			case "redis":
@@ -349,7 +350,9 @@ func TestUnlimitedDownloadConcurrencyStillUsesAccountLeaseQuota(t *testing.T) {
 	if _, err := service.ResolveMediaPath(context.Background(), routedMediaPathRequest("GET", "first")); err != nil {
 		t.Fatal(err)
 	}
-	_, err := service.ResolveMediaPath(context.Background(), routedMediaPathRequest("GET", "second"))
+	second := routedMediaPathRequest("GET", "second")
+	second.DeviceID = "device-2"
+	_, err := service.ResolveMediaPath(context.Background(), second)
 	if !errors.Is(err, ErrAccountConcurrencyExceeded) {
 		t.Fatalf("second stream error=%v, want account quota", err)
 	}
