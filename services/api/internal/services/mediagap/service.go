@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,7 +24,6 @@ import (
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/permission"
-	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	"gorm.io/gorm"
 )
 
@@ -622,8 +624,40 @@ func (s *Service) DispatchGap(ctx context.Context, id string, req DispatchReques
 	return toDTO(gap), nil
 }
 
+var webhookRangeHint = regexp.MustCompile(`(?i)S[0-9]+E[0-9]+-E[0-9]+`)
+
+// 文件名只触发核对，跨集范围必须由同一实体条目的结构化字段确认。
+func (s *Service) webhookEpisodeEnd(ctx context.Context, p WebhookIngestPayload) int {
+	// Episode 的 ProviderIds.Tmdb 可能是分集 ID，不能单独证明多集的剧集归属。
+	if strings.TrimSpace(p.SeriesID) == "" {
+		return p.Episode
+	}
+	end := p.EpisodeEnd
+	if end == 0 && p.EmbyItemID != "" && webhookRangeHint.MatchString(filepath.Base(p.ItemPath)) {
+		items, err := readItems[embyEpisodeItem](ctx, s.embyService, map[string]string{
+			"Ids": p.EmbyItemID, "IncludeItemTypes": "Episode",
+			"Fields": "SeriesId,ParentIndexNumber,IndexNumber,IndexNumberEnd,LocationType,Path,MediaSources,IsMissing",
+		})
+		if err != nil || len(items) != 1 {
+			logging.InfoCtx(ctx, "[MediaGap] Webhook 跨集详情不可用，仅核销起集 itemId=%s count=%d", p.EmbyItemID, len(items))
+			return p.Episode
+		}
+		item := items[0]
+		if item.ID != p.EmbyItemID || item.SeriesID != p.SeriesID || item.ParentIndexNumber != p.Season ||
+			item.IndexNumber != p.Episode || item.Path != p.ItemPath || !hasPhysicalEpisodeMedia(item) {
+			logging.InfoCtx(ctx, "[MediaGap] Webhook 跨集详情不匹配，仅核销起集 itemId=%s", p.EmbyItemID)
+			return p.Episode
+		}
+		end = item.IndexNumberEnd
+	}
+	if end > math.MaxInt32 || end <= p.Episode {
+		return p.Episode
+	}
+	return end
+}
+
 // MarkIngestedByWebhook 核销匹配工单，写入时仍保留管理员的忽略决定。
-func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptionpkg.SubscriptionIngestWebhookPayload) (int64, error) {
+func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload WebhookIngestPayload) (int64, error) {
 	if strings.ToLower(strings.TrimSpace(payload.ItemType)) != "episode" {
 		return 0, nil
 	}
@@ -637,8 +671,9 @@ func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptio
 	matchBy := ""
 	trimmedTMDBID := strings.TrimSpace(payload.TmdbID)
 	trimmedSeriesID := strings.TrimSpace(payload.SeriesID)
+	end := s.webhookEpisodeEnd(ctx, payload)
 
-	if trimmedTMDBID != "" {
+	if end == payload.Episode && trimmedTMDBID != "" {
 		if err := db.DB.WithContext(ctx).
 			Where("\"tmdb_id\" = ? AND season = ? AND episode = ?", trimmedTMDBID, payload.Season, payload.Episode).
 			Find(&matches).Error; err != nil {
@@ -651,7 +686,7 @@ func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptio
 
 	if len(matches) == 0 && trimmedSeriesID != "" {
 		if err := db.DB.WithContext(ctx).
-			Where("\"emby_series_id\" = ? AND season = ? AND episode = ?", trimmedSeriesID, payload.Season, payload.Episode).
+			Where("\"emby_series_id\" = ? AND season = ? AND episode BETWEEN ? AND ?", trimmedSeriesID, payload.Season, payload.Episode, end).
 			Find(&matches).Error; err != nil {
 			return 0, fmt.Errorf("按 seriesId 查询缺集工单失败: %w", err)
 		}
@@ -691,8 +726,8 @@ func (s *Service) MarkIngestedByWebhook(ctx context.Context, payload subscriptio
 		updatedCount += result.RowsAffected
 	}
 
-	logging.InfoCtx(ctx, "[MediaGap] Webhook 核销完成 matchBy=%s tmdbId=%s seriesId=%s season=%d episode=%d updated=%d itemName=%q",
-		matchBy, trimmedTMDBID, trimmedSeriesID, payload.Season, payload.Episode, updatedCount, strings.TrimSpace(payload.ItemName))
+	logging.InfoCtx(ctx, "[MediaGap] Webhook 核销完成 matchBy=%s tmdbId=%s seriesId=%s season=%d episode=%d episodeEnd=%d updated=%d itemName=%q",
+		matchBy, trimmedTMDBID, trimmedSeriesID, payload.Season, payload.Episode, end, updatedCount, strings.TrimSpace(payload.ItemName))
 	return updatedCount, nil
 }
 

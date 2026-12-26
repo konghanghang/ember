@@ -2,6 +2,7 @@ package mediagap
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +16,51 @@ type inventoryClient func(map[string]string) string
 func (inventoryClient) IsConfigured() bool { return true }
 func (c inventoryClient) GetWithAPIKey(_ string, q map[string]string) ([]byte, error) {
 	return []byte(c(q)), nil
+}
+
+func TestWebhookRangeRequiresMatchingPhysicalItem(t *testing.T) {
+	const page = `{"TotalRecordCount":1,"Items":[{"Id":"episode","SeriesId":"series","ParentIndexNumber":8,"IndexNumber":11,"IndexNumberEnd":12,"Path":"/show/S08E11-E12.strm"}]}`
+	p := WebhookIngestPayload{SeriesID: "series", Season: 8, Episode: 11, EmbyItemID: "episode", ItemPath: "/show/S08E11-E12.strm"}
+	for _, tc := range []struct {
+		name, body string
+		want       int
+	}{
+		{"verified", page, 12},
+		{"incomplete", `{"Items":[]}`, 11},
+		{"other series", strings.Replace(page, "series", "other", 1), 11},
+		{"moved", strings.Replace(page, "/show", "/other", 1), 11},
+		{"virtual", strings.Replace(page, `"Id":`, `"LocationType":"Virtual","Id":`, 1), 11},
+		{"no end", strings.Replace(page, `"IndexNumberEnd":12,`, "", 1), 11},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := Service{embyService: inventoryClient(func(q map[string]string) string {
+				if q["Ids"] != "episode" || q["IncludeItemTypes"] != "Episode" || !strings.Contains(q["Fields"], "IndexNumberEnd") {
+					t.Fatalf("query=%v", q)
+				}
+				return tc.body
+			})}
+			if got := svc.webhookEpisodeEnd(context.Background(), p); got != tc.want {
+				t.Fatalf("got %d want %d", got, tc.want)
+			}
+		})
+	}
+	// 单集及已明确给出末集的事件均无需外部查询。
+	for end, want := range map[int]int{10: 11, 11: 11, 12: 12} {
+		p.EpisodeEnd = end
+		if got := (&Service{}).webhookEpisodeEnd(context.Background(), p); got != want {
+			t.Fatalf("end=%d got %d", end, got)
+		}
+	}
+	p.EpisodeEnd = 0
+	p.ItemPath = "/show/S08E11.strm"
+	if got := (&Service{}).webhookEpisodeEnd(context.Background(), p); got != 11 {
+		t.Fatalf("got %d", got)
+	}
+	p.SeriesID = ""
+	p.EpisodeEnd = 12
+	if got := (&Service{}).webhookEpisodeEnd(context.Background(), p); got != 11 {
+		t.Fatalf("unconfirmed series expanded to %d", got)
+	}
 }
 
 func TestReconcileEndedWhenContinuingEmpty(t *testing.T) {

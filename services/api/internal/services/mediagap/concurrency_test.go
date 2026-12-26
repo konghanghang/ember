@@ -6,7 +6,6 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 	moviepilotint "github.com/konghang/ember/backend/internal/integrations/moviepilot"
 	"github.com/konghang/ember/backend/internal/models"
-	subscriptionpkg "github.com/konghang/ember/backend/internal/services/subscription"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"sync"
@@ -85,7 +84,7 @@ func TestExternalResultCannotOverwriteTerminalStatus(t *testing.T) {
 					}
 				} else {
 					mock.ExpectExec(`UPDATE "media_gaps" SET .* WHERE id = \$[0-9]+ AND status <> \$[0-9]+`).WillReturnResult(sqlmock.NewResult(0, 1))
-					count, err := svc.MarkIngestedByWebhook(context.Background(), subscriptionpkg.SubscriptionIngestWebhookPayload{ItemType: "Episode", TmdbID: "123", Season: 1, Episode: 2})
+					count, err := svc.MarkIngestedByWebhook(context.Background(), WebhookIngestPayload{ItemType: "Episode", TmdbID: "123", Season: 1, Episode: 2})
 					if err != nil || count != 1 {
 						t.Fatalf("webhook count=%d err=%v", count, err)
 					}
@@ -105,9 +104,33 @@ func TestWebhookConditionalWriteCountsActualRows(t *testing.T) {
 	mock := newGapSQLMock(t)
 	mock.ExpectQuery(`SELECT .* FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"id", "status", "season", "episode"}).AddRow("gap", models.MediaGapStatusMissing, 1, 2))
 	mock.ExpectExec(`UPDATE "media_gaps" SET .*"ingested_at"=COALESCE\(ingested_at, \$[0-9]+\).* WHERE id = \$[0-9]+ AND status <> \$[0-9]+`).WillReturnResult(sqlmock.NewResult(0, 0))
-	count, err := (&Service{}).MarkIngestedByWebhook(context.Background(), subscriptionpkg.SubscriptionIngestWebhookPayload{ItemType: "Episode", TmdbID: "123", Season: 1, Episode: 2})
+	count, err := (&Service{}).MarkIngestedByWebhook(context.Background(), WebhookIngestPayload{ItemType: "Episode", TmdbID: "123", Season: 1, Episode: 2})
 	if err != nil || count != 0 {
 		t.Fatalf("count=%d err=%v", count, err)
+	}
+}
+
+func TestWebhookEpisodeRange(t *testing.T) {
+	mock := newGapSQLMock(t)
+	for _, start := range []int{11, 15, 17} {
+		firstStatus, want := models.MediaGapStatusMissing, int64(2)
+		if start == 15 {
+			firstStatus, want = models.MediaGapStatusIgnored, 1
+		}
+		rows := sqlmock.NewRows([]string{"id", "status", "season", "episode"}).
+			AddRow("first", firstStatus, 8, start).
+			AddRow("last", models.MediaGapStatusMissing, 8, start+1)
+		mock.ExpectQuery(`"emby_series_id" = \$1 AND season = \$2 AND episode BETWEEN \$3 AND \$4`).
+			WithArgs("series", 8, start, start+1).WillReturnRows(rows)
+		for range want {
+			mock.ExpectExec(`UPDATE "media_gaps" SET .* WHERE id = .* AND status <>`).WillReturnResult(sqlmock.NewResult(0, 1))
+		}
+		n, err := (&Service{}).MarkIngestedByWebhook(context.Background(), WebhookIngestPayload{
+			ItemType: "Episode", TmdbID: "999", SeriesID: "series", Season: 8, Episode: start, EpisodeEnd: start + 1,
+		})
+		if err != nil || n != want {
+			t.Fatalf("start=%d updated=%d err=%v", start, n, err)
+		}
 	}
 }
 

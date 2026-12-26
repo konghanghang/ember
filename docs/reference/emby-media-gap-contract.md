@@ -16,6 +16,14 @@
 
 `Fields` 为逗号分隔字符串。该操作的说明明确列出 `Path` 和 `ProviderIds`。DTO 定义了其他可用字段，但这不保证每项均会返回，也不保证把字段名加到 `Fields` 就会返回。
 
+## 入库通知的分集范围
+
+Ember 接收已鉴权的 `library.new` 和 `item.added`。实体 Episode 的 `Item.IndexNumberEnd`（兼容小驼峰）可提供同季末集。SDK 的可空 int32 来自 BaseItemDto，通知是否总会包含末集未证实。已观察到通知的 `Path` 文件名包含 `S08E11-E12` 形式的范围。
+
+缺少末集且文件名提示跨集时，按通知的条目 ID 调用上述 `GET /emby/Items`，设置 `Ids=<单个条目 ID>`、`Recursive=true`、`IncludeItemTypes=Episode`，读取库存所用的季集、归属和实体媒体字段。4.9.3.0 实例已核实三个跨集样本均返回 HTTP 200、总数 1 和对应的起止集号。仅当完整结果中唯一实体条目的 ID、剧集 ID、季号、起集及路径都一致时采用其末集。文件名不作为核销依据。详情不可用或不一致时仅处理通知已确认的起集，剩余工单交给扫描复核。
+
+范围核销要求 `SeriesId`，按同一剧集、同一季和闭区间查询已有工单。Episode 的 `ProviderIds.Tmdb` 可能指向分集，不能将其作为跨集的剧集 ID。缺少 `SeriesId`、末集不大于起集或超出 int32 上限时沿用单集匹配。
+
 ## 分页与失败
 
 - HTTP 200 返回 `QueryResult_BaseItemDto`，其中 `Items` 为条目数组，`TotalRecordCount` 为 int32。查询 `StartIndex` 为起始记录下标，`Limit` 仅表示返回数上限。按实际返回的原始条数推进，不能按过滤后的有效集数推进。

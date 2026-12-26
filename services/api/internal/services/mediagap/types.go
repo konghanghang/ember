@@ -130,6 +130,9 @@ type ScanResult struct {
 }
 
 type WebhookIngestPayload struct {
+	ItemType   string
+	ItemPath   string
+	EpisodeEnd int
 	TmdbID     string
 	SeriesID   string
 	Season     int

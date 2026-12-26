@@ -79,6 +79,21 @@ func TestTVCalendarWebhookExtractStringAndMap(t *testing.T) {
 	}
 }
 
+func TestWebhookEpisodeEnd(t *testing.T) {
+	for input, want := range map[string]int{
+		`{"IndexNumberEnd":12}`: 12, `{"indexNumberEnd":"16"}`: 16,
+		`{"IndexNumberEnd":null}`: 0, `{"IndexNumberEnd":17.5}`: 0, `{"IndexNumber":11}`: 0,
+	} {
+		var item map[string]interface{}
+		if err := json.Unmarshal([]byte(input), &item); err != nil {
+			t.Fatal(err)
+		}
+		if got := webhookEpisodeEnd(item); got != want {
+			t.Fatalf("%s: got %d, want %d", input, got, want)
+		}
+	}
+}
+
 func TestTVCalendarWebhookExtractInt(t *testing.T) {
 	tests := []struct {
 		name string

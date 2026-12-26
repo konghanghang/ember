@@ -370,7 +370,9 @@ func (h *TVCalendarHandler) HandleEmbyWebhook(c *gin.Context) {
 		return
 	}
 
-	mediaGapCount, err := h.mediaGapService.MarkIngestedByWebhook(c.Request.Context(), subscriptionpkg.SubscriptionIngestWebhookPayload{
+	mediaGapCount, err := h.mediaGapService.MarkIngestedByWebhook(c.Request.Context(), mediagappkg.WebhookIngestPayload{
+		ItemPath:   itemPath,
+		EpisodeEnd: webhookEpisodeEnd(item),
 		ItemType:   itemType,
 		TmdbID:     tmdbID,
 		SeriesID:   seriesID,
@@ -436,6 +438,21 @@ func extractMap(data map[string]interface{}, keys ...string) map[string]interfac
 		}
 	}
 	return nil
+}
+
+// 末集不能截断小数，否则异常通知会多核销工单。
+func webhookEpisodeEnd(item map[string]interface{}) int {
+	for _, key := range []string{"IndexNumberEnd", "indexNumberEnd"} {
+		if item[key] == nil {
+			continue
+		}
+		end := extractInt(item, key)
+		if n, ok := item[key].(float64); ok && n != float64(end) {
+			return 0
+		}
+		return end
+	}
+	return 0
 }
 
 func extractInt(data map[string]interface{}, keys ...string) int {
