@@ -352,6 +352,12 @@ async def handle_admin_user_callback(update: Update, context: ContextTypes.DEFAU
     await query.answer("不支持的操作", show_alert=True)
 
 
+def has_access_prompt(actor: int) -> bool:
+    """只检查当前操作者是否等待访问操作原因，不消费其输入。"""
+    _prune_caches(time.monotonic())
+    return any(owner == actor for owner, _ in _access_prompts)
+
+
 async def try_handle_emby_access_reason(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     """只消费对指定提示的私聊回复，避免与求片拒绝、重提的原因串用。"""
     message = update.message

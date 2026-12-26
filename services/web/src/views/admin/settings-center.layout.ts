@@ -5,6 +5,7 @@ export type SettingsViewGroupKey =
   | 'auth-security'
   | 'media-core'
   | 'gateway-p115'
+  | 'submissions'
   | 'telegram-bot'
   | 'reminders'
   | 'payment'
@@ -111,6 +112,22 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
           'P115_COMPAT_ACCOUNT_HOURLY_LIMIT',
           'P115_COMPAT_ACCOUNT_DAILY_LIMIT',
           'P115_PROXY_URL'
+        ]
+      }
+    ]
+  },
+  {
+    key: 'submissions',
+    label: '资源投稿',
+    subSections: [
+      {
+        id: 'submission-rules',
+        title: '投稿与转存',
+        keys: [
+          'RESOURCE_SUBMISSION_ENABLED',
+          'RESOURCE_SUBMISSION_DAILY_LIMIT',
+          'RESOURCE_SUBMISSION_DEFAULT_POINTS',
+          'RESOURCE_SUBMISSION_RECEIVE_DIR'
         ]
       }
     ]
@@ -285,7 +302,7 @@ export const LOGIN_PROTECTION_AFFECTING_KEYS = new Set([
 ])
 
 /**
- * 将后端返回的配置列表映射为 10 个轻量展示分组及组内子区块；
+ * 将后端返回的配置列表映射为展示分组及组内子区块；
  * 群管维护的配置先行排除，其余未显式列入子区块的新配置按后端 group 兜底归入对应视图组，保证不丢项。
  */
 export function buildViewGroups(allItems: AdminConfigItem[]): SettingsViewGroup[] {

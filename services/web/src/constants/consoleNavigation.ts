@@ -1,6 +1,8 @@
 import type { Component } from 'vue'
 import {
   Calendar,
+  Files,
+  Upload,
   Clock,
   CollectionTag,
   CreditCard,
@@ -91,6 +93,7 @@ export const consoleNavSections: ConsoleNavSection[] = [
       },
       {
         items: [
+          { title: '资源投稿', path: '/console/resource-submissions', icon: Upload, exactRole: 'user' },
           { title: '续费中心', path: '/console/renewal', icon: ShoppingCart, exactRole: 'user' },
         ],
       },
@@ -112,6 +115,7 @@ export const consoleNavSections: ConsoleNavSection[] = [
       {
         title: '媒体',
         items: [
+          { title: '投稿管理', permission: 'submission.review', path: '/console/submission-review', icon: Files },
           { title: '媒体质量', permission: 'mediaQuality.read', path: '/console/media-quality', icon: Film },
           { title: '缺集管理', permission: 'mediaGap.read', path: '/console/media-gaps', icon: Warning },
         ],

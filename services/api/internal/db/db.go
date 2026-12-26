@@ -117,6 +117,8 @@ func VerifySchema() error {
 		{"playback_ranking_batches", &models.PlaybackRankingBatch{}},
 		{"media_quality_caches", &models.MediaQualityCache{}},
 		{"p115_accounts", &models.P115Account{}},
+		{"resource_submissions", &models.ResourceSubmission{}},
+		{"resource_transfer_attempts", &models.ResourceTransferAttempt{}},
 		{"p115_seat_hosts", &models.P115SeatHost{}},
 		{"p115_seats", &models.P115Seat{}},
 		{"p115_seat_invites", &models.P115SeatInvite{}},
@@ -215,6 +217,17 @@ type schemaFingerprintIndex struct {
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
 	{"plan_groups", "p115_seat_host_enabled", "20261226_03_plan_group_p115_seat_host"},
+	{"resource_submissions", "share_ciphertext", "20261226_05_resource_submissions"},
+	{"resource_submissions", "share_id_hash", "20261226_05_resource_submissions"},
+	{"resource_submissions", "items", "20261226_05_resource_submissions"},
+	{"resource_submissions", "base_points", "20261226_05_resource_submissions"},
+	{"resource_submissions", "selected_ids", "20261226_05_resource_submissions"},
+	{"resource_submissions", "received_ids", "20261226_05_resource_submissions"},
+	{"resource_submissions", "failed_ids", "20261226_05_resource_submissions"},
+	{"resource_submissions", "attempt_id", "20261226_05_resource_submissions"},
+	{"resource_transfer_attempts", "item_ids", "20261226_05_resource_submissions"},
+	{"resource_transfer_attempts", "submission_id", "20261226_05_resource_submissions"},
+	{"resource_transfer_attempts", "evidence", "20261226_05_resource_submissions"},
 	{"p115_seat_hosts", "sharing_enabled", "20261226_02_p115_shared_seats"},
 	{"p115_seats", "passenger_user_id", "20261226_02_p115_shared_seats"},
 	{"p115_seat_invites", "used_at", "20261226_02_p115_shared_seats"},
@@ -290,6 +303,12 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"CREATE [UNIQUE] INDEX"
 // 的代表性索引追加到这里；尤其是带业务约束（partial unique / 复合唯一）的索引必须列入。
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
+	{"resource_submissions", "uq_submission_active_share", "20261226_05_resource_submissions"},
+	{"resource_submissions", "idx_submission_owner", "20261226_05_resource_submissions"},
+	{"resource_submissions", "idx_submission_queue", "20261226_05_resource_submissions"},
+	{"resource_submissions", "idx_submission_tmdb", "20261226_05_resource_submissions"},
+	{"resource_transfer_attempts", "idx_transfer_attempt_account", "20261226_05_resource_submissions"},
+	{"resource_transfer_attempts", "idx_transfer_attempt_submission", "20261226_05_resource_submissions"},
 	{"p115_seats", "uq_p115_seats_active_passenger", "20261226_02_p115_shared_seats"},
 	{"p115_seats", "idx_p115_seats_host_status", "20261226_02_p115_shared_seats"},
 	{"p115_seat_invites", "uq_p115_seat_invites_code_hash", "20261226_02_p115_shared_seats"},

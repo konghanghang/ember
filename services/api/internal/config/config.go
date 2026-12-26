@@ -1331,6 +1331,30 @@ func getConfigDefinitions() []ConfigDefinition {
 			Normalize:          normalizeTrimmedString,
 		},
 		{
+			Key: submissionEnabledKey, DisableEnvFallback: true,
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "开放资源投稿",
+			Description: "允许会员通过网页和 Telegram 私聊提交 115 分享",
+			Type:        ConfigValueBoolean, DefaultValue: "true", Editable: true, Validate: validateBoolean, Normalize: normalizeBoolean,
+		},
+		{
+			Key: submissionDailyLimitKey, DisableEnvFallback: true,
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "每日投稿上限",
+			Description: "每人每个业务日可提交的数量，网页与 Telegram 共用",
+			Type:        ConfigValueInteger, DefaultValue: "5", Editable: true, MinValue: intPtr(1), MaxValue: intPtr(50), Validate: validateIntRange(1, 50),
+		},
+		{
+			Key: submissionPointsKey, DisableEnvFallback: true,
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "投稿基础积分",
+			Description: "受理时确定每条投稿的基础分，修改只影响新投稿",
+			Type:        ConfigValueInteger, DefaultValue: "10", Editable: true, MinValue: intPtr(1), MaxValue: intPtr(10000), Validate: validateIntRange(1, 10000),
+		},
+		{
+			Key: submissionDirKey, DisableEnvFallback: true,
+			Group: ConfigGroupBusiness, GroupLabel: "基础业务", Label: "115 投稿接收目录",
+			Description: "填写源账号下已有的绝对目录，须与整理工具监听目录一致",
+			Type:        ConfigValueString, DefaultValue: "/最近接收", Editable: true, Validate: validateSubmissionDir,
+		},
+		{
 			Key:            "stripe_allowed_payment_methods",
 			Group:          ConfigGroupPayment,
 			GroupLabel:     "支付",

@@ -119,6 +119,53 @@ func TestConfigHandlerGetConfigsInternalError(t *testing.T) {
 	}
 }
 
+// 只有管理员本人能读取或修改投稿配置，共享凭证仍可使用原有设置。
+func TestConfigHandlerSubmissionRequiresPersonalSession(t *testing.T) {
+	legacy := "registration_mode"
+	keys := []string{"RESOURCE_SUBMISSION_ENABLED", "RESOURCE_SUBMISSION_DAILY_LIMIT", "RESOURCE_SUBMISSION_DEFAULT_POINTS", "RESOURCE_SUBMISSION_RECEIVE_DIR"}
+	for _, auth := range []string{"api_key", "jwt"} {
+		t.Run(auth, func(t *testing.T) {
+			var written string
+			h := &ConfigHandler{service: &stubConfigService{
+				listFn: func() ([]configpkg.ConfigItem, error) {
+					items := []configpkg.ConfigItem{{Key: legacy}}
+					for _, key := range keys {
+						items = append(items, configpkg.ConfigItem{Key: key})
+					}
+					return items, nil
+				},
+				updateFn: func(key string, _ configpkg.UpdateConfigRequest, _ string) (*configpkg.ConfigItem, error) {
+					written = key
+					return &configpkg.ConfigItem{Key: key}, nil
+				},
+			}}
+			ctx, resp := newTestConfigContext(http.MethodGet, "/api/v1/admin/configs", nil)
+			ctx.Set("authType", auth)
+			h.GetConfigs(ctx)
+			if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), legacy) {
+				t.Fatal("ordinary configuration unavailable")
+			}
+			for _, key := range append(keys, legacy) {
+				allowed := auth == "jwt" || key == legacy
+				if strings.Contains(resp.Body.String(), key) != allowed {
+					t.Fatalf("wrong visibility for %s", key)
+				}
+				written = ""
+				c, w := newTestConfigContext(http.MethodPatch, "/api/v1/admin/configs/"+key, []byte(`{"value":"fixture"}`))
+				c.Set("authType", auth)
+				c.Params = gin.Params{{Key: "key", Value: key}}
+				h.UpdateConfig(c)
+				if allowed && (w.Code != http.StatusOK || written != key) {
+					t.Fatalf("expected update for %s", key)
+				}
+				if !allowed && (w.Code != http.StatusForbidden || !c.IsAborted() || written != "") {
+					t.Fatalf("expected protected update to be rejected for %s", key)
+				}
+			}
+		})
+	}
+}
+
 func TestConfigHandlerUpdateConfig(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

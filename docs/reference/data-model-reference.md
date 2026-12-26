@@ -732,6 +732,14 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 - 用户删除前先软撤销，删除后依赖 `ON DELETE SET NULL` 保留审计行；恢复状态不会清除历史撤销，必须重新认证
 - 认证代理和独立 Gateway 进程已接入 Token 门控，但公开部署与 Infuse 实机仍未完成
 
+### 2.23 资源投稿与转存尝试
+
+[投稿迁移](../../infrastructure/database/20261226_05_resource_submissions.sql)新增两张表，无需回填。投稿人被物理删除时级联删除其投稿和关联尝试。
+
+- `resource_submissions` 保存会员、来源（`web` 或 `telegram`）、媒体信息、受理时的 `base_points` 及顶层 `items` 快照。`share_ciphertext` 加密保存分享凭据，`share_id_hash` 对所有非驳回记录唯一，跨渠道查重。`(media_type, tmdb_id)` 是普通索引。`base_points` 不代表已入账积分。
+- `resource_transfer_attempts` 按 `submission_id` 关联每次发起人、源账号、目录、选择范围、结果与核对依据。投稿以 `attempt_id` 指向当前尝试，`selected_ids`、`received_ids`、`failed_ids` 记录本次投稿的选择及处理范围。旧尝试不得覆盖当前结论。
+- `pending` 可转存或驳回。`transferring` 结束后进入 `awaiting_import`、`transfer_failed` 或 `needs_review`。待核对时不能直接重发。已接收条目不参加重试。第一阶段不写 `approved` 或积分流水。
+
 ## 分组权益改版（2026-10-04）
 
 - `plans.plan_group/validity_type/days`：商品唯一权益分组、显式 `duration/permanent` 和天数；限时必须正数，永久规范化为 0，由 `ck_plans_validity` 约束。商品 `benefits` 已删除。`payments.benefits` 保存订单不可变数组快照，新订单恰好一项，历史组合订单保留多项；老订单为空不根据现售套餐补造。

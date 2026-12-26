@@ -312,6 +312,69 @@ export interface PaginationQuery {
   pageSize?: number
 }
 
+export type SubmissionStatus = 'pending' | 'transferring' | 'transfer_failed' | 'needs_review' | 'awaiting_import' | 'rejected' | 'approved'
+
+export interface Submission {
+  id: string
+  userId: string
+  username?: string
+  title: string
+  mediaType: 'movie' | 'tv' | 'other'
+  tmdbId?: number
+  note?: string
+  source: 'web' | 'telegram'
+  status: SubmissionStatus
+  basePoints: number
+  reviewNote?: string
+  createdAt: string
+  updatedAt: string
+  duplicateTmdb?: boolean
+  canReview?: boolean
+  shareUrl?: string
+  password?: string
+  items?: { id: string; name: string; isDir: boolean; size: number }[]
+  attemptId?: string
+  selectedIds?: string[]
+  receivedIds?: string[]
+  failedIds?: string[]
+  transferError?: string
+}
+
+export type SubmissionActionResult = Pick<Submission, 'id' | 'status' | 'attemptId' | 'receivedIds' | 'failedIds' | 'transferError'>
+
+export interface SubmissionPage {
+  businessTimezone: string
+  data: Submission[]
+  total: number
+  page: number
+  pageSize: number
+  totalPages: number
+}
+
+export interface PersonalSubmissionPage extends SubmissionPage {
+  remaining: number
+  dailyLimit: number
+  basePoints: number
+  enabled: boolean
+}
+
+export interface SubmitResourceRequest {
+  shareText: string
+  title: string
+  mediaType: Submission['mediaType']
+  password?: string
+  tmdbId?: number
+  note?: string
+  basePoints: number
+}
+
+export interface ReconcileSubmissionRequest {
+  attemptId: string
+  receivedIds: string[]
+  failedIds: string[]
+  evidence: string
+}
+
 export interface OperationLog {
   id: number
   operatorId: string

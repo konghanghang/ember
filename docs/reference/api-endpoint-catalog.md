@@ -99,6 +99,8 @@
 | DELETE | `/api/v1/user/p115-seat` | 本人退出车队，必填查询参数 `seatId`，使用完整车位 ID |
 | GET | `/api/v1/user/emby/config` | Emby 服务器地址 |
 | GET | `/api/v1/user/media/stats` | 媒体库统计 |
+| GET | `/api/v1/user/resource-submissions` | 本人分页记录及 `remaining`、`dailyLimit`、`basePoints`、`enabled`，与 Bot 共用额度 |
+| POST | `/api/v1/user/resource-submissions` | 提交 `shareText`、`title`、`mediaType`（`movie`、`tv` 或 `other`）及确认的 `basePoints`，可附 `password`、正整数 `tmdbId` 和 `note`。分享重复拒绝，基础分变更须重新确认 |
 | GET | `/api/v1/user/subscriptions` | 我的订阅 |
 | POST | `/api/v1/user/subscriptions` | 创建订阅（命中套餐分组当日额度时会直接自动通过） |
 | POST | `/api/v1/user/subscriptions/:id/resubmit` | 基于自己的 `REJECTED` 订阅重新发起，必须提交本次 `note`；命中套餐分组当日额度时会直接自动通过 |
@@ -149,13 +151,18 @@
 | POST | `/api/v1/admin/redemption-codes/batch` | 批量创建兑换码（必须提交 `registrationPlanGroup`） |
 | PUT | `/api/v1/admin/redemption-codes/:id` | 更新兑换码（必须提交 `registrationPlanGroup`） |
 | DELETE | `/api/v1/admin/redemption-codes/:id` | 删除兑换码 |
-| GET | `/api/v1/admin/configs` | 获取设置中心全部配置（定义 + 当前值 + 来源） |
-| PATCH | `/api/v1/admin/configs/:key` | 更新单项配置 |
+| GET | `/api/v1/admin/configs` | 按凭证返回配置定义、值和来源。共享 Key 不含投稿配置 |
+| PATCH | `/api/v1/admin/configs/:key` | 更新单项配置。投稿设置只接受超级管理员本人 JWT |
 | POST | `/api/v1/admin/configs/:group/test` | 测试指定配置组 |
 | GET | `/api/v1/admin/external-api-key` | 查询全局 Admin API Key 是否已启用（只返回 `configured`） |
 | POST | `/api/v1/admin/external-api-key` | 生成或轮换全局 Admin API Key；响应只在本次返回 `apiKey` 明文 |
 | DELETE | `/api/v1/admin/external-api-key` | 禁用全局 Admin API Key，清空 `external_api_key_hash` |
 | GET | `/api/v1/admin/redemptions` | 全部兑换历史（支持 `username` / `userId` / `code` 过滤） |
+| GET | `/api/v1/admin/resource-submissions` | 本人 JWT 与 `submission.review`。按 `status` 和 `keyword`（标题或用户名）分页，`canReview` 标记可审核范围 |
+| GET | `/api/v1/admin/resource-submissions/:id` | 仅有权审核的详情返回 `shareUrl`、`password`、`items` 和尝试范围。运营不能读取本人审核详情 |
+| POST | `/api/v1/admin/resource-submissions/:id/transfer` | `itemIds` 为首次选中的顶层条目 ID 或重试时的全部 `failedIds`。只允许服务端配置的接收目标 |
+| POST | `/api/v1/admin/resource-submissions/:id/reconcile` | 按当前 `attemptId` 提交互斥且完整覆盖本次尝试的 `receivedIds`、`failedIds` 和核对依据 `evidence`，只记录结果 |
+| POST | `/api/v1/admin/resource-submissions/:id/reject` | `reviewNote` 必填。允许驳回待审核、明确失败及待确认入库的记录，不删除已接收文件 |
 | GET | `/api/v1/admin/p115-seats` | 本人 JWT，允许 `p115Seat.read`。`keyword` 搜索车主或乘客，返回 `data/total/page/pageSize`，含空车队和暂停中的车队 |
 | POST | `/api/v1/admin/p115-seats/:id/end` | 按车位 ID 强制下车，允许 `p115Seat.end`。运营必填 `reason`，禁止自涉及受保护目标 |
 | POST | `/api/v1/admin/p115-seats/hosts/:id/close` | 仅超级管理员本人 JWT，按车主用户 ID 解散车队，请求体必须携带列表返回的 `sharingVersion` |
@@ -256,6 +263,13 @@
 - `POST /api/v1/admin/tv-calendar/refresh` 仍保留，内部复用同步逻辑，作为兼容入口
 - Emby 入库 webhook 在保留 TV Calendar 点亮逻辑的同时，额外回写 `subscriptions`：电影按 `tmdbId` 命中 `APPROVED` 电影订阅；剧集优先按 webhook 自带 `tmdbId + season` 命中指定季订阅，若 webhook 未携带剧集主 TMDB ID，则回退用 `seriesId` 向 Emby 查询主剧 `ProviderIds`，优先走 `Items?Ids=`，未命中时再尝试 `/Items/{id}`，同时允许 `season=0` 的整剧订阅在任意季首个真实剧集入库时转为 `INGESTED`
 
+### 资源投稿
+
+- 管理端五个接口均排除共享 API Key，按[审核权限](./role-permissions-and-audit.md)校验操作者与投稿归属。列表返回 `data/total/page/pageSize/totalPages/businessTimezone`，不含分享链接、提取码、文件清单或网盘凭证。
+- 转存和驳回请求还须携带当前详情的 `expectedStatus` 和 `expectedAttemptId`，待审核且无尝试时后者传空字符串。核对使用 `attemptId`。状态或尝试不匹配返回 409，应重新加载并确认。三个动作仅返回 `id`、`status` 及适用的 `attemptId`、`receivedIds`、`failedIds`、`transferError`，不附带分享凭据。
+- 同一类型与 TMDB ID 的其他未驳回投稿或已入库求片只产生 `duplicateTmdb` 提示，不触发 Emby 查询。管理写入后按返回的 `status` 判断进度，不能只看 HTTP 200。`needs_review` 禁止直接重试，核对时只提交本次尝试的条目。详见[状态与恢复](./data-model-reference.md#223-资源投稿与转存尝试)。
+- 请求体上限 64 KiB，未知字段拒绝。`400` 参数或分享验证失败，`403` 绑定变化、无权或未开放，`409` 重复投稿、基础分或尝试状态变化，`429` 额度耗尽或限流，`503` 接收账号或配置不可用。提交超时先查询记录，禁止盲目重放。
+
 ### 缺集分类与复核
 
 - 明细和聚合列表省略 `category` 时不限制分类。指定分类时只查未收口工单。`ACTIONABLE` 为 Web 默认待补范围，包含 `MIDDLE`（中间）、`TAIL`（末尾）和 `UNKNOWN`（未分类）。也可分别筛选这三类或选择 `COMPILATION`（疑似合集）、`NUMBERING`（疑似编号异常）、`REVIEW`（待复核）。`sort=priority` 将中间缺集排在前面，聚合列表按剧排序。
@@ -270,13 +284,15 @@
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
+| GET | `/api/v1/internal/telegram/resource-submissions` | `telegramId` 按当前绑定查会员投稿、额度及 `userId`，支持 `page`、`pageSize` |
+| POST | `/api/v1/internal/telegram/resource-submissions` | 携带实际发送者 `telegramId` 与草稿绑定的 `userId`，按同一投稿服务确认分享与基础分。标题可由分享补齐，类型默认 `other` |
 | GET | `/api/v1/internal/admin/permissions` | 按 `adminTelegramId` 查询当前授权，可传 `targetTelegramId` 预检群管目标，见 [Bot 管理合同](./bot-architecture-reference.md) |
 | GET | `/api/v1/internal/admin/approval-recipients` | 合并独立审批名单与有效运营绑定，去重后返回 `data` |
 | POST | `/api/v1/internal/admin/action-denied` | 上报 Bot 本地拒绝的管理操作 |
 | POST | `/api/v1/internal/admin/group-action-failure` | 上报群管外部调用失败，不触发重试 |
 | PUT | `/api/v1/internal/subscriptions/:id/approve` | 审批通过，查询参数 `adminTelegramId` 指定实际操作者 |
 | PUT | `/api/v1/internal/subscriptions/:id/reject` | 审批拒绝，查询参数 `adminTelegramId` 指定实际操作者，请求体必须携带 `reason` |
-| GET | `/api/v1/internal/settings/:key` | 读取内部配置（仅允许访问统一配置层中已注册的非敏感 key；未知 key 返回 404） |
+| GET | `/api/v1/internal/settings/:key` | 仅允许读取已注册、允许内部访问的非敏感配置。四项投稿配置返回 403，未知 key 返回 404 |
 | GET | `/api/v1/internal/media/stats` | 读取内部媒体统计（Bot 复用；`data` 字段使用 `movieCount/seriesCount/episodeCount`） |
 | GET | `/api/v1/internal/tmdb/search?query=&type=` | Bot 使用的 TMDB 搜索代理（InternalAuth，服务端缓存；响应 `{data,total}`） |
 | GET | `/api/v1/internal/tmdb/tv/:id/seasons` | Bot 使用的 TMDB 剧集季列表代理（InternalAuth，服务端缓存） |

@@ -111,7 +111,29 @@ async def main() -> None:
     application.add_error_handler(telegram_handler.handle_application_error)
     assert telegram_handler.handle_application_error in application.error_handlers
 
-    print("CONTRACT_RESULT=" + json.dumps({"ptb": telegram.__version__, "checked": 8}))
+    # 7. 用真实分发顺序核对私聊文本和媒体说明不会误作待办原因。
+    from app import server
+    from app.handlers import resource_submission
+    user = {"id": 201, "is_bot": False, "first_name": "fixture"}
+    with patch.object(server.api_client, "approval_recipients", AsyncMock(return_value=(201,))), \
+         patch.object(server.api_client, "peek_pending_reject", AsyncMock(return_value={"id": "pending"})), \
+         patch.object(server.api_client, "complete_pending_reject", AsyncMock()) as complete, \
+         patch.object(server.api_client, "get_resource_submissions", AsyncMock()) as submissions, \
+         patch.object(telegram.Message, "reply_text", AsyncMock()) as reply:
+        for field in ("text", "caption"):
+            update = telegram.Update.de_json({"update_id": 1, "message": {
+                "message_id": 7, "date": 1, "chat": {"id": 201, "type": "private"},
+                "from": user, field: "https://115.com/s/sample",
+            }}, server.tg_app.bot)
+            handler = next(h for h in server.tg_app.handlers[0] if h.check_update(update))
+            await handler.callback(update, None)
+        assert reply.await_count == 2 and "先完成" in reply.await_args.args[0]
+        complete.assert_not_awaited()
+        submissions.assert_not_awaited()
+    assert any(h.callback is resource_submission.handle_submission_callback
+               for h in server.tg_app.handlers[0])
+
+    print("CONTRACT_RESULT=" + json.dumps({"ptb": telegram.__version__, "checked": 9}))
 
 
 asyncio.run(main())
@@ -151,7 +173,7 @@ class RealTelegramSignatureContractTest(unittest.TestCase):
         )
         self.assertIsNotNone(line, completed.stdout[-2000:])
         result = json.loads(line.removeprefix("CONTRACT_RESULT="))
-        self.assertEqual(result["checked"], 8)
+        self.assertEqual(result["checked"], 9)
 
 
 if __name__ == "__main__":

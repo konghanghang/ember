@@ -188,6 +188,7 @@ class _FilterValue:
 
 
 class _Filters:
+    CAPTION = _FilterValue()
     TEXT = _FilterValue()
     COMMAND = _FilterValue()
 
@@ -1422,6 +1423,8 @@ class TelegramHandlerTestCase(unittest.IsolatedAsyncioTestCase):
                 "menu:rank",
                 "menu:libraries",
                 "menu:buy",
+                "submit:new",
+                "submit:list:1",
                 "menu:count",
                 "menu:help",
             ],

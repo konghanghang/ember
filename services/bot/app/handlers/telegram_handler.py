@@ -46,6 +46,7 @@ from app.formatters.message_formatter import (
     make_tv_season_keyboard,
 )
 from app.handlers.admin_ops_handler import try_handle_emby_access_reason
+from app.handlers.resource_submission import try_handle_submission
 from app.handlers.search_cache import (
     SearchSession,
     delete_session,
@@ -1055,6 +1056,10 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
 async def handle_pending_reject_reason(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """保留待输入上下文直到过期，按服务端最终状态安全重试并回写审批消息。"""
+    if await try_handle_submission(update.message):
+        return
+    if update.message is None or update.message.text is None:
+        return
     if await try_handle_emby_access_reason(update, context):
         return
     if await try_handle_pending_resubmit(update, context):

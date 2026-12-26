@@ -276,6 +276,12 @@ docker compose logs ember-api ember-bot | grep -F 'traceId=<id>'
 
 优先复用已有样本。需要修改配置、操作账号、调用外部系统或触发下载、通知、重扫时，先核对相应授权。逐项记录验证版本、方法和脱敏结论，实例明细留在私有运维记录中。
 
+### 资源投稿与转存
+
+- [ ] **部署与权限**　核对[数据库迁移](../../infrastructure/database/20261226_05_resource_submissions.sql)和[接收目录](../reference/configuration-reference.md#28-资源投稿)。验证 Web 与 Bot 共用本人记录和额度、运营不能自审、共享 Key 不能修改投稿设置或调用管理接口。完整清单见[投稿计划](../plan/media-subscription/resource-submission-and-hidden-library-points.md#手工验证)。
+- [ ] **结果不明**　按 `submissionId` 和 `attemptId` 对照 `[Submission]` 日志及转存尝试。若 `transferring` 超过两分钟，检查 `CRON_ENABLED` 和每分钟恢复任务。管理端加载列表、详情或发起转存也会按需恢复，不依赖定时任务开启。不要按接收目录已空判断失败，整理工具可能已移走文件。
+- [ ] **核对与重试**　多项接收即使整体返回成功也需核对。取得接收回执或可匹配的整理记录后，逐项标明本次尝试中已接收及明确失败的文件，证据不完整时保留待核对。仅可按明确失败项的完整集合重试。`awaiting_import` 仍需独立确认实际入库，第一阶段不发分。
+
 ### 115 私家车位
 
 2026-12-26 预览版本 `51ee99c4` 的检查结果如下。后续按真实使用场景逐项补证，无样本的项目保持未勾选。私有运维记录按业务时区记录时间窗、版本、角色、预期、实际结果和脱敏证据，不保存邀请码、凭证或播放直链。

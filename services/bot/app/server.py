@@ -90,6 +90,7 @@ from app.handlers.self_service_handler import (
     handle_stats,
     handle_stats_callback,
 )
+from app.handlers.resource_submission import handle_submission_callback
 from app.handlers.telegram_handler import (
     handle_application_error,
     handle_bind,
@@ -232,6 +233,7 @@ tg_app.add_handler(CallbackQueryHandler(handle_callback, pattern=r"^(approve|rej
 tg_app.add_handler(CallbackQueryHandler(handle_search_callback, pattern=r"^sub:"))
 tg_app.add_handler(CallbackQueryHandler(handle_libraries_callback, pattern=r"^lib:"))
 tg_app.add_handler(CallbackQueryHandler(handle_menu_callback, pattern=r"^menu:"))
+tg_app.add_handler(CallbackQueryHandler(handle_submission_callback, pattern=r"^submit:"))
 tg_app.add_handler(CallbackQueryHandler(handle_mysubs_callback, pattern=r"^mysub:"))
 tg_app.add_handler(CallbackQueryHandler(handle_latest_callback, pattern=r"^latest:"))
 tg_app.add_handler(CallbackQueryHandler(handle_stats_callback, pattern=r"^stats:"))
@@ -245,6 +247,7 @@ tg_app.add_handler(CallbackQueryHandler(handle_group_ban_unban_callback, pattern
 tg_app.add_handler(ChatMemberHandler(handle_group_chat_member, ChatMemberHandler.CHAT_MEMBER))
 tg_app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
 tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_pending_reject_reason))
+tg_app.add_handler(MessageHandler(filters.CAPTION, handle_pending_reject_reason))
 tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_group_keyword_message), group=1)
 tg_app.add_handler(CommandHandler("ban", handle_ban_command))
 tg_app.add_handler(CommandHandler("unban", handle_unban_command))

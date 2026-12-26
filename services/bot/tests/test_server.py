@@ -245,6 +245,7 @@ class _FilterValue:
 
 
 class _Filters:
+    CAPTION = _FilterValue()
     TEXT = _FilterValue()
     COMMAND = _FilterValue()
 

@@ -149,7 +149,7 @@ OpenAPI 合同仍单独引用 `dc13e14132006f877183dd6347fa6da3aca6b48e`，它�
 
 账号角色固定为：
 
-- `source`：管理员维护的全局源账号，只用于定位源文件、获取源下载地址和读取指定 Range。
+- `source`：管理员维护的全局源账号，播放链路只用于定位源文件、获取源下载地址和读取指定 Range。独立的[投稿分享接收](./p115-share-receive-contract.md)可向配置的源账号目录写入审核人选中的条目。
 - `playback`：播放小号，只用于目标查重、秒传落盘和签发最终直链。
 
 管理员全局 source 至多启用一条，管理员 playback 可启用多条并由 `system` 套餐分组绑定选择；个人 playback 按 owner 各至多保留一条非 revoked 记录。尝试 115 加速时必须取得唯一可运行的管理员 source 和本次套餐路由选中的 playback；账号缺失或不可用只使加速 fallback，不改变 Gateway 的普通 Emby 代理能力。两者不能是同一条账号记录或相同 Provider UID；非 revoked 账号之间也不能重复绑定同一 Provider UID。

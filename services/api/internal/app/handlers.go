@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -10,12 +11,14 @@ import (
 	"github.com/konghang/ember/backend/internal/db"
 	"github.com/konghang/ember/backend/internal/handlers"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
+	"github.com/konghang/ember/backend/internal/models"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 	"github.com/konghang/ember/backend/internal/services/p115ops"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
 	"github.com/konghang/ember/backend/internal/services/p115seat"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
+	"github.com/konghang/ember/backend/internal/services/resourcepoints"
 )
 
 type multiCloser []io.Closer
@@ -34,6 +37,7 @@ func (closers multiCloser) Close() error {
 }
 
 type appHandlers struct {
+	submissions         *handlers.ResourceSubmissionHandler
 	closer              io.Closer
 	auth                *handlers.AuthHandler
 	user                *handlers.UserHandler
@@ -96,7 +100,12 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 	}
 	p115AccountService.SetTransferUsageReader(p115ops.TransferUsageReader())
 	sourceStore, sourceCloser := playbacksource.NewRedisStoreFromURL(os.Getenv("REDIS_URL"))
+	submissionService := resourcepoints.New(db.DB, os.Getenv("CONFIG_ENCRYPTION_KEY"), businessTimezone, p115integration.NewShareClient(), func(ctx context.Context) (string, p115integration.Credential, error) {
+		active, err := p115AccountService.PeekActiveCredentialByRole(ctx, models.P115AccountRoleSource)
+		return active.Credential.AccountID, active.Credential, err
+	})
 	return &appHandlers{
+		submissions:         &handlers.ResourceSubmissionHandler{Service: submissionService},
 		closer:              multiCloser{leaseCloser, sourceCloser},
 		auth:                handlers.NewAuthHandler(),
 		user:                handlers.NewUserHandler(),

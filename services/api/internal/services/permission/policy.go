@@ -7,7 +7,7 @@ var operatorActions = []string{
 	"user.read", "user.toggle", "user.embyAccess", "user.syncRetry",
 	"subscription.read", "subscription.approve", "subscription.dispatch", "subscription.ingest",
 	"billing.plan.read", "billing.code.read", "billing.code.create", "billing.redemption.lookup", "billing.group.read",
-	"mediaQuality.read",
+	"submission.review", "mediaQuality.read",
 	"mediaGap.read", "mediaGap.dispatch", "mediaGap.review", "device.read", "device.logout",
 	"p115Seat.read", "p115Seat.end",
 	"telegram.keyword.manage", "telegram.verification.read", "telegram.ban.manage",

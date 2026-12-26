@@ -286,6 +286,12 @@ async def handle_mysubs_callback(update: Update, context: ContextTypes.DEFAULT_T
     await query.answer()
 
 
+def has_pending_resubmit(chat_id: int, actor: int) -> bool:
+    """检查当前私聊是否正在等待求片重提说明。"""
+    _prune_expired_resubmits(time.monotonic())
+    return (chat_id, actor) in _pending_resubmits
+
+
 async def try_handle_pending_resubmit(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     """若私聊用户处于求片重提备注输入态，消费本条文本并提交重提；未命中返回 False。"""
     del context

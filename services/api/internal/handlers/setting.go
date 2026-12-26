@@ -81,7 +81,7 @@ func (h *SettingHandler) GetSettingByKey(c *gin.Context) {
 		return
 	}
 
-	if item.Sensitive {
+	if item.Sensitive || configpkg.IsSubmissionSetting(key) {
 		c.JSON(http.StatusForbidden, gin.H{"error": configpkg.ErrConfigSensitiveReadForbidden.Error()})
 		return
 	}

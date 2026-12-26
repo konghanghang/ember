@@ -47,6 +47,18 @@ describe('consoleNavigation', () => {
     expect(visibleShortcuts(viewer).filter(item => item.section === 'admin').map(item => item.title)).toEqual(['付费方案', '兑换码', '兑换记录'])
   })
 
+  it('投稿按会员与审核权限分开，管理员不显示个人投稿', () => {
+    const user = { isAdmin: false, role: 'user' }
+    expect(paths(visibleNavSections(user))).toContain('/console/resource-submissions')
+    expect(paths(visibleNavSections(user))).not.toContain('/console/submission-review')
+    const admin = paths(visibleNavSections({ isAdmin: true, role: 'admin' }))
+    expect(admin).toContain('/console/submission-review')
+    expect(admin).not.toContain('/console/resource-submissions')
+    expect(paths(visibleNavSections({ ...user, can: p => p === 'submission.review' }))).toEqual(
+      expect.arrayContaining(['/console/resource-submissions', '/console/submission-review'])
+    )
+  })
+
   it('车队权限只开放车位管理，不能查看系统 115 账号', () => {
     const viewer = { role: 'user', isAdmin: false, can: (p: string) => p === 'p115Seat.read' }
     const items = paths(visibleNavSections(viewer))

@@ -21,6 +21,7 @@ import (
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	playbackpkg "github.com/konghang/ember/backend/internal/services/playback"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
+	"github.com/konghang/ember/backend/internal/services/resourcepoints"
 	systempkg "github.com/konghang/ember/backend/internal/services/system"
 	telegrampkg "github.com/konghang/ember/backend/internal/services/telegram"
 	tvcalendarpkg "github.com/konghang/ember/backend/internal/services/tvcalendar"
@@ -328,6 +329,17 @@ func initCronJobs() func() {
 		}
 	} else {
 		log.Printf("追剧日历自动同步未启用：缺少 Emby 或 TMDB 配置")
+	}
+
+	// 遗留转存只转待核对，禁止定时任务重发外部接收请求。
+	if _, err := addCronFunc(c, "* * * * *", func(ctx context.Context) {
+		if err := resourcepoints.Recover(ctx, db.DB); err != nil {
+			logpkg.InfoCtx(ctx, "[Submission] 恢复转存失败 errorType=%T", err)
+		}
+	}); err != nil {
+		log.Printf("定时任务注册失败（投稿转存恢复）：%v", err)
+	} else {
+		taskRegistered = true
 	}
 
 	if !taskRegistered {

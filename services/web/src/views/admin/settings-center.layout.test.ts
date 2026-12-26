@@ -46,6 +46,15 @@ const ACCESS_KEYS = [
 ]
 
 describe('settings-center layout', () => {
+  it('投稿参数独立于注册设置，仅在配置可见时显示', () => {
+    const keys = ['RESOURCE_SUBMISSION_ENABLED', 'RESOURCE_SUBMISSION_DAILY_LIMIT', 'RESOURCE_SUBMISSION_DEFAULT_POINTS', 'RESOURCE_SUBMISSION_RECEIVE_DIR']
+    const registration = createItem('registration_mode', { group: 'business' })
+    const groups = buildViewGroups([registration, ...keys.map(key => createItem(key, { group: 'business' }))])
+    expect(groups.find(g => g.label === '资源投稿')?.items.map(i => i.key)).toEqual(keys)
+    expect(groups.find(g => g.key === 'registration')?.items).toEqual([registration])
+    expect(buildViewGroups([registration]).some(g => g.label === '资源投稿')).toBe(false)
+  })
+
   it('设置中心 Telegram 接入只保留接入类配置，群运营配置不会按 notification 兜底回落', () => {
     const items = [...ACCESS_KEYS, ...GROUP_SETTING_KEYS].map(key => createItem(key))
 

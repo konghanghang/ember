@@ -152,6 +152,21 @@ describe('router auth guard', () => {
     expect(auth.token).toBe('tok-operator')
   })
 
+  it('投稿审核授权独立于订阅审批，撤权后仍可投稿', async () => {
+    const auth = useAuthStore()
+    auth.setAuth('reviewer', buildUser({ isOperator: true, permissions: ['submission.review'] }))
+    const router = buildTestRouter()
+    await router.push('/console/submission-review')
+    expect(router.currentRoute.value.name).toBe('console-submission-review')
+    await router.push('/console/resource-submissions')
+    expect(router.currentRoute.value.name).toBe('console-resource-submissions')
+    useUserStore().setProfile(buildUser({ isOperator: true, permissions: ['subscription.approve'] }))
+    await router.push('/console/submission-review')
+    expect(router.currentRoute.value.name).toBe('console-dashboard')
+    await router.push('/console/resource-submissions')
+    expect(router.currentRoute.value.name).toBe('console-resource-submissions')
+  })
+
   it('车队管理按独立权限准入，撤权后重新直达被拒绝', async () => {
     const auth = useAuthStore()
     auth.setAuth('operator', buildUser({ isOperator: true, permissions: ['p115Seat.read'] }))

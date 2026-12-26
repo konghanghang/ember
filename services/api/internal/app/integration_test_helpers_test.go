@@ -17,6 +17,7 @@ import (
 	"github.com/konghang/ember/backend/internal/common"
 	configpkg "github.com/konghang/ember/backend/internal/config"
 	dbpkg "github.com/konghang/ember/backend/internal/db"
+	"github.com/konghang/ember/backend/internal/handlers"
 	p115integration "github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/driver/postgres"
@@ -33,11 +34,12 @@ const integrationDatabaseURLEnv = "EMBER_INTEGRATION_DATABASE_URL"
 // 约束：只用于仓内集成测试，不触发真实外部链路；未来需要 Emby / MoviePilot /
 // Telegram 时，在用例内通过 settings 指向 httptest fake server。
 type integrationHarness struct {
-	router     *gin.Engine
-	database   *gorm.DB
-	adminToken string
-	adminUser  models.User
-	schemaName string
+	submissions *handlers.ResourceSubmissionHandler
+	router      *gin.Engine
+	database    *gorm.DB
+	adminToken  string
+	adminUser   models.User
+	schemaName  string
 }
 
 func newIntegrationHarness(t *testing.T) *integrationHarness {
@@ -111,11 +113,12 @@ func newIntegrationHarnessWithP115Validator(t *testing.T, validator p115integrat
 	registerRoutes(router, handlers)
 
 	return &integrationHarness{
-		router:     router,
-		database:   appDB,
-		adminToken: integrationAdminToken(t, adminUser),
-		adminUser:  adminUser,
-		schemaName: schemaName,
+		submissions: handlers.submissions,
+		router:      router,
+		database:    appDB,
+		adminToken:  integrationAdminToken(t, adminUser),
+		adminUser:   adminUser,
+		schemaName:  schemaName,
 	}
 }
 

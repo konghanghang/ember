@@ -1015,6 +1015,10 @@ def make_main_menu_keyboard(mini_app_url: str = "") -> InlineKeyboardMarkup:
             InlineKeyboardButton("💳 快捷续费", callback_data="menu:buy"),
         ],
         [
+            InlineKeyboardButton("📦 资源投稿", callback_data="submit:new"),
+            InlineKeyboardButton("📝 我的投稿", callback_data="submit:list:1"),
+        ],
+        [
             InlineKeyboardButton("🎬 媒体库统计", callback_data="menu:count"),
             InlineKeyboardButton("❓ 使用帮助", callback_data="menu:help"),
         ],

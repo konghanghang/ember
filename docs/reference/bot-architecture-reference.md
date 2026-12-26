@@ -82,6 +82,12 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 - **通知格式化**：`message_formatter.py` 统一格式化 Telegram 消息（HTML 模式）；`format_payment_message` 不再渲染 `email` / `stripeSessionId`，admin 通知载荷已在 API 侧脱敏（详见 `docs/system-architecture.md` §5.14）
 - **长度与重试**：HTML 标签和实体保持完整，按解析后文本长度分别限制 caption/text，审批状态优先保留；搜索文本降级重新使用 text 预算。读取审批上下文失败时，仅对明确回复本 Bot 审批提示的消息反馈错误，无法确认意图的普通聊天只记日志；已读取上下文后的提交失败明确提示重试
 
+### 资源投稿
+
+- 已绑定会员可在私聊发送或转发单条 115 分享文本或媒体说明，通过「资源投稿」「我的投稿」查看引导和本人记录。草稿在 Bot 进程内保留 5 分钟，`submit:` 回调只带短标识。允许补充名称、类型、TMDB ID、备注和提取码。只有本人确认才验证分享和占用额度。
+- 在驳回、重提和访问限制原因处理前识别私聊分享。存在待办或待办查询失败时保留原操作，拒绝把分享写入原因。群聊不响应投稿。
+- [Internal API](./api-endpoint-catalog.md#5-内部服务路由internalauth-中间件bot-调用)按发送者及实际绑定确定归属，转发来源不参与授权。查询和提交与 Web 共用同一会员额度。确认超时先查「我的投稿」，不自动重发。审核、转存和核对均在 Web 管理端完成，Bot 不持有 115 凭证。
+
 ### 拒绝审批 Internal API 升级边界
 
 - 先部署支持 `reject-request/peek`、`reject-request/complete` 的 API，再部署新 Bot；旧 `pop` 保留原语义，新 Bot 不调用它。

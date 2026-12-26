@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	configpkg "github.com/konghang/ember/backend/internal/config"
+	"github.com/konghang/ember/backend/internal/middleware"
 )
 
 type configService interface {
@@ -33,11 +35,22 @@ func (h *ConfigHandler) GetConfigs(c *gin.Context) {
 		return
 	}
 
+	if c.GetString("authType") != "jwt" {
+		items = slices.DeleteFunc(items, func(item configpkg.ConfigItem) bool {
+			return configpkg.IsSubmissionSetting(item.Key)
+		})
+	}
 	c.JSON(http.StatusOK, gin.H{"data": items})
 }
 
 func (h *ConfigHandler) UpdateConfig(c *gin.Context) {
 	key := c.Param("key")
+	if configpkg.IsSubmissionSetting(key) {
+		middleware.AdminSessionOnly(c)
+		if c.IsAborted() {
+			return
+		}
+	}
 
 	var req configpkg.UpdateConfigRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

@@ -880,7 +880,7 @@ async def _post_telegram_self_service(
         f"{API_URL}{path}",
         timeout=_DEFAULT_TIMEOUT,
         headers=_INTERNAL_HEADERS,
-        json=payload if method != "DELETE" else None,
+        json=payload if method not in {"GET", "DELETE"} else None,
         params=params,
         log_fields={"telegramId": payload.get("telegramId") if payload else (params or {}).get("telegramId")},
     )
@@ -892,6 +892,28 @@ async def _post_telegram_self_service(
     if response.status_code == 200:
         return body
     return {"error": body.get("error", default_error), "status": response.status_code}
+
+
+async def get_resource_submissions(telegram_id: int, page: int = 1) -> Optional[dict]:
+    """按当前 Telegram 绑定读取本人投稿、剩余额度和基础分。"""
+    return await _post_telegram_self_service(
+        "get_resource_submissions",
+        "/api/v1/internal/telegram/resource-submissions",
+        {},
+        "查询投稿失败",
+        method="GET",
+        params={"telegramId": telegram_id, "page": page, "pageSize": 5},
+    )
+
+
+async def submit_resource(payload: dict[str, Any]) -> Optional[dict]:
+    """提交本人确认的草稿，API 复核绑定和基础分，超时不重放。"""
+    return await _post_telegram_self_service(
+        "submit_resource",
+        "/api/v1/internal/telegram/resource-submissions",
+        payload,
+        "提交失败，请检查分享后重试",
+    )
 
 
 async def get_user_subscriptions(telegram_id: int, page: int = 1, page_size: int = 5) -> Optional[dict]:

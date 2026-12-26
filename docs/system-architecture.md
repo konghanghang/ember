@@ -350,7 +350,7 @@ Web 共享组件层、状态管理、路由守卫、关键页面职责与兼容�
 - 账号与认证：`users`、`email_verifications`、`telegram_bind_codes`、`p115_accounts`、`emby_access_tokens`
 - Telegram 群管：`telegram_group_verifications`、`telegram_keyword_rules`、`telegram_group_bans`
 - 兑换与支付：`redemption_codes`、`redemptions`、`plans`、`plan_groups`、`payments`、`stripe_webhook_events`
-- 内容与行为：`subscriptions`、`subscription_admin_notifications`、`playback_ranking_batches`、`playback_rankings`、`client_blacklists`、`device_actions`
+- 内容与行为：`resource_submissions`、`resource_transfer_attempts`、`subscriptions`、`subscription_admin_notifications`、`playback_ranking_batches`、`playback_rankings`、`client_blacklists`、`device_actions`
 - 追剧与媒体：`tv_calendar_sources`、`tv_calendar_items`、`tv_calendar_subscriptions`、`tmdb_cache`、`media_gaps`
 - 系统运行期：`settings`、`failed_emby_async_ops`、`media_gap_scans`、`bot_runtime_locks`、`playback_transfer_tasks`
 
@@ -997,6 +997,12 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - 客户端协议回归锁定复杂多 MediaSources 的按 ID 选择、音轨/字幕/空数组/未知字段原字节保留、实际视频请求 UA，以及 If-Range 的 200/206/416 与 HEAD 响应保持。普通字幕、HLS、Audio、Download、Sync 继续受保护透传，Audio/Sync 不增加专用能力，Download 不宣称新增套餐权益。2026-10-25 后续协议增量的整体测试与审查状态以主计划为准；本轮不增加 Web UI、配置、migration 或 CORS 实施，真实客户端未验收
 - 2026-08-24 本地实机日志已确认目标 Emby `4.9.3.0` 与 Infuse `8.5` 的根路径发现、登录、普通资源 API、PlaybackInfo 证明和扩展名 fallback `206`；2026-08-29 Infuse `8.5.2` 的 `Size=0` 条目确认 `proofAccepted=true`、source 前缀映射、Provider 权威 Size、首次保留式转存和首次/复用 Gateway `302`。2026-08-31 macOS Infuse `8.5.2` 进一步确认本地条目的 `path_not_mapped` 权威 Emby fallback `206` 实际播放、115 首次/复用 `302` 实际播放、外挂/内嵌字幕和 Playing/Progress/Stopped `204`。现有证据仍不扩展证明 115 CDN 完整响应头、HEAD/Range、全文件字节、其他播放器或生产 Provider 故障分类
 
+### 5.28 资源投稿与 115 分享接收
+
+- [Web 资源投稿](./reference/web-information-architecture.md#资源投稿与投稿管理)与 [Bot 私聊](./reference/bot-architecture-reference.md#资源投稿)经各自的认证入口调用 `services/resourcepoints`。按 Ember 会员共用 `CRON_TIMEZONE` 自然日额度。提交时匿名读取顶层分享，受理时锁定基础分。分享标识跨入口查重，同一 TMDB 的不同分享只提示。
+- 超级管理员或具有 `submission.review` 的运营通过本人 JWT 审核，运营不能自审。服务端先认领转存尝试，再复查所选条目并按[分享接收合同](./reference/p115-share-receive-contract.md)将其接收到 115 源账号的[指定目录](./reference/configuration-reference.md#28-资源投稿)。外部请求不占用数据库事务。投稿不使用 Gateway 播放租约、播放转存额度或缓存清理任务。
+- [投稿与尝试记录](./reference/data-model-reference.md#223-资源投稿与转存尝试)区分接收成功、明确失败和结果未知。未知时先核对，已接收项不得重发。接收成功仅进入待确认入库，后续整理由外部工具承担。第一阶段没有自动入库判定、积分发放或媒体库授权变更。
+
 ---
 
 ## 6. API 端点总览
@@ -1009,8 +1015,8 @@ Telegram 账号绑定与 Bot 自助能力服务。
 
 - 公开路由：登录、注册、验证码发送、Webhook
 - 统一认证路由：当前登录用户可访问的个人信息、订阅、TMDB 搜索代理、兑换、支付、追剧日历、排行等能力
-- 用户路由：保留 `/user/*` 兼容别名
-- 管理员路由：用户管理、单用户 Emby Policy 同步失败重试、配置中心、Admin API Key 管理、支付与兑换后台、媒体质量、设备、追剧日历同步、cron 手动触发
+- 用户路由包含 `/user/resource-submissions` 等会员专属入口及兼容别名
+- 管理员路由：用户管理、单用户 Emby Policy 同步失败重试、配置中心、Admin API Key 管理、投稿审核、支付与兑换后台、媒体质量、设备、追剧日历同步、cron 手动触发
 - 内部服务路由：Bot 通过 `InternalAuth` 访问的审批、配置、媒体统计、TMDB 代理和 Telegram 内部能力
 
 ### 6.2 关键约束
@@ -1088,10 +1094,10 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度
 ### 8.2 高层页面边界
 
 - 账号中心基本资料对普通用户不展示 Emby 关联卡片或内部用户 ID，Telegram 绑定区使用单列；管理员保留「Emby 关联」卡片及关联/解除操作，内部标识明确标注为「Emby 用户 ID」。
-- 用户侧重点页面：Dashboard、Renewal、Subscriptions、TV Calendar、Rankings、Profile Analytics
+- 用户侧重点页面：Dashboard、Renewal、资源投稿、Subscriptions、TV Calendar、Rankings、Profile Analytics
 - Renewal 的套餐卡片以深色标题和右上角钱币图标标识套餐，浅红背景与淡红描边的独立区域展示完整描述，深色价格与有效期组合展示；价格、分组和购买区整体底部对齐，移动端减少容器嵌套留白并采用自然高度，购买与权益发放规则不变。
 - Renewal 仅对 HKD 套餐展示人民币参考价：前端按用户确认的固定汇率 `1 HKD = 0.85 CNY` 换算，保留两位小数；CNY 与其他币种不展示。页面提示参考金额不代表实际扣款，订单与 Stripe 仍按原币种、原金额处理，无数据库或后端配置变更。
-- 管理侧重点页面：User Center、Playback Center、Billing Center、Media Quality、Devices、Settings
+- 管理侧重点页面：User Center、投稿管理、Playback Center、Billing Center、Media Quality、Devices、Settings
 - 管理端中心页由容器 view 统一承载唯一页头与分段导航，嵌入子页只保留统计、操作、筛选和数据主体
 - 注册/续期兑换码和兑换记录作为计费中心同级分段（`codes/history`），直接复用原业务页面，不增加侧边栏菜单。旧兑换中心及兑换码/记录链接统一重定向至 `/console/billing` 对应分段并保留其他查询参数；最终路由仍受管理员权限保护。
 - 页面级职责、Tab 结构、兼容路由和关键数据源统一维护在 [docs/reference/web-information-architecture.md](./reference/web-information-architecture.md)
@@ -1116,6 +1122,7 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度
 - `polling` 模式启动前会通过 Internal API 申请 `bot_runtime_locks(name='telegram_polling')` 租约锁，避免多副本重复消费
 - `webhook` 模式注册失败达到最大重试次数后，`GET /health` 返回 `degraded`
 - Bot 全部日志行末带 `traceId=<id>`（没有时为 `-`）：每个 Telegram update 与每个 HTTP 请求各有一个 traceId，调用 Internal API 时经 `X-Request-Id` 传给 API；只有通过内部密钥校验的 `/notify/*`、`/internal/*` 请求才采用 API 传入的值。运行时若内部密钥含非 ASCII 字符，内部接口返回 401，健康检查与 Telegram webhook 仍独立处理
+- 私聊投稿在确认时按 Telegram 发送者复核会员绑定。通过 Internal API 查询和提交，Bot 不接触源账号凭证或执行转存。
 - 详细端点、命令、群菜单策略和环境变量语义统一维护在 [docs/reference/bot-architecture-reference.md](./reference/bot-architecture-reference.md)
 
 ---
@@ -1129,6 +1136,7 @@ API 与 Bot 用 `traceId` 串联同一次请求在两端的日志，验收进度
 | 日榜生成 | `RANKING_DAILY_SCHEDULE`（默认 `0 20 * * *`）| `CRON_ENABLED` + `RANKING_CRON_ENABLED` | 从 Emby 生成日播放排行 |
 | 周榜生成 | `RANKING_WEEKLY_SCHEDULE`（默认 `30 20 * * 0`）| `CRON_ENABLED` + `RANKING_CRON_ENABLED` | 从 Emby 生成周播放排行 |
 | 追剧日历同步 | `TV_CALENDAR_SYNC_SCHEDULE`（默认 `0 */12 * * *`） | `CRON_ENABLED` | 同步 TMDB/Emby 追剧日历缓存 |
+| 投稿转存恢复 | `* * * * *` | `CRON_ENABLED` | 每次最多检查 100 条超过两分钟仍在转存的投稿，仅转为待核对，不重发接收请求。管理端列表、详情及发起转存也会按需恢复 |
 | Emby Policy 同步 | `@every 1m` | `CRON_ENABLED` | 领取 pending Policy 同步任务，回收超时 processing 任务 |
 
 补充说明：
