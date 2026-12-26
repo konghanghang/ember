@@ -298,3 +298,40 @@ func TestIntegrationResourceSubmissionQuota(t *testing.T) {
 		t.Fatal("business date did not reset member quota")
 	}
 }
+
+// 以同一笔真实入账完成兑换，避免各阶段单独造数掩盖接口衔接问题。
+func TestIntegrationResourceSubmissionToLibrary(t *testing.T) {
+	h := newIntegrationHarness(t)
+	f := &fakeShares{}
+	h.submissions.Service = rp.New(h.database, os.Getenv("CONFIG_ENCRYPTION_KEY"), config.LoadConfiguredTimezone(), f, func(context.Context) (string, p115.Credential, error) {
+		return "source", p115.Credential{AccountID: "source"}, nil
+	}).WithLibraries(&hiddenLibraryFake{h: h})
+	user := h.seedUser(t, models.User{Username: "collector", Email: "collector@example.org", EmbyID: "collector"})
+	member := integrationAdminToken(t, user)
+	op := integrationAdminToken(t, h.seedUser(t, models.User{Username: "reviewop", Email: "reviewop@example.org", IsOperator: true}))
+	request := func(actor, method, path, body string, want int, out any) {
+		t.Helper()
+		r := h.performAuthenticatedRequest(method, path, []byte(body), actor)
+		if r.Code != want || out != nil && json.Unmarshal(r.Body.Bytes(), out) != nil {
+			t.Fatalf("%s %s got %d want %d or invalid response", method, path, r.Code, want)
+		}
+	}
+	request(h.adminToken, "PUT", testConfig, offer, 200, nil)
+	var submission, received rp.View
+	request(member, "POST", memberSubmissions, `{"shareText":"https://115.com/s/ExampleShareID","title":"demo","mediaType":"movie","basePoints":10}`, 200, &submission)
+	path := reviewSubmissions + "/" + submission.ID
+	request(op, "POST", path+"/transfer", `{"expectedStatus":"pending","itemIds":["1"]}`, 200, &received)
+	if received.Status != "awaiting_import" || len(f.writes) != 1 {
+		t.Fatal("missing transfer")
+	}
+	request(member, "POST", testRedeem, redeemRequest(0, "before-import"), 409, nil)
+	request(op, "POST", path+"/approve", `{"expectedStatus":"awaiting_import","expectedAttemptId":"`+received.AttemptID+`","bonusPoints":10}`, 200, nil)
+	var grant hiddenReceipt
+	request(member, "POST", testRedeem, redeemRequest(0, "after-import"), 200, &grant)
+	var page rp.PointsPage
+	request(member, "GET", myPoints, "", 200, &page)
+	if grant.ID == "" || grant.BalanceAfter != 0 || page.Balance != 0 || len(page.Data) != 2 ||
+		page.Data[0].RefID != grant.ID || page.Data[0].Delta != -20 || page.Data[1].RefID != submission.ID || page.Data[1].Delta != 20 {
+		t.Fatal("approval and redemption did not settle on the same ledger")
+	}
+}

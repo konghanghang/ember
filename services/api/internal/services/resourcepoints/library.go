@@ -173,14 +173,20 @@ func (s *Service) MyLibraries(ctx context.Context, id string) (Catalog, error) {
 	now := time.Now()
 	err = db.Table("hidden_library_configs c").Joins("LEFT JOIN user_hidden_library_grants g ON c.library_id=g.library_id AND g.user_id=?", id).
 		Select(`c.*,g.expires_at,COALESCE(g.version,0) AS version,COALESCE(g.status,'none') AS status`).
-		Where("c.enabled OR (g.status='active' AND g.expires_at>?)", now).Order("c.sort_order,c.library_name,c.library_id").Scan(&result.Data).Error
-	for i := range result.Data {
-		card := &result.Data[i]
+		Where("c.enabled OR g.status='active'").Order("c.sort_order,c.library_name,c.library_id").Scan(&result.Data).Error
+	// 停售库到期后隐藏卡片，但回收入队前不能继续显示上次发放时的同步状态。
+	visible := result.Data[:0]
+	for _, card := range result.Data {
 		card.Included = allowed[card.LibraryID]
 		if card.Status == "active" && card.ExpiresAt != nil && !card.ExpiresAt.After(now) {
 			card.Status = "expired"
 			result.SyncStatus = "awaiting_expiry"
+			if !card.Enabled {
+				continue
+			}
 		}
+		visible = append(visible, card)
 	}
+	result.Data = visible
 	return result, err
 }

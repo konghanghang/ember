@@ -44,6 +44,8 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 | `POST /notify/payment` | 接收支付成功通知 |
 | `POST /notify/ranking` | 接收排行榜通知 |
 | `POST /notify/expiry-reminder` | 接收限时权益到期预警私聊通知（返回 `{ok, sent, errorCode?}`） |
+| `POST /notify/resource-submission` | 私聊投稿人，告知审核结果和到账积分或驳回原因 |
+| `POST /notify/hidden-library-expiry` | 私聊提醒本人隐藏库授权即将到期 |
 | `POST /notify/retention-reminder` | 接收观看保号临检预警私聊通知（返回 `{ok, sent, errorCode?}`） |
 | `POST /notify/media-gap-summary` | 接收缺集扫描新增摘要并推送管理员（零新增静默） |
 | `POST /notify/device-risk` | 接收设备异常告警并向管理员推送带短 token 一键注销按钮卡片 |
@@ -89,6 +91,11 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 - [Internal API](./api-endpoint-catalog.md#5-内部服务路由internalauth-中间件bot-调用)按发送者及实际绑定确定归属，转发来源不参与授权。查询和提交与 Web 共用同一会员额度。确认超时先查「我的投稿」，不自动重发。审核、转存、确认入库及调账均在 Web 管理端完成，Bot 不持有 115 凭证。
 - 「我的积分」通过 `GET /api/v1/internal/telegram/points` 查询本人余额和流水。`submit:points:<页码>` 每次按点击者重新核对绑定，每页 5 条，按 `businessTimezone` 展示时间。已通过的「我的投稿」显示到账总额，仅实际追加时显示其中的额外奖励。
 - 「我的积分」在 Mini App 入口可用时提供「隐藏库兑换与续期」，打开 `/console/resource-submissions?tab=libraries`。若不可用，提示前往 Web 积分中心。Bot 不接收兑换参数或代扣积分，Web 重新校验会员身份并提交本次确认。
+
+API 仅为已启用且有效绑定的用户发送以下通知，均携带当前 `telegramId`，不附带分享链接或提取码。Bot 校验 `X-Internal-Secret` 后按指定 ID 私聊。鉴权失败返回 401，载荷无效返回 400，发送失败返回 502。API 仅在 HTTP 成功并收到 `ok=true` 和 `sent=true` 时确认已发送。
+
+- `POST /notify/resource-submission` 传 `submissionId`、`title` 与 `status`。`approved` 展示 `awardedPoints` 和入账后 `balance`，仅在 `bonusPoints`（缺省 0）大于 0 时说明其中的额外奖励。`rejected` 通过 `reviewNote` 说明驳回原因。审核提交后异步发送，失败不回滚。
+- `POST /notify/hidden-library-expiry` 传 `grantId`、`libraryName` 与 RFC3339 格式的 `expiresAt`。API 复核临期授权和用户绑定，按到期时间认领后单次尝试。续期后可按新到期时间提醒。Bot 保留传入时间的业务时区偏移，提供与「我的积分」相同的 Mini App 入口或 Web 提示。
 
 ### 拒绝审批 Internal API 升级边界
 

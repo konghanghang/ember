@@ -284,6 +284,7 @@ docker compose logs ember-api ember-bot | grep -F 'traceId=<id>'
 - [ ] **入库与积分**　核对[积分迁移](../../infrastructure/database/20261226_06_resource_points.sql)和额外奖励上限。对照投稿受理时的基础分、到账总分、Web 与 Bot 余额、流水及审计。确认同一投稿只发一次，零奖励不显示额外奖励。核对运营不能调账，超级管理员复用同一调账请求时只记一次。
 - [ ] **兑换与隔离**　核对[隐藏库迁移](../../infrastructure/database/20261226_07_hidden_libraries.sql)。从 Web 和 Mini App 核对扣分、有效期及同键重试。确认运营和共享 Key 无法管理隐藏库，套餐已含时不扣分，个人解锁库不进入历史用户导入模板。
 - [ ] **回收与重算**　按 `[HiddenLibrary]` 日志对照授权版本、到期时间与 `emby_policy_sync_tasks`。停售保留已购期限，撤销和每 30 分钟回收后核对 Emby 实际可见性及套餐重叠库。关闭 `CRON_ENABLED` 时不能依赖自动回收。远端失败只重试同步。
+- [ ] **私聊通知**　按 `[Submission]`、`[HiddenLibrary]` 及对应的投稿或授权 ID 核对审核结果与提醒。按业务时区 09:00 核查临期提醒，确认 `CRON_ENABLED` 已开启、提醒天数大于 0、用户仍绑定且库未标记不可用。`expiry_notified_for` 只证明已认领，需结合 Bot 日志和私聊实收确认。失败不重发，不重做审核或扣分。
 
 ### 115 私家车位
 

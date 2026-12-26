@@ -110,6 +110,7 @@ func newIntegrationHarnessWithP115Validator(t *testing.T, validator p115integrat
 	if err != nil {
 		t.Fatalf("newAppHandlers(): %v", err)
 	}
+	handlers.submissions.Service.WithNotifier(nil)
 	registerRoutes(router, handlers)
 
 	return &integrationHarness{

@@ -90,7 +90,7 @@ from app.handlers.self_service_handler import (
     handle_stats,
     handle_stats_callback,
 )
-from app.handlers.resource_submission import handle_submission_callback
+from app.handlers.resource_submission import handle_submission_callback, send_resource_notification
 from app.handlers.telegram_handler import (
     handle_application_error,
     handle_bind,
@@ -763,6 +763,35 @@ async def notify_device_risk(request: Request):
 
     data = await request.json()
     return await send_device_risk_notification(tg_app.bot, data)
+
+
+async def _notify_resource(request: Request, *, expiry: bool):
+    """在读取私聊载荷前校验内部密钥，区分非法请求与 Telegram 投递失败。"""
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    result = await send_resource_notification(tg_app.bot, data, expiry=expiry)
+    if result is None:
+        return JSONResponse(status_code=400, content={"ok": False, "sent": False, "error": "invalid_payload"})
+    if not result["sent"]:
+        return JSONResponse(status_code=502, content=result)
+    return result
+
+
+@app.post("/notify/resource-submission")
+async def notify_resource_submission(request: Request):
+    """向投稿人发送审核结果。"""
+    return await _notify_resource(request, expiry=False)
+
+
+@app.post("/notify/hidden-library-expiry")
+async def notify_hidden_library_expiry(request: Request):
+    """向绑定会员发送单个隐藏库的临期提醒。"""
+    return await _notify_resource(request, expiry=True)
 
 
 @app.post("/notify/p115-seat")

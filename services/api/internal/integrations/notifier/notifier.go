@@ -286,6 +286,10 @@ func (n *BotNotifier) post(ctx context.Context, path string, data interface{}) {
 
 // postAndDecode 发送通知并解析响应；ctx 只用于携带 traceId，请求不随 ctx 取消。
 func (n *BotNotifier) postAndDecode(ctx context.Context, path string, data interface{}, out interface{}) error {
+	return n.postAndDecodeWithClient(ctx, n.client, path, data, out)
+}
+
+func (n *BotNotifier) postAndDecodeWithClient(ctx context.Context, client *http.Client, path string, data, out any) error {
 	if !n.IsConfigured() {
 		return nil
 	}
@@ -314,7 +318,7 @@ func (n *BotNotifier) postAndDecode(ctx context.Context, path string, data inter
 	req.Header.Set("X-Internal-Secret", n.secret)
 	req.Header.Set("X-Request-Id", traceID)
 
-	resp, err := n.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("请求发送失败 endpoint=%s event=%s payloadSize=%d requestId=%s latency=%s: %w",
 			path, notifierEventName(path), payloadSize, requestID, time.Since(start), err)

@@ -331,6 +331,16 @@ func initCronJobs() func() {
 		log.Printf("追剧日历自动同步未启用：缺少 Emby 或 TMDB 配置")
 	}
 
+	if _, err := addCronFunc(c, "0 9 * * *", func(ctx context.Context) {
+		if err := resourcepoints.RemindHiddenLibraries(ctx, db.DB, tz, notifierint.GetSharedBotNotifier()); err != nil {
+			logpkg.InfoCtx(ctx, "[HiddenLibrary] 临期扫描异常 errorType=%T", err)
+		}
+	}); err != nil {
+		log.Printf("定时任务注册失败（隐藏库临期提醒）：%v", err)
+	} else {
+		taskRegistered = true
+	}
+
 	// 关闭兑换入口后仍需按期回收存量授权。
 	if _, err := addCronFunc(c, "*/30 * * * *", func(ctx context.Context) {
 		if err := resourcepoints.ExpireHiddenLibraries(ctx, db.DB, policyService); err != nil {

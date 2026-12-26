@@ -1,8 +1,8 @@
 # 用户资源投稿与积分兑换隐藏库实现方案
 
-> 状态：第三阶段隐藏库兑换与授权回收待产品验收，审核和临期通知待开发
+> 状态：四阶段开发完成，待真实环境验收
 > 负责人：Ember
-> 复核基线：`5c12faae`（含第二阶段入库与积分）
+> 复核基线：`f842d60e`（含第三阶段隐藏库兑换与回收）及本轮通知改动
 > 更新时间：2026-12-26
 
 ## 进度摘要
@@ -11,7 +11,7 @@
 | --- | --- |
 | 方案 | Web 或 Bot 私聊投稿 → 提交时验证分享 → 人工发起 115 转存 → Symedia 整理 → 人工确认入库发分 → 积分逐库兑换或续期 |
 | 前置 | 复用媒体库模板、个人偏好、Policy 同步与失败重试，在用户级叠加限时授权 |
-| 开发与验证 | 第三阶段在投稿及积分基础上支持逐库兑换与续期、授权叠加、到期回收及 Mini App 入口。一次性工具的独立样本不能替代[产品验收](#手工验证) |
+| 开发与验证 | 已接入投稿审核、积分、隐藏库兑换与回收、Mini App 入口及 Bot 通知。一次性工具的独立样本不能替代[产品验收](#手工验证) |
 
 ## 背景
 
@@ -45,7 +45,7 @@
 - 现有定时任务与通知：
   - 定时任务统一受 `CRON_ENABLED` 与全局时区 `CRON_TIMEZONE` 控制。
   - [Bot 消息入口](../../../services/bot/app/server.py)通过 Internal API 提交和查询本人投稿，保持与原有私聊待办及群关键词处理隔离。
-  - Go `BotNotifier` 通过 Internal API 向 `services/bot` 推送通知。
+  - Go `BotNotifier` 调用 Bot 的内部 `POST /notify/*` 路由推送通知。
 - 投稿和转存尝试分别记录在 `resource_submissions` 与 `resource_transfer_attempts`。完成实际入库确认后，积分账本记入受理时的基础分和审核时的额外奖励，不改变媒体库授权。
 
 ### 115 分享接收实测与待核实项
@@ -60,7 +60,7 @@
 
 ### 投稿审核与授权边界
 
-下表为完整目标，审核和临期通知留待第四阶段。当前仓库的实际授权范围以[角色权限与操作审计](../../reference/role-permissions-and-audit.md)为准。
+当前仓库的实际授权范围以[角色权限与操作审计](../../reference/role-permissions-and-audit.md)为准。
 
 | 动作 | 普通会员 | 运营管理员 | 超级管理员 |
 | --- | --- | --- | --- |
@@ -79,7 +79,7 @@
 
 ### 1. 用户可见行为
 
-Web 入口为[资源投稿和投稿管理](../../reference/web-information-architecture.md#资源投稿与投稿管理)。当前可确认入库发分、查询积分及兑换隐藏库，主动通知属于后续阶段。
+Web 入口为[资源投稿和投稿管理](../../reference/web-information-architecture.md#资源投稿与投稿管理)。Bot 对已绑定的收件人私聊发送审核结果及临期提醒。
 
 #### Web 与 Bot 投稿
 
@@ -133,12 +133,12 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 - `hidden_library_configs`（可兑换隐藏库配置表）：
   - `library_id`（PK，Emby 媒体库 ID）、`library_name`、`library_type`、`enabled`、`unavailable`、`points_per_month`（`bigint CHECK (points_per_month > 0)`）、`description`、`sort_order`、`created_at`、`updated_at`。
 - `user_hidden_library_grants`（用户隐藏库授权表）：
-  - `id`（PK）、`user_id`（FK `users` `CASCADE`）、`library_id`（FK `hidden_library_configs` `RESTRICT`）、`expires_at`（`timestamptz`）、`version`（每次授权变更递增）、`status`（`active|expired|revoked`）、`last_redeemed_at`、`expiry_notified_for`（可空 `timestamptz`，记录已发送到期前提醒对应的 `expires_at`，防重复提醒）、`revoked_at`、`revoke_reason`、`created_at`、`updated_at`。
+  - `id`（PK）、`user_id`（FK `users` `CASCADE`）、`library_id`（FK `hidden_library_configs` `RESTRICT`）、`expires_at`（`timestamptz`）、`version`（每次授权变更递增）、`status`（`active|expired|revoked`）、`last_redeemed_at`、`expiry_notified_for`（可空 `timestamptz`，记录已认领提醒对应的 `expires_at`，不能证明送达）、`revoked_at`、`revoke_reason`、`created_at`、`updated_at`。
   - 唯一键：`(user_id, library_id)`（同一库续期原地顺延 `expires_at` 并置为 `active`）；索引：`(status, expires_at)` 供定时回收与临期扫描。
 
 #### 运行期配置
 
-[投稿配置](../../reference/configuration-reference.md#28-资源投稿)包括投稿开关与额度、奖励、接收目录及隐藏库周期。提醒天数已纳入设置，临期通知待第四阶段接入。
+[投稿配置](../../reference/configuration-reference.md#28-资源投稿)包括投稿开关与额度、奖励、接收目录、隐藏库周期及提醒天数。
 
 | 键 | 默认 | 范围 | 含义 |
 |---|---|---|---|
@@ -152,7 +152,7 @@ Web 入口为[资源投稿和投稿管理](../../reference/web-information-archi
 
 ### 3. 接口与边界
 
-已接入的投稿、积分及隐藏库接口见[API 端点目录](../../reference/api-endpoint-catalog.md)。通知接口为后续方案。
+已接入的投稿、积分及隐藏库接口见[API 端点目录](../../reference/api-endpoint-catalog.md)。私聊通知合同见[Bot 架构](../../reference/bot-architecture-reference.md#资源投稿)。
 
 用户 API（普通用户 JWT，列表使用 `data`，字段 camelCase）：
 
@@ -187,7 +187,7 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
   - [媒体库设置服务](../../../services/api/internal/services/policy/media_library_settings.go)的展示、保存、重置、Telegram 开关、从 Emby 导入及分组迁移使用相同的来源判定。`InGroupTemplate` 按真实模板归属填写。保存时按并集校验，缺少偏好记录的新解锁库默认开启，明确关闭优先。仅修改普通库或批量重建模板偏好时保留隐藏库的显式选择。主动重置按当前可用范围恢复默认。
   - 从用户 Emby 权限反向聚合套餐模板时，预览与应用均排除仅由个人兑换获得的库，包含到期或撤销后尚未同步移除的残留。预览返回 `excludedLibraryIds` 并提示排除数量。不能按隐藏库配置一律剔除，已有套餐授权和管理员主动配置同库仍有效。
 
-- 第四阶段通知计划由 `BotNotifier` 新增投稿审核结果通知与隐藏库到期前提醒方法，Bot 侧新增对应 `/notify/*` 路由与文案模板。
+- `BotNotifier` 向 Bot 的 `/notify/resource-submission` 和 `/notify/hidden-library-expiry` 发送审核结果和隐藏库临期提醒。
 
 ### 4. 关键流程
 
@@ -209,7 +209,7 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 2. **转存**。审核人员提交所选条目后由服务端原子认领一次尝试，提交状态后再调用 115。转存前复核分享有效、选择非空且全部属于该分享的当前顶层。条目变化时提示重新核对，不自动追加新条目或改为全部接收。分页时明确全选范围，列表加载不完整时不得将当前页当作全部。接收时使用当前源账号有效凭证和配置的唯一目标目录。分享侧文件夹 ID 作为 `file_id`，目标目录 ID 作为 `cid`，详见[接收合同](../../reference/p115-share-receive-contract.md)。无可用凭证或目录无法确认时停止，不回退到根目录或播放账号。分享接收与播放转存分开记录，不消耗用户播放转存额度，接收文件不进入播放缓存清理范围。多项接收缺少逐项回执时进入待核对，整体成功也不能直接转为待确认入库。
 3. **确认入库**。接收成功只代表转存完成，Symedia 负责识别、整理及后续入库。审核人自行在 Symedia 或 Emby 核对所选内容实际入库后才可确认。首期不提供辅助入库查询按钮，不轮询 Emby。已有版本提示仅用于查重。提交、转存、整理等待和驳回均不得发分。驳回不会自动删除网盘文件。
 4. **发分**。在同一事务锁定投稿，复核操作者与待确认状态。服务端读取该投稿受理时的基础分快照，校验额外奖励为不超过上限的非负整数，默认 0。无论选中部分还是全部、包含多少个文件或目录，每条投稿只发放一次基础分。按投稿发放一次合计积分，锁定余额、写入含两项明细的流水（按投稿 ID 去重）、更新投稿与记录管理审计。任何一步失败均回滚。积分永久有效。
-5. **通知（后续阶段）**。事务提交后异步推送结果。通过通知显示实际获得的积分和当前余额，仅有追加时标明其中的额外奖励。驳回通知含原因。
+5. **通知**。确认入库或驳回提交成功后异步推送结果。通过通知显示实际获得的积分和入账后余额，仅有追加时标明其中的额外奖励。驳回通知含原因。
 
 **积分兑换 / 续期隐藏库**
 
@@ -226,7 +226,7 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 **隐藏库到期回收与临期提醒**
 
 - 定时任务使用 `CRON_TIMEZONE`。每 30 分钟扫描 `active` 且已到期的授权，回收前按授权 ID、版本、原到期时间、当前状态复核并检查仍已到期。只有成功更新才写同步任务。旧撤销按钮也要验证授权版本，冲突时提示刷新，不能撤销新购权益。
-- 第四阶段再接入提醒。计划每日扫描提醒窗口内的有效授权，按授权 ID、版本、原到期时间及仍在临期窗口内的有效状态复核，以 `expiry_notified_for` 对当前到期时间去重。发送前复查是否已续期或撤销，过时提醒跳过。提醒天数为 0 时禁用。
+- 业务时区每日 09:00 扫描尚未过期且在未来 N 天内到期的有效授权，含第 N 天同一时刻。停售保留提醒。库已标记不可用、账号未启用或无有效绑定时不认领。按授权 ID、版本、到期时间和状态原子写入 `expiry_notified_for`，发送前再核对授权、提醒窗口、库和绑定，仅尝试通知一次。续期重置标记，提醒天数为 0 时禁用。
 - 部署验收记录扫描间隔及实际回收延迟。`CRON_ENABLED=false` 时不能依赖自动回收、提醒及定时补偿。即使本地已排除到期授权，仍需核对 Emby 同步结果才能确认远端访问已收回。
 
 ### 5. 失败路径与边界条件
@@ -239,11 +239,9 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 - **区分账号状态**。`is_active=false` 阻止 Ember 登录和新兑换，不改变现有 Emby 禁用计算。基础权益失效或 `emby_access_disabled=true` 时沿用现有 Emby 访问限制。附加授权持续计时，恢复后只合并仍有效的授权。
 - **媒体库失效**。Emby 成功返回清单但缺少已配置库时，管理列表显示不可用，兑换拒绝扣分。管理员显式保存停售才会持久化 `unavailable=true`，在后续 Policy 重算时排除该附加库。清单查询失败不改变配置和授权。
 
-- **Bot 通知失败**：全部为事务提交后 fire-and-forget，记日志不回滚主业务；未绑定 Telegram 的用户跳过并记日志。
+- **Bot 通知失败**。失败记日志，不回滚审核、积分或授权。临期提醒认领后若进程中断或发送失败，同一到期时间不再重发。
 
 ## 影响范围
-
-以下覆盖整个计划，第三阶段不发送审核结果和临期提醒。
 
 - API：新增 migration 与 GORM 模型（`tableChecks` 与指纹登记）；新服务包 `resourcepoints`；`policy` 包 `resolveEnabledLibraryIDs` 与偏好保存白名单扩展；115 分享接收适配与设置中心配置；用户、管理和 Bot Internal API handler/路由；隐藏库到期回收与提醒定时任务；`BotNotifier` 扩展；关键路径日志（`userId`、`submissionId`、`libraryId`、`delta`、`expiresAt`）。
 - Web：新增用户端资源投稿、积分流水与隐藏库兑换页面/分段；管理端投稿审核页、隐藏库配置与授权管理页；`types/api.ts` 补充接口类型。前端实现必须遵守 Ember 风格，设计与交互基线以 [docs/reference/web-design-guide.md](../../reference/web-design-guide.md) 为准，提示文案保持克制。
@@ -273,7 +271,7 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
   - 分别验证 Ember 登录禁用、Emby 访问禁用和会员过期。模拟库查询暂时失败与确认删除，两者均不新扣分，前者保留存量授权及配置。
 
 - Web（`services/web`）运行 `npm run test`、`npm run build`。用模拟响应核对菜单、快捷搜索、路由直达、按钮及请求权限，覆盖本地解析不请求 115、根目录全选与部分选择、独立隐藏库页面、套餐已包含、兑换后同步中等状态。
-- Bot（`services/bot`）运行 `python -m py_compile main.py`、`python -m pytest tests`。模拟 Telegram 和 Internal API，覆盖私聊发送与转发、群聊不触发、按真实处理器顺序模拟与驳回、重提、访问限制待办冲突，确认不消费原待办、不写入或转发分享内容、未绑定、换绑、草稿取消及重复确认、个人查询和 Mini App 跳转。
+- Bot（`services/bot`）运行 `python -m py_compile main.py`、`python -m pytest tests`。模拟 Telegram 和 Internal API，覆盖私聊发送与转发、群聊不触发、按真实处理器顺序模拟与驳回、重提、访问限制待办冲突，确认不消费原待办、不写入或转发分享内容、未绑定、换绑、草稿取消及重复确认、个人查询和 Mini App 跳转。验证通知鉴权、HTML 转义、零额外奖励的显示、提醒时间偏移与发送失败回执。
 - Web 与 Bot 同时验证奖励文案。以基础 10 分为例，待审核时只显示 10 分，未追加时到账 10 分且无额外奖励行，追加 20 分时到账合计 30 分并注明其中 20 分。
 
 ### 手工验证
@@ -301,19 +299,21 @@ Web 与 Bot 共用 Go 投稿服务及同一会员的额度、查重、积分和�
 
 第四阶段验收
 
-- [ ] 核对审核通知与已到账奖励、驳回原因，以及临期提醒去重、续期后旧提醒失效和通知失败时的业务状态。
+- [ ] 核对投稿人私聊中的到账总分、额外奖励明细和余额，零奖励时无额外奖励提示。驳回只展示原因，不暴露分享凭据。未绑定时不发送。
+- [ ] 核对业务时区 09:00 临期提醒、同一到期时间去重、续期后旧提醒失效，以及撤销、库不可用和提醒关闭时跳过。发送失败后不重发，不改变授权或余额。
 
 ## 实施进度
 
-- 已完成业务规则讨论和计划审查，12 项审查意见已纳入设计和验证范围（2026-12-26）。已实现投稿、转存核对、人工确认入库、积分账本、隐藏库授权及对应迁移。外部接收与自动入库已有单样本证据，产品端到端验收未完成。
-- 建议按下列顺序开发，权限、审计和测试随对应功能实现。各阶段是开发顺序，不代表独立上线。
+- 已完成业务规则讨论和计划审查，12 项审查意见已纳入设计和验证范围（2026-12-26）。已实现投稿、转存核对、人工确认入库、积分账本、隐藏库授权、对应迁移及 Bot 通知。外部接收与自动入库已有单样本证据，产品端到端验收未完成。
+- 本地 PostgreSQL 集成测试 `TestIntegrationResourceSubmissionToLibrary` 使用模拟 115 和 Emby，验证转存后未发分不能兑换、运营确认入库后同一会员用到账积分兑换、两笔流水与实际余额一致。`TestIntegrationResourceNotifications` 和 `TestIntegrationHiddenLibraryReminders` 使用模拟通知器验证事务回滚不发送、投递失败不回滚、并发去重和续期后的新提醒。
+- 各阶段的开发进度与真实环境验收分开记录。
 
 | 阶段 | 工作内容 |
 | --- | --- |
 | 1. 投稿与转存 | 已实现至待确认入库。继续按手工清单验证双端、选项范围、异常恢复和审计 |
 | 2. 入库与积分 | 已实现人工确认入库发分、积分账本、双端本人查询及超级管理员调账。继续验证发分和调账防重、权限与审计 |
 | 3. 隐藏库 | 独立管理页、逐库定价、Mini App 入口、兑换与续期、偏好与 Policy 叠加、到期回收、撤销与同步重试 |
-| 4. 联调与验收 | Bot 通知、权限及审计复查、全流程验证、文档同步和系统性 Review |
+| 4. 联调与验收 | 已实现审核结果与临期通知。待真实环境验证双端全流程及权限、审计、通知结果 |
 
 - 归档条件：代码、测试、参考文档收口并通过系统性 review；真实环境手工验证结果同步记录（未执行项保留为验收边界）。
 

@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/integrations/p115"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
@@ -114,15 +115,21 @@ func (s *Service) Reject(ctx context.Context, actorID, id, note string, expected
 	if !validReviewNote(note) {
 		return ReviewResult{}, ErrInvalid
 	}
-	return result, s.reviewTransaction(ctx, actorID, id, expected, func(tx *gorm.DB, row *models.ResourceSubmission) error {
+	var owner, title string
+	err := s.reviewTransaction(ctx, actorID, id, expected, func(tx *gorm.DB, row *models.ResourceSubmission) error {
 		switch row.Status {
 		case "pending", "transfer_failed", "awaiting_import":
+			owner, title = row.UserID, row.Title
 			audit.Reason(ctx, note)
 			return tx.Model(row).Updates(map[string]any{"status": "rejected", "reviewer_id": actorID, "review_note": note}).Error
 		default:
 			return ErrConflict
 		}
 	})
+	if err == nil {
+		s.notifyReview(ctx, owner, notifier.ResourceSubmissionNotification{SubmissionID: id, Status: result.Status, Title: title, ReviewNote: note})
+	}
+	return result, err
 }
 
 // sameSelection 排除重复、漏选和范围外条目，允许顺序不同。

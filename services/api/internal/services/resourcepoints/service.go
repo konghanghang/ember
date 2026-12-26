@@ -44,6 +44,7 @@ type ShareProvider interface {
 
 type Service struct {
 	libraries LibraryPolicy
+	notifier  Notifier
 	db        *gorm.DB
 	client    ShareProvider
 	source    func(context.Context) (string, p115.Credential, error)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/konghang/ember/backend/internal/integrations/notifier"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/audit"
 	"gorm.io/gorm"
@@ -131,6 +132,8 @@ func (s *Service) Approve(ctx context.Context, actorID, id string, in ApproveInp
 	if in.BonusPoints > cfg.BonusLimit {
 		return result, ErrInvalid
 	}
+	var owner string
+	var notice notifier.ResourceSubmissionNotification
 	err = s.reviewTransaction(ctx, actorID, id, in.ExpectedReview, func(tx *gorm.DB, row *models.ResourceSubmission) error {
 		sum := row.BasePoints + in.BonusPoints
 		l := models.PointLedger{UserID: row.UserID, ReasonType: "submission_approved", RefID: id, Delta: int64(sum), BasePoints: row.BasePoints, BonusPoints: in.BonusPoints, IdempotencyKey: digest("approve", id), RequestHash: digest(id, actorID, sum)}
@@ -141,8 +144,13 @@ func (s *Service) Approve(ctx context.Context, actorID, id string, in ApproveInp
 			return err
 		}
 		result = Award{ID: id, Status: "approved", BasePoints: row.BasePoints, BonusPoints: in.BonusPoints, AwardedPoints: sum}
+		owner = row.UserID
+		notice = notifier.ResourceSubmissionNotification{SubmissionID: id, Status: result.Status, Title: row.Title, AwardedPoints: sum, BonusPoints: in.BonusPoints, Balance: l.BalanceAfter}
 		return audit.CommitPoints(ctx, tx, &l, in.ReviewNote, false)
 	})
+	if err == nil {
+		s.notifyReview(ctx, owner, notice)
+	}
 	return result, err
 }
 

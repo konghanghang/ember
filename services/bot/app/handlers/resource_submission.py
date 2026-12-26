@@ -6,9 +6,11 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
+from datetime import datetime
+from html import escape
 from urllib.parse import urlsplit
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions, Update, WebAppInfo
 from telegram.ext import ContextTypes
 
 from app.clients import api_client
@@ -52,10 +54,10 @@ def _expire(actor: int, token: str) -> None:
         _drafts.pop(actor)
 
 
-def _display(value, default: str) -> str:
+def _display(value, default: str, limit: int = 160) -> str:
     """消息中只显示简短文本，不回显分享链接、提取码或完整错误。"""
     text = " ".join(str(value or "").split())
-    return default if not text or _SECRET.search(text) else text[:160]
+    return default if not text or _SECRET.search(text) else text[:limit]
 
 
 def _buttons(draft: _Draft) -> InlineKeyboardMarkup:
@@ -307,3 +309,80 @@ async def handle_submission_callback(update: Update, context: ContextTypes.DEFAU
     await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup([[
         InlineKeyboardButton("📝 我的投稿", callback_data=_HISTORY),
     ]]))
+
+
+def _submission_result(data: dict) -> str | None:
+    """审核通过仅展示已到账积分，驳回时仅展示公开原因。"""
+    title = data.get("title")
+    if not isinstance(title, str) or not title.strip():
+        return None
+    name = escape(_display(title, "资源", 200))
+    if data.get("status") == "rejected":
+        reason = data.get("reviewNote")
+        if not isinstance(reason, str) or not reason.strip():
+            return None
+        note = escape(_display(reason, "请查看投稿记录", 500))
+        return f"📦 <b>投稿已驳回</b>\n资源名称：{name}\n驳回原因：{note}"
+    if data.get("status") != "approved":
+        return None
+    total = data.get("awardedPoints")
+    bonus = data.get("bonusPoints", 0)
+    balance = data.get("balance")
+    if any(type(value) is not int or not 0 <= value < 2**63 for value in (total, bonus, balance)):
+        return None
+    if bonus >= total:
+        return None
+    return (
+        f"🎉 <b>投稿审核通过</b>\n资源名称：{name}\n"
+        f"获得 {total} 积分{format_points_bonus(bonus)}\n当前积分：{balance}"
+    )
+
+
+def _library_expiry(data: dict) -> str | None:
+    """按 API 给出的 RFC3339 时刻和偏移展示到期时间，不使用 Bot 主机时区。"""
+    name = data.get("libraryName")
+    raw = data.get("expiresAt")
+    if not isinstance(name, str) or not name.strip() or not isinstance(raw, str):
+        return None
+    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:[0-5]\d)", raw):
+        return None
+    try:
+        instant = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    offset = instant.isoformat()[-6:]
+    library = escape(_display(name, "隐藏库"))
+    return f"⏳ <b>隐藏库即将到期</b>\n媒体库：{library}\n到期时间：{instant:%Y-%m-%d %H:%M:%S} {offset}"
+
+
+async def send_resource_notification(bot, data: object, *, expiry: bool) -> dict | None:
+    """校验接收人和业务字段后私聊投递，失败只记录受控事件和异常类型。"""
+    if not isinstance(data, dict):
+        return None
+    actor = data.get("telegramId")
+    record = data.get("grantId" if expiry else "submissionId")
+    if type(actor) is not int or not 0 < actor < 2**63 or not isinstance(record, str) or not record.strip():
+        return None
+    text = _library_expiry(data) if expiry else _submission_result(data)
+    if not text:
+        return None
+    if expiry:
+        app = await library_web_app()
+        if not app:
+            text += "\n\n请前往 Web 积分中心查看续期选项。"
+        button = InlineKeyboardButton("🎁 隐藏库兑换与续期", web_app=app) if app else None
+    elif data["status"] == "approved":
+        button = InlineKeyboardButton("💰 我的积分", callback_data="submit:points:1")
+    else:
+        button = InlineKeyboardButton("📝 我的投稿", callback_data=_HISTORY)
+    try:
+        await bot.send_message(
+            chat_id=actor, text=text, parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup([[button]]) if button else None,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+    except Exception as exc:
+        event = "hidden_library_expiry" if expiry else data["status"]
+        logger.error("投稿或隐藏库通知失败 event=%s errorType=%s", event, type(exc).__name__)
+        return {"ok": False, "sent": False, "error": "send_failed"}
+    return {"ok": True, "sent": True}

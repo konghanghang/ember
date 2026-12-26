@@ -510,13 +510,15 @@ flowchart LR
     Notify --> BotRank["Bot 推送到群或管理员"]
 ```
 
-API 发给 Bot 的通知都是火忘式（失败只记日志，不回滚业务）：
+下表列出 API 向 Bot 推送的主要事件。投稿审核和临期提醒检查[发送回执](./bot-architecture-reference.md#资源投稿)，失败不回滚业务。
 
 | 事件 | Bot 端点 |
 | --- | --- |
 | 新求片待审批 / 自动通过 | `/notify/subscription`、`/notify/subscription-auto-approved` |
 | 审批消息同步 | `/notify/subscription-admin-sync` |
 | 订阅审批 / 入库结果 | `/notify/subscription-result` |
+| 投稿确认入库 / 驳回 | `/notify/resource-submission` |
+| 隐藏库临期提醒 | `/notify/hidden-library-expiry` |
 | 新用户注册 | `/notify/registration` |
 | 支付成功 | `/notify/payment` |
 | 排行榜 | `/notify/ranking` |

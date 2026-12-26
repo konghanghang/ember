@@ -147,7 +147,7 @@ class MenuButtonWebApp:
 
 
 telegram_stub.InputMediaPhoto = getattr(telegram_stub, "InputMediaPhoto", InputMediaPhoto)
-telegram_stub.LinkPreviewOptions = getattr(telegram_stub, "LinkPreviewOptions", _ScopeBase)
+telegram_stub.LinkPreviewOptions = getattr(telegram_stub, "LinkPreviewOptions", types.SimpleNamespace)
 telegram_stub.Update = getattr(telegram_stub, "Update", Update)
 telegram_stub.BotCommand = getattr(telegram_stub, "BotCommand", BotCommand)
 telegram_stub.InlineKeyboardButton = getattr(telegram_stub, "InlineKeyboardButton", InlineKeyboardButton)
@@ -460,6 +460,99 @@ class P115SeatEndpointTestCase(unittest.IsolatedAsyncioTestCase):
                 response = await server.notify_p115_seat(self._request())
             self.assertFalse(response["sent"])
             self.assertNotIn("UNTRUSTED", str(logs.output))
+            bot.send_message.assert_awaited_once()
+
+
+class ResourcePointsNotificationTests(unittest.IsolatedAsyncioTestCase):
+    """投稿审核通知、隐藏库到期提醒只接受服务端鉴权的私聊投递。"""
+
+    _request = staticmethod(P115AccountAlertEndpointTestCase._request)
+    approved = dict(telegramId=123, submissionId="submission", title="A&B <片名>", status="approved",
+                    awardedPoints=10, balance=110)
+    expiry = dict(telegramId=123, grantId="grant", libraryName="电影 & <精选>",
+                  expiresAt="2026-12-27T00:01:02+09:00")
+
+    async def test_private_auth_and_input_validation(self):
+        """鉴权失败不读请求；非法 ID、计分和无时区的时间不发消息。"""
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot:
+            for send, payload, invalid in (
+                (server.notify_resource_submission, self.approved, [
+                    {"submissionId": ""}, {"status": "pending"}, {"status": "rejected", "reviewNote": ""},
+                    {"bonusPoints": -1}, {"bonusPoints": 11}, {"awardedPoints": True}, {"balance": -1},
+                ]),
+                (server.notify_hidden_library_expiry, self.expiry, [
+                    {"grantId": ""}, {"libraryName": False}, {"expiresAt": "not-a-date"},
+                    {"expiresAt": "2026-12-26T23:00:00"},
+                ]),
+            ):
+                request = self._request(payload, secret="wrong")
+                self.assertEqual((await send(request)).status_code, 401)
+                request.json.assert_not_awaited()
+                malformed = self._request(payload)
+                malformed.json.side_effect = ValueError("invalid")
+                self.assertEqual((await send(malformed)).status_code, 400)
+                for fields in invalid + [{"telegramId": True}, {"telegramId": -10}, {"telegramId": 2**63}]:
+                    with self.subTest(fields=fields):
+                        self.assertEqual((await send(self._request(payload | fields))).status_code, 400)
+            bot.send_message.assert_not_awaited()
+
+    async def test_result_uses_actual_total_and_positive_bonus_only(self):
+        """用户只看到实际发放总分、非零额外奖励和余额。"""
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot:
+            for bonus in (None, 0, 20):
+                data = dict(self.approved, awardedPoints=10 + (bonus or 0), reviewNote="INTERNAL")
+                if bonus is not None:
+                    data["bonusPoints"] = bonus
+                result = await server.notify_resource_submission(self._request(data))
+                self.assertEqual(result, {"ok": True, "sent": True})
+                kwargs = bot.send_message.await_args.kwargs
+                self.assertEqual(kwargs["chat_id"], 123)
+                self.assertEqual(kwargs["parse_mode"], "HTML")
+                self.assertTrue(kwargs["link_preview_options"].is_disabled)
+                self.assertIn("A&amp;B &lt;片名&gt;", kwargs["text"])
+                self.assertNotIn("INTERNAL", kwargs["text"])
+                self.assertIn("当前积分：110", kwargs["text"])
+                self.assertIn(f"获得 {data['awardedPoints']} 积分", kwargs["text"])
+                self.assertEqual("额外奖励" in kwargs["text"], bool(bonus))
+                if bonus:
+                    self.assertIn("其中额外奖励 20", kwargs["text"])
+
+    async def test_rejection_hides_links_and_points(self):
+        """驳回原因安全转义，敏感内容不进通知。"""
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot:
+            data = dict(telegramId=123, submissionId="sub", title="影片", status="rejected", reviewNote="重复 <版本>")
+            await server.notify_resource_submission(self._request(data))
+            text = bot.send_message.await_args.kwargs["text"]
+            self.assertIn("重复 &lt;版本&gt;", text)
+            self.assertNotIn("积分", text)
+            await server.notify_resource_submission(self._request(dict(data, reviewNote="https://115.com/s/demo")))
+            self.assertNotIn("115.com", bot.send_message.await_args.kwargs["text"])
+
+    async def test_expiry_retains_supplied_offset_and_safe_library_entry(self):
+        """提醒直接使用 API 返回的业务时间，按钮不执行扣分。"""
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot, patch.object(
+            server.runtime_settings_service, "get_mini_app_url", AsyncMock(side_effect=["https://ember.example.org", ""])
+        ):
+            self.assertEqual(await server.notify_hidden_library_expiry(self._request(self.expiry)), {"ok": True, "sent": True})
+            kwargs = bot.send_message.await_args.kwargs
+            self.assertIn("电影 &amp; &lt;精选&gt;", kwargs["text"])
+            self.assertIn("2026-12-27 00:01:02 +09:00", kwargs["text"])
+            btn = kwargs["reply_markup"].inline_keyboard[0][0]
+            self.assertTrue(btn.web_app.url.endswith("/console/resource-submissions?tab=libraries"))
+            self.assertIsNone(btn.callback_data)
+            await server.notify_hidden_library_expiry(self._request(dict(self.expiry, expiresAt="2026-12-26T15:01:02Z")))
+            self.assertIn("2026-12-26 15:01:02 +00:00", bot.send_message.await_args.kwargs["text"])
+            self.assertIn("前往 Web", bot.send_message.await_args.kwargs["text"])
+
+    async def test_delivery_failure_is_visible_and_sanitized(self):
+        """非 2xx 使调用方感知失败，日志不含消息原文。"""
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot:
+            bot.send_message.side_effect = RuntimeError("secret fixture")
+            with self.assertLogs(level="ERROR") as logs:
+                response = await server.notify_resource_submission(self._request(self.approved))
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn("secret fixture", str(logs.output))
+            self.assertNotIn("片名", str(logs.output))
             bot.send_message.assert_awaited_once()
 
 

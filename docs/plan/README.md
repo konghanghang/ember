@@ -34,7 +34,7 @@
 - 已完成或废弃的旧方案：移到 `docs/archive/`
 - 稳定规则或现行事实：提炼到 `docs/reference/` 或 `docs/system-architecture.md`
 
-截至 2026-12-26，`docs/plan/` 共 7 份现行实施稿，115 私家车位第一期待验收，资源投稿已进入第三阶段，其余 5 份待开发或待确认。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
+截至 2026-12-26，`docs/plan/` 共 7 份现行实施稿，115 私家车位第一期待验收，资源投稿四阶段开发完成待验收，其余 5 份待开发或待确认。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
 - [115 共享车位](./architecture/p115-shared-seats.md)（第一期部署基础检查通过，待[真实车队验收及 14 天观察](../runbooks/deployment-troubleshooting.md#115-私家车位)。两种播放模式均可参与，车主资格按分组授权、默认关闭，按用户保留车队关系，乘客各占一路。第二期公共池与奖励待复核）
@@ -42,7 +42,7 @@
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
-- [用户资源投稿与积分兑换隐藏库](./media-subscription/resource-submission-and-hidden-library-points.md)（已实现投稿、转存、积分与隐藏库兑换，待验收权限叠加与回收。[外部接收样本](../reference/p115-share-receive-contract.md)与产品验收分开记录，审核和临期通知待开发）
+- [用户资源投稿与积分兑换隐藏库](./media-subscription/resource-submission-and-hidden-library-points.md)（已实现投稿、转存、积分、隐藏库兑换、授权回收和 Bot 通知。[外部接收样本](../reference/p115-share-receive-contract.md)与产品验收分开记录，待真实环境验证）
 
 最近已完成归档的实施稿包括：
 

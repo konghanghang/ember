@@ -219,6 +219,12 @@ func TestIntegrationHiddenLibrary(t *testing.T) {
 			t.Fatalf("missing pending expiry status for %s", path)
 		}
 	}
+	request("PUT", testConfig, strings.Replace(offer, "true", "false", 1), h.adminToken, 200)
+	hidden := string(request("GET", myLibraries, "", member, 200))
+	if strings.Contains(hidden, testLibraryID) || !strings.Contains(hidden, `"syncStatus":"awaiting_expiry"`) {
+		t.Fatal("expired off-sale library should be hidden without claiming a completed sync")
+	}
+	request("PUT", testConfig, offer, h.adminToken, 200)
 	for range 2 {
 		if err := h.submissions.Service.ExpireGrants(t.Context()); err != nil {
 			t.Fatal(err)

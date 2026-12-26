@@ -755,6 +755,7 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 
 - `hidden_library_configs` 按 `library_id` 存储库名、类型、说明、排序和每期价格 `points_per_month`。停售（`enabled=false`）仅阻止新购和续期。Emby 成功返回的清单缺少已配置库时，管理列表标记不可用，兑换拒绝扣分。此时管理员显式保存停售才写入 `unavailable=true`，后续重算排除该附加库。清单查询失败不更新配置。
 - `user_hidden_library_grants` 按 `(user_id, library_id)` 唯一，续期原地更新。仅 `status=active` 且 `expires_at` 在未来的授权可以叠加。`version` 隔离旧的撤销操作与过期扫描，`expired` 和 `revoked` 保留历史归属。用户删除时级联清除授权，已有授权引用的配置不能直接删除。
+- `expiry_notified_for` 记录已认领提醒的到期时间。标记先于发送写入，不能据此判断私聊送达。续期或重新兑换时清空，同一到期时间失败不补发。
 - `point_ledger.redemption` 为可空 JSONB，保存授权 ID、库、版本、兑换天数及原、新到期时间。与 `delta`、`balance_after` 一起重放原交易结果，避免拿后续续期结果代替原收据。
 - [个人授权与模板隔离](../../services/api/internal/services/policy/hidden_library.go)在分组反向导入时排除模板以外的个人兑换库，覆盖已过期、已撤销但远端仍可能残留的库。管理员主动配置的套餐库不因同一用户曾兑换而剔除。
 
