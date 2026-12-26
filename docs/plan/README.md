@@ -37,7 +37,7 @@
 截至 2026-12-26，`docs/plan/` 共 7 份现行实施稿，均待开发或待确认。实施归档与外部验收分开记录，未验证事项由现行计划、运行手册或参考文档跟踪。
 
 - [自助注册人数上限](./access-auth/registration-user-capacity.md)（待开发）
-- [115 共享车位](./architecture/p115-shared-seats.md)（口径已确认，待开发；分两期：第一期私家车位，乘客路由到车主个人账号、两侧保留期；第二期公共车位，排队分配、达标最低公共车位数按健康天数逐日顺延免续费、无空位限售保护与车主账号故障换车）
+- [115 共享车位](./architecture/p115-shared-seats.md)（第一期私家车位优先，待开发。两种现有套餐均可参与，按用户保留车队关系，乘客各占一路。第二期公共池与奖励待复核）
 - [群签到与双途径保号](./bot-telegram/group-checkin-retention.md)（产品规则已确认，整体待实施；正文已同步 10 月 18 日观看保号起点边界，首次日期持久化、签到、迁移与双条件考核尚未实现）
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
