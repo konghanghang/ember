@@ -80,6 +80,7 @@
 | GET | `/api/v1/user/redeem/:code/validate` | 续期兑换码可用性预验证；实际兑换只续 `registrationPlanGroup` 指定组，拒绝迁移失效码；响应只含 `validityType`、`defaultDays`、`registrationPlanGroupName` |
 | GET | `/api/v1/user/redemptions` | 我的兑换历史 |
 | GET | `/api/v1/user/p115-account` | 当前用户个人 115 playback 安全摘要，`directoryVerified` 仅在路径及已核实的目录 ID 均存在时为 true；不返回 Cookie、内部目录 ID、Provider User-Agent 或 owner |
+| GET | `/api/v1/user/p115-account/qr/devices` | 获取扫码设备及默认选项，沿用扫码入口权限，不发起 115 请求 |
 | POST | `/api/v1/user/p115-account/qr/start` | 本人 JWT 发起或刷新扫码 |
 | POST | `/api/v1/user/p115-account/qr/step` | 同一 JWT 查询、确认换号或取消 |
 | POST | `/api/v1/user/p115-account/directory/create` | 确认创建播放目录，另行保存配置 |
@@ -181,6 +182,7 @@
 | POST | `/api/v1/admin/p115-seats/:id/end` | 按车位 ID 强制下车，允许 `p115Seat.end`。运营必填 `reason`，禁止自涉及受保护目标 |
 | POST | `/api/v1/admin/p115-seats/hosts/:id/close` | 仅超级管理员本人 JWT，按车主用户 ID 解散车队，请求体必须携带列表返回的 `sharingVersion` |
 | GET | `/api/v1/admin/p115-accounts` | 管理员全局 115 账号概要列表（返回 `data`，排除个人/revoked；管理员 playback 同时返回 Redis 用量可用性与计数，以及绑定它的套餐分组 `boundPlanGroups: [{key,name}]`，未被绑定时为空数组） |
+| GET | `/api/v1/admin/p115-accounts/qr/devices` | 获取扫码设备及默认选项，沿用扫码入口权限，不发起 115 请求 |
 | POST | `/api/v1/admin/p115-accounts/qr/start` | 本人 JWT 发起或刷新扫码 |
 | POST | `/api/v1/admin/p115-accounts/qr/step` | 同一 JWT 查询、确认换号或取消 |
 | POST | `/api/v1/admin/p115-accounts/:id/directory/create` | 确认创建播放目录，另行保存配置 |
@@ -284,7 +286,7 @@
 
 个人入口限会员本人，系统入口限超级管理员本人 JWT。绑定响应禁止缓存。完成后重读账号摘要，`enableRequested` 表示启用意愿，实际可用性还需核对 `enabled`、`status` 和配置。详见[扫码兼容合同](./p115-qrcode-binding-contract.md)。
 
-- `qr/start` 传 `device`（`web` 或 `android`），替换时传 `accountId`。系统新建还需 `role`（`source` 或 `playback`）和 `alias`，可带 `userAgent` 及源账号的 `embyPathPrefix`、`sourceRootId`。个人请求不携带系统配置。返回 `sessionId/status/expiresAt` 和 Base64 编码的 `png`。
+- `qr/devices` 返回 `data: [{value,label}]` 和 `defaultDevice`。`qr/start` 传所选项的 `value` 作为 `device`，替换时传 `accountId`。系统新建还需 `role`（`source` 或 `playback`）和 `alias`，可带 `userAgent` 及源账号的 `embyPathPrefix`、`sourceRootId`。个人请求不携带系统配置。返回 `sessionId/status/expiresAt` 和 Base64 编码的 `png`。
 - `qr/step` 传 `sessionId` 和 `action`。`poll` 推进 `waiting/scanned/verifying`，首次绑定或同号可直接提交。`confirm_change` 显示脱敏的 `previous/next`，用户选择 `confirm` 或 `cancel`。`committing` 表示已开始提交，此时不能取消。终态为 `completed`（带 `accountId`）、`cancelled`、`expired` 或 `failed`。检查响应状态，HTTP 200 不保证绑定成功。
 - 本地会话失效返回 410，限流或忙返回 429，扫码服务不可用返回 503，上游扫码失败可返回 502。个人账号重新发起会替换本人的旧二维码，不同 JWT 不可接手。管理端按登录会话隔离。已提交但结果不明时先查账号摘要。
 - 手动 PUT 换号返回 409，`code=account_change_required`，携带脱敏的 `previous/next` 与 `confirmation`。确认后在两分钟内使用同一 JWT 重提凭证及确认值。服务端重新验证身份并检查目标账号、配置版本及归属。手动确认无需 Redis。

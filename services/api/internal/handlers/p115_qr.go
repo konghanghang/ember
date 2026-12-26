@@ -31,6 +31,15 @@ func qrScope(c *gin.Context) (p.QRScope, bool) {
 	return p.QRScope{UserID: principal.UserID, Session: manualProof(c, "").Session, Admin: principal.IsAdmin()}, true
 }
 
+// P115QRDevices 读取本地候选设备，无需创建扫码会话或请求 115。
+func (h *P115QRHandler) P115QRDevices(c *gin.Context) {
+	if _, ok := qrScope(c); !ok {
+		return
+	}
+	devices := p115.QRDevices()
+	c.JSON(http.StatusOK, gin.H{"data": devices, "defaultDevice": devices[0].Value})
+}
+
 func (h *P115QRHandler) StartP115QR(c *gin.Context) {
 	scope, ok := qrScope(c)
 	if !ok {

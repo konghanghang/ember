@@ -323,3 +323,17 @@ func TestQRSessionRedisFailureStopsAuthorization(t *testing.T) {
 		t.Fatal("redis failure reached provider")
 	}
 }
+
+func TestQRSessionAcceptsAppleDevices(t *testing.T) {
+	f := newQRSessionFixture(t)
+	for _, device := range []string{"ios", "ipad"} {
+		res, err := f.q.Start(t.Context(), f.scope, "", device, CreateAccountInput{})
+		if err != nil || res.Status != "waiting" {
+			t.Fatalf("start %s: %v", device, err)
+		}
+		f.server.FastForward(3 * time.Second)
+	}
+	if _, err := f.q.Start(t.Context(), f.scope, "", "unsupported", CreateAccountInput{}); !errors.Is(err, p115.ErrInvalidRequest) {
+		t.Fatal("unsupported device accepted")
+	}
+}

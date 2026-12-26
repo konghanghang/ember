@@ -204,7 +204,7 @@ func (q *QRBinding) Start(ctx context.Context, scope QRScope, id, device string,
 	if q.client == nil || scope.Session == "" || scope.UserID == "" {
 		return QRResult{}, ErrQRUnavailable
 	}
-	if in.Cookie != "" || (device != "web" && device != "android") || strings.TrimSpace(id) != id {
+	if in.Cookie != "" || !p115.SupportsQRDevice(device) || strings.TrimSpace(id) != id {
 		return QRResult{}, p115.ErrInvalidRequest
 	}
 	version, err := q.accounts.BindingVersion(ctx, scope.owner(), id)

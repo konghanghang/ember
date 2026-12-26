@@ -92,6 +92,30 @@ func TestIntegrationP115QRBinding(t *testing.T) {
 	call("POST", "", `{"cookie":"`+first+`"}`, 201)
 	call("DELETE", "", "", 200)
 	call("POST", "/qr/step", `{"sessionId":"`+stale+`","action":"poll"}`, 410)
+	for _, admin := range []bool{false, true} {
+		path, auth := root+"/qr/devices", token
+		if admin {
+			path, auth = "/api/v1/admin/p115-accounts/qr/devices", h.adminToken
+		}
+		res := h.performAuthenticatedRequest("GET", path, nil, auth)
+		var list struct {
+			DefaultDevice string
+			Data          []struct{ Value, Label string }
+		}
+		if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &list) != nil || list.DefaultDevice != "web" || len(list.Data) != 10 {
+			t.Fatalf("missing device options, HTTP %d", res.Code)
+		}
+		seen := map[string]bool{}
+		for _, item := range list.Data {
+			if item.Label == "" || seen[item.Value] {
+				t.Fatal("invalid device option")
+			}
+			seen[item.Value] = true
+		}
+		if !seen["ios"] || !seen["ipad"] || !seen[list.DefaultDevice] {
+			t.Fatal("expected phone, tablet and default")
+		}
+	}
 	done := step(start(""), "poll")
 	if done.Status != "completed" || done.AccountID == "" {
 		t.Fatal("missing new account")

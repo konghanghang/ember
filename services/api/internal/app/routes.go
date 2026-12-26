@@ -98,6 +98,7 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	shared.POST("/p115-seats/:id/end", middleware.AdminSessionOnly, middleware.RequirePermission("p115Seat.end"), h.p115Seat.EndP115Seat)
 	admin.POST("/p115-seats/hosts/:id/close", middleware.AdminSessionOnly, h.p115Seat.CloseP115SeatHost)
 
+	admin.GET("/p115-accounts/qr/devices", middleware.AdminSessionOnly, h.p115QR.P115QRDevices)
 	admin.POST("/p115-accounts/qr/start", middleware.AdminSessionOnly, h.p115QR.StartP115QR)
 	admin.POST("/p115-accounts/qr/step", middleware.AdminSessionOnly, h.p115QR.StepP115QR)
 	admin.POST("/p115-accounts/:id/directory/create", middleware.AdminSessionOnly, h.p115Account.CreateDirectory)
@@ -330,6 +331,7 @@ func registerUserRoutes(api *gin.RouterGroup, h *appHandlers) {
 	user.POST("/redeem", h.user.RedeemCode)
 	user.GET("/redeem/:code/validate", h.user.ValidateRedeemCode)
 	user.GET("/redemptions", h.user.GetRedemptions)
+	user.GET("/p115-account/qr/devices", h.p115QR.P115QRDevices)
 	user.POST("/p115-account/qr/start", h.p115QR.StartP115QR)
 	user.POST("/p115-account/qr/step", h.p115QR.StepP115QR)
 	user.POST("/p115-account/directory/create", h.p115UserAccount.CreateDirectory)

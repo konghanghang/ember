@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { startP115QR, stepP115QR } from '@/api/p115Binding'
-import type { P115QRInput, P115QRResult } from '@/types/api'
+import { Monitor } from '@element-plus/icons-vue'
+import { getP115QRDevices, startP115QR, stepP115QR } from '@/api/p115Binding'
+import type { P115QRDevices, P115QRInput, P115QRResult } from '@/types/api'
 import { useAuthStore } from '@/store/auth'
 
 const props = defineProps<{ admin?: boolean; input: P115QRInput; device?: string; disabled?: boolean }>()
 const emit = defineEmits<{ completed: [accountId: string] }>()
 const auth = useAuthStore()
-const device = ref(props.device === 'android' ? 'android' : 'web')
+const catalog = ref<P115QRDevices>()
+const loadingDevices = ref(false)
+const device = ref('')
+let catalogRequest = 0
+const deviceReady = computed(() => catalog.value?.data.some(item => item.value === device.value) === true)
 const session = ref<P115QRResult>()
 const image = ref('')
 const message = ref('')
@@ -24,6 +29,32 @@ const labels = {
   waiting: '请使用 115 App 扫码', scanned: '已扫码，请在 115 App 确认',
   verifying: '正在验证账号', committing: '正在保存绑定', confirm_change: '请确认更换账号',
   expired: '二维码已过期', cancelled: '已取消扫码', failed: '验证未完成，请重新扫码', completed: '已完成绑定',
+}
+
+/** 更新优先回选已支持的设备，旧类型不可用时由用户明确选择。 */
+function selectOriginalDevice() {
+  const list = catalog.value
+  const preferred = props.device || list?.defaultDevice
+  device.value = list?.data.find(item => item.value === preferred)?.value ?? ''
+}
+
+/** 身份变化时重新加载，忽略旧请求和已卸载组件的响应。 */
+async function loadDevices() {
+  const current = ++catalogRequest
+  catalog.value = undefined
+  device.value = ''
+  loadingDevices.value = !!auth.token
+  if (!auth.token) return
+  try {
+    const list = await getP115QRDevices(!!props.admin)
+    if (current !== catalogRequest || !list.data?.length) return
+    catalog.value = list
+    selectOriginalDevice()
+  } catch {
+    // 设备目录不可用时不猜测旧设备，保留手动绑定和重试入口。
+  } finally {
+    if (current === catalogRequest) loadingDevices.value = false
+  }
 }
 
 function clear() {
@@ -127,8 +158,9 @@ function tick() {
   if (status.value !== 'confirm_change' && Date.now() >= nextPoll) void advance('poll')
 }
 
+/** 仅使用当前登录身份可选的设备，刷新失败时保留仍在提交的绑定。 */
 async function start() {
-  if (props.disabled || starting.value || locked.value) return
+  if (!deviceReady.value || props.disabled || starting.value || locked.value) return
   const previous = session.value
   const previousImage = image.value
   // 刷新由服务端原子替换会话，不与取消请求争用旧状态。
@@ -178,9 +210,15 @@ function resume() {
 }
 
 watch(() => JSON.stringify(props.input), () => abandon())
-watch(() => auth.token, () => abandon(false))
+watch(() => props.device, selectOriginalDevice)
+watch(device, () => abandon())
+watch([() => auth.token, () => props.admin], () => {
+  abandon(false)
+  void loadDevices()
+}, { immediate: true })
 onMounted(() => document.addEventListener('visibilitychange', resume))
 onBeforeUnmount(() => {
+  catalogRequest++
   document.removeEventListener('visibilitychange', resume)
   abandon()
 })
@@ -188,14 +226,22 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="space-y-3 rounded-2xl border border-gray-100 bg-white p-4 text-sm text-gray-700">
-    <label class="flex items-center justify-between gap-3">
-      登录设备
-      <select v-model="device" class="form-select rounded-xl border border-gray-200 bg-white px-3 py-2"
-        :disabled="disabled || starting || locked" @change="abandon()">
-        <option value="web">Web</option>
-        <option value="android">Android</option>
-      </select>
-    </label>
+    <div class="flex items-center gap-3">
+      <span class="shrink-0 font-medium text-gray-700">登录设备</span>
+      <el-select v-model="device" class="form-select min-w-0 flex-1" aria-label="登录设备"
+        :loading="loadingDevices" :disabled="!catalog || starting || locked || disabled"
+        :placeholder="loadingDevices ? '加载中' : catalog ? '请选择登录设备' : '暂无可用设备'">
+        <template #prefix><Monitor aria-hidden="true" class="h-4 w-4 text-gray-400" /></template>
+        <el-option v-for="item in catalog?.data" :key="item.value" :label="item.label" :value="item.value" />
+      </el-select>
+    </div>
+    <p v-if="auth.token && !loadingDevices && !catalog" role="status" class="text-xs leading-5 text-amber-700">
+      暂时无法获取设备，可使用手动绑定。
+      <button type="button" data-test="retry-devices" class="cursor-pointer font-medium text-ember" @click="loadDevices">重试</button>
+    </p>
+    <p v-else-if="catalog && props.device && !deviceReady" role="status" class="text-xs text-amber-700">
+      原登录设备暂不支持扫码，请重新选择。
+    </p>
     <p class="text-xs leading-5 text-gray-600">
       仅扫描本人发起的码。Ember 会加密保存登录凭证用于{{ input.role === 'source' ? '访问源目录和接收资源' : '播放和转存' }}，同类设备可能下线。
     </p>
@@ -217,7 +263,7 @@ onBeforeUnmount(() => {
       <button v-if="status === 'confirm_change'" type="button" data-test="confirm-qr" class="btn-ember rounded-xl px-4 py-2"
         :disabled="disabled || locked" @click="advance('confirm')">确认更换</button>
       <button v-else type="button" data-test="start-qr" class="btn-ember rounded-xl px-4 py-2 disabled:opacity-50"
-        :disabled="disabled || locked || starting" @click="start">
+        :disabled="!deviceReady || disabled || locked || starting" @click="start">
         {{ starting ? '正在生成' : session ? '刷新二维码' : '生成二维码' }}
       </button>
     </div>

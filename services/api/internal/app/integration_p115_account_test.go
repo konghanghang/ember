@@ -483,6 +483,10 @@ func TestIntegrationP115AccountValidationFailuresAndAdminAPIKey(t *testing.T) {
 	member := harness.seedUser(t, models.User{Username: "qrmember", Email: "qrmember@example.org"})
 	operator := harness.seedUser(t, models.User{Username: "qroperator", Email: "qroperator@example.org", IsOperator: true})
 	actors := map[string]string{member.ID: integrationAdminToken(t, member), operator.ID: integrationAdminToken(t, operator), "api_key": generatedResp.Data.APIKey}
+	for _, token := range actors {
+		w := harness.performAuthenticatedRequest(http.MethodGet, "/api/v1/admin/p115-accounts/qr/devices", nil, token)
+		assertIntegrationHTTPStatus(t, w.Code, http.StatusForbidden, w.Body.String())
+	}
 	for action, suffix := range map[string]string{"StartP115QR": "qr/start", "StepP115QR": "qr/step", "CreateDirectory": unstable.ID + "/directory/create"} {
 		path := "/api/v1/admin/p115-accounts/" + suffix
 		for id, token := range actors {

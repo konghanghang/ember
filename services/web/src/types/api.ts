@@ -1194,6 +1194,11 @@ export interface P115BoundPlanGroup {
   name: string
 }
 
+export interface P115QRDevices {
+  data: { value: string; label: string }[]
+  defaultDevice: string
+}
+
 export interface P115QRInput {
   accountId?: string
   role?: P115AccountRole
