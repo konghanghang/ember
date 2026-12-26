@@ -17,6 +17,9 @@ import {
 } from '@/api/console'
 import { useAuthStore } from '@/store/auth'
 import { getSeat, getSeatHost } from '@/api/p115Seats'
+import { withAccountChange, withDirectoryCreation } from '@/utils/p115Binding'
+import P115QRBinding from '@/components/account/P115QRBinding.vue'
+import EmberSegmentTabs from '@/components/ember/layout/EmberSegmentTabs.vue'
 import P115SeatPanel from './P115SeatPanel.vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
@@ -48,8 +51,10 @@ const usage = ref<PersonalP115Usage | PersonalP115Account | null>(null)
 const loading = ref(false)
 const loadFailed = ref(false)
 const activeAction = ref<AccountAction | null>(null)
-const createCookie = ref('')
-const replacementCookie = ref('')
+const bindingTabs = [{ key: 'qr', label: '扫码绑定' }, { key: 'manual', label: '手动绑定' }]
+const bindingMode = ref('qr')
+const manualCookie = ref('')
+const bindingInput = computed(() => account.value ? { accountId: account.value.id } : {})
 const showReplacement = ref(false)
 const targetParentPath = ref('')
 const maxConcurrentStreams = ref(1)
@@ -70,6 +75,7 @@ const isBusy = computed(() => loading.value || seatsFailed.value || activeAction
 const isValidated = computed(() => account.value?.status === 'active')
 const isConfigured = computed(() => Boolean(
   account.value?.targetParentPath?.trim()
+  && account.value.directoryVerified !== false
   && account.value.maxConcurrentStreams
   && account.value.maxConcurrentStreams > 0,
 ))
@@ -77,6 +83,14 @@ const concurrencyUpperBound = 100
 const invalidReduction = computed(() => Boolean(host.value?.sharingEnabled
   && maxConcurrentStreams.value < host.value.maxConcurrentStreams && maxConcurrentStreams.value <= host.value.passengerCount))
 const canEnable = computed(() => isValidated.value && isConfigured.value)
+const awaitingEnable = computed(() => !account.value?.enabled && account.value?.enableRequested === true)
+const activationLabel = computed(() => {
+  if (account.value?.enabled) return '已启用'
+  if (!awaitingEnable.value) return '已停用'
+  return isValidated.value && !isConfigured.value ? '待配置' : '待恢复'
+})
+const recheckingDirectory = computed(() => account.value?.directoryVerified === false
+  && account.value.targetParentPath === targetParentPath.value.trim())
 const clientLabel = computed(() => {
   const appType = account.value?.appType?.trim()
   return !appType || appType === 'unknown' ? '未识别' : appType
@@ -94,11 +108,7 @@ async function loadSeats() {
     seatsFailed.value = false
     host.value = currentHost
     seat.value = currentSeat
-    if (currentSeat.isPassenger) {
-      createCookie.value = ''
-      replacementCookie.value = ''
-      showReplacement.value = false
-    }
+    if (currentSeat.isPassenger) resetBinding()
   } catch {
     seatsFailed.value = true
   }
@@ -144,38 +154,42 @@ async function loadAccount(): Promise<void> {
   }
 }
 
-/** 创建请求只发送 Cookie，成功后立即销毁输入并重读完整摘要。 */
-async function handleCreate(): Promise<void> {
-  const cookie = createCookie.value.trim()
-  if (!cookie || isBusy.value) return
-  activeAction.value = 'create'
-  try {
-    await createPersonalP115Account(cookie)
-    createCookie.value = ''
-    ElMessage.success('115 账号已绑定，请验证 Cookie')
-    await loadAccount()
-  } catch {
-    // request 拦截器已展示绑定失败原因，保留输入便于修正。
-  } finally {
-    activeAction.value = null
-  }
+/** 关闭或完成绑定后销毁手动输入，下次默认扫码。 */
+function resetBinding(): void {
+  manualCookie.value = ''
+  bindingMode.value = 'qr'
+  showReplacement.value = false
 }
 
-/** Cookie 替换后销毁输入；后端会重置验证状态和旧目录。 */
-async function handleReplacement(): Promise<void> {
-  const cookie = replacementCookie.value.trim()
-  if (!cookie || isBusy.value) return
-  activeAction.value = 'replace'
+/** 切换页签时清空凭证，避免重新进入时回显。 */
+function switchBinding(mode: string): void {
+  if (isBusy.value) return
+  manualCookie.value = ''
+  bindingMode.value = mode
+}
+
+/** 绑定结果以本次重读的完整账号和车队信息为准。 */
+async function handleBound(): Promise<void> {
+  if (disposed) return
+  resetBinding()
+  ElMessage.success('115 账号绑定成功')
+  await loadAccount()
+}
+
+/** 同号更新直接提交，异号重新提交时只使用本次确认的原始输入。 */
+async function handleManualBinding(): Promise<void> {
+  const cookie = manualCookie.value.trim()
+  if (!cookie || isBusy.value || passenger.value) return
+  activeAction.value = account.value ? 'replace' : 'create'
   try {
-    await replacePersonalP115Cookie(cookie)
-    replacementCookie.value = ''
-    showReplacement.value = false
-    await loadAccount()
-    ElMessage.success(host.value?.sharingEnabled && !account.value?.maxConcurrentStreams
-      ? 'Cookie 已替换，请重新验证并配置目录与播放路数'
-      : 'Cookie 已替换，请重新验证')
+    if (account.value) {
+      await withAccountChange(confirmation => replacePersonalP115Cookie(cookie, confirmation))
+    } else {
+      await createPersonalP115Account(cookie)
+    }
+    await handleBound()
   } catch {
-    // request 拦截器已展示替换失败原因，保留本次输入。
+    // 用户取消换号或验证失败时保持原绑定。
   } finally {
     activeAction.value = null
   }
@@ -200,13 +214,13 @@ async function handleValidate(): Promise<void> {
   }
 }
 
-/** 保存已存在的目录路径；内部目录 ID 只由后端解析和持久化。 */
+/** 先核实目录，仅在明确缺失并经用户确认后创建。 */
 async function handleDirectory(): Promise<void> {
   const path = targetParentPath.value.trim()
-  if (!path || !isValidated.value || isBusy.value) return
+  if (!account.value || !path || !isValidated.value || isBusy.value) return
   activeAction.value = 'directory'
   try {
-    await updatePersonalP115Directory(path)
+    await withDirectoryCreation(false, account.value, path, () => updatePersonalP115Directory(path))
     ElMessage.success('目标目录已保存')
     await loadAccount()
   } catch {
@@ -258,9 +272,8 @@ async function handleCleanupCapacity(): Promise<void> {
 }
 
 /** 启用时依赖后端再次原子校验完整账号和当前套餐。 */
-async function handleEnabled(): Promise<void> {
+async function handleEnabled(enabled: boolean): Promise<void> {
   if (!account.value || isBusy.value) return
-  const enabled = !account.value.enabled
   if (enabled && !canEnable.value) return
   activeAction.value = 'enabled'
   try {
@@ -294,8 +307,7 @@ async function handleRevoke(): Promise<void> {
   activeAction.value = 'revoke'
   try {
     await revokePersonalP115Account()
-    replacementCookie.value = ''
-    showReplacement.value = false
+    resetBinding()
     ElMessage.success('115 账号已解绑')
     await loadAccount()
   } catch {
@@ -315,7 +327,6 @@ onMounted(() => {
     <EmberPageHeaderCard
       v-if="!props.embedded"
       title="115 网盘"
-      description="Cookie 只在提交时写入，保存后不会回显。"
     >
       <template v-if="account" #titleSuffix>
         <span
@@ -356,7 +367,7 @@ onMounted(() => {
         <div v-if="account && !passenger" class="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div
             v-for="step in [
-              { label: '绑定 Cookie', done: true },
+              { label: '绑定账号', done: true },
               { label: '验证 Cookie', done: isValidated },
               { label: '配置账号', done: isConfigured },
               { label: '启用账号', done: account.enabled },
@@ -376,39 +387,9 @@ onMounted(() => {
         </div>
 
         <div class="grid grid-cols-1 gap-5" :class="{ 'xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]': showUsage && !passenger }">
-          <div v-if="!account && !passenger" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
-            <div class="max-w-2xl">
-              <h2 class="text-lg font-semibold text-gray-900">绑定个人账号</h2>
-              <p v-if="props.embedded" class="mt-1 text-sm text-gray-500">
-                Cookie 只在提交时写入，保存后不会回显。
-              </p>
-              <label class="mt-5 block space-y-2 text-sm font-medium text-gray-700">
-                <span>Cookie</span>
-                <el-input
-                  v-model="createCookie"
-                  type="password"
-                  show-password
-                  autocomplete="off"
-                  placeholder="粘贴完整 Cookie"
-                  class="input-ember"
-                />
-              </label>
-              <button
-                type="button"
-                class="btn-ember mt-4 cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="!createCookie.trim() || isBusy"
-                @click="handleCreate"
-              >
-                {{ activeAction === 'create' ? '绑定中' : '绑定账号' }}
-              </button>
-            </div>
-            <div v-if="usage?.p115PlaybackMode === 'system' && !host?.sharingEnabled" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
-              套餐默认使用管理员账号<template v-if="host?.hostEnabled">，开启共享后使用个人账号</template>。
-            </div>
-          </div>
-
-          <article v-else-if="account && !passenger" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
-            <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <article v-if="!passenger" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+            <h2 v-if="!account" class="text-lg font-semibold text-gray-900">绑定个人账号</h2>
+            <div v-else class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h2 class="text-lg font-semibold text-gray-900">个人账号状态</h2>
                 <p class="mt-1 text-sm text-gray-500">套餐默认来源 · {{ playbackModeLabel }}<span v-if="host?.sharingEnabled">　当前来源 · 个人账号</span></p>
@@ -427,12 +408,12 @@ onMounted(() => {
                     ? 'border-emerald-100 bg-emerald-50 text-emerald-700'
                     : 'border-gray-200 bg-gray-50 text-gray-600'"
                 >
-                  {{ account.enabled ? '已启用' : '已停用' }}
+                  {{ activationLabel }}
                 </span>
               </div>
             </div>
 
-            <dl class="mt-5 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
+            <dl v-if="account" class="mt-5 grid grid-cols-1 gap-4 text-sm sm:grid-cols-2">
               <div>
                 <dt class="text-xs text-gray-500">115 UID</dt>
                 <dd class="mt-1 font-medium text-gray-900">{{ account.providerUserId || '待验证' }}</dd>
@@ -466,7 +447,7 @@ onMounted(() => {
               </div>
             </dl>
 
-            <div class="mt-6 flex flex-wrap gap-2 border-t border-gray-100 pt-5">
+            <div v-if="account" class="mt-6 flex flex-wrap gap-2 border-t border-gray-100 pt-5">
               <button
                 type="button"
                 class="btn-ember cursor-pointer rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
@@ -479,9 +460,9 @@ onMounted(() => {
                 type="button"
                 class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
                 :disabled="isBusy"
-                @click="showReplacement = !showReplacement"
+                @click="showReplacement ? resetBinding() : (showReplacement = true)"
               >
-                替换 Cookie
+                {{ showReplacement ? '收起' : '更新凭证' }}
               </button>
               <button
                 type="button"
@@ -493,26 +474,35 @@ onMounted(() => {
               </button>
             </div>
 
-            <div v-if="showReplacement" class="mt-4 rounded-2xl border border-amber-100 bg-amber-50/60 p-4">
-              <label class="block space-y-2 text-sm font-medium text-gray-700">
-                <span>新 Cookie</span>
-                <el-input
-                  v-model="replacementCookie"
-                  type="password"
-                  show-password
-                  autocomplete="off"
-                  placeholder="粘贴新的完整 Cookie"
-                  class="input-ember"
-                />
-              </label>
-              <button
-                type="button"
-                class="btn-ember mt-3 cursor-pointer rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="!replacementCookie.trim() || isBusy"
-                @click="handleReplacement"
-              >
-                {{ activeAction === 'replace' ? '替换中' : '确认替换' }}
-              </button>
+            <div v-if="!account || showReplacement" class="mt-4 max-w-2xl space-y-4">
+              <EmberSegmentTabs :tabs="bindingTabs" :model-value="bindingMode" ariaLabel="115 绑定方式" @update:model-value="switchBinding" />
+              <P115QRBinding v-if="bindingMode === 'qr'" :input="bindingInput" :device="account?.appType" :disabled="isBusy" @completed="handleBound" />
+              <div v-else class="space-y-3">
+                <label class="block space-y-2 text-sm font-medium text-gray-700">
+                  <span>{{ account ? '新 Cookie' : 'Cookie' }}</span>
+                  <el-input
+                    v-model="manualCookie"
+                    type="password"
+                    show-password
+                    autocomplete="off"
+                    :disabled="isBusy"
+                    :placeholder="account ? '粘贴新的完整 Cookie' : '粘贴完整 Cookie'"
+                    class="input-ember"
+                  />
+                </label>
+                <p class="text-sm text-gray-500">Cookie 只在提交时写入，保存后不会回显。</p>
+                <button
+                  type="button"
+                  @click="handleManualBinding"
+                  class="btn-ember cursor-pointer rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                  :disabled="!manualCookie.trim() || isBusy"
+                >
+                  {{ isBusy ? '验证中' : account ? '确认替换' : '绑定账号' }}
+                </button>
+              </div>
+            </div>
+            <div v-if="!account && usage?.p115PlaybackMode === 'system' && !host?.sharingEnabled" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
+              套餐默认使用管理员账号<template v-if="host?.hostEnabled">，开启共享后使用个人账号</template>。
             </div>
           </article>
 
@@ -568,8 +558,9 @@ onMounted(() => {
                 :disabled="!targetParentPath.trim() || isBusy"
                 @click="handleDirectory"
               >
-                {{ activeAction === 'directory' ? '保存中' : '保存目录' }}
+                {{ activeAction === 'directory' ? '保存中' : recheckingDirectory ? '重新核实目录' : '保存目录' }}
               </button>
+              <p v-if="account.targetParentPath && account.directoryVerified === false" class="mt-2 text-sm text-amber-700">目标目录待核实</p>
             </div>
 
             <div>
@@ -623,7 +614,7 @@ onMounted(() => {
           </div>
           <p v-else class="mt-4 text-sm text-gray-500">请先验证 Cookie。</p>
 
-          <div class="mt-6 border-t border-gray-100 pt-5">
+          <div class="mt-6 flex flex-wrap gap-2 border-t border-gray-100 pt-5">
             <button
               type="button"
               class="cursor-pointer rounded-xl px-5 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
@@ -631,9 +622,18 @@ onMounted(() => {
                 ? 'border border-gray-200 bg-white text-gray-700'
                 : 'btn-ember'"
               :disabled="isBusy || (!account.enabled && !canEnable)"
-              @click="handleEnabled"
+              @click="handleEnabled(!account.enabled)"
             >
               {{ activeAction === 'enabled' ? '处理中' : (account.enabled ? '停用账号' : '启用账号') }}
+            </button>
+            <button
+              v-if="awaitingEnable"
+              type="button"
+              class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+              :disabled="isBusy"
+              @click="handleEnabled(false)"
+            >
+              取消自动恢复
             </button>
           </div>
         </article>

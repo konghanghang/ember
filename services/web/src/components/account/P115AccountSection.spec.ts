@@ -19,6 +19,23 @@ import {
 import * as seats from '@/api/p115Seats'
 import { ElMessageBox } from 'element-plus'
 
+vi.mock('@/components/account/P115QRBinding.vue', () => ({
+  default: defineComponent({
+    name: 'P115QRBinding',
+    props: ['input', 'device', 'disabled'],
+    emits: ['completed'],
+    setup(_, { emit }) {
+      return () => h('button', { 'data-test': 'qr-complete', onClick: () => emit('completed', 'personal-1') }, '模拟扫码')
+    },
+  }),
+}))
+
+const { withAccountChange, withDirectoryCreation } = vi.hoisted(() => ({
+  withAccountChange: vi.fn((save: (confirmation: string) => Promise<unknown>) => save('verified')),
+  withDirectoryCreation: vi.fn((_admin: boolean, _account: unknown, _path: string, save: () => Promise<unknown>) => save()),
+}))
+vi.mock('@/utils/p115Binding', () => ({ withAccountChange, withDirectoryCreation }))
+
 const auth = vi.hoisted(() => ({ token: 'session', currentUserId: 'user' }))
 vi.mock('@/store/auth', () => ({ useAuthStore: () => auth }))
 
@@ -169,7 +186,73 @@ describe('P115AccountSection', () => {
     vi.mocked(ElMessageBox.confirm).mockResolvedValue('confirm' as never)
   })
 
-  it('未绑定时只要求 Cookie，创建成功后清空并重新读取完整摘要', async () => {
+  it('首次默认扫码，绑定完成后重查摘要并显示待配置信息', async () => {
+    vi.mocked(getPersonalP115Account)
+      .mockRejectedValueOnce({ response: { status: 404 } })
+      .mockResolvedValueOnce(personalAccount({ status: 'active', enableRequested: true }))
+    const view = mountView()
+    await flushPromises()
+    expect(view.getComponent({ name: 'P115QRBinding' }).props('input')).toEqual({})
+    expect(view.find('input[type="password"]').exists()).toBe(false)
+    await view.get('[data-test="qr-complete"]').trigger('click')
+    await flushPromises()
+    expect(getPersonalP115Account).toHaveBeenCalledTimes(2)
+    expect(view.text()).toContain('待配置')
+    expect(view.text()).not.toContain('模拟扫码')
+    expect(createPersonalP115Account).not.toHaveBeenCalled()
+  })
+
+  it('更新凭证时复用账号与设备，切换入口或关闭面板后销毁旧状态', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({ status: 'expired' }))
+    const view = mountView()
+    await flushPromises()
+    await findButton(view, '更新凭证').trigger('click')
+    const qr = view.getComponent({ name: 'P115QRBinding' })
+    expect(qr.props('input')).toEqual({ accountId: 'personal-1' })
+    expect(qr.props('device')).toBe('android')
+    await findButton(view, '手动绑定').trigger('click')
+    expect(view.find('[data-test="qr-complete"]').exists()).toBe(false)
+    await view.get('input[type="password"]').setValue('placeholder')
+    await findButton(view, '收起').trigger('click')
+    await findButton(view, '更新凭证').trigger('click')
+    expect(view.find('[data-test="qr-complete"]').exists()).toBe(true)
+    await findButton(view, '手动绑定').trigger('click')
+    expect(view.get<HTMLInputElement>('input[type="password"]').element.value).toBe('')
+  })
+
+  it('失效期间允许取消自动恢复，无须先验证凭证', async () => {
+    vi.mocked(getPersonalP115Account)
+      .mockResolvedValueOnce(personalAccount({ status: 'expired', enableRequested: true }))
+      .mockResolvedValueOnce(personalAccount({ status: 'expired', enableRequested: false }))
+    const view = mountView()
+    await flushPromises()
+    await findButton(view, '取消自动恢复').trigger('click')
+    await flushPromises()
+    expect(setPersonalP115Enabled).toHaveBeenCalledWith(false)
+    expect(view.text()).not.toContain('取消自动恢复')
+    expect(findButton(view, '启用账号').attributes('disabled')).toBeDefined()
+  })
+
+  it('未核实的目录仅保留路径，重验后允许手动启用', async () => {
+    const pending = personalAccount({ status: 'active', targetParentPath: '/Playback', directoryVerified: false, configVersion: 3, maxConcurrentStreams: 2 })
+    vi.mocked(getPersonalP115Account)
+      .mockResolvedValueOnce(pending)
+      .mockResolvedValueOnce({ ...pending, directoryVerified: true })
+    const view = mountView()
+    await flushPromises()
+    expect(view.text()).toContain('待核实')
+    expect(findButton(view, '启用账号').attributes('disabled')).toBeDefined()
+    await findButton(view, '重新核实目录').trigger('click')
+    await flushPromises()
+    expect(withDirectoryCreation).toHaveBeenCalledWith(false, pending, '/Playback', expect.any(Function))
+    expect(updatePersonalP115Directory).toHaveBeenCalledWith('/Playback')
+    expect(view.text()).not.toContain('待核实')
+    await findButton(view, '启用账号').trigger('click')
+    await flushPromises()
+    expect(setPersonalP115Enabled).toHaveBeenCalledWith(true)
+  })
+
+  it('手动绑定只要求 Cookie，创建成功后清空并重新读取完整摘要', async () => {
     vi.mocked(getPersonalP115Account)
       .mockRejectedValueOnce({ response: { status: 404 } })
       .mockResolvedValueOnce(personalAccount())
@@ -180,6 +263,7 @@ describe('P115AccountSection', () => {
     expect(wrapper.text()).not.toContain('User-Agent')
     expect(wrapper.text()).not.toContain('客户端类型输入')
     expect(getPersonalP115Usage).toHaveBeenCalledTimes(1)
+    await findButton(wrapper, '手动绑定').trigger('click')
     const cookie = wrapper.get('input[placeholder="粘贴完整 Cookie"]')
     await cookie.setValue('UID=100_F1_1700000000')
     await findButton(wrapper, '绑定账号').trigger('click')
@@ -419,7 +503,7 @@ describe('P115AccountSection', () => {
 
     expect(ElMessageBox.confirm).toHaveBeenCalled()
     expect(revokePersonalP115Account).toHaveBeenCalledTimes(1)
-    expect(wrapper.text()).toContain('绑定账号')
+    expect(wrapper.text()).toContain('扫码绑定')
   })
 
   it('嵌入态未绑定时不渲染外层页头卡，且保留 Cookie 安全提示', async () => {
@@ -428,6 +512,7 @@ describe('P115AccountSection', () => {
     await flushPromises()
 
     expect(wrapper.findComponent({ name: 'EmberPageHeaderCard' }).exists()).toBe(false)
+    await findButton(wrapper, '手动绑定').trigger('click')
     expect(wrapper.text()).toContain('Cookie 只在提交时写入，保存后不会回显。')
   })
 
@@ -522,23 +607,42 @@ describe('P115AccountSection', () => {
     expect(updatePersonalP115Concurrency).toHaveBeenCalledWith(3)
   })
 
-  it.each([true, false])('替换 Cookie 后根据新账号配置决定是否允许首次设置 2 路（更换 UID %s）', async (changed) => {
-    const old = personalAccount({ status: 'active', maxConcurrentStreams: 5, enabled: true })
-    const account = { ...old, maxConcurrentStreams: changed ? undefined : 5 }
-    const host = { ...emptyHost, sharingEnabled: true, passengerCount: 4, maxConcurrentStreams: 5 }
-    vi.mocked(getPersonalP115Account).mockResolvedValueOnce(old).mockResolvedValue(account)
-    vi.mocked(seats.getSeatHost).mockResolvedValueOnce(host).mockResolvedValue({ ...host, maxConcurrentStreams: changed ? 0 : 5 })
+  it('取消手动换号保留原账号，再次切回扫码时清除输入', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({ providerUserId: '****2345', status: 'active', enabled: true }))
+    withAccountChange.mockRejectedValueOnce('cancel')
     const view = mountView()
     await flushPromises()
-    await findButton(view, '替换 Cookie').trigger('click')
+    await findButton(view, '更新凭证').trigger('click')
+    await findButton(view, '手动绑定').trigger('click')
+    await view.get('input[type="password"]').setValue('test-placeholder')
+    await findButton(view, '确认替换').trigger('click')
+    await flushPromises()
+    expect(getPersonalP115Account).toHaveBeenCalledOnce()
+    expect(view.text()).toContain('****2345')
+    expect(view.text()).toContain('已启用')
+    await findButton(view, '扫码绑定').trigger('click')
+    await findButton(view, '手动绑定').trigger('click')
+    expect(view.get<HTMLInputElement>('input[type="password"]').element.value).toBe('')
+  })
+
+  it('手动换号须经确认，成功后重读并发和车队限制', async () => {
+    const old = personalAccount({ status: 'active', maxConcurrentStreams: 5, enabled: true })
+    vi.mocked(getPersonalP115Account).mockResolvedValueOnce(old).mockResolvedValue({ ...old, providerUserId: '****2345' })
+    vi.mocked(seats.getSeatHost).mockResolvedValue({ ...emptyHost, sharingEnabled: true, passengerCount: 4, maxConcurrentStreams: 5 })
+    const view = mountView()
+    await flushPromises()
+    await findButton(view, '更新凭证').trigger('click')
+    await findButton(view, '手动绑定').trigger('click')
     await view.get('input[placeholder="粘贴新的完整 Cookie"]').setValue('test-placeholder')
     await findButton(view, '确认替换').trigger('click')
     await flushPromises()
+    expect(withAccountChange).toHaveBeenCalledOnce()
+    expect(replacePersonalP115Cookie).toHaveBeenCalledWith('test-placeholder', 'verified')
+    expect(view.text()).toContain('****2345')
+    expect(view.find('input[type="password"]').exists()).toBe(false)
     await view.get('input[type="number"]').setValue('2')
     await findButton(view, '保存播放路数').trigger('click')
-    await flushPromises()
-    if (changed) expect(updatePersonalP115Concurrency).toHaveBeenCalledWith(2)
-    else expect(updatePersonalP115Concurrency).not.toHaveBeenCalled()
+    expect(updatePersonalP115Concurrency).not.toHaveBeenCalled()
   })
 
   it('车队接口单侧失败不将身份推断为未入队，不允许写账号', async () => {
@@ -621,6 +725,7 @@ describe('P115AccountSection', () => {
     expect(wrapper.text()).toContain('09:10')
     expect(wrapper.text()).toContain('本人播放中')
     expect(wrapper.text()).not.toContain('绑定个人账号')
+    expect(wrapper.find('[data-test="qr-complete"]').exists()).toBe(false)
     expect(wrapper.html()).not.toContain('example')
     await findButton(wrapper, '退出车队').trigger('click')
     await flushPromises()

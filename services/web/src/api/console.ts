@@ -229,12 +229,12 @@ export function createPersonalP115Account(cookie: string): Promise<PersonalP115A
   })
 }
 
-/** 替换 write-only Cookie 并重置 Provider 派生状态。 */
-export function replacePersonalP115Cookie(cookie: string): Promise<PersonalP115Account> {
+/** 更换网盘身份时携带用户确认后的短时确认值。 */
+export function replacePersonalP115Cookie(cookie: string, confirmation?: string): Promise<PersonalP115Account> {
   return request({
     url: '/user/p115-account/cookie',
     method: 'put',
-    data: { cookie }
+    data: confirmation ? { cookie, confirmation } : { cookie }
   })
 }
 

@@ -14,6 +14,8 @@ import {
   updateP115AccountSourceLocation,
   validateP115Account,
 } from '@/api/admin'
+import P115QRBinding from '@/components/account/P115QRBinding.vue'
+import { withAccountChange, withDirectoryCreation } from '@/utils/p115Binding'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
@@ -23,7 +25,7 @@ import type {
   P115Account,
   P115AccountRole,
   P115AccountStatus,
-  ReplaceP115AccountCookieRequest,
+  P115QRInput,
 } from '@/types/api'
 import { formatDateTime } from '@/utils/date'
 import {
@@ -76,6 +78,8 @@ const loadFailed = ref(false)
 const actionLoading = ref<Record<string, boolean>>({})
 let loadRequestVersion = 0
 
+const bindingTabs = [{ key: 'qr', label: '扫码绑定' }, { key: 'manual', label: '手动绑定' }]
+const bindingMode = ref('qr')
 const createDialogVisible = ref(false)
 const createSubmitting = ref(false)
 const createForm = ref<P115AccountForm>(newCreateForm())
@@ -114,16 +118,23 @@ const statusMeta: Record<P115AccountStatus, { label: string; className: string }
 const detectedCreateAppType = computed(() => detectP115CookieAppType(createForm.value.cookie))
 const resolvedCreateAppType = computed(() => detectedCreateAppType.value || createForm.value.appType.trim())
 
-const createReady = computed(() => {
+// 扫码会话只关联角色与基础配置，手动凭证不得进入组件。
+const createInput = computed(() => {
   const form = createForm.value
-  return Boolean(
-    form.alias.trim()
-    && form.cookie.trim()
-    && resolvedCreateAppType.value
-    && form.userAgent.trim()
-    && (form.role !== 'source' || (form.embyPathPrefix.trim() && form.sourceRootId.trim())),
-  )
+  return {
+    role: form.role,
+    alias: form.alias.trim(),
+    userAgent: form.userAgent.trim(),
+    ...(form.role === 'source' && form.embyPathPrefix.trim() ? { embyPathPrefix: form.embyPathPrefix.trim() } : {}),
+    ...(form.role === 'source' && form.sourceRootId.trim() ? { sourceRootId: form.sourceRootId.trim() } : {}),
+  } satisfies P115QRInput
 })
+const baseReady = computed(() => {
+  const input = createInput.value
+  return Boolean(input.alias && input.userAgent && (!input.sourceRootId || input.embyPathPrefix))
+})
+const createReady = computed(() => Boolean(baseReady.value && createForm.value.cookie.trim() && resolvedCreateAppType.value))
+const replacementInput = computed<P115QRInput>(() => ({ accountId: replaceAccount.value?.id, role: replaceAccount.value?.role }))
 
 const detectedReplacementAppType = computed(() => detectP115CookieAppType(replacementCookie.value))
 const resolvedReplacementAppType = computed(() => detectedReplacementAppType.value || replacementAppType.value.trim())
@@ -182,7 +193,26 @@ async function loadAccounts(): Promise<boolean> {
   return false
 }
 
+/** 切换到扫码前清除手动输入的凭证。 */
+function switchBindingMode(mode: string): void {
+  if (createSubmitting.value || replaceSubmitting.value || bindingMode.value === mode) return
+  createForm.value.cookie = createForm.value.appType = ''
+  replacementCookie.value = replacementAppType.value = ''
+  bindingMode.value = mode
+}
+
+/** 以服务端最新摘要展示扫码后的启用状态和待补齐目录。 */
+async function completeScan(accountId: string): Promise<void> {
+  if (bindingMode.value !== 'qr') return
+  if (createDialogVisible.value) closeCreateDialog()
+  else if (replaceDialogVisible.value && replaceAccount.value?.id === accountId) closeReplaceDialog()
+  else return
+  await loadAccounts()
+}
+
+/** 每次新建都默认扫码，手动绑定可独立使用。 */
 function openCreateDialog(): void {
+  bindingMode.value = 'qr'
   createForm.value = newCreateForm()
   createDialogVisible.value = true
 }
@@ -195,19 +225,12 @@ function closeCreateDialog(): void {
 
 /** 创建账号后重新读取服务端摘要，不在前端缓存写入请求中的 Cookie。 */
 async function submitCreate(): Promise<void> {
-  if (!createReady.value || createSubmitting.value) return
+  if (bindingMode.value !== 'manual' || !createReady.value || createSubmitting.value) return
 
-  const form = createForm.value
   const payload: CreateP115AccountRequest = {
-    role: form.role,
-    alias: form.alias.trim(),
-    cookie: form.cookie.trim(),
+    ...createInput.value,
+    cookie: createForm.value.cookie.trim(),
     appType: resolvedCreateAppType.value,
-    userAgent: form.userAgent.trim(),
-  }
-  if (form.role === 'source') {
-    payload.embyPathPrefix = form.embyPathPrefix.trim()
-    payload.sourceRootId = form.sourceRootId.trim()
   }
 
   createSubmitting.value = true
@@ -302,9 +325,7 @@ async function confirmDisableBoundAccount(accountID: string): Promise<boolean> {
 /** 只有 active 账号可以启用；停用不受当前验证状态限制。 */
 async function handleEnabled(account: P115Account): Promise<void> {
   const enabled = !account.enabled
-  if (enabled && account.status !== 'active') return
-  if (enabled && account.role === 'source' && !hasSourceLocation(account)) return
-  if (enabled && account.role === 'playback' && !hasPlaybackConfig(account)) return
+  if (enabled && (account.status !== 'active' || !configured(account))) return
   if (isAccountBusy(account.id)) return
 
   setActionLoading(account.id, 'enable', true)
@@ -320,6 +341,24 @@ async function handleEnabled(account: P115Account): Promise<void> {
   }
 }
 
+/** 取消恢复意愿前重查账号，避免把已恢复的播放账号当作待配置项直接停用。 */
+async function cancelRecovery(account: P115Account): Promise<void> {
+  if (isAccountBusy(account.id) || account.enabled || !account.enableRequested) return
+  setActionLoading(account.id, 'enable', true)
+  try {
+    if (!(await loadAccounts())) return
+    const current = accounts.value.find(item => item.id === account.id)
+    if (!current?.enableRequested || current.enabled) return
+    await setP115AccountEnabled(account.id, false)
+    ElMessage.success('已取消自动恢复')
+    await loadAccounts()
+  } catch {
+    // 请求层展示拒绝原因，保留原状态。
+  } finally {
+    setActionLoading(account.id, 'enable', false)
+  }
+}
+
 /** source 账号只有两个位置字段都存在时才具备运行条件。 */
 function hasSourceLocation(account: P115Account): boolean {
   return Boolean(account.embyPathPrefix?.trim() && account.sourceRootId?.trim())
@@ -327,7 +366,12 @@ function hasSourceLocation(account: P115Account): boolean {
 
 /** 共享 playback 只有目录快照和并发上限都存在时才允许启用。 */
 function hasPlaybackConfig(account: P115Account): boolean {
-  return Boolean(account.targetParentPath?.trim() && account.maxConcurrentStreams && account.maxConcurrentStreams > 0)
+  return Boolean(account.targetParentPath?.trim() && account.targetParentId?.trim() && account.maxConcurrentStreams && account.maxConcurrentStreams > 0)
+}
+
+/** 状态展示与手动启用共享同一套目录及并发条件。 */
+function configured(account: P115Account): boolean {
+  return account.role === 'source' ? hasSourceLocation(account) : hasPlaybackConfig(account)
 }
 
 /** 打开 source 位置弹窗，只回填后端允许公开的路径摘要。 */
@@ -390,10 +434,11 @@ async function submitPlaybackConfig(): Promise<void> {
   if (!playbackConfigReady.value || !playbackConfigAccount.value || playbackConfigSubmitting.value) return
   playbackConfigSubmitting.value = true
   try {
-    await updateP115AccountPlaybackConfig(playbackConfigAccount.value.id, {
-      targetParentPath: playbackConfigForm.value.targetParentPath.trim(),
-      maxConcurrentStreams: playbackConfigForm.value.maxConcurrentStreams,
-    })
+    const account = playbackConfigAccount.value
+    const targetParentPath = playbackConfigForm.value.targetParentPath.trim()
+    const { maxConcurrentStreams } = playbackConfigForm.value
+    await withDirectoryCreation(true, account, targetParentPath, () =>
+      updateP115AccountPlaybackConfig(account.id, { targetParentPath, maxConcurrentStreams }))
     closePlaybackConfigDialog()
     ElMessage.success('播放账号配置已保存')
     await loadAccounts()
@@ -443,8 +488,10 @@ async function submitCleanupCapacity(): Promise<void> {
   }
 }
 
+/** 更新绑定默认沿用当前账号设备扫码。 */
 function openReplaceDialog(account: P115Account): void {
   if (isAccountBusy(account.id)) return
+  bindingMode.value = 'qr'
   replaceAccount.value = account
   replacementCookie.value = ''
   replacementAppType.value = ''
@@ -459,19 +506,18 @@ function closeReplaceDialog(): void {
   replacementAppType.value = ''
 }
 
-/** 替换成功后账号会回到 pending + disabled，必须由管理员重新验证。 */
+/** 按同一份候选凭证确认换号，成功后查询真实启用状态。 */
 async function submitReplacement(): Promise<void> {
-  if (!replaceReady.value || !replaceAccount.value || replaceSubmitting.value) return
+  if (bindingMode.value !== 'manual' || !replaceReady.value || !replaceAccount.value || replaceSubmitting.value) return
 
   replaceSubmitting.value = true
   try {
-    const input: ReplaceP115AccountCookieRequest = {
-      cookie: replacementCookie.value.trim(),
-      appType: resolvedReplacementAppType.value,
-    }
-    await replaceP115AccountCookie(replaceAccount.value.id, input)
+    const { id } = replaceAccount.value
+    const cookie = replacementCookie.value.trim()
+    const appType = resolvedReplacementAppType.value
+    await withAccountChange(confirmation => replaceP115AccountCookie(id, { cookie, appType, confirmation }))
     closeReplaceDialog()
-    ElMessage.success('Cookie 已替换，请重新验证账号')
+    ElMessage.success('115 账号绑定已更新')
     await loadAccounts()
   } catch {
     // request 拦截器已展示错误；保留本次新输入，便于管理员修正后重试。
@@ -509,7 +555,7 @@ onMounted(() => {
   <div class="space-y-6">
     <EmberPageHeaderCard
       title="115 账号"
-      :description="activeTab === 'accounts' ? 'Cookie 仅在创建或替换时写入，保存后不会回显。' : undefined"
+      :description="activeTab === 'accounts' ? '扫码或手动绑定，凭证保存后不会回显。' : undefined"
     >
       <template #titleSuffix>
         <span class="rounded-full bg-gray-100 px-2 py-1 text-xs font-normal text-gray-500">
@@ -562,7 +608,7 @@ onMounted(() => {
       <EmberEmptyStateCard
         v-else-if="!loading && accounts.length === 0"
         title="还没有 115 账号"
-        description="添加源账号或播放账号后，再进行验证和启用。"
+        description="添加源账号或公共播放账号。"
         :icon="Key"
       >
         <template #actions>
@@ -606,7 +652,9 @@ onMounted(() => {
                   ? 'border-emerald-100 bg-emerald-50 text-emerald-700'
                   : 'border-gray-200 bg-gray-50 text-gray-500'"
               >
-                {{ account.enabled ? '已启用' : '已停用' }}
+                <template v-if="account.enabled">已启用</template>
+                <template v-else-if="account.status === 'active' && account.enableRequested && !configured(account)">已绑定，待配置</template>
+                <template v-else>已停用</template>
               </span>
             </div>
           </header>
@@ -626,7 +674,9 @@ onMounted(() => {
             </div>
             <div v-if="account.role === 'playback'">
               <dt class="text-xs text-gray-400">目标目录</dt>
-              <dd class="mt-1 break-all font-medium text-gray-700">{{ account.targetParentPath || '未配置' }}</dd>
+              <dd class="mt-1 break-all font-medium text-gray-700">{{ account.targetParentPath || '未配置' }}
+                <span v-if="account.targetParentPath && !account.targetParentId" class="text-amber-700">目录待重新验证</span>
+              </dd>
             </div>
             <div v-if="account.role === 'playback'">
               <dt class="text-xs text-gray-400">最大播放路数</dt>
@@ -654,7 +704,7 @@ onMounted(() => {
             </div>
             <div v-if="account.role === 'source'">
               <dt class="text-xs text-gray-400">115 源目录 ID</dt>
-              <dd class="mt-1 break-all font-medium text-gray-700">{{ account.sourceRootId || '未配置' }}</dd>
+              <dd class="mt-1 break-all font-medium text-gray-700">{{ account.sourceRootId || '请补齐源目录' }}</dd>
             </div>
             <div class="sm:col-span-2">
               <dt class="text-xs text-gray-400">User-Agent</dt>
@@ -718,7 +768,7 @@ onMounted(() => {
               :disabled="isAccountBusy(account.id)"
               @click="openReplaceDialog(account)"
             >
-              替换 Cookie
+              更新绑定
             </button>
             <button
               type="button"
@@ -728,6 +778,11 @@ onMounted(() => {
             >
               {{ isActionLoading(account.id, 'validate') ? '验证中' : '验证' }}
             </button>
+            <button v-if="!account.enabled && account.enableRequested" type="button"
+              class="cursor-pointer rounded-xl border border-gray-200 bg-white px-3.5 py-2 text-sm font-medium text-gray-700 disabled:opacity-50"
+              :disabled="isAccountBusy(account.id)" @click="cancelRecovery(account)">
+              取消自动恢复
+            </button>
             <button
               type="button"
               class="cursor-pointer rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
@@ -735,9 +790,7 @@ onMounted(() => {
                 ? 'border border-gray-200 bg-white text-gray-700 hover:bg-gray-50'
                 : 'btn-ember'"
               :disabled="isAccountBusy(account.id)
-                || (!account.enabled && account.status !== 'active')
-                || (!account.enabled && account.role === 'source' && !hasSourceLocation(account))
-                || (!account.enabled && account.role === 'playback' && !hasPlaybackConfig(account))"
+                || (!account.enabled && (account.status !== 'active' || !configured(account)))"
               @click="handleEnabled(account)"
             >
               {{ isActionLoading(account.id, 'enable') ? '处理中' : (account.enabled ? '停用' : '启用') }}
@@ -751,8 +804,11 @@ onMounted(() => {
       :model-value="createDialogVisible"
       title="添加 115 账号"
       width="680px"
+      :show-close="!createSubmitting" :close-on-click-modal="false" :close-on-press-escape="!createSubmitting"
       @update:model-value="$event ? (createDialogVisible = true) : closeCreateDialog()"
     >
+      <EmberSegmentTabs :model-value="bindingMode" :tabs="bindingTabs" stretch ariaLabel="绑定方式"
+        class="mb-5" @change="switchBindingMode" />
       <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
         <label class="space-y-2 text-sm font-medium text-gray-700">
           <span>账号角色</span>
@@ -804,44 +860,49 @@ onMounted(() => {
           />
         </label>
 
-        <label class="space-y-2 text-sm font-medium text-gray-700 sm:col-span-2">
-          <span>Cookie</span>
-          <el-input
-            v-model="createForm.cookie"
-            type="password"
-            placeholder="粘贴完整 Cookie"
-            autocomplete="off"
-            class="input-ember"
-          />
-        </label>
+        <div v-if="createDialogVisible && bindingMode === 'qr'" class="sm:col-span-2">
+          <P115QRBinding admin :input="createInput" :disabled="!baseReady" @completed="completeScan" />
+        </div>
+        <template v-else-if="bindingMode === 'manual'">
+          <label class="space-y-2 text-sm font-medium text-gray-700 sm:col-span-2">
+            <span>Cookie</span>
+            <el-input
+              v-model="createForm.cookie"
+              type="password"
+              placeholder="粘贴完整 Cookie"
+              autocomplete="off"
+              class="input-ember"
+            />
+          </label>
 
-        <label class="space-y-2 text-sm font-medium text-gray-700 sm:col-span-2">
-          <span>客户端类型</span>
-          <el-input
-            v-if="detectedCreateAppType"
-            data-test="create-app-type"
-            :model-value="detectedCreateAppType"
-            readonly
-            class="input-ember"
-          />
-          <el-input
-            v-else
-            v-model="createForm.appType"
-            data-test="create-app-type"
-            :placeholder="createForm.cookie.trim() ? '请输入客户端类型' : '等待 Cookie 识别'"
-            :readonly="!createForm.cookie.trim()"
-            maxlength="32"
-            class="input-ember"
-          />
-        </label>
+          <label class="space-y-2 text-sm font-medium text-gray-700 sm:col-span-2">
+            <span>客户端类型</span>
+            <el-input
+              v-if="detectedCreateAppType"
+              data-test="create-app-type"
+              :model-value="detectedCreateAppType"
+              readonly
+              class="input-ember"
+            />
+            <el-input
+              v-else
+              v-model="createForm.appType"
+              data-test="create-app-type"
+              :placeholder="createForm.cookie.trim() ? '请输入客户端类型' : '等待 Cookie 识别'"
+              :readonly="!createForm.cookie.trim()"
+              maxlength="32"
+              class="input-ember"
+            />
+          </label>
+        </template>
       </div>
 
-      <template #footer>
+      <template v-if="bindingMode === 'manual'" #footer>
         <div class="flex justify-end gap-2">
           <button
             type="button"
             class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700"
-            @click="closeCreateDialog"
+            :disabled="createSubmitting" @click="closeCreateDialog"
           >
             取消
           </button>
@@ -1002,51 +1063,58 @@ onMounted(() => {
 
     <EmberFormDialog
       :model-value="replaceDialogVisible"
-      title="替换 Cookie"
+      title="更新绑定"
       width="520px"
+      :show-close="!replaceSubmitting" :close-on-click-modal="false" :close-on-press-escape="!replaceSubmitting"
       @update:model-value="$event ? (replaceDialogVisible = true) : closeReplaceDialog()"
     >
+      <EmberSegmentTabs :model-value="bindingMode" :tabs="bindingTabs" stretch ariaLabel="绑定方式"
+        class="mb-5" @change="switchBindingMode" />
       <div class="space-y-4">
-        <div class="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700">
-          保存后账号将停用并回到待验证状态。
-        </div>
-        <label class="block space-y-2 text-sm font-medium text-gray-700">
-          <span>新 Cookie</span>
-          <el-input
-            v-model="replacementCookie"
-            type="password"
-            placeholder="粘贴新的完整 Cookie"
-            autocomplete="off"
-            class="input-ember"
-          />
-        </label>
-        <label class="block space-y-2 text-sm font-medium text-gray-700">
-          <span>客户端类型</span>
-          <el-input
-            v-if="detectedReplacementAppType"
-            data-test="replace-app-type"
-            :model-value="detectedReplacementAppType"
-            readonly
-            class="input-ember"
-          />
-          <el-input
-            v-else
-            v-model="replacementAppType"
-            data-test="replace-app-type"
-            :placeholder="replacementCookie.trim() ? '请输入客户端类型' : '等待 Cookie 识别'"
-            :readonly="!replacementCookie.trim()"
-            maxlength="32"
-            class="input-ember"
-          />
-        </label>
+        <p v-if="replaceAccount" class="break-all text-sm text-gray-600">
+          {{ roleLabel(replaceAccount.role) }} · {{ accountLabel(replaceAccount) }}
+        </p>
+        <P115QRBinding v-if="replaceDialogVisible && bindingMode === 'qr' && replaceAccount" admin
+          :input="replacementInput" :device="replaceAccount.appType" :disabled="replaceSubmitting" @completed="completeScan" />
+        <template v-else-if="bindingMode === 'manual'">
+          <label class="block space-y-2 text-sm font-medium text-gray-700">
+            <span>新 Cookie</span>
+            <el-input
+              v-model="replacementCookie"
+              type="password"
+              placeholder="粘贴新的完整 Cookie"
+              autocomplete="off"
+              class="input-ember"
+            />
+          </label>
+          <label class="block space-y-2 text-sm font-medium text-gray-700">
+            <span>客户端类型</span>
+            <el-input
+              v-if="detectedReplacementAppType"
+              data-test="replace-app-type"
+              :model-value="detectedReplacementAppType"
+              readonly
+              class="input-ember"
+            />
+            <el-input
+              v-else
+              v-model="replacementAppType"
+              data-test="replace-app-type"
+              :placeholder="replacementCookie.trim() ? '请输入客户端类型' : '等待 Cookie 识别'"
+              :readonly="!replacementCookie.trim()"
+              maxlength="32"
+              class="input-ember"
+            />
+          </label>
+        </template>
       </div>
 
-      <template #footer>
+      <template v-if="bindingMode === 'manual'" #footer>
         <div class="flex justify-end gap-2">
           <button
             type="button"
             class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-medium text-gray-700"
-            @click="closeReplaceDialog"
+            :disabled="replaceSubmitting" @click="closeReplaceDialog"
           >
             取消
           </button>

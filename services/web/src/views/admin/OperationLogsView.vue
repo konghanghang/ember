@@ -25,6 +25,7 @@ const actions: Record<string, string> = {
   CreateHiddenLibrary: '创建兑换包', SaveHiddenLibrary: '保存兑换包配置', RevokeHiddenLibraryGrant: '撤销兑换包授权',
   ApproveResourceSubmission: '确认投稿入库', AdjustUserPoints: '手动调整积分',
   TransferResourceSubmission: '转存投稿', ReconcileResourceSubmission: '核对转存结果', RejectResourceSubmission: '驳回投稿',
+  StartP115QR: '发起 115 扫码', StepP115QR: '处理 115 扫码', CreateDirectory: '创建 115 转存目录',
   EndP115Seat: '强制乘客下车', CloseP115SeatHost: '强制关闭车队',
   SetOperator: '运营任免', ToggleUserStatus: '账号启停', UpdateAdminUserEmbyAccess: 'Emby 访问控制',
   RetryAdminUserPolicySync: '重试 Emby 同步', UpdateUserByAdmin: '编辑用户', CreateUserByAdmin: '创建用户',

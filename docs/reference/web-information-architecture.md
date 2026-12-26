@@ -231,6 +231,10 @@
 
 ### 3.5.1 管理端 115 账号
 
+管理端和个人中心共用 `components/account/P115QRBinding.vue` 和[绑定接口](./api-endpoint-catalog.md#115-账号绑定)。默认选中扫码，点击生成后才向 115 发起登录。Web 与 Android 为离线适配候选设备，同类登录可能影响原会话。图片可下载，手机端可尝试长按保存。页面隐藏时暂停轮询，返回后查询原会话。切换绑定方式、修改目标或刷新二维码会放弃旧会话。真实相册识别、设备并存及 Mini App 下载行为待实机验收。
+
+手动绑定无需扫码服务。两个入口均先验证，异号显示脱敏身份并要求确认。已主动停用的账号保持关闭，凭证失效且保留启用意愿时允许取消自动恢复。播放目录明确不存在时才询问是否创建末级目录，另选或取消不会创建。
+
 - 路由：`/console/p115-accounts`（admin）
 - 兼容路由：`/admin/p115-accounts` → `/console/p115-accounts`
 - 视图：`views/admin/P115AccountsView.vue`
@@ -258,7 +262,7 @@
 - 主入口：账号中心 `/console/account` 的「115 播放账号」分段；旧路径 `/console/p115` 路由级重定向至 `/console/account`（仅 `role=user`）
 - 视图与组件：`views/console/AccountCenterView.vue` + `components/account/P115AccountSection.vue`（嵌入态隐藏重复页头标题，仅在已绑定账号时保留状态徽章）
 - 页面职责：
-  - 按“绑定 Cookie → 验证 Cookie → 配置已有目录/最大路数 → 启用”渐进披露当前用户唯一个人 playback
+  - 扫码或手动验证后重新加载本人账号。用 `directoryVerified` 区分保留路径和可用目录，补齐目录与并发后按 `enableRequested` 判断是否自动启用，实际启用以 `enabled` 为准
   - Cookie 只存在于密码输入框，创建/替换成功后立即销毁，不回显 Provider User-Agent、owner 或内部目录 ID
   - 账号总容量与本人可用路数分开，展示`SimultaneousStreamLimit`，以及账号/本人 reservation、真实活跃、总占用和转存用量
   - 车队身份读取失败时保留重试及可确认的本人用量，隐藏身份不明的写入口。单次邀请码在发码后的刷新失败时仍可复制，换账号后清除。确认操作前后核对会话，旧车位或共享版本冲突时重新加载。

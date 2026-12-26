@@ -13,6 +13,7 @@ vi.mock('element-plus', () => ({
   },
 }))
 
+import { ElMessage } from 'element-plus'
 import service, { request, setupRequestInterceptors } from './request'
 
 function buildResponse(config: AxiosRequestConfig, status: number, data: unknown): AxiosAdapterResolved {
@@ -58,6 +59,19 @@ describe('request interceptors — DI-driven behavior', () => {
       getToken: getTokenMock,
       onUnauthorized: onUnauthorizedMock,
     })
+  })
+
+  it('115 换号确认和建目录提示交给页面，真实写入失败仍提示', async () => {
+    vi.mocked(ElMessage.error).mockClear()
+    for (const [url, status, code] of [
+      ['/user/p115-account/cookie', 409, 'account_change_required'],
+      ['/admin/p115-accounts/item/playback-config', 400, 'directory_not_found'],
+      ['/user/p115-account/directory/create', 400, 'directory_not_found'],
+    ] as const) {
+      const adapter: AxiosAdapter = async config => { throw { response: { status, data: { code } }, config } }
+      await expect(request({ url, method: url.endsWith('/create') ? 'post' : 'put', adapter })).rejects.toBeDefined()
+    }
+    expect(ElMessage.error).toHaveBeenCalledTimes(1)
   })
 
   it('仅功能失权刷新权限，受保护目标的 403 不清理会话', async () => {

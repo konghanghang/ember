@@ -1194,7 +1194,28 @@ export interface P115BoundPlanGroup {
   name: string
 }
 
+export interface P115QRInput {
+  accountId?: string
+  role?: P115AccountRole
+  alias?: string
+  userAgent?: string
+  embyPathPrefix?: string
+  sourceRootId?: string
+}
+
+export interface P115QRResult {
+  sessionId: string
+  status: 'waiting' | 'scanned' | 'verifying' | 'confirm_change' | 'committing' | 'completed' | 'cancelled' | 'expired' | 'failed'
+  expiresAt: string
+  png?: string
+  previous?: string
+  next?: string
+  accountId?: string
+}
+
 export interface P115Account {
+  enableRequested?: boolean
+  configVersion?: number
   id: string
   role: P115AccountRole
   alias: string
@@ -1243,6 +1264,7 @@ export interface CreateP115AccountRequest {
 }
 
 export interface ReplaceP115AccountCookieRequest {
+  confirmation?: string
   cookie: string
   appType?: string
 }
@@ -1370,6 +1392,9 @@ export interface P115Seat extends P115SeatAvailability {
 }
 
 export interface PersonalP115Account {
+  enableRequested?: boolean
+  configVersion?: number
+  directoryVerified?: boolean
   id: string
   providerUserId?: string
   appType: string

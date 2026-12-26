@@ -743,7 +743,7 @@ export function createP115Account(data: CreateP115AccountRequest): Promise<P115A
   })
 }
 
-/** 覆盖 115 Cookie，并让账号回到待验证和停用状态。 */
+/** 验证候选凭证，同号刷新或二次确认后换号。 */
 export function replaceP115AccountCookie(id: string, data: ReplaceP115AccountCookieRequest): Promise<P115Account> {
   return request({
     url: `/admin/p115-accounts/${encodeURIComponent(id)}/cookie`,

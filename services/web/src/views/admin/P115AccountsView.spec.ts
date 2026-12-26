@@ -27,6 +27,18 @@ vi.mock('@/api/admin', () => ({
   validateP115Account: vi.fn(),
 }))
 
+const binding = vi.hoisted(() => ({
+  withAccountChange: vi.fn((save: (confirmation: string) => Promise<unknown>) => save('test-confirmation')),
+  withDirectoryCreation: vi.fn((_admin: boolean, _account: unknown, _path: string, save: () => Promise<unknown>) => save()),
+}))
+vi.mock('@/utils/p115Binding', () => binding)
+
+const qrStub = defineComponent({
+  props: { admin: Boolean, input: Object, device: String, disabled: Boolean },
+  emits: ['completed'],
+  template: '<div data-test="binding-qr" />',
+})
+
 const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
 const routerReplace = vi.hoisted(() => vi.fn())
 
@@ -173,6 +185,7 @@ function mountView() {
         },
       },
       stubs: {
+        P115QRBinding: qrStub,
         EmberPageHeaderCard: passthroughStub,
         EmberEmptyStateCard: passthroughStub,
         EmberFormDialog: formDialogStub,
@@ -197,6 +210,7 @@ function findButton(wrapper: ReturnType<typeof mountView>, label: string) {
 describe('P115AccountsView', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    binding.withAccountChange.mockReset()
     routeState.query = {}
     vi.mocked(getP115Accounts).mockReset().mockResolvedValue({ data: [account()] })
     vi.mocked(createP115Account).mockResolvedValue(account({ id: 'created' }))
@@ -223,6 +237,108 @@ describe('P115AccountsView', () => {
     expect(enableButton.attributes('disabled')).toBeDefined()
   })
 
+  it('新建默认扫码，角色切换仅提交对应基础配置，手动切回后清空 Cookie', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '添加账号').trigger('click')
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    const qr = wrapper.getComponent(qrStub)
+    expect(qr.props('admin')).toBe(true)
+    expect(qr.props('disabled')).toBe(true)
+    expect(dialog.find('input[type=password]').exists()).toBe(false)
+    await dialog.get('input[placeholder="例如：源账号"]').setValue(' 源账号 ')
+    await dialog.get('input[placeholder="请输入固定的 User-Agent"]').setValue('Ember Test')
+    expect(qr.props('disabled')).toBe(false)
+    await dialog.get('input[placeholder="例如：0"]').setValue('0')
+    expect(qr.props('disabled')).toBe(true)
+    await dialog.get('input[placeholder="例如：/mnt/cloudNAS/115lifetime"]').setValue('/mnt')
+    expect(qr.props('input')).toEqual({ role: 'source', alias: '源账号', userAgent: 'Ember Test', embyPathPrefix: '/mnt', sourceRootId: '0' })
+    await dialog.get('select').setValue('playback')
+    expect(qr.props('input')).toEqual({ role: 'playback', alias: '源账号', userAgent: 'Ember Test' })
+    await findButton(wrapper, '手动绑定').trigger('click')
+    expect(wrapper.findComponent(qrStub).exists()).toBe(false)
+    await dialog.get('input[type=password]').setValue('temporary')
+    await findButton(wrapper, '扫码绑定').trigger('click')
+    await findButton(wrapper, '手动绑定').trigger('click')
+    expect(dialog.get<HTMLInputElement>('input[type=password]').element.value).toBe('')
+    expect(createP115Account).not.toHaveBeenCalled()
+  })
+
+  it('更新扫码绑定传账号 ID 与用途角色，沿用设备，完成后提示补齐换号清空的源目录', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValueOnce({ data: [account()] })
+      .mockResolvedValueOnce({ data: [account({ sourceRootId: undefined, status: 'active', enableRequested: true })] })
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '更新绑定').trigger('click')
+    const qr = wrapper.getComponent(qrStub)
+    expect(qr.props('input')).toEqual({ accountId: 'p115_source', role: 'source' })
+    expect(qr.props('device')).toBe('web')
+    qr.vm.$emit('completed', 'p115_source')
+    await flushPromises()
+    expect(wrapper.findComponent(qrStub).exists()).toBe(false)
+    expect(getP115Accounts).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('已绑定，待配置')
+    expect(wrapper.text()).toContain('请补齐源目录')
+    expect(replaceP115AccountCookie).not.toHaveBeenCalled()
+  })
+
+  it('目录路径尚未重验时不能启用，可明确取消恢复意愿', async () => {
+    vi.mocked(getP115Accounts).mockResolvedValue({ data: [account({
+      role: 'playback', status: 'active', enableRequested: true, targetParentPath: '/Playback', maxConcurrentStreams: 2,
+    })] })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('目录待重新验证')
+    expect(findButton(wrapper, '启用').attributes('disabled')).toBeDefined()
+    await findButton(wrapper, '取消自动恢复').trigger('click')
+    await flushPromises()
+    expect(setP115AccountEnabled).toHaveBeenCalledWith('p115_source', false)
+  })
+
+  it('新建扫码完成后关闭弹窗并回查，不重复发起手动创建', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '添加账号').trigger('click')
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    await dialog.get('input[placeholder="例如：源账号"]').setValue('源账号')
+    await dialog.get('input[placeholder="请输入固定的 User-Agent"]').setValue('Ember Test')
+    wrapper.getComponent(qrStub).vm.$emit('completed', 'created')
+    await flushPromises()
+    expect(wrapper.findComponent(qrStub).exists()).toBe(false)
+    expect(createP115Account).not.toHaveBeenCalled()
+    expect(getP115Accounts).toHaveBeenCalledTimes(2)
+  })
+
+  it('取消自动恢复前账号已启用时不直接停用', async () => {
+    vi.mocked(getP115Accounts)
+      .mockResolvedValueOnce({ data: [account({ enableRequested: true })] })
+      .mockResolvedValueOnce({ data: [account({ enableRequested: true, status: 'active', enabled: true })] })
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '取消自动恢复').trigger('click')
+    await flushPromises()
+    expect(setP115AccountEnabled).not.toHaveBeenCalled()
+    expect(wrapper.text()).not.toContain('取消自动恢复')
+  })
+
+  it('手动换号取消后保留弹窗和原绑定，重开时仍默认扫码', async () => {
+    binding.withAccountChange.mockRejectedValueOnce(new Error('cancel'))
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '更新绑定').trigger('click')
+    await findButton(wrapper, '手动绑定').trigger('click')
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    expect(dialog.text()).toContain('源账号')
+    await dialog.get('input[type=password]').setValue('UID=200_F1_1700000000')
+    await findButton(wrapper, '确认替换').trigger('click')
+    await flushPromises()
+    expect(replaceP115AccountCookie).not.toHaveBeenCalled()
+    expect(getP115Accounts).toHaveBeenCalledTimes(1)
+    await findButton(wrapper, '取消').trigger('click')
+    await findButton(wrapper, '更新绑定').trigger('click')
+    expect(wrapper.findComponent(qrStub).exists()).toBe(true)
+  })
+
   it('创建播放账号后清空敏感表单并刷新列表', async () => {
     vi.mocked(getP115Accounts)
       .mockResolvedValueOnce({ data: [] })
@@ -231,6 +347,7 @@ describe('P115AccountsView', () => {
     const wrapper = mountView()
     await flushPromises()
     await findButton(wrapper, '添加账号').trigger('click')
+    await findButton(wrapper, '手动绑定').trigger('click')
 
     const dialog = wrapper.get('[data-test="form-dialog"]')
     expect(dialog.attributes('data-title')).toBe('添加 115 账号')
@@ -272,6 +389,7 @@ describe('P115AccountsView', () => {
     await findButton(wrapper, '保存播放配置').trigger('click')
     await flushPromises()
 
+    expect(binding.withDirectoryCreation).toHaveBeenCalledWith(true, expect.objectContaining({ id: 'playback' }), '/Playback', expect.any(Function))
     expect(updateP115AccountPlaybackConfig).toHaveBeenCalledWith('playback', {
       targetParentPath: '/Playback',
       maxConcurrentStreams: 3,
@@ -390,6 +508,7 @@ describe('P115AccountsView', () => {
     const wrapper = mountView()
     await flushPromises()
     await findButton(wrapper, '添加账号').trigger('click')
+    await findButton(wrapper, '手动绑定').trigger('click')
 
     const dialog = wrapper.get('[data-test="form-dialog"]')
     await dialog.get('input[placeholder="例如：源账号"]').setValue('源账号')
@@ -416,6 +535,7 @@ describe('P115AccountsView', () => {
     const wrapper = mountView()
     await flushPromises()
     await findButton(wrapper, '添加账号').trigger('click')
+    await findButton(wrapper, '手动绑定').trigger('click')
 
     const dialog = wrapper.get('[data-test="form-dialog"]')
     await dialog.get('input[placeholder="例如：源账号"]').setValue('源账号')
@@ -547,7 +667,7 @@ describe('P115AccountsView', () => {
     vi.mocked(getP115Accounts).mockResolvedValue({
       data: [
         account({ id: 'p115_a', role: 'playback', alias: '播放小号 A', status: 'active', enabled: true, boundPlanGroups: [] }),
-        account({ id: 'p115_b', role: 'playback', alias: '播放小号 B', status: 'active', enabled: false, targetParentPath: '/Ember/Playback', maxConcurrentStreams: 2, boundPlanGroups: [] }),
+        account({ id: 'p115_b', role: 'playback', alias: '播放小号 B', status: 'active', enabled: false, targetParentPath: '/Ember/Playback', targetParentId: '12', maxConcurrentStreams: 2, boundPlanGroups: [] }),
       ],
     })
 
@@ -619,13 +739,14 @@ describe('P115AccountsView', () => {
     expect(wrapper.text()).not.toContain('过期响应')
   })
 
-  it('替换 Cookie 时不回填旧值，成功后关闭并刷新 pending 状态', async () => {
+  it('手动替换不回填旧值，确认后关闭并刷新状态', async () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await findButton(wrapper, '替换 Cookie').trigger('click')
+    await findButton(wrapper, '更新绑定').trigger('click')
+    await findButton(wrapper, '手动绑定').trigger('click')
     const dialog = wrapper.get('[data-test="form-dialog"]')
-    expect(dialog.attributes('data-title')).toBe('替换 Cookie')
+    expect(dialog.attributes('data-title')).toBe('更新绑定')
     const cookieInput = dialog.get('input[placeholder="粘贴新的完整 Cookie"]')
     expect((cookieInput.element as HTMLInputElement).value).toBe('')
     await cookieInput.setValue('UID=200_F1_1700000000')
@@ -634,19 +755,21 @@ describe('P115AccountsView', () => {
     await flushPromises()
 
     expect(replaceP115AccountCookie).toHaveBeenCalledWith('p115_source', {
+      confirmation: 'test-confirmation',
       cookie: 'UID=200_F1_1700000000',
       appType: 'android',
     })
     expect(getP115Accounts).toHaveBeenCalledTimes(2)
     expect(wrapper.find('[data-test="form-dialog"]').exists()).toBe(false)
-    expect(ElMessage.success).toHaveBeenCalledWith('Cookie 已替换，请重新验证账号')
+    expect(ElMessage.success).toHaveBeenCalledWith('115 账号绑定已更新')
   })
 
   it('替换 Cookie 的客户端编码未知时提交人工兜底值', async () => {
     const wrapper = mountView()
     await flushPromises()
 
-    await findButton(wrapper, '替换 Cookie').trigger('click')
+    await findButton(wrapper, '更新绑定').trigger('click')
+    await findButton(wrapper, '手动绑定').trigger('click')
     const dialog = wrapper.get('[data-test="form-dialog"]')
     await dialog.get('input[placeholder="粘贴新的完整 Cookie"]').setValue('UID=200_A2_1700000000')
     await dialog.get('[data-test="replace-app-type"]').setValue('custom_client')
@@ -654,6 +777,7 @@ describe('P115AccountsView', () => {
     await flushPromises()
 
     expect(replaceP115AccountCookie).toHaveBeenCalledWith('p115_source', {
+      confirmation: 'test-confirmation',
       cookie: 'UID=200_A2_1700000000',
       appType: 'custom_client',
     })
@@ -683,7 +807,7 @@ describe('P115AccountsView', () => {
     expect(panel.attributes('data-count')).toBe('2')
     expect(getP115Accounts).toHaveBeenCalledTimes(1)
     expect(wrapper.text()).not.toContain('添加账号')
-    expect(wrapper.text()).not.toContain('替换 Cookie')
+    expect(wrapper.text()).not.toContain('更新绑定')
   })
 
   it('地址栏中的未知 tab 纠正为账号分段', async () => {

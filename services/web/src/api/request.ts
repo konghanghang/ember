@@ -82,7 +82,14 @@ service.interceptors.response.use(
   (error) => {
     const status = error.response?.status
     const message = error.response?.data?.error || '请求失败'
-    const silent = error.config?.silent === true
+    const code = error.response?.data?.code
+    const path = error.config?.url ?? ''
+    // 绑定页面会展示二次确认，避免同时弹出失败提示。
+    const confirmation = error.config?.method === 'put' && (
+      (status === 409 && code === 'account_change_required' && path.endsWith('/cookie')) ||
+      (status === 400 && code === 'directory_not_found' && (path.endsWith('/directory') || path.endsWith('/playback-config')))
+    )
+    const silent = error.config?.silent === true || confirmation
 
     if (status === 401) {
       if (isAuthEndpoint(error.config?.url, 'logout')) {

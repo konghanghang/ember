@@ -826,6 +826,7 @@ Telegram 账号绑定与 Bot 自助能力服务。
 - 管理 Web：`/console/p115-accounts` 提供安全摘要、创建、source 路径配置、Cookie 替换、显式验证和启停；客户端类型从 Cookie 自动展示，未知编码才开放人工兜底；Cookie 输入不会从查询结果回填，提交成功或关闭弹窗后立即从页面状态清空
 - 用户 Web：`/console/p115` 只对普通用户开放，按绑定、验证、目录/并发配置、启用四步渐进披露；Cookie 不回显，配置值、套餐值、有效值及 Redis 用量分开显示
 - [扫码和手动绑定](./reference/api-endpoint-catalog.md#115-账号绑定)共用 `PrepareBinding` 与 `CommitBinding`。服务端在原绑定外验证候选凭证，换号必须确认，写入时再次核对归属、角色、配置版本和旧身份。验证失败不改变原记录。
+- Web 用户中心与管理后台复用 [P115QRBinding](../services/web/src/components/account/P115QRBinding.vue) 和 `api/p115Binding.ts`。Mini App 沿用相同页面。客户端只展示扫码图片及脱敏进度，换号及创建远端目录分别确认。
 - 扫码会话在 Redis 加密保存两分钟，按个人或管理身份、用户、登录 JWT 隔离。手动输入独立使用短时换号确认值，无需 Redis。设备及真实外部验证边界见[扫码合同](./reference/p115-qrcode-binding-contract.md)。
 - 源账号换号保留 Emby 前缀，清空原根 ID 后待补配。同号刷新重新检查根 ID。播放账号按原路径重新解析，无法核实则清空目录 ID，保留路径和并发。个人摘要通过 `directoryVerified` 区分已核实目录和仅保留的路径。用户确认创建仅适用于播放目录的末级，创建后仍需另存配置。
 - 验证通过后提交加密凭证、客户端类型及 Provider 身份，清除冷却和旧错误。新绑定默认请求启用，既有账号保留 `enable_requested`。绑定、显式验证成功或补齐配置后尝试恢复，主动停用优先。角色冲突或个人套餐不允许时保留已保存的停用账号。
