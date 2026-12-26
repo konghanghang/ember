@@ -42,7 +42,7 @@
 - [Emby 策略同步任务列表](./console-admin/emby-policy-sync-task-list.md)（草稿待确认；计费中心只读任务列表，实施时一并确定任务表清理规则）
 - [设备风控自动化](./console-admin/device-risk-automation.md)（待开发）
 - [媒体去重与质量治理](./media-subscription/media-dedupe-and-quality-governance.md)（待开发）
-- [用户资源投稿与积分兑换隐藏库](./media-subscription/resource-submission-and-hidden-library-points.md)（业务规则已确认，待开发。管理员或运营发起 115 转存，Symedia 整理后人工确认入库，发放固定基础分和额外奖励。所有有效会员均可逐库兑换或续期）
+- [用户资源投稿与积分兑换隐藏库](./media-subscription/resource-submission-and-hidden-library-points.md)（业务规则已确认，待开发。Web 或 Bot 私聊投稿，审核人勾选转存，Symedia 整理后人工确认入库并发放基础分，可酌情加分。有效会员通过 Web 或 Mini App 逐库兑换或续期）
 
 最近已完成归档的实施稿包括：
 
