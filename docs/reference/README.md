@@ -23,6 +23,7 @@
    - [Emby Gateway 客户端兼容矩阵](./emby-client-compatibility-matrix.md)
    - [115 Cookie 直连播放端到端流程参考](./p115-playback-end-to-end-flow.md)
    - [115 Cookie 播放兼容合同](./p115-cookie-playback-contract.md)
+   - [115 投稿分享接收合同](./p115-share-receive-contract.md)
    - [115 OpenAPI 直连、查重与秒传合同](./p115-direct-play-contract.md)
    - [测试策略](./testing-strategy.md)
    - [Web 信息架构参考](./web-information-architecture.md)
@@ -62,6 +63,7 @@
 - [Emby Gateway 客户端兼容矩阵](./emby-client-compatibility-matrix.md) - 多客户端 Token 载体、路径/query 大小写、响应保持、UA 观察与实机证据边界
 - [115 Cookie 直连播放端到端流程参考](./p115-playback-end-to-end-flow.md) - 管理员账号、Token/PlaybackInfo、秒传、302/fallback/reject、数据边界、验证证据和已知问题的完整链路图
 - [115 Cookie 播放兼容合同](./p115-cookie-playback-contract.md) - 尚无 OpenAPI AppID 时，Cookie Provider 的账号角色、查重、秒传加密、直链约束与验证边界
+- [115 投稿分享接收合同](./p115-share-receive-contract.md) - 匿名查询、源账号接收、Symedia 整理与 Emby 入库的实测边界
 - [115 OpenAPI 直连、查重与秒传合同](./p115-direct-play-contract.md) - 115 授权、Token 生命周期、SHA1 查重、跨账号秒传、Range challenge 与直链安全边界
 - [测试策略](./testing-strategy.md) - 测试分层、回归边界与结果保留约定
 - [API 开发与目录规范](./api-development-conventions.md) - `services/api` 的分层、依赖方向与稳定实现模式

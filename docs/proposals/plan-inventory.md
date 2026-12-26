@@ -131,7 +131,7 @@
 | [Emby 策略同步任务列表](../plan/console-admin/emby-policy-sync-task-list.md) | 草稿待确认 | 单用户重试、批次详情与重试 | 全局列表、筛选与定期清理 | 核对任务表规模与增长速度，确认入口、运营可见范围和清理规则 |
 | [群签到与双途径保号](../plan/bot-telegram/group-checkin-retention.md) | 产品规则已确认 | 观看保号、权益起点修复、Telegram 绑定 | 签到记录、首次日期持久化、迁移、双条件考核 | 核对历史权益和业务日期，验证迁移边界 |
 | [设备风控自动化](../plan/console-admin/device-risk-automation.md) | 草稿 | 设备查询、黑名单、人工下线与操作审计 | 风险事件、自动判定、告警和处置 | 确认判定阈值、处置条件及运营权限 |
-| [用户资源投稿与积分兑换隐藏库](../plan/media-subscription/resource-submission-and-hidden-library-points.md) | 业务口径已确认 | 115 源账号、运营权限与审计、媒体库策略同步、Bot 与 Mini App | Web 和 Bot 私聊投稿、提交时验证分享、顶层勾选转存、人工入库发分、积分查询、独立隐藏库管理及兑换回收均待开发 | 先核实源账号分享接收合同和 Symedia 监听目录，再按计划分阶段开发 |
+| [用户资源投稿与积分兑换隐藏库](../plan/media-subscription/resource-submission-and-hidden-library-points.md) | 业务口径已确认 | [115 匿名查询、单文件夹接收与自动入库已实测](../reference/p115-share-receive-contract.md)，已有运营权限与审计、媒体库策略同步、Bot 与 Mini App | Web 和 Bot 私聊投稿、提交时验证分享、顶层勾选转存、人工入库发分、积分查询、独立隐藏库管理及兑换回收均待开发 | 补齐分页、多选、异常恢复及重复接收验证，按计划分阶段开发 |
 | [媒体去重与质量治理](../plan/media-subscription/media-dedupe-and-quality-governance.md) | 草稿 | 质量报告、缓存和库存查询 | 重复分组、评分、推荐与忽略 | 核对 STRM 和多版本元数据，确认评分与忽略权限 |
 
 历史快照（2026-10-04）：当时新增分组观看保号后为 11 份实施稿，观看保号当时仅完成规则记录；当前实现与验收状态以本节表格为准，不沿用该历史判断。
