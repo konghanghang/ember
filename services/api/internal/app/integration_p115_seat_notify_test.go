@@ -54,6 +54,15 @@ func TestIntegrationP115SeatNotify(t *testing.T) {
 		p115seatnotice.Dispatch(ctx, "joined", seat)
 	}
 	check("joined", 2)
+	// 过期开启快照不得在分组撤权后误报恢复。
+	p115seatnotice.Observe(ctx, false, seats...)
+	p115seatnotice.Observe(ctx, true, seats...)
+	check("paused", 4)
+	if err := h.database.Model(&models.PlanGroup{}).Where("key = ?", *host.PlanGroup).Update("p115_seat_host_enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	p115seatnotice.Observe(ctx, true, seats...)
+	check("paused", 0)
 	for range 2 {
 		setAccess(false)
 		p115seatnotice.Observe(ctx, false, seats...)

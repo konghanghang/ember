@@ -79,7 +79,9 @@ const removedTemplateLibraries = ref<MediaLibraryOption[]>([])
 /** 管理员 115 账号列表，作为播放账号下拉的数据来源。 */
 const p115Accounts = ref<P115Account[]>([])
 /** 正在编辑的分组保存的绑定账号，账号停用后仍据此保留下拉选项。 */
-const editBoundPlaybackAccount = ref<{ mode: 'personal' | 'system'; id: string; alias?: string }>({ mode: 'personal', id: '' })
+const editBoundPlaybackAccount = ref<{ mode: 'personal' | 'system'; id: string; alias?: string; hostEnabled: boolean }>({
+  mode: 'personal', id: '', hostEnabled: false,
+})
 /** 正在编辑的分组保存时已是未绑定的管理员账号模式，此时不选播放账号也可保存其他字段。 */
 const editAllowsUnboundPlaybackAccount = computed(() =>
   editBoundPlaybackAccount.value.mode === 'system' && !editBoundPlaybackAccount.value.id)
@@ -96,6 +98,7 @@ const createForm = ref({
   watchRetentionMinMinutes: undefined as number | null | undefined,
   p115PlaybackMode: 'personal' as 'personal' | 'system',
   p115PlaybackAccountId: '',
+  p115SeatHostEnabled: false,
   p115TransferHourlyLimit: 5,
   p115TransferDailyLimit: 10
 })
@@ -112,6 +115,7 @@ const editForm = ref({
   watchRetentionMinMinutes: undefined as number | null | undefined,
   p115PlaybackMode: 'personal' as 'personal' | 'system',
   p115PlaybackAccountId: '',
+  p115SeatHostEnabled: false,
   p115TransferHourlyLimit: 5,
   p115TransferDailyLimit: 10
 })
@@ -249,6 +253,7 @@ const resetCreateForm = () => {
     watchRetentionMinMinutes: undefined,
     p115PlaybackMode: 'personal',
     p115PlaybackAccountId: '',
+    p115SeatHostEnabled: false,
     p115TransferHourlyLimit: 5,
     p115TransferDailyLimit: 10
   }
@@ -260,6 +265,7 @@ const openEditDialog = (group: ManagedPlanGroup) => {
     mode: group.p115PlaybackMode ?? 'personal',
     id: group.p115PlaybackAccountId ?? '',
     alias: group.p115PlaybackAccountAlias,
+    hostEnabled: group.p115SeatHostEnabled ?? false,
   }
   editForm.value = {
     key: group.key,
@@ -273,6 +279,7 @@ const openEditDialog = (group: ManagedPlanGroup) => {
     watchRetentionMinMinutes: (group.watchRetentionMinMinutes ?? 0) > 0 ? group.watchRetentionMinMinutes : undefined,
     p115PlaybackMode: editBoundPlaybackAccount.value.mode,
     p115PlaybackAccountId: editBoundPlaybackAccount.value.id,
+    p115SeatHostEnabled: editBoundPlaybackAccount.value.hostEnabled,
     p115TransferHourlyLimit: group.p115TransferHourlyLimit ?? 5,
     p115TransferDailyLimit: group.p115TransferDailyLimit ?? 10
   }
@@ -377,6 +384,7 @@ const handleCreate = async () => {
     watchRetentionDays: createForm.value.watchRetentionDays,
     watchRetentionMinMinutes: createForm.value.watchRetentionMinMinutes ?? 0,
     p115PlaybackMode: createForm.value.p115PlaybackMode,
+    p115SeatHostEnabled: createForm.value.p115SeatHostEnabled,
     ...p115PlaybackAccountPayload(createForm.value.p115PlaybackMode, createForm.value.p115PlaybackAccountId),
     p115TransferHourlyLimit: createForm.value.p115TransferHourlyLimit,
     p115TransferDailyLimit: createForm.value.p115TransferDailyLimit
@@ -428,9 +436,12 @@ const handleUpdate = async () => {
     p115TransferHourlyLimit: editForm.value.p115TransferHourlyLimit,
     p115TransferDailyLimit: editForm.value.p115TransferDailyLimit
   }
-  // 只修改其他字段时，不用打开弹窗时的旧绑定覆盖其他管理员的改绑。
+  // 仅提交改动过的车主资格和绑定，避免覆盖其他管理员的更新。
   const { p115PlaybackMode: mode, p115PlaybackAccountId: id } = editForm.value
   const original = editBoundPlaybackAccount.value
+  if (editForm.value.p115SeatHostEnabled !== original.hostEnabled) {
+    payload.p115SeatHostEnabled = editForm.value.p115SeatHostEnabled
+  }
   if (mode !== original.mode || (mode === 'system' && id !== original.id)) {
     payload.p115PlaybackMode = mode
     if (mode === 'system') payload.p115PlaybackAccountId = id.trim()
@@ -521,7 +532,9 @@ watch(
   }
 )
 
-watch([dialogVisible, editDialogVisible], ([create, edit]) => {
+watch([dialogVisible, editDialogVisible], ([create, edit], [wasCreating]) => {
+  // 取消新建后不得将未保存的车主授权带给下一分组。
+  if (create && !wasCreating) createForm.value.p115SeatHostEnabled = false
   if (authStore.isAdmin && (create || edit)) void fetchP115Accounts()
 })
 
@@ -761,6 +774,7 @@ async function saveRanks() {
           <div class="space-y-1">
             <span class="text-sm font-medium text-gray-700">
               {{ p115PlaybackSourceLabel(row) }}
+              <el-tag v-if="row.p115SeatHostEnabled" type="success" size="small">允许成为车主</el-tag>
             </span>
             <div class="text-xs tabular-nums text-gray-500">
               {{ row.p115TransferHourlyLimit }}/小时 · {{ row.p115TransferDailyLimit }}/天
@@ -901,6 +915,12 @@ async function saveRanks() {
                 />
               </el-select>
             </el-form-item>
+            <el-form-item label="允许成为 115 车主">
+              <div class="flex h-[42px] w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
+                <span class="text-sm text-gray-600">{{ createForm.p115SeatHostEnabled ? '开启' : '关闭' }}</span>
+                <el-switch v-model="createForm.p115SeatHostEnabled" aria-label="允许成为 115 车主" />
+              </div>
+            </el-form-item>
             <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
               <el-form-item label="滚动小时转存额度">
                 <el-input-number
@@ -1026,6 +1046,12 @@ async function saveRanks() {
                   :value="option.id"
                 />
               </el-select>
+            </el-form-item>
+            <el-form-item label="允许成为 115 车主">
+              <div class="flex h-[42px] w-full items-center justify-between rounded-xl border border-gray-200 bg-gray-50 px-3">
+                <span class="text-sm text-gray-600">{{ editForm.p115SeatHostEnabled ? '开启' : '关闭' }}</span>
+                <el-switch v-model="editForm.p115SeatHostEnabled" aria-label="允许成为 115 车主" />
+              </div>
             </el-form-item>
             <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
               <el-form-item label="滚动小时转存额度">

@@ -44,7 +44,11 @@ func TestIntegrationP115SeatLifecycle(t *testing.T) {
 	req(host, "PUT", account+"/concurrency", `{"maxConcurrentStreams":2}`, 200)
 	req(host, "PUT", account+"/enabled", `{"enabled":true}`, 200)
 	req(host, "PUT", account+"/cleanup-capacity", `{"cleanupCapacityGb":200}`, 200)
-	req(host, "PUT", team, `{"sharingEnabled":true,"riskAcknowledged":true}`, 200)
+	const enable = `{"sharingEnabled":true,"riskAcknowledged":true}`
+	req(host, "PUT", team, enable, 403)
+	groupPath := "/api/v1/admin/plan-groups/" + *owner.PlanGroup
+	req(h.adminToken, "PUT", groupPath, `{"p115SeatHostEnabled":true}`, 200)
+	req(host, "PUT", team, enable, 200)
 	join := func() {
 		t.Helper()
 		var invite struct {
@@ -59,6 +63,25 @@ func TestIntegrationP115SeatLifecycle(t *testing.T) {
 		}
 	}
 	join()
+	// 分组开关只暂停共享，恢复后无需重新邀请。
+	req(h.adminToken, "PUT", groupPath, `{"p115SeatHostEnabled":false}`, 200)
+	req(host, "POST", team+"/invites", "", 403)
+	var paused struct {
+		Enabled   *bool `json:"hostEnabled"`
+		Sharing   bool  `json:"sharingEnabled"`
+		Available bool  `json:"serviceable"`
+		Count     int   `json:"passengerCount"`
+	}
+	if err := json.Unmarshal([]byte(req(host, "GET", team, "", 200)), &paused); err != nil || paused.Enabled == nil || *paused.Enabled || !paused.Sharing || paused.Available || paused.Count != 1 {
+		t.Fatal("disabled plan must retain membership and pause sharing")
+	}
+	if body := req(member, "GET", seat, "", 200); !strings.Contains(body, `"isPassenger":true`) || !strings.Contains(body, `"serviceable":false`) {
+		t.Fatal("passenger not paused")
+	}
+	req(h.adminToken, "PUT", groupPath, `{"p115SeatHostEnabled":true}`, 200)
+	if body := req(member, "GET", seat, "", 200); !strings.Contains(body, `"serviceable":true`) {
+		t.Fatal("passenger did not recover")
+	}
 	req(host, "PUT", account+"/concurrency", `{"maxConcurrentStreams":1}`, 400)
 	var id string
 	active := func(want int64) {

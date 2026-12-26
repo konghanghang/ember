@@ -66,6 +66,7 @@ const recipientsSQL = `WITH recipients(seat_id, user_id, dedupe_key, recipient) 
 const serviceableSQL = `, ready_hosts AS (
 	SELECT h.host_user_id FROM p115_seat_hosts h
 	JOIN users u ON u.id=h.host_user_id
+	JOIN plan_groups g ON g.key=COALESCE(u.plan_group, (SELECT key FROM plan_groups WHERE is_default ORDER BY key LIMIT 1)) AND g.p115_seat_host_enabled
 	JOIN p115_accounts a ON a.owner_user_id=h.host_user_id AND a.role='playback'
 	WHERE h.sharing_enabled AND h.host_user_id IN (SELECT user_id FROM recipients WHERE recipient='host')
 	AND u.role='user' AND u.is_active AND u.resource_access_granted AND NOT u.emby_disabled AND NOT u.emby_access_disabled

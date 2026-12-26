@@ -71,6 +71,7 @@ func (m seatMembership) allowed(requester string, capacity int, cleanup bool) bo
 }
 
 // 仅查询关系与授权字段，不读取车主凭证。无效车主或已停用车队不得让在车乘客回到套餐路由。
+// 只有乘客借用账号时校验车主分组开关，关闭后仍保留车主自用路数与在车名额。
 func membershipQuery(db *gorm.DB, requester string) *gorm.DB {
 	return db.Table("users AS u").
 		Select(`COALESCE(s.host_user_id, h.host_user_id, '') AS host_user_id, COALESCE(s.id, '') AS seat_id,
@@ -78,7 +79,12 @@ func membershipQuery(db *gorm.DB, requester string) *gorm.DB {
              WHERE occupied.host_user_id = h.host_user_id AND occupied.status = 'active') AS passenger_count,
             (u.role = 'user' AND u.is_active AND u.resource_access_granted AND NOT u.emby_disabled AND NOT u.emby_access_disabled
              AND owner.role = 'user' AND owner.is_active AND owner.resource_access_granted
-             AND NOT owner.emby_disabled AND NOT owner.emby_access_disabled) AS eligible`).
+             AND NOT owner.emby_disabled AND NOT owner.emby_access_disabled
+             AND (s.id IS NULL OR EXISTS (
+                 SELECT 1 FROM plan_groups host_group
+                 WHERE host_group.key = COALESCE(owner.plan_group, (SELECT key FROM plan_groups WHERE is_default ORDER BY key LIMIT 1))
+                   AND host_group.p115_seat_host_enabled
+             ))) AS eligible`).
 		Joins("LEFT JOIN p115_seats s ON s.passenger_user_id=u.id AND s.status='active'").
 		Joins("LEFT JOIN p115_seat_hosts h ON h.host_user_id=COALESCE(s.host_user_id,u.id) AND h.sharing_enabled").
 		Joins("LEFT JOIN users owner ON owner.id=h.host_user_id").

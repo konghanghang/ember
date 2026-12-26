@@ -34,6 +34,9 @@ func TestIntegrationP115SeatSwap(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// 车主未指定分组时跟随默认分组的共享资格。
+	must(h.database.Model(&owner).UpdateColumn("plan_group", nil).Error)
+	must(h.database.Model(&models.PlanGroup{}).Where("is_default").UpdateColumn("p115_seat_host_enabled", true).Error)
 	configure := func(limit int) {
 		t.Helper()
 		_, err := accounts.ValidatePersonalAccount(ctx, owner.ID)

@@ -214,6 +214,7 @@ type schemaFingerprintIndex struct {
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"在已有表上 ADD COLUMN"
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
+	{"plan_groups", "p115_seat_host_enabled", "20261226_03_plan_group_p115_seat_host"},
 	{"p115_seat_hosts", "sharing_enabled", "20261226_02_p115_shared_seats"},
 	{"p115_seats", "passenger_user_id", "20261226_02_p115_shared_seats"},
 	{"p115_seat_invites", "used_at", "20261226_02_p115_shared_seats"},

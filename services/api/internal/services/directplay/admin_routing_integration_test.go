@@ -190,6 +190,16 @@ func TestIntegrationSeatSourceOverridesSystemUntilExit(t *testing.T) {
 	}
 	req := routedMediaPathRequest("GET", "seat-playback")
 	req.UserID = passenger
+	if blocked, err := service.ResolveMediaPath(ctx, req); !errors.Is(err, ErrSeatUnavailable) || blocked.URL != "" {
+		t.Fatalf("host sharing disabled by default: %v", err)
+	}
+	setHostEnabled := func(enabled bool) {
+		t.Helper()
+		if err := database.Model(&group).UpdateColumn("p115_seat_host_enabled", enabled).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	setHostEnabled(true)
 	candidate, err := service.ResolveMediaPath(ctx, req)
 	if err != nil || candidate.Routing.PlaybackAccountOwner != "seat_host" || candidate.Routing.UserStreamLimit != 1 || candidate.PlaybackAccountRef == "" {
 		t.Fatalf("first seat resolve: %+v %v", candidate.Routing, err)
@@ -197,6 +207,15 @@ func TestIntegrationSeatSourceOverridesSystemUntilExit(t *testing.T) {
 	var task models.PlaybackTransferTask
 	if err := database.First(&task, "id = ?", candidate.TaskID).Error; err != nil || task.UserID == nil || *task.UserID != passenger || task.PlaybackAccountID != personal.ID {
 		t.Fatalf("wrong seat transfer attribution: %v", err)
+	}
+	// 命中过的媒体和仍存活的用户租约均不得绕过车主资格复核。
+	setHostEnabled(false)
+	if blocked, err := service.ResolveMediaPath(ctx, req); !errors.Is(err, ErrSeatUnavailable) || blocked.URL != "" {
+		t.Fatalf("cached redirect served despite disabled host: %v", err)
+	}
+	setHostEnabled(true)
+	if resumed, err := service.ResolveMediaPath(ctx, req); err != nil || resumed.URL == "" || resumed.Routing.PlaybackAccountOwner != "seat_host" {
+		t.Fatalf("seat did not resume after re-enable: %v", err)
 	}
 	if err := database.Model(&seat).Updates(map[string]any{"status": "ended", "ended_at": time.Now(), "end_reason": "left"}).Error; err != nil {
 		t.Fatal(err)

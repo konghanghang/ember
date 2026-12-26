@@ -66,6 +66,9 @@ func integrationService(t *testing.T) (*Service, *gorm.DB) {
 	if err := tx.Where("is_default").First(&group).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := tx.Model(&group).Update("p115_seat_host_enabled", true).Error; err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"captain", "alice", "bravo", "operator", "outsider"} {
 		u := models.User{ID: name, Username: name, Email: name + "@example.test", Role: "user", PlanGroup: &group.Key, ResourceAccessGranted: true, IsOperator: name == "operator"}
 		if err := tx.Create(&u).Error; err != nil {
@@ -119,6 +122,53 @@ func TestIntegrationSeatReopenDuringList(t *testing.T) {
 	if !after.IsPassenger {
 		t.Fatal("新车队乘客被移除")
 	}
+}
+
+// 未授权的用户仍可做乘客。切换车主分组只暂停服务，不核销邀请或删除成员。
+func TestIntegrationSeatHostPlanSwitch(t *testing.T) {
+	s, tx := integrationService(t)
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	blocked := models.PlanGroup{Key: "no-sharing", Name: "No sharing"}
+	must(tx.Create(&blocked).Error)
+	setGroup := func(id string, key any) {
+		t.Helper()
+		must(tx.Model(&models.User{}).Where("id=?", id).Update("plan_group", key).Error)
+	}
+	setGroup("alice", blocked.Key)
+	v, err := s.Host(ctx, "alice")
+	must(err)
+	if !v.CanJoin || v.CanEnable {
+		t.Fatal("passenger blocked by own plan")
+	}
+	must(s.SetSharing(ctx, "captain", true, true, ""))
+	must(s.Join(ctx, "alice", newCode(t, s)))
+	code := newCode(t, s)
+	setGroup("captain", blocked.Key)
+	if err := s.Join(ctx, "bravo", code); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("paused invite: %v", err)
+	}
+	list, total, err := s.List(ctx, "", 1, 10)
+	must(err)
+	if total != 1 || len(list) != 1 || list[0].Serviceable || list[0].AvailableSeats != 0 || list[0].PassengerCount != 1 {
+		t.Fatal("paused team missing or still open")
+	}
+	// 无指定分组时使用默认分组，旧邀请码仍可在有效期内使用。
+	setGroup("captain", nil)
+	must(s.Join(ctx, "bravo", code))
+	current, err := s.Seat(ctx, "alice")
+	must(err)
+	if !current.Serviceable || current.PassengerCount != 2 {
+		t.Fatal("original passenger was not restored")
+	}
+	setGroup("captain", blocked.Key)
+	must(s.Leave(ctx, "alice", current.SeatID))
+	must(s.SetSharing(ctx, "captain", false, false, list[0].SharingVersion))
 }
 
 func TestIntegrationSeatLifecycle(t *testing.T) {

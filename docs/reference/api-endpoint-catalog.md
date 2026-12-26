@@ -89,8 +89,8 @@
 | PUT | `/api/v1/user/p115-account/enabled` | 启停个人账号；启用时验证账号配置和当前套餐，不按套餐截断总容量 |
 | DELETE | `/api/v1/user/p115-account` | 幂等解绑并写入无凭证 `revoked` tombstone；保留 transfer provenance |
 | GET | `/api/v1/user/p115-usage` | 本人播放归因、pending 与小时/自然日转存用量；Redis 故障时计数为 `null` |
-| GET | `/api/v1/user/p115-seats/host` | 本人车队、开启版本 `sharingVersion`、容量、乘客、有效邀请摘要及操作状态 |
-| PUT | `/api/v1/user/p115-seats/host` | `sharingEnabled` 必填，开启须 `riskAcknowledged=true`。关闭须提交当前 `sharingVersion`，解散全队并撤销未用邀请 |
+| GET | `/api/v1/user/p115-seats/host` | 当前分组车主资格 `hostEnabled`、本人车队、开启版本 `sharingVersion`、容量、乘客、有效邀请摘要及操作状态 |
+| PUT | `/api/v1/user/p115-seats/host` | `sharingEnabled` 必填，开启须 `riskAcknowledged=true` 且车主分组已授权。关闭须提交当前 `sharingVersion`，解散全队并撤销未用邀请 |
 | POST | `/api/v1/user/p115-seats/host/invites` | 返回 `id`、`inviteCode`、`expiresAt`，仅此次可见明文，24 小时有效，不预扣名额。每车主滚动一小时最多 100 张，超出返回 429 |
 | DELETE | `/api/v1/user/p115-seats/host/invites/:inviteId` | 撤销本队未用邀请码 |
 | DELETE | `/api/v1/user/p115-seats/host/passengers/:seatId` | 车主移除本队乘客 |
@@ -107,6 +107,8 @@
 ## 4. 管理路由与运营授权
 
 管理端按[路由注册](../../services/api/internal/app/routes.go)鉴权。默认 `AdminOnly` 接受超级管理员 JWT 或全局 Admin API Key。运营管理员保留 `role=user`，仅可凭本人 JWT 访问挂载 `RequirePermission` 且命中[动作白名单](../../services/api/internal/services/permission/policy.go)的接口。撤权后旧会话下一次管理请求即受限，功能失权返回 `403 permission_denied`。
+
+车主当前分组未授权时，开启共享和生成邀请码返回 403。兑换该车队未过期的有效邀请返回 409，保留原有效期。撤销邀请、移除乘客、退出和关闭不要求分组继续授权。
 
 `sharingVersion` 是车队本次开启的版本标识，读取后原样提交。退车或关闭缺少目标标识返回 400，旧车位或旧版本返回 409，需刷新并重新确认。车队、乘客及新建邀请响应携带 `businessTimezone`，对应 `CRON_TIMEZONE`。车队后台三个入口均排除 Admin API Key。运营的车位查询和单人处置不授予 115 账号配置、转存任务或整队关闭权限。管理写入与越权拒绝进入操作审计。
 
@@ -204,9 +206,9 @@
 | POST | `/api/v1/admin/media-libraries/default-order/apply` | 启动后台批量应用到现有用户；未配置 `400`，运行中 `409` |
 | GET | `/api/v1/admin/media-libraries/default-order/apply-status` | 最近一次批量状态（`status/total/completed/failed/failures`，`completed` 含失败；进程内存，重启后为 `idle`） |
 | POST | `/api/v1/admin/media-libraries/default-order/apply-retry-failed` | 仅重试最近一次失败用户；无失败 `400`，运行中 `409` |
-| GET | `/api/v1/admin/plan-groups` | 用户分组 / 权益模板列表（含订阅额度、`personal|system` 115 路由、`system` 分组绑定的 `p115PlaybackAccountId` / `p115PlaybackAccountAlias` 和小时/每日转存额度） |
-| POST | `/api/v1/admin/plan-groups` | 创建用户分组与默认 Emby 权益模板；115 策略缺省为 `personal / 5 / 10`；`system` 必须提供 `p115PlaybackAccountId`（已启用、未 revoked 的管理员 playback），否则 `400` |
-| PUT | `/api/v1/admin/plan-groups/:key` | 更新用户分组、默认分组、订阅额度和 115 路由/转存额度；`system` 必须有绑定账号（保存前已是未绑定的 `system` 分组可保持未绑定），绑定变化时才校验目标账号，切回 `personal` 清空绑定 |
+| GET | `/api/v1/admin/plan-groups` | 用户分组 / 权益模板列表（含车主资格 `p115SeatHostEnabled`、订阅额度、`personal` / `system` 115 路由、`system` 分组绑定的 `p115PlaybackAccountId` / `p115PlaybackAccountAlias` 和小时/每日转存额度） |
+| POST | `/api/v1/admin/plan-groups` | 创建用户分组与默认 Emby 权益模板。`p115SeatHostEnabled` 默认 false，仅超级管理员 JWT 可显式传入。115 策略缺省为 `personal / 5 / 10`；`system` 必须提供 `p115PlaybackAccountId`（已启用、未 revoked 的管理员 playback），否则 `400` |
+| PUT | `/api/v1/admin/plan-groups/:key` | 更新用户分组、默认分组、订阅额度和 115 路由/转存额度。`p115SeatHostEnabled` 省略时保持原值，显式传入须超级管理员 JWT；`system` 必须有绑定账号（保存前已是未绑定的 `system` 分组可保持未绑定），绑定变化时才校验目标账号，切回 `personal` 清空绑定 |
 | DELETE | `/api/v1/admin/plan-groups/:key` | 删除用户分组；无业务引用时同步清理从属模板和同步记录 |
 | GET | `/api/v1/admin/plan-groups/:key/media-libraries` | 查询分组媒体库模板 |
 | PUT | `/api/v1/admin/plan-groups/:key/media-libraries` | 保存分组媒体库模板并同步该分组用户 Policy |

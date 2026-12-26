@@ -165,7 +165,7 @@ func respondSeat(c *gin.Context, data any, err error) {
 	}
 	var status int
 	switch {
-	case errors.Is(err, permission.ErrProtectedTarget):
+	case errors.Is(err, permission.ErrProtectedTarget), errors.Is(err, p115seat.ErrHostDisabled):
 		status = http.StatusForbidden
 	case errors.Is(err, p115seat.ErrInvalidInvite), errors.Is(err, p115seat.ErrRiskRequired), errors.Is(err, permission.ErrReasonRequired):
 		status = http.StatusBadRequest

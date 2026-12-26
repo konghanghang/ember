@@ -24,10 +24,13 @@ func TestIntegrationP115SeatRoute(t *testing.T) {
 	platform := seedIntegrationAdminPlaybackAccount(t, h, "platform", "991", true)
 	group := h.seedPlanGroup(t, models.PlanGroup{Key: "SEAT_SYSTEM", P115PlaybackMode: models.P115PlaybackModeSystem, P115PlaybackAccountID: &platform.ID})
 	h.seedPlanGroupTemplate(t, models.PlanGroupEmbyPolicyTemplate{PlanGroupKey: group.Key, SimultaneousStreamLimit: 2})
-	seed := func(name string) models.User {
-		return h.seedUser(t, models.User{Username: name, Email: name + "@example.org", PlanGroup: &group.Key})
+	hostGroup := h.seedPlanGroup(t, models.PlanGroup{Key: "SEAT_HOST", P115PlaybackMode: models.P115PlaybackModeSystem, P115PlaybackAccountID: &platform.ID, P115SeatHostEnabled: true})
+	h.seedPlanGroupTemplate(t, models.PlanGroupEmbyPolicyTemplate{PlanGroupKey: hostGroup.Key, SimultaneousStreamLimit: 2})
+	seed := func(name, key string) models.User {
+		return h.seedUser(t, models.User{Username: name, Email: name + "@example.org", PlanGroup: &key})
 	}
-	owner, member, second := seed("routeowner"), seed("routemember"), seed("routesecond")
+	owner := seed("routeowner", hostGroup.Key)
+	member, second := seed("routemember", group.Key), seed("routesecond", group.Key)
 	bind := func(id, uid string, capacity int) {
 		t.Helper()
 		now := time.Now()
@@ -92,6 +95,17 @@ func TestIntegrationP115SeatRoute(t *testing.T) {
 	join(second.ID)
 	reject(host)
 	check(owner.ID, "host-first", "host", 1)
+	// 车主切换到未开放的分组时仅暂停共享，乘客身份与车主自用路数保持不变。
+	if err := h.database.Model(&owner).UpdateColumn("plan_group", group.Key).Error; err != nil {
+		t.Fatal(err)
+	}
+	reject(old)
+	unavailable()
+	check(owner.ID, "host-first", "host", 1)
+	if err := h.database.Model(&owner).UpdateColumn("plan_group", hostGroup.Key).Error; err != nil {
+		t.Fatal(err)
+	}
+	check(member.ID, "host-first", "passenger", 1)
 	if _, err := accounts.UpdatePersonalConcurrency(ctx, owner.ID, 2); !errors.Is(err, p115account.ErrSeatCapacityConflict) {
 		t.Fatalf("shrink: %v", err)
 	}

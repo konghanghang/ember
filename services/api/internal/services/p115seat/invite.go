@@ -191,6 +191,10 @@ func redeem(tx *gorm.DB, userID string, host *models.User, invite models.P115Sea
 		return ErrConflict
 	}
 	if err := checkCapacity(tx, host, false); err != nil {
+		// 乘客无需知道车主的套餐配置，暂停时保留未核销邀请。
+		if errors.Is(err, ErrHostDisabled) {
+			return ErrUnavailable
+		}
 		return err
 	}
 	// 等待车主行锁时邀请可能已被撤销、过期或核销，条件更新决定唯一赢家。

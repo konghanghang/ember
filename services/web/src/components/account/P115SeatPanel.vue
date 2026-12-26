@@ -32,7 +32,7 @@ const invitePage = ref(1)
 const pageSize = 10
 const pageCount = computed(() => Math.max(1, Math.ceil(props.host.invites.length / pageSize)))
 const visibleInvites = computed(() => props.host.invites.slice((invitePage.value - 1) * pageSize, invitePage.value * pageSize))
-const canInvite = computed(() => props.host.sharingEnabled && props.host.serviceable && props.host.availableSeats > 0)
+const canInvite = computed(() => props.host.hostEnabled && props.host.sharingEnabled && props.host.serviceable && props.host.availableSeats > 0)
 
 // 邀请明文仅在本页本次生成后可见，已核销或撤销时立即清除。
 watch(() => props.host, (host) => {
@@ -71,7 +71,7 @@ async function perform(action: () => Promise<unknown>, message: string, confirma
 function toggleSharing() {
   const enabled = !props.host.sharingEnabled
   const version = props.host.sharingVersion
-  if (enabled ? !props.host.canEnable : !version) return
+  if (enabled ? !props.host.hostEnabled || !props.host.canEnable : !version) return
   void perform(async () => {
     if (enabled) await setSeatSharing(true)
     else await setSeatSharing(false, version)
@@ -196,10 +196,10 @@ async function copy() {
             autocomplete="off" :disabled="busy || !host.canJoin" />
           <button type="submit" class="btn-ember seat-primary" :disabled="busy || !host.canJoin || !code.trim()">加入车队</button>
         </form>
-        <button type="button" class="seat-secondary" :disabled="busy || !host.canEnable" @click="toggleSharing">开启共享</button>
+        <button v-if="host.hostEnabled" type="button" class="seat-secondary" :disabled="busy || !host.canEnable" @click="toggleSharing">开启共享</button>
       </div>
       <p class="text-xs text-gray-500">上车后仅使用车主的 115，车主可以看到转存文件名和设备数量。</p>
-      <p v-if="!host.canEnable" class="text-xs text-amber-700">{{ host.canJoin ? '开启共享需启用个人账号，并配置至少 2 路及容量上限。' : host.unavailableReason || '当前套餐暂不可用' }}</p>
+      <p v-if="host.hostEnabled && !host.canEnable" class="text-xs text-amber-700">{{ host.canJoin ? '开启共享需启用个人账号，并配置至少 2 路及容量上限。' : host.unavailableReason || '当前套餐暂不可用' }}</p>
     </template>
   </section>
 </template>

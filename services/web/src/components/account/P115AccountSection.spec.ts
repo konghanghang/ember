@@ -28,7 +28,7 @@ vi.mock('@/api/p115Seats', () => ({
 }))
 
 const emptyHost = {
-  sharingVersion: 'v1',
+  sharingVersion: 'v1', hostEnabled: true,
   businessTimezone: 'Asia/Tokyo',
   sharingEnabled: false, serviceable: false, unavailableReason: '', canEnable: false, canJoin: true,
   capacity: 0, maxConcurrentStreams: 0, availableSeats: 0, passengerCount: 0, ownerStreamLimit: 0,
@@ -191,7 +191,8 @@ describe('P115AccountSection', () => {
     expect(getPersonalP115Account).toHaveBeenCalledTimes(2)
   })
 
-  it('管理员账号模式未绑定个人账号时仍展示本人用量和转存额度', async () => {
+  it.each([false, true])('管理员账号模式未绑定个人账号时展示本人用量，按车主资格 %s 提示共享', async (hostEnabled) => {
+    vi.mocked(seats.getSeatHost).mockResolvedValueOnce({ ...emptyHost, hostEnabled })
     vi.mocked(getPersonalP115Account).mockRejectedValueOnce({ response: { status: 404 } })
     vi.mocked(getPersonalP115Usage).mockResolvedValueOnce({
       p115PlaybackMode: 'system', usageAvailable: true,
@@ -203,6 +204,8 @@ describe('P115AccountSection', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('绑定个人账号')
+    expect(wrapper.text()).toContain('套餐默认使用管理员账号')
+    expect(wrapper.text().includes('开启共享后使用个人账号')).toBe(hostEnabled)
     expect(wrapper.text()).toContain('2本人播放中')
     expect(wrapper.text()).toContain('3 / 5')
     expect(wrapper.text()).toContain('7 / 10')
@@ -623,6 +626,36 @@ describe('P115AccountSection', () => {
     await flushPromises()
     expect(seats.leaveSeat).toHaveBeenCalledWith('full-1xy234')
     expect(wrapper.text()).toContain('绑定个人账号')
+  })
+
+  it('分组不允许成为车主时隐藏开通入口，仍能绑定账号和加入车队', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValue({ response: { status: 404 } })
+    vi.mocked(seats.getSeatHost).mockResolvedValue({ ...emptyHost, hostEnabled: false })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('开启共享')
+    expect(wrapper.text()).toContain('绑定个人账号')
+    await wrapper.get('input[placeholder="输入车位邀请码"]').setValue('SAMPLE')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(seats.joinSeat).toHaveBeenCalledWith('SAMPLE')
+    wrapper.unmount()
+  })
+
+  it('车主资格关闭时保留车队管理并展示暂停原因，不能继续发码', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({ enabled: true, status: 'active' }))
+    vi.mocked(seats.getSeatHost).mockResolvedValue({
+      ...emptyHost, hostEnabled: false, sharingEnabled: true, canJoin: false,
+      unavailableReason: '当前套餐分组不允许成为车主',
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('当前套餐分组不允许成为车主')
+    expect(findButton(wrapper, '生成邀请码').attributes('disabled')).toBeDefined()
+    await findButton(wrapper, '关闭共享').trigger('click')
+    await flushPromises()
+    expect(seats.setSeatSharing).toHaveBeenCalledWith(false, 'v1')
+    wrapper.unmount()
   })
 
   it('解绑后车主仍能管理车队，不能新增邀请或加入他人车队', async () => {

@@ -403,7 +403,7 @@ onMounted(() => {
               </button>
             </div>
             <div v-if="usage?.p115PlaybackMode === 'system' && !host?.sharingEnabled" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
-              套餐默认使用管理员账号，开启共享后使用个人账号。
+              套餐默认使用管理员账号<template v-if="host?.hostEnabled">，开启共享后使用个人账号</template>。
             </div>
           </div>
 

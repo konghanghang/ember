@@ -147,6 +147,7 @@ function createBatch(overrides: Partial<EmbyPolicySyncBatchDetail> = {}): EmbyPo
 
 // 视图在测试中被直接驱动的 setup 内部成员（ref 已解包）。
 type PlanGroupsSetupState = {
+  dialogVisible: boolean
   defaultOrderDialogVisible: boolean
   selectedGroup: ManagedPlanGroup | null
   selectedLibraryIds: string[]
@@ -160,6 +161,7 @@ type PlanGroupsSetupState = {
     watchRetentionEnabled: boolean
     watchRetentionDays: number
     watchRetentionMinMinutes: number | null | undefined
+    p115SeatHostEnabled: boolean
     p115PlaybackMode: 'personal' | 'system'
     p115PlaybackAccountId: string
     p115TransferHourlyLimit: number
@@ -175,6 +177,7 @@ type PlanGroupsSetupState = {
     watchRetentionEnabled: boolean
     watchRetentionDays: number
     watchRetentionMinMinutes: number | null | undefined
+    p115SeatHostEnabled: boolean
     p115PlaybackMode: 'personal' | 'system'
     p115PlaybackAccountId: string
     p115TransferHourlyLimit: number
@@ -327,10 +330,15 @@ describe('PlanGroupsView', () => {
   it('只读分组不恢复同步批次、不预取 115 账号或媒体库排序', async () => {
     viewer.isAdmin = false
     routeState.route.query = { syncBatchId: 'batch_1' }
-    const wrapper = mountView()
+    const wrapper = mountView([{
+      key: 'HOST', name: '车主分组', isDefault: false, sortOrder: 1,
+      p115PlaybackMode: 'personal', p115SeatHostEnabled: true, p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10,
+    }], false, '115 播放')
     await flushPromises()
     viewer.isAdmin = true
+    expect(wrapper.get('[data-group="HOST"]').text()).toContain('允许成为车主')
     expect(wrapper.text()).not.toContain('新建分组')
+    expect(wrapper.find('[aria-label="允许成为 115 车主"]').exists()).toBe(false)
     expect(wrapper.find('[data-test="default-order-entry"]').exists()).toBe(false)
     expect(getPlanGroups).toHaveBeenCalled()
     expect(getEmbyPolicySyncBatch).not.toHaveBeenCalled()
@@ -623,6 +631,7 @@ describe('PlanGroupsView', () => {
       watchRetentionMinMinutes: 0,
       p115PlaybackMode: 'personal',
       p115PlaybackAccountId: '',
+      p115SeatHostEnabled: false,
       p115TransferHourlyLimit: 7,
       p115TransferDailyLimit: 3,
     }
@@ -641,6 +650,7 @@ describe('PlanGroupsView', () => {
       watchRetentionDays: 30,
       watchRetentionMinMinutes: 0,
       p115PlaybackMode: 'personal',
+      p115SeatHostEnabled: false,
       p115TransferHourlyLimit: 7,
       p115TransferDailyLimit: 3,
     })
@@ -700,6 +710,7 @@ describe('PlanGroupsView', () => {
       watchRetentionMinMinutes: 0,
       p115PlaybackMode: 'personal',
       p115PlaybackAccountId: '',
+      p115SeatHostEnabled: false,
       p115TransferHourlyLimit: 101,
       p115TransferDailyLimit: 10,
     }
@@ -872,6 +883,48 @@ describe('PlanGroupsView', () => {
     expect(payload.name).toBe('VIP 改名')
     expect(payload).not.toHaveProperty('p115PlaybackAccountId')
 
+    wrapper.unmount()
+  })
+
+  it('车主资格默认关闭，可在创建时开启，在编辑时显式关闭，不随无关编辑覆盖', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const state = setupStateOf(wrapper)
+    expect(state.createForm.p115SeatHostEnabled).toBe(false)
+    expect(wrapper.findAll('[aria-label="允许成为 115 车主"]')).toHaveLength(2)
+    Object.assign(state.createForm, { key: 'HOST', name: '车主', p115SeatHostEnabled: true })
+    await state.handleCreate()
+    expect(createPlanGroup).toHaveBeenCalledWith(expect.objectContaining({ p115SeatHostEnabled: true }))
+    expect(state.createForm.p115SeatHostEnabled).toBe(false)
+
+    const group: ManagedPlanGroup = {
+      key: 'HOST', name: '车主', isDefault: false, sortOrder: 1, p115PlaybackMode: 'system',
+      p115PlaybackAccountId: 'p115_a', p115SeatHostEnabled: true, p115TransferHourlyLimit: 5, p115TransferDailyLimit: 10,
+    }
+    state.openEditDialog(group)
+    expect(state.editForm.p115SeatHostEnabled).toBe(true)
+    state.editForm.name = '车主分组'
+    await state.handleUpdate()
+    expect(vi.mocked(updatePlanGroup).mock.calls[0][1]).not.toHaveProperty('p115SeatHostEnabled')
+    state.openEditDialog(group)
+    state.editForm.p115SeatHostEnabled = false
+    await state.handleUpdate()
+    expect(updatePlanGroup).toHaveBeenLastCalledWith('HOST', expect.objectContaining({ p115SeatHostEnabled: false }))
+    wrapper.unmount()
+  })
+
+  it('取消新建后再次打开不会沿用未保存的车主授权', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const state = setupStateOf(wrapper)
+    state.dialogVisible = true
+    await nextTick()
+    state.createForm.p115SeatHostEnabled = true
+    state.dialogVisible = false
+    await nextTick()
+    state.dialogVisible = true
+    await nextTick()
+    expect(state.createForm.p115SeatHostEnabled).toBe(false)
     wrapper.unmount()
   })
 

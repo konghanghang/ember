@@ -233,6 +233,7 @@
 | IsDefault | bool | isDefault | 是否默认分组（全局唯一） |
 | SortOrder | int | sortOrder | 排序 |
 | SubscriptionAutoApproveDailyLimit | int | subscriptionAutoApproveDailyLimit | 每个用户每天可自动通过的订阅数；`0` 表示全部走人工审核 |
+| P115SeatHostEnabled | bool | p115_seat_host_enabled | [分组车主资格](../../infrastructure/database/20261226_03_plan_group_p115_seat_host.sql)，非空，默认 false。仅控制车主共享，独立于播放模式、转存额度及乘客资格 |
 | P115PlaybackMode | enum | p115PlaybackMode | `personal` / `system`；历史和新建分组默认 `personal` |
 | P115PlaybackAccountID | *string | p115PlaybackAccountId | `system` 分组绑定的管理员 playback 账号（外键 `p115_accounts.id`，`ON DELETE RESTRICT`）；`personal` 必须为空，`system` 为空表示未绑定、播放回退 Emby |
 | P115TransferHourlyLimit | int | p115TransferHourlyLimit | 每用户滚动小时成功转存额度，`1..100`，默认 `5` |

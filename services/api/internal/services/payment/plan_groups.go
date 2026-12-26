@@ -63,7 +63,7 @@ var (
 	paymentSavePlanGroup = func(tx *gorm.DB, group *models.PlanGroup) error {
 		return tx.Model(&models.PlanGroup{}).
 			Where("key = ?", group.Key).
-			Select("watch_retention_enabled", "watch_retention_days", "watch_retention_min_minutes", "name", "description", "sort_order", "subscription_auto_approve_daily_limit", "p115_playback_mode", "p115_playback_account_id", "p115_transfer_hourly_limit", "p115_transfer_daily_limit", "updated_at").
+			Select("watch_retention_enabled", "watch_retention_days", "watch_retention_min_minutes", "name", "description", "sort_order", "subscription_auto_approve_daily_limit", "p115_seat_host_enabled", "p115_playback_mode", "p115_playback_account_id", "p115_transfer_hourly_limit", "p115_transfer_daily_limit", "updated_at").
 			Updates(map[string]any{
 				"watch_retention_enabled":               group.WatchRetentionEnabled,
 				"watch_retention_days":                  group.WatchRetentionDays,
@@ -72,6 +72,7 @@ var (
 				"description":                           group.Description,
 				"sort_order":                            group.SortOrder,
 				"subscription_auto_approve_daily_limit": group.SubscriptionAutoApproveDailyLimit,
+				"p115_seat_host_enabled":                group.P115SeatHostEnabled,
 				"p115_playback_mode":                    group.P115PlaybackMode,
 				"p115_playback_account_id":              group.P115PlaybackAccountID,
 				"p115_transfer_hourly_limit":            group.P115TransferHourlyLimit,
@@ -166,6 +167,7 @@ type CreatePlanGroupRequest struct {
 	IsDefault                         bool    `json:"isDefault"`
 	SortOrder                         int     `json:"sortOrder"`
 	SubscriptionAutoApproveDailyLimit int     `json:"subscriptionAutoApproveDailyLimit"`
+	P115SeatHostEnabled               *bool   `json:"p115SeatHostEnabled"`
 	P115PlaybackMode                  *string `json:"p115PlaybackMode"`
 	P115PlaybackAccountID             *string `json:"p115PlaybackAccountId"`
 	P115TransferHourlyLimit           *int    `json:"p115TransferHourlyLimit"`
@@ -182,6 +184,7 @@ type UpdatePlanGroupRequest struct {
 	IsDefault                         *bool   `json:"isDefault"`
 	SortOrder                         *int    `json:"sortOrder"`
 	SubscriptionAutoApproveDailyLimit *int    `json:"subscriptionAutoApproveDailyLimit"`
+	P115SeatHostEnabled               *bool   `json:"p115SeatHostEnabled"`
 	P115PlaybackMode                  *string `json:"p115PlaybackMode"`
 	P115PlaybackAccountID             *string `json:"p115PlaybackAccountId"`
 	P115TransferHourlyLimit           *int    `json:"p115TransferHourlyLimit"`
@@ -466,6 +469,7 @@ func (s *PaymentService) CreatePlanGroup(ctx context.Context, req *CreatePlanGro
 		IsDefault:                         false,
 		SortOrder:                         req.SortOrder,
 		SubscriptionAutoApproveDailyLimit: req.SubscriptionAutoApproveDailyLimit,
+		P115SeatHostEnabled:               req.P115SeatHostEnabled != nil && *req.P115SeatHostEnabled,
 		P115PlaybackMode:                  p115PlaybackMode,
 		P115PlaybackAccountID:             p115PlaybackAccountID,
 		P115TransferHourlyLimit:           p115HourlyLimit,
@@ -554,6 +558,9 @@ func (s *PaymentService) UpdatePlanGroup(ctx context.Context, key string, req *U
 			return nil, ErrPlanGroupSubscriptionAutoApproveDailyLimitInvalid
 		}
 		group.SubscriptionAutoApproveDailyLimit = *req.SubscriptionAutoApproveDailyLimit
+	}
+	if req.P115SeatHostEnabled != nil {
+		group.P115SeatHostEnabled = *req.P115SeatHostEnabled
 	}
 	previousP115AccountID := ""
 	if group.P115PlaybackAccountID != nil {

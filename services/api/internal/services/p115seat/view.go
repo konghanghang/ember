@@ -24,6 +24,7 @@ type Passenger struct {
 	CanEnd            bool      `json:"canEnd"`
 }
 type HostView struct {
+	HostEnabled          bool        `json:"hostEnabled"`
 	BusinessTimezone     string      `json:"businessTimezone"`
 	HostUserID           string      `json:"hostUserId,omitempty"`
 	HostName             string      `json:"hostName,omitempty"`
@@ -106,7 +107,11 @@ func (s *Service) Seat(ctx context.Context, userID string) (SeatView, error) {
 	if host == nil {
 		return SeatView{}, ErrNotFound
 	}
-	reason := passengerReason(people[userID], hostReason(host, accounts[hostID], int(count)))
+	config, err := settings(tx, []string{hostID})
+	if err != nil {
+		return SeatView{}, err
+	}
+	reason := passengerReason(people[userID], hostReason(host, accounts[hostID], int(count), config[hostID].HostEnabled))
 	// 尾号仅供脱敏重名时核对，实际操作仍使用完整 ID。
 	v := SeatView{BusinessTimezone: s.businessTimezone, SeatID: seat.ID, SeatNumber: seat.ID[max(0, len(seat.ID)-6):], IsPassenger: true, HostName: masked(host.Username), JoinedAt: &seat.JoinedAt, PassengerCount: int(count), Serviceable: reason == "", UnavailableReason: reason}
 	s.observe(ctx, v.Serviceable, seat)
@@ -167,10 +172,12 @@ func accountsByHost(tx *gorm.DB, ids []string) (map[string]*models.P115Account, 
 	return accounts, nil
 }
 
-func hostReason(host *models.User, account *models.P115Account, count int) string {
+func hostReason(host *models.User, account *models.P115Account, count int, hostEnabled bool) string {
 	switch {
 	case !eligible(host):
 		return "车主账号或套餐暂不可用"
+	case !hostEnabled:
+		return ErrHostDisabled.Error()
 	case !p115account.SeatAccountReady(account, time.Now()):
 		return "请检查个人 115 账号、目录、启用状态及清理容量"
 	case *account.MaxConcurrentStreams < max(2, count+1):
@@ -191,6 +198,7 @@ func passengerReason(u *models.User, reason string) string {
 }
 
 type hostSettings struct {
+	HostEnabled             bool
 	ID                      string
 	RiskAcknowledgedAt      *time.Time
 	SharingEnabled          bool
@@ -200,9 +208,10 @@ type hostSettings struct {
 // 逐页批量解析车主的当前分组，无显式套餐时与播放选路一致读取默认分组。
 func settings(tx *gorm.DB, ids []string) (map[string]hostSettings, error) {
 	var rows []hostSettings
-	err := tx.Table("users AS u").Select("u.id, h.sharing_enabled, h.risk_acknowledged_at,t.simultaneous_stream_limit").
+	err := tx.Table("users AS u").Select("u.id, h.sharing_enabled, h.risk_acknowledged_at, g.p115_seat_host_enabled AS host_enabled, t.simultaneous_stream_limit").
 		Joins("LEFT JOIN p115_seat_hosts AS h ON h.host_user_id = u.id").
-		Joins("LEFT JOIN plan_group_emby_policy_templates AS t ON t.plan_group_key=COALESCE(u.plan_group, (SELECT key FROM plan_groups WHERE is_default ORDER BY key LIMIT 1))").
+		Joins("LEFT JOIN plan_groups AS g ON g.key=COALESCE(u.plan_group, (SELECT key FROM plan_groups WHERE is_default ORDER BY key LIMIT 1))").
+		Joins("LEFT JOIN plan_group_emby_policy_templates AS t ON t.plan_group_key=g.key").
 		Where("u.id IN ?", ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err
@@ -302,8 +311,8 @@ func (s *Service) views(ctx context.Context, tx *gorm.DB, ids []string, admin bo
 }
 
 func hostSummary(u *models.User, cfg hostSettings, a *models.P115Account, count int) HostView {
-	reason := hostReason(u, a, count)
-	v := HostView{SharingEnabled: cfg.SharingEnabled, PassengerCount: count, UnavailableReason: reason, Serviceable: cfg.SharingEnabled && reason == "",
+	reason := hostReason(u, a, count, cfg.HostEnabled)
+	v := HostView{HostEnabled: cfg.HostEnabled, SharingEnabled: cfg.SharingEnabled, PassengerCount: count, UnavailableReason: reason, Serviceable: cfg.SharingEnabled && reason == "",
 		CanEnable: !cfg.SharingEnabled && reason == "", CanJoin: !cfg.SharingEnabled && eligible(u), Passengers: []Passenger{}, Invites: []Invite{}}
 	if cfg.SharingEnabled && cfg.RiskAcknowledgedAt != nil {
 		v.SharingVersion = u.ID + ":" + cfg.RiskAcknowledgedAt.UTC().Format(time.RFC3339Nano)

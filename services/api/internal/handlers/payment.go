@@ -162,6 +162,12 @@ func (h *PaymentHandler) CreatePlanGroup(c *gin.Context) {
 		return
 	}
 
+	if req.P115SeatHostEnabled != nil {
+		middleware.AdminSessionOnly(c)
+		if c.IsAborted() {
+			return
+		}
+	}
 	group, err := h.service.CreatePlanGroup(c.Request.Context(), &req)
 	if err != nil {
 		switch {
@@ -193,6 +199,12 @@ func (h *PaymentHandler) UpdatePlanGroup(c *gin.Context) {
 		return
 	}
 
+	if req.P115SeatHostEnabled != nil {
+		middleware.AdminSessionOnly(c)
+		if c.IsAborted() {
+			return
+		}
+	}
 	group, err := h.service.UpdatePlanGroup(c.Request.Context(), key, &req)
 	if err != nil {
 		switch {

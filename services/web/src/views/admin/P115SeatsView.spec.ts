@@ -16,7 +16,7 @@ vi.mock('element-plus', () => ({ ElMessageBox: { confirm: vi.fn(), prompt: vi.fn
 
 const row: AdminP115SeatHost = {
   businessTimezone: 'Asia/Tokyo', hostUserId: 'user-h12345', hostName: 'ho***t', canEnable: false, canJoin: false,
-  sharingEnabled: true, sharingVersion: 'v1', serviceable: true, unavailableReason: '',
+  hostEnabled: true, sharingEnabled: true, sharingVersion: 'v1', serviceable: true, unavailableReason: '',
   capacity: 2, maxConcurrentStreams: 3, availableSeats: 1, passengerCount: 1, ownerStreamLimit: 2,
   passengers: [{ seatId: 'seat-s12345', username: 'm***r', joinedAt: '2026-12-26T02:30:00Z', canEnd: true, serviceable: true, unavailableReason: '' }],
   occupiedStreams: null, invites: [],

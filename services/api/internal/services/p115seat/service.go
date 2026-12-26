@@ -19,6 +19,7 @@ import (
 )
 
 var (
+	ErrHostDisabled  = errors.New("当前套餐未开放 115 车主资格")
 	ErrConflict      = errors.New("车队身份冲突或名额已满")
 	ErrInvalidInvite = errors.New("邀请码无效或已失效")
 	ErrRateLimited   = errors.New("尝试次数过多，请稍后再试")
@@ -82,6 +83,20 @@ func isPassenger(tx *gorm.DB, userID string) (bool, error) {
 func checkCapacity(tx *gorm.DB, host *models.User, opening bool) error {
 	if !eligible(host) {
 		return ErrUnavailable
+	}
+	// 用户行已锁定，再共享锁住生效分组，避免管理员撤权时仍创建或核销邀请。
+	group := tx.Select("p115_seat_host_enabled").Clauses(clause.Locking{Strength: "SHARE"})
+	if host.PlanGroup != nil {
+		group = group.Where("key = ?", *host.PlanGroup)
+	} else {
+		group = group.Where("is_default").Order("key")
+	}
+	var plan models.PlanGroup
+	if err := group.Limit(1).Find(&plan).Error; err != nil {
+		return err
+	}
+	if !plan.P115SeatHostEnabled {
+		return ErrHostDisabled
 	}
 	var account models.P115Account
 	result := tx.Select(accountColumns).Where("owner_user_id = ? AND role = ? AND status <> ?", host.ID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked).

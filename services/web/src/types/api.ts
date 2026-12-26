@@ -18,6 +18,7 @@ export interface ManagedPlanGroup {
   sortOrder: number
   subscriptionAutoApproveDailyLimit?: number
   p115PlaybackMode: P115PlaybackMode
+  p115SeatHostEnabled?: boolean
   p115PlaybackAccountId?: string
   p115PlaybackAccountAlias?: string
   p115TransferHourlyLimit: number
@@ -1134,6 +1135,7 @@ export interface CreatedP115SeatInvite extends P115SeatInvite {
 
 export interface P115SeatHost extends P115SeatAvailability {
   businessTimezone: string
+  hostEnabled: boolean
   sharingEnabled: boolean
   sharingVersion?: string
   canEnable: boolean
@@ -1504,6 +1506,7 @@ export interface CreatePlanGroupRequest {
   sortOrder?: number
   subscriptionAutoApproveDailyLimit?: number
   p115PlaybackMode?: P115PlaybackMode
+  p115SeatHostEnabled?: boolean
   p115PlaybackAccountId?: string
   p115TransferHourlyLimit?: number
   p115TransferDailyLimit?: number
@@ -1520,6 +1523,7 @@ export interface UpdatePlanGroupRequest {
   sortOrder?: number
   subscriptionAutoApproveDailyLimit?: number
   p115PlaybackMode?: P115PlaybackMode
+  p115SeatHostEnabled?: boolean
   p115PlaybackAccountId?: string
   p115TransferHourlyLimit?: number
   p115TransferDailyLimit?: number
