@@ -19,8 +19,11 @@ vi.mock('@/api/admin', () => ({ getAdminMediaLibraries: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: { warning: vi.fn(), success: vi.fn(), error: vi.fn() } }))
 
 const api = vi.mocked(request)
+const movie = { libraryId: 'film', libraryName: '电影', libraryType: 'movies' }
+const tv = { libraryId: 'tv', libraryName: '剧集', libraryType: 'tvshows' }
 const library = {
-  libraryId: 'test/a', libraryName: '纪录片', libraryType: 'movies', pointsPerMonth: 30, sortOrder: 0,
+  configVersion: 7, members: [movie, tv], ownedLibraryIds: ['film'], projectedExpiresAt: '2031-02-01T01:00:00Z', activeCount: 5,
+  libraryId: 'test/a', libraryName: '影音包', libraryType: 'movies', pointsPerMonth: 30, sortOrder: 0,
   enabled: true, unavailable: false, included: false, version: 0, status: 'none', description: '介绍',
 }
 const shop = { data: [library], balance: 60, durationDays: 30, eligible: true, enabled: true, businessTimezone: 'Asia/Tokyo', syncStatus: 'synced' }
@@ -37,11 +40,11 @@ function render(view: typeof HiddenLibraryShop, row = {}) {
       stubs: {
         'el-table-column': column, 'el-table': { template: '<div><slot /></div>' }, 'el-pagination': true,
         'el-form-item': { template: '<div><slot /></div>' }, 'el-form': { template: '<form><slot /></form>' },
-        'el-select': { props: ['modelValue'], template: `<select :value="modelValue" @change="$emit('update:modelValue', $event.target.value)"><slot /></select>` },
+        'el-select': { props: ['modelValue'], template: `<select :value="modelValue" @change="$emit('update:modelValue', Array.from($event.target.selectedOptions, option => option.value))"><slot /></select>` },
         'el-option': { props: ['label', 'value'], template: '<option :value="value">{{ label }}</option>' },
         'el-input': input, 'el-input-number': input, 'el-switch': true, 'el-icon': true,
         EmberSearchInput: input, EmberSelectField: input,
-        EmberFormDialog: { template: '<section><slot /><slot name="footer" /></section>' },
+        EmberFormDialog: { template: '<section role="dialog"><slot /><slot name="footer" /></section>' },
       },
     },
   })
@@ -56,7 +59,7 @@ async function click(text: string) {
   await flushPromises()
 }
 
-describe('隐藏库兑换与授权', () => {
+describe('兑换包与授权', () => {
   beforeEach(() => {
     vi.resetAllMocks()
     auth.isAdmin = false
@@ -64,6 +67,10 @@ describe('隐藏库兑换与授权', () => {
     mini.active = false
     mini.user = 1
     api.mockResolvedValue(shop)
+    vi.mocked(getAdminMediaLibraries).mockResolvedValue({ data: [
+      { id: 'film', name: '电影', type: 'movies' }, { id: 'tv', name: '剧集', type: 'tvshows' },
+      { id: 'doc', name: '纪录片', type: 'movies' }, { id: 'skip', name: '系统合集', type: 'boxsets' },
+    ] })
   })
   afterEach(() => wrapper.unmount())
 
@@ -102,7 +109,7 @@ describe('隐藏库兑换与授权', () => {
     expect(writes[0]).toEqual(writes[1])
     expect(writes[0]?.[0]).toEqual({
       url: '/user/hidden-libraries/test%2Fa/redeem', method: 'post',
-      data: { durationDays: 30, pointsPerMonth: 30, version: 0, idempotencyKey: expect.stringMatching(/^[a-z0-9_-]{8,100}$/i) },
+      data: { durationDays: 30, pointsPerMonth: 30, version: 0, configVersion: 7, idempotencyKey: expect.stringMatching(/^[a-z0-9_-]{8,100}$/i) },
     })
     expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('同步失败'))
   })
@@ -132,23 +139,93 @@ describe('隐藏库兑换与授权', () => {
     expect(getAdminMediaLibraries).not.toHaveBeenCalled()
   })
 
-  it('已有配置的库与合集不能重复新增，保存只传允许的字段', async () => {
+  it('可选择其他包已有的库，排除系统合集，新建多库包按包提交', async () => {
     auth.isAdmin = true
-    vi.mocked(getAdminMediaLibraries).mockResolvedValue({ data: [
-      { id: 'test/a', name: '已添加', type: 'movies' }, { id: 'extra', name: '可添加', type: 'movies' },
-      { id: 'skip', name: '系统合集', type: 'boxsets' },
-    ] })
     await render(HiddenLibrarySettings, library)
-    await click('新增隐藏库')
-    expect(wrapper.text()).not.toMatch(/已添加|系统合集/)
-    expect(wrapper.text()).toContain('可添加')
-    await wrapper.get('[data-test="library-id"]').setValue('extra')
+    await click('新增兑换包')
+    expect(wrapper.text()).not.toContain('系统合集')
+    await wrapper.get('[data-test="package-name"]').setValue('  新包 ')
     await wrapper.get('[data-test="price"]').setValue('15')
     await click('保存配置')
+    expect(api).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-test="library-id"]').setValue(['film', 'doc'])
+    await click('保存配置')
     expect(api).toHaveBeenCalledWith({
-      method: 'put', url: '/admin/hidden-libraries/extra',
-      data: { pointsPerMonth: 15, sortOrder: 0, description: '', enabled: true },
+      method: 'post', url: '/admin/hidden-libraries',
+      data: { libraryName: '新包', libraryIds: ['film', 'doc'], configVersion: 0, pointsPerMonth: 15, sortOrder: 0, description: '', enabled: true },
     })
+  })
+
+  it('单库包创建超时只刷新目录核对，不直接重发创建请求', async () => {
+    auth.isAdmin = true
+    await render(HiddenLibrarySettings, library)
+    await click('新增兑换包')
+    await wrapper.get('[data-test="package-name"]').setValue('电影包')
+    await wrapper.get('[data-test="price"]').setValue('15')
+    await wrapper.get('[data-test="library-id"]').setValue(['film'])
+    api.mockRejectedValueOnce(new Error('timeout'))
+    await click('保存配置')
+    expect(api.mock.calls.map(([c]) => c.method)).toEqual(['get', 'post', 'get'])
+    expect(api.mock.calls[1]?.[0].data.libraryIds).toEqual(['film'])
+    expect(wrapper.find('[role=dialog]').exists()).toBe(false)
+  })
+
+  it('零持有人也是明确的影响人数，仍需管理员确认', async () => {
+    auth.isAdmin = true
+    await render(HiddenLibrarySettings, { ...library, activeCount: 0 })
+    await click('编辑')
+    await wrapper.get('[data-test="library-id"]').setValue(['film'])
+    expect(wrapper.get('[role=dialog]').text()).toContain('0 人')
+    await wrapper.get('[data-test="confirm-change"]').setValue(true)
+    await click('保存配置')
+    expect(api.mock.calls[1]?.[0].data.confirmedActiveCount).toBe(0)
+  })
+
+  it('成员变更必须按最新增删项与人数确认，冲突后重新加载', async () => {
+    auth.isAdmin = true
+    await render(HiddenLibrarySettings, library)
+    await click('编辑')
+    const select = wrapper.get('[data-test="library-id"]')
+    await select.setValue(['film', 'doc'])
+    const dialog = wrapper.get('[role=dialog]')
+    expect(dialog.text()).toContain('新增 纪录片')
+    expect(dialog.text()).toContain('移除 剧集')
+    expect(dialog.text()).toContain('5 人')
+    await click('保存配置')
+    expect(api).toHaveBeenCalledTimes(1)
+    await wrapper.get('[data-test="confirm-change"]').setValue(true)
+    await select.setValue(['doc'])
+    expect(wrapper.get<HTMLInputElement>('[data-test="confirm-change"]').element.checked).toBe(false)
+    await wrapper.get('[data-test="confirm-change"]').setValue(true)
+    api.mockRejectedValueOnce({ response: { status: 409 } })
+    await click('保存配置')
+    expect(api.mock.calls[1]?.[0]).toMatchObject({
+      method: 'put', url: '/admin/hidden-libraries/test%2Fa',
+      data: { libraryIds: ['doc'], configVersion: 7, confirmedActiveCount: 5 },
+    })
+    expect(api.mock.calls[2]?.[0].method).toBe('get')
+    expect(wrapper.find('[data-test="confirm-change"]').exists()).toBe(false)
+  })
+
+  it('其他包完全重叠时原价兑换，配置版本变更后需要重新确认并换键', async () => {
+    const overlap = { ...library, ownedLibraryIds: ['film', 'tv'] }
+    api.mockResolvedValue({ ...shop, data: [overlap] })
+    await render(HiddenLibraryShop)
+    await click('兑换 30 天')
+    const dialog = wrapper.get('[role=dialog]')
+    expect(dialog.text()).toContain('已拥有 电影、剧集')
+    expect(dialog.text()).toContain('扣除 30 积分')
+    expect(dialog.text()).toContain('2031/02/01 10:00')
+    api.mockRejectedValueOnce({ response: { status: 409 } })
+      .mockResolvedValueOnce({ ...shop, data: [{ ...library, configVersion: 8 }] })
+    await click('确认兑换')
+    expect(wrapper.text()).not.toContain('确认兑换')
+    await click('兑换 30 天')
+    expect(wrapper.get('[role=dialog]').text()).toContain('已拥有 电影')
+    await click('确认兑换')
+    const writes = api.mock.calls.filter(([c]) => c.method === 'post')
+    expect(writes[1]?.[0].data.configVersion).toBe(8)
+    expect(writes[1]?.[0].data.idempotencyKey).not.toBe(writes[0]?.[0].data.idempotencyKey)
   })
 
   it('撤销按授权 ID 和版本提交，原因必填，撤权清空弹窗', async () => {
@@ -187,12 +264,11 @@ describe('隐藏库兑换与授权', () => {
     expect(writes[2]?.[0].data.version).toBe(grant.version)
   })
 
-  it('编辑不读取候选库，失败时可修改重试，目标保持原媒体库', async () => {
+  it('仅改价无需确认持有人数，失败可重试，目标保持原包', async () => {
     auth.isAdmin = true
     await render(HiddenLibrarySettings, library)
     await click('编辑')
-    expect(getAdminMediaLibraries).not.toHaveBeenCalled()
-    expect(wrapper.find('[data-test="library-id"]').exists()).toBe(false)
+    expect(wrapper.find('[data-test="confirm-change"]').exists()).toBe(false)
     await wrapper.get('[data-test="price"]').setValue('0')
     await click('保存配置')
     expect(api).toHaveBeenCalledTimes(1)
@@ -202,7 +278,7 @@ describe('隐藏库兑换与授权', () => {
     await click('保存配置')
     expect(api.mock.calls[1]?.[0]).toEqual({
       method: 'put', url: '/admin/hidden-libraries/test%2Fa',
-      data: { pointsPerMonth: 22, enabled: true, description: '介绍', sortOrder: 0 },
+      data: { libraryIds: ['film', 'tv'], libraryName: '影音包', configVersion: 7, pointsPerMonth: 22, enabled: true, description: '介绍', sortOrder: 0 },
     })
     expect(api.mock.calls[2]).toEqual(api.mock.calls[1])
   })

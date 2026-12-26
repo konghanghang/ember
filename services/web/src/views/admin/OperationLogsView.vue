@@ -22,7 +22,7 @@ const results = {
 } as const
 const roles: Record<string, string> = { admin: '超级管理员', operator: '运营管理员', api_key: 'API Key', user: '普通用户', telegram: 'Telegram 审批或群管人员' }
 const actions: Record<string, string> = {
-  SaveHiddenLibrary: '保存隐藏库配置', RevokeHiddenLibraryGrant: '撤销隐藏库授权',
+  CreateHiddenLibrary: '创建兑换包', SaveHiddenLibrary: '保存兑换包配置', RevokeHiddenLibraryGrant: '撤销兑换包授权',
   ApproveResourceSubmission: '确认投稿入库', AdjustUserPoints: '手动调整积分',
   TransferResourceSubmission: '转存投稿', ReconcileResourceSubmission: '核对转存结果', RejectResourceSubmission: '驳回投稿',
   EndP115Seat: '强制乘客下车', CloseP115SeatHost: '强制关闭车队',

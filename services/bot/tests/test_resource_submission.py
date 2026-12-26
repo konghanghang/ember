@@ -191,6 +191,7 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
             dict(base, delta=30, bonusPoints=20, balanceAfter=35),
             dict(base, delta=-5, reasonType="admin_adjust", balanceAfter=5, note=SHARE),
             dict(base, delta=10, balanceAfter=10),
+            dict(base, delta=-20, reasonType="hidden_library_redeem", balanceAfter=0),
         ]}
         with patch.object(api_client, "get_user_points", AsyncMock(return_value=page)) as points:
             await self.click(callback("submit:points:2", private=False))
@@ -206,6 +207,7 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(text.count("额外奖励"), 1)
         self.assertIn("其中额外奖励 20", text)
         self.assertIn("人工调整 -5", text)
+        self.assertIn("兑换包 -20", text)
         self.assertNotIn("abcd", text)
         self.assertIn("submit:points:1", buttons(q.edit_message_text))
         self.assertIn("submit:points:3", buttons(q.edit_message_text))
@@ -220,6 +222,7 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
         markup = q.edit_message_text.await_args.kwargs["reply_markup"]
         links = [button for row in markup.inline_keyboard for button in row if getattr(button, "web_app", None)]
         self.assertEqual(len(links), 1)
+        self.assertIn("兑换包", links[0].text)
         self.assertEqual(links[0].web_app.url, "https://ember.example.com/console/resource-submissions?tab=libraries")
         self.assertIsNone(links[0].callback_data)
         self.assertNotIn("前往 Web", q.edit_message_text.await_args.args[0])
@@ -236,6 +239,7 @@ class ResourceSubmissionTests(unittest.IsolatedAsyncioTestCase):
                 text = q.edit_message_text.await_args.args[0]
                 self.assertIn("当前积分：30", text)
                 self.assertIn("前往 Web", text)
+                self.assertIn("兑换包", text)
                 self.assertIn("submit:points:2", buttons(q.edit_message_text))
                 self.assertNotIn(None, buttons(q.edit_message_text))
 

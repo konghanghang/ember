@@ -27,13 +27,19 @@ interface Offer {
 }
 const offer = ref<Offer>()
 const uncertain = ref(false)
+const owned = computed(() => {
+  const pack = offer.value?.library
+  if (!pack) return ''
+  const ids = new Set(pack.ownedLibraryIds)
+  return pack.members.filter(item => ids.has(item.libraryId)).map(item => item.libraryName).join('、')
+})
 const accountMatches = computed(() => !isTelegramMiniApp() ||
   (!!user.profile?.telegramId && Number(user.profile.telegramId) === getTelegramWebAppUserId()))
 const allowed = computed(() => auth.isUser && !!auth.currentUserId && accountMatches.value)
 
-/** 同一会员、库和有效报价保留相同请求键。主动续期使用新的授权版本。 */
+/** 同一会员、兑换包和有效报价保留相同请求键。主动续期使用新的授权版本。 */
 function requestKey(library: RedeemableLibrary, days: number) {
-  const key = ['library-redemption', auth.currentUserId, library.libraryId, library.version, library.pointsPerMonth, days].join(':')
+  const key = ['library-redemption', auth.currentUserId, library.libraryId, library.configVersion, library.version, library.pointsPerMonth, days].join(':')
   const fresh = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('')
   try {
     const cached = sessionStorage.getItem(key)
@@ -70,7 +76,7 @@ watch([allowed, () => auth.token, () => auth.currentUserId], load, { immediate: 
 /** 套餐覆盖优先于个人偏好，停售不隐藏已有授权的到期时间。 */
 function blockedReason(item: RedeemableLibrary) {
   if (item.included) return '套餐已包含'
-  if (item.unavailable) return '媒体库暂不可用'
+  if (item.unavailable) return '兑换包暂不可用'
   if (!catalog.value?.enabled || !item.enabled) return '暂停兑换'
   if (!catalog.value.eligible) return '当前账号不可兑换'
   if (catalog.value.balance < item.pointsPerMonth) return '积分不足'
@@ -84,7 +90,7 @@ function openOffer(library: RedeemableLibrary) {
   offer.value = {
     library,
     body: {
-      version: library.version, pointsPerMonth: library.pointsPerMonth,
+      configVersion: library.configVersion, version: library.version, pointsPerMonth: library.pointsPerMonth,
       durationDays, idempotencyKey: requestKey(library, durationDays),
     },
   }
@@ -124,7 +130,7 @@ async function confirm() {
 <template>
   <EmberEmptyStateCard v-if="auth.isUser && !accountMatches" title="Telegram 身份不匹配" description="请重新登录已绑定的账号。" />
   <div v-else-if="allowed" v-loading="loading" class="space-y-5">
-    <EmberPageHeaderCard hide-title title="隐藏库兑换">
+    <EmberPageHeaderCard hide-title title="兑换包">
       <template #titleSuffix>
         <span v-if="catalog" class="text-sm text-gray-600">可用积分 <strong class="ml-1 text-xl text-gray-900">{{ catalog.balance }}</strong></span>
         <span v-if="catalog" class="text-xs text-gray-500">{{ librarySyncLabel(catalog.syncStatus) }}</span>
@@ -134,10 +140,15 @@ async function confirm() {
       </template>
     </EmberPageHeaderCard>
     <EmberEmptyStateCard v-if="failed" title="加载失败，请刷新重试" />
-    <EmberEmptyStateCard v-else-if="catalog && !catalog.data.length" title="暂无可兑换媒体库" />
+    <EmberEmptyStateCard v-else-if="catalog && !catalog.data.length" title="暂无兑换包" />
     <div v-else-if="catalog" class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       <article v-for="item in catalog.data" :key="item.libraryId" class="flex flex-col gap-3 rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
         <h3 class="break-all text-lg font-semibold text-gray-900">{{ item.libraryName }}</h3>
+        <ul class="flex flex-wrap gap-2 text-xs">
+          <li v-for="member in item.members" :key="member.libraryId" class="break-all rounded-lg bg-gray-50 px-2 py-1">
+            {{ member.libraryName }} <span v-if="item.ownedLibraryIds.includes(member.libraryId)" class="text-ember">已拥有</span>
+          </li>
+        </ul>
         <p v-if="item.description" class="whitespace-pre-line break-words text-sm text-gray-600">{{ item.description }}</p>
         <p class="text-sm text-gray-600">
           <strong class="text-lg text-ember">{{ item.pointsPerMonth }}</strong> 积分 / {{ catalog.durationDays }} 天
@@ -156,7 +167,10 @@ async function confirm() {
       :show-close="!saving" :close-on-press-escape="!saving" @update:model-value="closeOffer">
       <div class="space-y-3 text-sm">
         <strong class="break-all text-base text-gray-900">{{ offer.library.libraryName }}</strong>
-        <p>消耗 {{ offer.body.pointsPerMonth }} 积分，{{ offer.library.status === 'active' ? '从原到期时间顺延' : '解锁' }} {{ offer.body.durationDays }} 天。</p>
+        <p class="break-all">包含 {{ offer.library.members.map(member => member.libraryName).join('、') }}</p>
+        <p v-if="owned" class="break-all text-amber-700">已拥有 {{ owned }}</p>
+        <p>扣除 {{ offer.body.pointsPerMonth }} 积分，{{ offer.library.status === 'active' ? '从原到期时间顺延' : '解锁' }} {{ offer.body.durationDays }} 天。</p>
+        <p v-if="catalog">预计有效至 {{ formatDateTimeInTimezone(offer.library.projectedExpiresAt, catalog.businessTimezone) }}</p>
         <p v-if="uncertain" class="text-amber-700">本次请求结果未知，请重试原请求或关闭后核对余额。</p>
       </div>
       <template #footer>

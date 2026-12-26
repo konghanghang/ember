@@ -751,12 +751,15 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 
 ### 2.25 隐藏库配置与授权
 
-[隐藏库迁移](../../infrastructure/database/20261226_07_hidden_libraries.sql)新增[配置与授权模型](../../services/api/internal/models/hidden_library.go)，扩展积分流水，不回填历史记录。
+先执行[隐藏库迁移](../../infrastructure/database/20261226_07_hidden_libraries.sql)，再执行[兑换包迁移](../../infrastructure/database/20261226_08_hidden_library_packages.sql)。[配置与授权模型](../../services/api/internal/models/hidden_library.go)沿用 `library_id` 作为包 ID。升级时仅为 `config_version IS NULL` 的配置按原库 ID 补一条成员记录，并用原有单库授权回填个人库历史（含过期和撤销记录），再初始化版本为 1。重跑不会恢复已移除成员，也不改写旧授权、提醒标记、偏好或积分流水。
 
-- `hidden_library_configs` 按 `library_id` 存储库名、类型、说明、排序和每期价格 `points_per_month`。停售（`enabled=false`）仅阻止新购和续期。Emby 成功返回的清单缺少已配置库时，管理列表标记不可用，兑换拒绝扣分。此时管理员显式保存停售才写入 `unavailable=true`，后续重算排除该附加库。清单查询失败不更新配置。
-- `user_hidden_library_grants` 按 `(user_id, library_id)` 唯一，续期原地更新。仅 `status=active` 且 `expires_at` 在未来的授权可以叠加。`version` 隔离旧的撤销操作与过期扫描，`expired` 和 `revoked` 保留历史归属。用户删除时级联清除授权，已有授权引用的配置不能直接删除。
+- `hidden_library_configs` 保存包名、说明、排序、每期价格 `points_per_month` 和配置版本 `config_version`。`hidden_library_members` 以 `(package_id, library_id)` 为主键，保存成员库的实际 ID、名称和类型。同一库可加入多个包。
+- 停售（`enabled=false`）阻止兑换与续期，存量授权继续按当前成员生效。清单缺少成员时禁止整包兑换，允许原样停售。缺失单库的包停售时持久化 `unavailable=true`，多库包不会因缺少成员而整包收回。清单查询失败不改配置。
+- `user_hidden_library_grants` 按用户和包 `(user_id, library_id)` 唯一，续期原地更新。仅 `status=active` 且 `expires_at` 在未来的授权可以叠加。`version` 隔离旧的撤销操作与过期扫描，`expired` 和 `revoked` 保留历史归属。用户删除时级联清除授权，已有授权引用的配置不能直接删除。
 - `expiry_notified_for` 记录已认领提醒的到期时间。标记先于发送写入，不能据此判断私聊送达。续期或重新兑换时清空，同一到期时间失败不补发。
-- `point_ledger.redemption` 为可空 JSONB，保存授权 ID、库、版本、兑换天数及原、新到期时间。与 `delta`、`balance_after` 一起重放原交易结果，避免拿后续续期结果代替原收据。
+- `point_ledger.redemption` 为可空 JSONB，保存授权 ID、包 ID、包名、授权版本、兑换天数及原、新到期时间。新交易另存交易时的成员、配置版本及整包价格。与 `delta`、`balance_after` 一起重放原交易结果，避免拿后续续期结果代替原收据。
+- `user_hidden_library_history(user_id, library_id)` 记录用户实际获得过的库。兑换和成员变更时只记录当时有效持有人的实际成员，移除后保留历史。已过期或撤销的持有人不会因包后来新增成员而产生该库的历史记录。
+- `user_hidden_library_access` 视图仅从未到期的活动授权及未标记不可用的包展开当前成员，与上述历史合并后按用户和实际库去重。有效来源优先，单独的历史记录只用于反向导入隔离。
 - [个人授权与模板隔离](../../services/api/internal/services/policy/hidden_library.go)在分组反向导入时排除模板以外的个人兑换库，覆盖已过期、已撤销但远端仍可能残留的库。管理员主动配置的套餐库不因同一用户曾兑换而剔除。
 
 ## 分组权益改版（2026-10-04）

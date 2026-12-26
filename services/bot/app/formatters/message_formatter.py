@@ -352,7 +352,7 @@ def format_points_bonus(bonus: int | None) -> str:
 
 def format_user_points(page: dict) -> str:
     """私聊流水按业务时区展示，避免透传管理备注、内部 ID 或操作员身份。"""
-    reasons = {"submission_approved": "投稿奖励", "admin_adjust": "人工调整", "hidden_library_redeem": "隐藏库兑换"}
+    reasons = {"submission_approved": "投稿奖励", "admin_adjust": "人工调整", "hidden_library_redeem": "资料库兑换包"}
     lines = ["💰 我的积分", f"当前积分：{page['balance']}"]
     if not page["data"]:
         lines.append("暂无积分记录。")

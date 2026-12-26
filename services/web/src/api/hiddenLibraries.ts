@@ -8,20 +8,22 @@ const mine = '/user/hidden-libraries'
 const admin = '/admin/hidden-libraries'
 const grants = '/admin/hidden-library-grants'
 
-/** 查询个人可兑换库与存量授权。 */
+/** 查询个人可兑换包与存量授权。 */
 export const getLibraryCatalog = () => request<LibraryCatalog>({ method: 'get', url: mine })
 
 /** 仅按用户确认的价格、周期和授权版本兑换。 */
 export const redeemLibrary = (id: string, data: LibraryRedemption) =>
   request<GrantReceipt & { balanceAfter: number }>({ method: 'post', url: mine + '/' + encodeURIComponent(id) + '/redeem', data })
 
-/** 管理配置只读已设置的媒体库。 */
+/** 管理配置只读已配置的兑换包。 */
 export const getHiddenLibraries = () =>
   request<{ data: ManagedHiddenLibrary[]; durationDays: number }>({ method: 'get', url: admin })
 
-/** 目标库 ID 由路径传入，不提交只读统计字段。 */
-export const saveHiddenLibrary = (id: string, data: HiddenLibraryConfig) =>
-  request<ManagedHiddenLibrary>({ method: 'put', url: admin + '/' + encodeURIComponent(id), data })
+/** 新建由服务端分配包 ID，编辑按原包 ID 更新。 */
+export const saveHiddenLibrary = (id: string | undefined, data: HiddenLibraryConfig) =>
+  request<ManagedHiddenLibrary>(id
+    ? { method: 'put', url: admin + '/' + encodeURIComponent(id), data }
+    : { method: 'post', url: admin, data })
 
 /** 按当前过滤条件读取用户授权。 */
 export const getLibraryGrants = (params: PaginationQuery & { username?: string; libraryId?: string; status?: LibraryGrantStatus }) =>

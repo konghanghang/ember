@@ -34,7 +34,7 @@ func TestPolicyIncludesOnlyEffectiveHiddenLibraries(t *testing.T) {
 			if tc.template {
 				grants.AddRow("lib_a", "overlap", true)
 			}
-			mock.ExpectQuery("SELECT .*user_hidden_library_grants").WillReturnRows(grants)
+			mock.ExpectQuery("SELECT .*user_hidden_library_access").WillReturnRows(grants)
 			prefs := sqlmock.NewRows([]string{"library_id", "enabled"})
 			for _, p := range tc.prefs {
 				prefs.AddRow(p.LibraryID, p.Enabled)
@@ -71,7 +71,7 @@ func TestHistoricalImportExcludesIndividualPurchases(t *testing.T) {
 	svc := NewServiceWithDB(db, &personalHistoryClient{})
 	mock.ExpectQuery("SELECT .*plan_groups").WillReturnRows(planGroupRows("VIP_A", 1))
 	mock.ExpectQuery("SELECT .*users").WillReturnRows(sqlmock.NewRows([]string{"id", "emby_id"}).AddRow("first", "one").AddRow("second", "two"))
-	mock.ExpectQuery("SELECT DISTINCT .*user_hidden_library_grants.*plan_group_media_libraries").WillReturnRows(sqlmock.NewRows([]string{"library_id"}).AddRow("bonus"))
+	mock.ExpectQuery("SELECT DISTINCT .*user_hidden_library_access.*plan_group_media_libraries").WillReturnRows(sqlmock.NewRows([]string{"library_id"}).AddRow("bonus"))
 	preview, err := svc.BuildPlanGroupMediaLibrarySyncPreview("VIP_A")
 	if err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestHistoricalImportExcludesIndividualPurchases(t *testing.T) {
 	mock.ExpectQuery("SELECT count.*emby_policy_sync_tasks").WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(0))
 	mock.ExpectQuery("SELECT .*plan_group_media_libraries").WillReturnRows(sqlmock.NewRows([]string{"library_id"}).AddRow("base"))
 	mock.ExpectBegin()
-	mock.ExpectQuery("SELECT DISTINCT .*user_hidden_library_grants.*plan_group_media_libraries").WillReturnRows(sqlmock.NewRows([]string{"library_id"}).AddRow("bonus"))
+	mock.ExpectQuery("SELECT DISTINCT .*user_hidden_library_access.*plan_group_media_libraries").WillReturnRows(sqlmock.NewRows([]string{"library_id"}).AddRow("bonus"))
 	mock.ExpectRollback()
 	_, err = svc.ApplyPlanGroupMediaLibrarySync(t.Context(), "VIP_A", MediaLibrarySyncApplyRequest{LibraryIDs: []string{"base", "bonus"}}, nil)
 	if !errors.Is(err, ErrLibraryIDInvalid) {

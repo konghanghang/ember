@@ -1,8 +1,6 @@
 package policy
 
 import (
-	"time"
-
 	"github.com/konghang/ember/backend/internal/models"
 	"gorm.io/gorm"
 )
@@ -30,13 +28,11 @@ func loadLibraryAccess(db *gorm.DB, userID, group string) (*libraryAccess, error
 		return nil, normalizePolicyError("读取分组媒体库模板失败", err)
 	}
 
-	// 停售只阻止新兑换。保留失效记录的归属，避免将遗留个人偏好当成分组偏好。
+	// 视图按实际库合并重叠兑换包，失效及移除记录仍用于识别个人偏好。
 	var grants []personalLibrary
-	if err := db.Table("user_hidden_library_grants AS g").
-		Select(`g.library_id, c.library_name, c.library_type,
- (g.status = 'active' AND g.expires_at > ? AND NOT c.unavailable) AS active`, time.Now()).
-		Joins("JOIN hidden_library_configs AS c ON c.library_id = g.library_id").
-		Where("g.user_id = ?", userID).Order("g.library_id").Find(&grants).Error; err != nil {
+	if err := db.Table("user_hidden_library_access").
+		Select("library_id, library_name, library_type, active").
+		Where("user_id = ?", userID).Order("library_id").Find(&grants).Error; err != nil {
 		return nil, normalizePolicyError("读取个人媒体库授权失败", err)
 	}
 	var prefs []models.UserMediaLibraryPreference
@@ -85,12 +81,12 @@ func mergeLibraryAccess(libraries []models.PlanGroupMediaLibrary, grants []perso
 	return access
 }
 
-// 不以当前授权状态过滤，防止已过期或撤销的远端残留被导入整组。
+// 不按当前授权状态过滤，防止过期、撤销或移出兑换包的远端残留被导入整组。
 func excludedPersonalLibraries(db *gorm.DB, group string) ([]string, error) {
 	users := managedPolicyUsersInPlanGroupQuery(db.Model(&models.User{}), group).Select("id")
 	template := db.Model(&models.PlanGroupMediaLibrary{}).Where("plan_group_key = ?", group).Select("library_id")
 	var ids []string
-	err := db.Table("user_hidden_library_grants").Distinct("library_id").
+	err := db.Table("user_hidden_library_access").Distinct("library_id").
 		Where("user_id IN (?) AND library_id NOT IN (?)", users, template).
 		Order("library_id").Pluck("library_id", &ids).Error
 	return ids, err

@@ -27,6 +27,7 @@
 - [20261226_05_resource_submissions.sql](./20261226_05_resource_submissions.sql) 新增资源投稿、转存尝试及未驳回分享唯一索引，可重复执行，无需回填
 - [20261226_06_resource_points.sql](./20261226_06_resource_points.sql) 增加投稿发分、积分余额、交易流水和审计明细。可重复执行，无需回填
 - [20261226_07_hidden_libraries.sql](./20261226_07_hidden_libraries.sql) 增加隐藏库定价、会员授权、到期索引与积分兑换回执。可重复执行，无需回填
+- [20261226_08_hidden_library_packages.sql](./20261226_08_hidden_library_packages.sql) 增加兑换包配置版本、成员、个人库历史与有效访问视图。仅首次升级回填旧单库成员及所有旧授权的个人库来源，保留原授权和流水。重复执行不会恢复已移除的成员，过期或撤销后新增的库不会计入该用户历史
 - `archive/`：仅供追溯，不参与任何运行时链路
 
 当前升级支持窗口：

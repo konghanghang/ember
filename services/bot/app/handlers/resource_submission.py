@@ -27,6 +27,8 @@ _TITLE = re.compile(r"^(?:资源名称|文件名|名称|分享文件)[:：]\s*([
 _EDIT_PROMPT = "请回复本条消息补充投稿信息"
 _EXPIRED = "投稿草稿已失效，请重新发送分享。"
 _HISTORY = "submit:list:1"
+_PACKAGE_BUTTON = "🎁 兑换包 · 兑换与续期"
+_PACKAGE_WEB_TIP = "请前往 Web 积分中心查看或续期兑换包。"
 _STATUS = {
     "pending": "待审核", "transferring": "审核中", "needs_review": "审核中",
     "transfer_failed": "审核中", "awaiting_import": "资源整理中",
@@ -222,7 +224,7 @@ def _paging(action: str, page: int, total_pages: int, *, library_app: WebAppInfo
         nav.append(InlineKeyboardButton("下一页", callback_data=f"submit:{action}:{page + 1}"))
     rows = [nav] if nav else []
     if library_app:
-        rows.append([InlineKeyboardButton("🎁 隐藏库兑换与续期", web_app=library_app)])
+        rows.append([InlineKeyboardButton(_PACKAGE_BUTTON, web_app=library_app)])
     rows.append([InlineKeyboardButton("↩ 返回主菜单", callback_data="menu:home")])
     return InlineKeyboardMarkup(rows)
 
@@ -236,7 +238,7 @@ async def library_web_app() -> WebAppInfo | None:
             return None
         return WebAppInfo(url=f"{root}/console/resource-submissions?tab=libraries")
     except Exception as err:
-        logger.warning("隐藏库入口配置不可用 errorType=%s", type(err).__name__)
+        logger.warning("兑换包入口配置不可用 errorType=%s", type(err).__name__)
         return None
 
 
@@ -250,7 +252,7 @@ async def _show_points(query, page: int) -> None:
     library_app = await library_web_app()
     text = format_user_points(payload)
     if not library_app:
-        text += "\n\n请前往 Web 积分中心兑换或续期隐藏库。"
+        text += f"\n\n{_PACKAGE_WEB_TIP}"
     await query.edit_message_text(
         text, reply_markup=_paging("points", page, payload["totalPages"], library_app=library_app)
     )
@@ -339,7 +341,7 @@ def _submission_result(data: dict) -> str | None:
 
 
 def _library_expiry(data: dict) -> str | None:
-    """按 API 给出的 RFC3339 时刻和偏移展示到期时间，不使用 Bot 主机时区。"""
+    """libraryName 承载兑换包名，按 API 给出的 RFC3339 时刻和偏移显示整包到期时间。"""
     name = data.get("libraryName")
     raw = data.get("expiresAt")
     if not isinstance(name, str) or not name.strip() or not isinstance(raw, str):
@@ -351,8 +353,8 @@ def _library_expiry(data: dict) -> str | None:
     except ValueError:
         return None
     offset = instant.isoformat()[-6:]
-    library = escape(_display(name, "隐藏库"))
-    return f"⏳ <b>隐藏库即将到期</b>\n媒体库：{library}\n到期时间：{instant:%Y-%m-%d %H:%M:%S} {offset}"
+    package_name = escape(_display(name, "资料库兑换包"))
+    return f"⏳ <b>兑换包即将到期</b>\n包名：{package_name}\n到期时间：{instant:%Y-%m-%d %H:%M:%S} {offset}"
 
 
 async def send_resource_notification(bot, data: object, *, expiry: bool) -> dict | None:
@@ -369,8 +371,8 @@ async def send_resource_notification(bot, data: object, *, expiry: bool) -> dict
     if expiry:
         app = await library_web_app()
         if not app:
-            text += "\n\n请前往 Web 积分中心查看续期选项。"
-        button = InlineKeyboardButton("🎁 隐藏库兑换与续期", web_app=app) if app else None
+            text += f"\n\n{_PACKAGE_WEB_TIP}"
+        button = InlineKeyboardButton(_PACKAGE_BUTTON, web_app=app) if app else None
     elif data["status"] == "approved":
         button = InlineKeyboardButton("💰 我的积分", callback_data="submit:points:1")
     else:
@@ -383,6 +385,6 @@ async def send_resource_notification(bot, data: object, *, expiry: bool) -> dict
         )
     except Exception as exc:
         event = "hidden_library_expiry" if expiry else data["status"]
-        logger.error("投稿或隐藏库通知失败 event=%s errorType=%s", event, type(exc).__name__)
+        logger.error("投稿或兑换包通知失败 event=%s errorType=%s", event, type(exc).__name__)
         return {"ok": False, "sent": False, "error": "send_failed"}
     return {"ok": True, "sent": True}

@@ -116,10 +116,10 @@ async function revoke() {
 
 <template>
   <div v-if="allowed" class="space-y-5">
-    <EmberPageHeaderCard hide-title title="兑换记录">
+    <EmberPageHeaderCard hide-title title="兑换包授权">
       <EmberFilterPanel content-class="grid grid-cols-1 gap-3 md:grid-cols-3">
         <EmberSearchInput v-model="username" data-test="username" :icon="Search" label="用户名" placeholder="搜索用户名" @enter="search" />
-        <EmberSelectField v-model="libraryId" label="媒体库" placeholder="全部媒体库" filterable clearable>
+        <EmberSelectField v-model="libraryId" label="兑换包" placeholder="全部兑换包" filterable clearable>
           <el-option v-for="lib in libraries" :key="lib.libraryId" :label="lib.libraryName" :value="lib.libraryId" />
         </EmberSelectField>
         <EmberSelectField v-model="status" label="授权状态" placeholder="全部状态" clearable>
@@ -131,9 +131,9 @@ async function revoke() {
         </template>
       </EmberFilterPanel>
     </EmberPageHeaderCard>
-    <EmberTableCard :loading="loading" :data="result?.data ?? []" row-key="id" :empty-text="result ? '暂无兑换记录' : '加载失败，请重试'">
+    <EmberTableCard :loading="loading" :data="result?.data ?? []" row-key="id" :empty-text="result ? '暂无兑换包授权' : '加载失败，请重试'">
       <el-table-column prop="username" label="用户名" min-width="130" />
-      <el-table-column prop="libraryName" label="媒体库" min-width="150" />
+      <el-table-column prop="libraryName" label="兑换包" min-width="150" />
       <el-table-column label="授权状态" min-width="130">
         <template #default="{ row }: { row: LibraryGrant }">
           {{ labels[row.status] }}

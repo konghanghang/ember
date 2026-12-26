@@ -20,9 +20,9 @@ const allowed = computed(() => props.review ? auth.can('submission.review') : au
 const title = computed(() => props.review ? '投稿管理' : '积分中心')
 const tabs = computed(() => [
   { key: 'submissions', label: props.review ? '投稿审核' : '资源投稿', icon: props.review ? Files : Upload },
-  ...(!props.review || auth.isAdmin ? [{ key: 'libraries', label: props.review ? '隐藏库管理' : '隐藏库兑换', icon: Film }] : []),
+  ...(!props.review || auth.isAdmin ? [{ key: 'libraries', label: props.review ? '兑换包管理' : '兑换包', icon: Film }] : []),
   { key: 'points', label: props.review ? '积分管理' : '积分明细', icon: Coin },
-  ...(props.review && auth.isAdmin ? [{ key: 'grants', label: '兑换记录', icon: Document }] : []),
+  ...(props.review && auth.isAdmin ? [{ key: 'grants', label: '兑换包授权', icon: Document }] : []),
 ])
 const activeTab = computed(() => tabs.value.find(t => t.key === route.query.tab)?.key ?? 'submissions')
 const member = ref<{ id: string; username: string }>()

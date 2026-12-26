@@ -13,7 +13,7 @@ import AdjustPointsDialog from './AdjustPointsDialog.vue'
 type Member = { id: string; username: string }
 const props = defineProps<{ review: boolean; initialMember?: Member }>()
 const auth = useAuthStore()
-const reasons = { submission_approved: '投稿奖励', admin_adjust: '人工调账', hidden_library_redeem: '隐藏库兑换' }
+const reasons = { submission_approved: '投稿奖励', admin_adjust: '人工调账', hidden_library_redeem: '积分兑换' }
 const allowed = computed(() => props.review ? auth.can('submission.review') : auth.isUser)
 const canSearch = computed(() => allowed.value && props.review && auth.can('user.read'))
 const member = ref<Member>()
@@ -153,7 +153,14 @@ watch([allowed, canSearch, () => props.review, () => auth.currentUserId, () => a
       </el-table-column>
       <el-table-column label="变动后余额" prop="balanceAfter" width="104" />
       <el-table-column label="关联记录" min-width="180">
-        <template #default="{ row }"><span class="break-all text-xs">{{ row.refId || '—' }}</span></template>
+        <template #default="{ row }: { row: PointEntry }">
+          <div v-if="row.redemption" class="break-all text-xs">
+            <strong>{{ row.redemption.libraryName }}</strong>
+            <p v-if="row.redemption.members?.length">{{ row.redemption.members.map(item => item.libraryName).join('、') }}</p>
+            <p class="text-gray-500">{{ row.redemption.durationDays }} 天 · 至 {{ formatDateTimeInTimezone(row.redemption.expiresAt, account?.businessTimezone ?? '') }}</p>
+          </div>
+          <span class="break-all text-xs">{{ row.refId || '—' }}</span>
+        </template>
       </el-table-column>
       <el-table-column v-if="review" label="流水 ID" min-width="180" prop="id" />
       <template #pagination>

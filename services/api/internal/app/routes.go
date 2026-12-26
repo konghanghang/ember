@@ -80,6 +80,7 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	admin.DELETE("/external-api-key", h.adminAPIKey.Disable)
 	shared.GET("/redemptions", middleware.RequirePermission("billing.redemption.lookup"), h.user.GetAllRedemptions)
 	admin.GET("/hidden-libraries", middleware.AdminSessionOnly, h.submissions.HiddenLibraries)
+	admin.POST("/hidden-libraries", middleware.AdminSessionOnly, h.submissions.CreateHiddenLibrary)
 	admin.PUT("/hidden-libraries/:libraryId", middleware.AdminSessionOnly, h.submissions.SaveHiddenLibrary)
 	admin.GET("/hidden-library-grants", middleware.AdminSessionOnly, h.submissions.HiddenLibraryGrants)
 	admin.POST("/hidden-library-grants/:id/revoke", middleware.AdminSessionOnly, h.submissions.RevokeHiddenLibraryGrant)

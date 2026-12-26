@@ -5,13 +5,11 @@ import (
 	"errors"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/konghang/ember/backend/internal/config"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/policy"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 type LibraryPolicy interface {
@@ -31,19 +29,26 @@ var (
 )
 
 type LibraryInput struct {
-	Enabled        *bool  `json:"enabled"`
-	PointsPerMonth int64  `json:"pointsPerMonth"`
-	Description    string `json:"description"`
-	SortOrder      int    `json:"sortOrder"`
+	LibraryName          string   `json:"libraryName"`
+	LibraryIDs           []string `json:"libraryIds"`
+	ConfigVersion        int64    `json:"configVersion"`
+	ConfirmedActiveCount *int64   `json:"confirmedActiveCount"`
+	Enabled              *bool    `json:"enabled"`
+	PointsPerMonth       int64    `json:"pointsPerMonth"`
+	Description          string   `json:"description"`
+	SortOrder            int      `json:"sortOrder"`
 }
 
 type Card struct {
 	models.HiddenLibraryConfig
-	ActiveCount *int64     `json:"activeCount,omitempty"`
-	Included    bool       `json:"included"`
-	Status      string     `json:"status"`
-	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
-	Version     int64      `json:"version"`
+	Members            []models.HiddenLibraryMember `json:"members" gorm:"column:members;serializer:json"`
+	OwnedLibraryIDs    []string                     `json:"ownedLibraryIds" gorm:"-"`
+	ProjectedExpiresAt *time.Time                   `json:"projectedExpiresAt,omitempty" gorm:"-"`
+	ActiveCount        *int64                       `json:"activeCount,omitempty"`
+	Included           bool                         `json:"included"`
+	Status             string                       `json:"status"`
+	ExpiresAt          *time.Time                   `json:"expiresAt,omitempty"`
+	Version            int64                        `json:"version"`
 }
 
 type Catalog struct {
@@ -70,35 +75,10 @@ func (s *Service) inventory() (map[string]policy.MediaLibraryOption, error) {
 	return byID, nil
 }
 
-// SaveLibrary 仅使用 Emby 真实库名和类型，停售不修改存量授权。
-func (s *Service) SaveLibrary(ctx context.Context, id string, in LibraryInput) (Card, error) {
-	in.Description = strings.TrimSpace(in.Description)
-	if in.Enabled == nil || in.PointsPerMonth < 1 || in.PointsPerMonth > 1000000 || in.SortOrder < 0 || in.SortOrder > 1000000 || utf8.RuneCountInString(in.Description) > 500 || !safeReviewText(in.Description) {
-		return Card{}, ErrInvalid
-	}
-	current, err := s.inventory()
-	if err != nil {
-		return Card{}, err
-	}
-	db := s.db.WithContext(ctx)
-	lib, found := current[id]
-	if !found {
-		if *in.Enabled {
-			return Card{}, ErrLibraryMissing
-		}
-		var old models.HiddenLibraryConfig
-		if err := db.Where("library_id=?", id).Take(&old).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return Card{}, ErrNotFound
-			}
-			return Card{}, err
-		}
-		lib.Name, lib.Type = old.LibraryName, old.LibraryType
-	}
-	row := models.HiddenLibraryConfig{LibraryID: id, LibraryName: lib.Name, LibraryType: lib.Type, Enabled: *in.Enabled, Unavailable: !found, Description: in.Description, PointsPerMonth: in.PointsPerMonth, SortOrder: in.SortOrder}
-	err = db.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "library_id"}}, DoUpdates: clause.AssignmentColumns([]string{"library_name", "library_type", "enabled", "unavailable", "points_per_month", "description", "sort_order", "updated_at"})}).Create(&row).Error
-	return Card{HiddenLibraryConfig: row}, err
-}
+// 配置版本和成员必须来自同一条查询，避免页面显示的组成与实际报价不一致。
+const packageColumns = `c.*, COALESCE((SELECT jsonb_agg(jsonb_build_object(
+	'libraryId',m.library_id,'libraryName',m.library_name,'libraryType',m.library_type)
+	ORDER BY m.library_id) FROM hidden_library_members m WHERE m.package_id=c.library_id),'[]'::jsonb) AS members`
 
 func eligible(user *models.User) bool {
 	return user.Role == "user" && user.IsActive && user.ResourceAccessGranted && !user.EmbyAccessDisabled && strings.TrimSpace(user.EmbyID) != ""
@@ -133,7 +113,7 @@ func (s *Service) AdminLibraries(ctx context.Context) (Catalog, error) {
 	if err != nil {
 		return result, err
 	}
-	err = s.db.WithContext(ctx).Table("hidden_library_configs c").Select(`c.*, (SELECT count(*) FROM user_hidden_library_grants g WHERE g.library_id=c.library_id AND g.status='active' AND g.expires_at>?) AS active_count`, time.Now()).Order("c.sort_order,c.library_name,c.library_id").Scan(&result.Data).Error
+	err = s.db.WithContext(ctx).Table("hidden_library_configs c").Select(packageColumns+`, (SELECT count(*) FROM user_hidden_library_grants g WHERE g.library_id=c.library_id AND g.status='active' AND g.expires_at>?) AS active_count`, time.Now()).Order("c.sort_order,c.library_name,c.library_id").Scan(&result.Data).Error
 	if err != nil || len(result.Data) == 0 {
 		return result, err
 	}
@@ -142,7 +122,7 @@ func (s *Service) AdminLibraries(ctx context.Context) (Catalog, error) {
 		return result, err
 	}
 	for i := range result.Data {
-		if _, ok := libs[result.Data[i].LibraryID]; !ok {
+		if !membersAvailable(result.Data[i].Members, libs) {
 			result.Data[i].Unavailable = true
 		}
 	}
@@ -172,21 +152,66 @@ func (s *Service) MyLibraries(ctx context.Context, id string) (Catalog, error) {
 	}
 	now := time.Now()
 	err = db.Table("hidden_library_configs c").Joins("LEFT JOIN user_hidden_library_grants g ON c.library_id=g.library_id AND g.user_id=?", id).
-		Select(`c.*,g.expires_at,COALESCE(g.version,0) AS version,COALESCE(g.status,'none') AS status`).
+		Select(packageColumns + `,g.expires_at,COALESCE(g.version,0) AS version,COALESCE(g.status,'none') AS status`).
 		Where("c.enabled OR g.status='active'").Order("c.sort_order,c.library_name,c.library_id").Scan(&result.Data).Error
-	// 停售库到期后隐藏卡片，但回收入队前不能继续显示上次发放时的同步状态。
-	visible := result.Data[:0]
-	for _, card := range result.Data {
-		card.Included = allowed[card.LibraryID]
-		if card.Status == "active" && card.ExpiresAt != nil && !card.ExpiresAt.After(now) {
+	if err == nil {
+		result.applyCoverage(allowed, now, s.loc)
+	}
+	return result, err
+}
+
+// 基础套餐全覆盖才禁止兑换，其他有效包只用于提示已拥有的库。
+func (p *Catalog) applyCoverage(base map[string]bool, now time.Time, loc *time.Location) {
+	owned := make(map[string]bool)
+	for _, card := range p.Data {
+		if card.Status == "active" && card.ExpiresAt != nil && card.ExpiresAt.After(now) && !card.Unavailable {
+			for _, m := range card.Members {
+				owned[m.LibraryID] = true
+			}
+		}
+	}
+	visible := p.Data[:0]
+	for _, card := range p.Data {
+		g := models.UserHiddenLibraryGrant{Status: card.Status}
+		if card.ExpiresAt != nil {
+			g.ExpiresAt = *card.ExpiresAt
+		}
+		if g.Status == "active" && !g.ExpiresAt.After(now) {
 			card.Status = "expired"
-			result.SyncStatus = "awaiting_expiry"
+			p.SyncStatus = "awaiting_expiry"
 			if !card.Enabled {
 				continue
 			}
 		}
+		projected := grantExpiry(g, now, p.DurationDays, loc)
+		card.ProjectedExpiresAt = &projected
+		card.Included = fullyIncluded(card.Members, base)
+		card.Unavailable = card.Unavailable || len(card.Members) == 0
+		card.OwnedLibraryIDs = []string{}
+		for _, m := range card.Members {
+			if base[m.LibraryID] || owned[m.LibraryID] {
+				card.OwnedLibraryIDs = append(card.OwnedLibraryIDs, m.LibraryID)
+			}
+		}
 		visible = append(visible, card)
 	}
-	result.Data = visible
-	return result, err
+	p.Data = visible
+}
+
+func fullyIncluded(members []models.HiddenLibraryMember, base map[string]bool) bool {
+	for _, m := range members {
+		if !base[m.LibraryID] {
+			return false
+		}
+	}
+	return len(members) > 0
+}
+
+func membersAvailable(members []models.HiddenLibraryMember, libs map[string]policy.MediaLibraryOption) bool {
+	for _, m := range members {
+		if _, ok := libs[m.LibraryID]; !ok {
+			return false
+		}
+	}
+	return len(members) > 0
 }

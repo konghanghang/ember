@@ -24,8 +24,8 @@ const ledger = {
 const api = vi.mocked(request)
 let w: VueWrapper
 
-function show(review = false) {
-  const column = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.({ row: ledger.data[0] })) } })
+function show(review = false, row: object = ledger.data[0]!) {
+  const column = defineComponent({ setup(_, { slots }) { return () => h('div', slots.default?.({ row })) } })
   const input = { props: ['modelValue'], template: '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />' }
   w = mount(SubmissionCenterView, {
     props: { review },
@@ -88,6 +88,16 @@ describe('积分账户', () => {
     await flushPromises()
     expect(w.text()).not.toContain('授权页')
     expect(api).not.toHaveBeenCalled()
+  })
+
+  it.each([true, false])('展示成交当时的兑换包与期限，有成员快照 %s', async hasMembers => {
+    await show(false, { ...ledger.data[0], delta: -10, reasonType: 'hidden_library_redeem', redemption: {
+      libraryName: '历史名称', durationDays: 30, expiresAt: '2031-02-01T01:00:00Z',
+      members: hasMembers ? [{ libraryName: '电影' }, { libraryName: '剧集' }] : undefined,
+    } })
+    expect(w.text()).toContain('历史名称')
+    expect(w.text()).toContain('2031/02/01 10:00')
+    expect(w.text().includes('电影、剧集')).toBe(hasMembers)
   })
 
   it('个人直达明细只请求本人积分，展示实际到账、非零奖励和业务时间', async () => {

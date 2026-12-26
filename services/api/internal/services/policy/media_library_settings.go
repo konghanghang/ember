@@ -1465,7 +1465,7 @@ func (s *Service) replaceUserPreferences(userID string, libraries []models.PlanG
 
 func replaceUserPreferencesTx(tx *gorm.DB, userID string, libraries []models.PlanGroupMediaLibrary, templateCount int, enabledSet map[string]struct{}) error {
 	// 模板反向导入或个人授权已到期时，保留本次写入范围之外的个人库偏好。
-	protected := tx.Model(&models.UserHiddenLibraryGrant{}).Select("library_id").Where("user_id = ?", userID)
+	protected := tx.Table("user_hidden_library_access").Select("library_id").Where("user_id = ?", userID)
 	if len(libraries) > 0 {
 		protected = protected.Where("library_id NOT IN ?", planGroupLibraryIDs(libraries))
 	}

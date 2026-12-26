@@ -790,7 +790,7 @@ async def notify_resource_submission(request: Request):
 
 @app.post("/notify/hidden-library-expiry")
 async def notify_hidden_library_expiry(request: Request):
-    """向绑定会员发送单个隐藏库的临期提醒。"""
+    """向绑定会员发送资料库兑换包的临期提醒。"""
     return await _notify_resource(request, expiry=True)
 
 

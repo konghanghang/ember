@@ -324,13 +324,13 @@ func TestIntegrationResourceSubmissionToLibrary(t *testing.T) {
 	if received.Status != "awaiting_import" || len(f.writes) != 1 {
 		t.Fatal("missing transfer")
 	}
-	request(member, "POST", testRedeem, redeemRequest(0, "before-import"), 409, nil)
+	request(member, "POST", testRedeem, pricedRequest(0, 1, "before-import"), 409, nil)
 	request(op, "POST", path+"/approve", `{"expectedStatus":"awaiting_import","expectedAttemptId":"`+received.AttemptID+`","bonusPoints":10}`, 200, nil)
 	var grant hiddenReceipt
-	request(member, "POST", testRedeem, redeemRequest(0, "after-import"), 200, &grant)
+	request(member, "POST", testRedeem, pricedRequest(0, 1, "after-import"), 200, &grant)
 	var page rp.PointsPage
 	request(member, "GET", myPoints, "", 200, &page)
-	if grant.ID == "" || grant.BalanceAfter != 0 || page.Balance != 0 || len(page.Data) != 2 ||
+	if grant.ID == "" || len(grant.Members) != 1 || grant.Members[0].LibraryID != testLibraryID || grant.BalanceAfter != 0 || page.Balance != 0 || len(page.Data) != 2 ||
 		page.Data[0].RefID != grant.ID || page.Data[0].Delta != -20 || page.Data[1].RefID != submission.ID || page.Data[1].Delta != 20 {
 		t.Fatal("approval and redemption did not settle on the same ledger")
 	}

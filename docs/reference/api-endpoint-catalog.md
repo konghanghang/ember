@@ -100,8 +100,8 @@
 | GET | `/api/v1/user/emby/config` | Emby 服务器地址 |
 | GET | `/api/v1/user/media/stats` | 媒体库统计 |
 | GET | `/api/v1/user/points` | 当前会员的积分余额与分页流水，不接受指定其他账号 |
-| GET | `/api/v1/user/hidden-libraries` | 会员本人可兑换库和未到期授权，含余额、资格和同步状态 |
-| POST | `/api/v1/user/hidden-libraries/:libraryId/redeem` | 按 `pointsPerMonth`、`durationDays`、`version`、`idempotencyKey` 兑换或续期一个周期 |
+| GET | `/api/v1/user/hidden-libraries` | 会员本人可兑换包和未到期授权，含余额、资格和同步状态 |
+| POST | `/api/v1/user/hidden-libraries/:libraryId/redeem` | 按 `pointsPerMonth`、`durationDays`、`version`、`configVersion`、`idempotencyKey` 兑换或续期整包一个周期 |
 | GET | `/api/v1/user/resource-submissions` | 本人分页记录及 `remaining`、`dailyLimit`、`basePoints`、`enabled`，与 Bot 共用额度 |
 | POST | `/api/v1/user/resource-submissions` | 提交 `shareText`、`title`、`mediaType`（`movie`、`tv` 或 `other`）及确认的 `basePoints`，可附 `password`、正整数 `tmdbId` 和 `note`。分享重复拒绝，基础分变更须重新确认 |
 | GET | `/api/v1/user/subscriptions` | 我的订阅 |
@@ -168,8 +168,9 @@
 | POST | `/api/v1/admin/resource-submissions/:id/approve` | 仅 `awaiting_import`，提交 `expectedStatus`、`expectedAttemptId`、非负整数 `bonusPoints` 和可选 `reviewNote`。返回 `id/status/basePoints/awardedPoints`，仅追加时含 `bonusPoints`。个人投稿记录不展示通过备注 |
 | GET | `/api/v1/admin/users/:id/points` | 本人 JWT 与 `submission.review`，查询其他会员的余额与流水 |
 | POST | `/api/v1/admin/users/:id/points/adjust` | 仅超级管理员本人 JWT，提交 `delta`、`reason` 与 `idempotencyKey`，返回该笔流水 |
-| GET | `/api/v1/admin/hidden-libraries` | 隐藏库配置、有效授权人数和周期 |
-| PUT | `/api/v1/admin/hidden-libraries/:libraryId` | 保存 `enabled`、`pointsPerMonth`、`description`、`sortOrder` |
+| GET | `/api/v1/admin/hidden-libraries` | 兑换包、成员、有效授权人数和周期 |
+| POST | `/api/v1/admin/hidden-libraries` | 新建兑换包，`configVersion` 传 0，由服务端分配包 ID |
+| PUT | `/api/v1/admin/hidden-libraries/:libraryId` | 更新指定包，提交当前 `configVersion`，变更成员还需 `confirmedActiveCount` |
 | GET | `/api/v1/admin/hidden-library-grants` | 按 `username`、`libraryId`、`status` 筛选授权，支持 `page`、`pageSize` |
 | POST | `/api/v1/admin/hidden-library-grants/:id/revoke` | 提交授权 `version` 和 `reason` 提前撤销 |
 | POST | `/api/v1/admin/resource-submissions/:id/reject` | `reviewNote` 必填。允许驳回待审核、明确失败及待确认入库的记录，不删除已接收文件 |
@@ -288,9 +289,11 @@
 
 ### 隐藏库兑换与授权
 
-- 个人目录返回 `data/balance/enabled/eligible/durationDays/businessTimezone/syncStatus`。授权时间已到、回收尚未入队时，个人目录和管理端授权记录的 `syncStatus` 为 `awaiting_expiry`。`included` 表示套餐已覆盖，不能再扣分。`version` 随授权变化，首次兑换传 0。续期按未到期的原期限顺延，过期或撤销后从当前时间起算。
-- 会员无资格或全局关闭返回 `403`。价格、周期、授权版本变化或余额不足返回 `409`，刷新后重新确认。超时重试沿用原请求标识与参数，`idempotencyKey` 由 8–100 位英文字母、数字、下划线或短横线组成。兑换回执含授权 ID、库 ID、版本、到期时间、`balanceAfter` 与 `syncStatus`。入账后同步失败只重试 Policy。
-- 隐藏库管理接口仅接受超级管理员本人 JWT。每期价格 1–1000000，排序值 0–1000000，说明最多 500 字。停售保留未到期授权。历史用户导入分组模板时，预览返回 `excludedLibraryIds`，应用时重新排除个人解锁库。
+- 路径及顶层 `libraryId`、`libraryName` 表示包 ID 和包名。目录中 `members` 逐项列出实际 Emby 库，`ownedLibraryIds` 标记其中本人已拥有的库，`projectedExpiresAt` 为本次交易预计到期时间。包的 `configVersion` 从 1 起，每次保存递增，独立于个人授权 `version`。
+- 个人目录返回 `data/balance/enabled/eligible/durationDays/businessTimezone/syncStatus`。授权时间已到、回收尚未入队时，个人目录和管理端授权记录的 `syncStatus` 为 `awaiting_expiry`。`included` 表示基础套餐覆盖全包，禁止兑换和续期。套餐仅覆盖部分或其他包已覆盖时仍可原价兑换。`version` 随授权变化，首次兑换传 0。续期按未到期的原期限顺延，过期或撤销后从当前时间起算。
+- 会员无资格或全局关闭返回 `403`。价格、周期、配置版本、授权版本变化或余额不足返回 `409`，刷新后重新确认。超时重试沿用原请求标识与参数，`idempotencyKey` 由 8–100 位英文字母、数字、下划线或短横线组成。新兑换回执含授权 ID、包 ID、授权版本、到期时间、`members`、`configVersion`、`pointsPerMonth`、`balanceAfter` 与 `syncStatus`。入账后同步失败只重试 Policy。
+- 隐藏库管理接口仅接受超级管理员本人 JWT。新建及更新提交 `libraryName`（1–200 字）、`libraryIds`（非空、不重复，排除系统合集库）、`enabled`、`pointsPerMonth`（1–1000000）、`sortOrder`（0–1000000）、`description`（最多 500 字）及 `configVersion`。更新成员时 `confirmedActiveCount` 必须与有效持有人数一致，含 0 人，人数或版本冲突返回 `409`。停售保留未到期授权。历史用户导入分组模板时，预览返回 `excludedLibraryIds`，应用时重新排除个人解锁库。
+- 兼容未携带配置版本的旧客户端。原格式 PUT 仅允许首次配置旧单库或更新版本 1 的原单库。旧格式兑换仅允许版本 1 的原单库。新建的包即使只有一个成员也需携带版本。已完成的旧交易按原参数与幂等键重放，返回原交易快照。
 
 ### 缺集分类与复核
 

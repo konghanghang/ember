@@ -24,6 +24,10 @@ func (h *ResourceSubmissionHandler) HiddenLibraries(c *gin.Context) {
 	submissionResponse(c, v, err)
 }
 
+func (h *ResourceSubmissionHandler) CreateHiddenLibrary(c *gin.Context) {
+	h.SaveHiddenLibrary(c)
+}
+
 func (h *ResourceSubmissionHandler) SaveHiddenLibrary(c *gin.Context) {
 	var req rp.LibraryInput
 	if !bindSubmission(c, &req) {

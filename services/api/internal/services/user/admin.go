@@ -95,12 +95,12 @@ func buildUsersWithPlanGroupSelect(query *gorm.DB) *gorm.DB {
 				  AND LOWER(COALESCE(libs.library_type, '')) <> 'boxsets'
 				  -- 与 Policy 一致，个人兑换库的偏好不能单独构成套餐快照。
 				  AND COALESCE(pref.enabled, EXISTS (
-					SELECT 1 FROM user_hidden_library_grants g
+					SELECT 1 FROM user_hidden_library_access g
 					WHERE g.user_id = users.id AND g.library_id = libs.library_id
 				  ) OR NOT EXISTS (
 					SELECT 1 FROM user_media_library_preferences p
 					WHERE p.user_id = users.id AND NOT EXISTS (
-						SELECT 1 FROM user_hidden_library_grants g
+						SELECT 1 FROM user_hidden_library_access g
 						WHERE g.user_id = p.user_id AND g.library_id = p.library_id
 					)
 				  ))

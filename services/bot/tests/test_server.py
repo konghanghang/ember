@@ -464,7 +464,7 @@ class P115SeatEndpointTestCase(unittest.IsolatedAsyncioTestCase):
 
 
 class ResourcePointsNotificationTests(unittest.IsolatedAsyncioTestCase):
-    """投稿审核通知、隐藏库到期提醒只接受服务端鉴权的私聊投递。"""
+    """投稿审核通知、兑换包到期提醒只接受服务端鉴权的私聊投递。"""
 
     _request = staticmethod(P115AccountAlertEndpointTestCase._request)
     approved = dict(telegramId=123, submissionId="submission", title="A&B <片名>", status="approved",
@@ -535,14 +535,17 @@ class ResourcePointsNotificationTests(unittest.IsolatedAsyncioTestCase):
         ):
             self.assertEqual(await server.notify_hidden_library_expiry(self._request(self.expiry)), {"ok": True, "sent": True})
             kwargs = bot.send_message.await_args.kwargs
-            self.assertIn("电影 &amp; &lt;精选&gt;", kwargs["text"])
+            self.assertIn("兑换包即将到期", kwargs["text"])
+            self.assertIn("包名：电影 &amp; &lt;精选&gt;", kwargs["text"])
             self.assertIn("2026-12-27 00:01:02 +09:00", kwargs["text"])
             btn = kwargs["reply_markup"].inline_keyboard[0][0]
+            self.assertIn("兑换包", btn.text)
             self.assertTrue(btn.web_app.url.endswith("/console/resource-submissions?tab=libraries"))
             self.assertIsNone(btn.callback_data)
             await server.notify_hidden_library_expiry(self._request(dict(self.expiry, expiresAt="2026-12-26T15:01:02Z")))
             self.assertIn("2026-12-26 15:01:02 +00:00", bot.send_message.await_args.kwargs["text"])
             self.assertIn("前往 Web", bot.send_message.await_args.kwargs["text"])
+            self.assertIn("续期兑换包", bot.send_message.await_args.kwargs["text"])
 
     async def test_delivery_failure_is_visible_and_sanitized(self):
         """非 2xx 使调用方感知失败，日志不含消息原文。"""

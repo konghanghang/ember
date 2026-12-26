@@ -89,7 +89,7 @@ cp .env.example .env.local
 - `POST /notify/payment`
 - `POST /notify/ranking`
 - `POST /notify/resource-submission`（私聊投稿人，告知到账积分与余额或驳回原因）
-- `POST /notify/hidden-library-expiry`（私聊提醒已绑定用户隐藏库即将到期，同一到期时间仅尝试一次）
+- `POST /notify/hidden-library-expiry`（私聊提醒绑定会员兑换包即将到期。沿用 `libraryName` 字段传递包名，按包授权分别提醒，同一授权的同一到期时间仅尝试一次）
 - `POST /notify/p115-account-alert`（由 Gateway 调用，推送 115 账号状态告警）
 - `POST /notify/p115-seat`（仅内部鉴权，按 `telegramId` 私聊车主或乘客。固定模板覆盖上车、退出、移除、解散、暂停和恢复，无管理按钮）
 
@@ -130,7 +130,7 @@ Bot 启动期配置来自环境变量；运行期设置优先从 Go API Internal
 - 私聊命令菜单由 Bot 启动时主动同步
 - 绑定会员可在私聊主菜单打开「资源投稿」或「我的投稿」，也可直接发送或转发含 115 分享的文本或媒体说明。确认前只在进程内保留本人最近一份草稿，有效期 5 分钟，Bot 重启后需重新发送。点击「补充信息」后回复指定提示可补充名称、类型、TMDB ID、备注或提取码。
 - 私聊「我的积分」按当前绑定查询本人余额和流水，时间使用 API 返回的业务时区。「我的投稿」按实际到账总分展示已通过记录，仅在额外奖励大于 0 时说明其中的额外分。
-- 在「我的积分」或临期提醒中点击「隐藏库兑换与续期」，通过 Mini App 打开 `/console/resource-submissions?tab=libraries`，由 Web 页面和 API 验证身份并确认交易。Mini App 未启用或地址不可用时提示前往 Web，聊天中不扣分。
+- 在「我的积分」或临期提醒中点击「兑换包 · 兑换与续期」，通过 Mini App 打开 `/console/resource-submissions?tab=libraries`，由 Web 页面和 API 验证身份并确认交易。Mini App 未启用或地址不可用时提示前往 Web，聊天中不扣分。单库包与多库包均按包续期，`/libraries` 仍逐库开关显示，同一资料库只显示一次。
 - 投稿只在点击确认时提交。Web 与 Bot 共用每日额度，后台按当前绑定和基础分复核。提交超时后先查询「我的投稿」。待输入求片驳回原因、重提备注或访问限制原因时，请先完成原操作或等待过期，避免误消费分享。群聊不接收投稿。
 - 群聊默认不展示命令菜单；配置的目标群仅对群管理员展示 `/ban`、`/unban`
 - `/refresh_menu` 用于管理员强制刷新当前群菜单状态

@@ -133,7 +133,7 @@ const VIEW_GROUP_RULES: ViewGroupRule[] = [
       },
       {
         id: 'hidden-library',
-        title: '隐藏库兑换',
+        title: '兑换包',
         keys: ['HIDDEN_LIBRARY_DURATION_DAYS', 'HIDDEN_LIBRARY_EXPIRY_REMIND_DAYS']
       }
     ]

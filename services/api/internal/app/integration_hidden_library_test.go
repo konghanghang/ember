@@ -27,16 +27,35 @@ const (
 type hiddenLibraryFake struct {
 	h                          *integrationHarness
 	missing, offline, failSync bool
+	beforeInventory            func()
+	missingMember              string
 }
 
 func (f *hiddenLibraryFake) GetAdminMediaLibraries() ([]policy.MediaLibraryOption, error) {
+	if f.beforeInventory != nil {
+		before := f.beforeInventory
+		f.beforeInventory = nil
+		before()
+	}
 	if f.offline {
 		return nil, errors.New("catalog offline")
 	}
 	if f.missing {
 		return []policy.MediaLibraryOption{}, nil
 	}
-	return []policy.MediaLibraryOption{{ID: testLibraryID, Name: "电影", Type: "movies"}}, nil
+	libs := []policy.MediaLibraryOption{
+		{ID: testLibraryID, Name: "电影", Type: "movies"},
+		{ID: "film-b", Name: "影展", Type: "movies"},
+		{ID: "film-c", Name: "纪录片", Type: "movies"},
+		{ID: "film-d", Name: "动画", Type: "movies"},
+		{ID: "boxsets", Name: "合集", Type: "boxsets"},
+	}
+	for i, lib := range libs {
+		if lib.ID == f.missingMember {
+			return append(libs[:i], libs[i+1:]...), nil
+		}
+	}
+	return libs, nil
 }
 
 func (f *hiddenLibraryFake) ProcessPendingUserPolicySync(ctx context.Context, userID string) error {
@@ -57,13 +76,23 @@ func (f *hiddenLibraryFake) ProcessPendingUserPolicySync(ctx context.Context, us
 	return nil
 }
 
+type packageMember struct {
+	LibraryID, LibraryName, LibraryType string
+}
+
 type hiddenReceipt struct {
-	ID, LibraryID, SyncStatus string
-	BalanceAfter, Version     int64
-	ExpiresAt                 time.Time
+	Members                                []packageMember
+	ID, LibraryID, LibraryName, SyncStatus string
+	BalanceAfter, Version                  int64
+	ExpiresAt                              time.Time
 }
 
 type hiddenCard struct {
+	ConfigVersion                  int64
+	Members                        []packageMember
+	OwnedLibraryIDs                []string
+	ProjectedExpiresAt             *time.Time
+	ActiveCount                    int
 	LibraryID, LibraryName, Status string
 	PointsPerMonth, Version        int64
 	Included, Enabled, Unavailable bool
@@ -81,6 +110,10 @@ type hiddenCatalog struct {
 // 每次主动兑换都传入独立请求标识和用户确认时看到的版本。
 func redeemRequest(version int64, key string) string {
 	return fmt.Sprintf(`{"pointsPerMonth":20,"durationDays":30,"version":%d,"idempotencyKey":"%s"}`, version, key)
+}
+
+func pricedRequest(version, configVersion int64, key string) string {
+	return fmt.Sprintf(`{"pointsPerMonth":20,"durationDays":30,"version":%d,"configVersion":%d,"idempotencyKey":"%s"}`, version, configVersion, key)
 }
 
 func TestIntegrationHiddenLibrary(t *testing.T) {
@@ -194,21 +227,31 @@ func TestIntegrationHiddenLibrary(t *testing.T) {
 	request("POST", revoke, removal, other, 403)
 	request("POST", revoke, removal, key.Data.APIKey, 403)
 	request("POST", revoke, strings.Replace(removal, ":2", ":1", 1), h.adminToken, 409)
-	request("PUT", testConfig, strings.Replace(offer, "true", "false", 1), h.adminToken, 200)
+	edit := func(version int, enabled bool) {
+		t.Helper()
+		payload := fmt.Sprintf(`{"libraryIds":["%s"],"libraryName":"电影","pointsPerMonth":20,"description":"test","sortOrder":1,"enabled":%t,"configVersion":%d}`, testLibraryID, enabled, version)
+		request("PUT", testConfig, payload, h.adminToken, 200)
+	}
+	edit(1, false)
 	if p := catalog(member); p.Data[0].Enabled || p.Data[0].ExpiresAt == nil || p.Data[0].ExpiresAt.Sub(renewal.ExpiresAt).Abs() >= time.Microsecond {
 		t.Fatal("disabling exchange removed active grant")
 	}
-	request("POST", testRedeem, redeemRequest(2, "library-disabled"), member, 409)
+	request("POST", testRedeem, pricedRequest(2, 2, "library-disabled"), member, 409)
 	checkCounts(60, 2, 2)
 	request("POST", revoke, removal, h.adminToken, 200)
 	request("POST", revoke, removal, h.adminToken, 409)
 	checkCounts(60, 2, 3)
-	request("PUT", testConfig, offer, h.adminToken, 200)
+	edit(2, true)
+	request("PUT", testConfig, offer, h.adminToken, 409)
+	request("POST", testRedeem, redeemRequest(3, "legacy-edit"), member, 409)
+	if json.Unmarshal(request("POST", testRedeem, body, member, 200), &replay) != nil || replay.BalanceAfter != 80 || !replay.ExpiresAt.Equal(first.ExpiresAt) {
+		t.Fatal("legacy replay no longer returned original receipt")
+	}
 	if p := catalog(member); p.Data[0].Status != "revoked" || p.Data[0].Version != 3 {
 		t.Fatal("revocation not persisted")
 	}
 	var again hiddenReceipt
-	if json.Unmarshal(request("POST", testRedeem, redeemRequest(3, "library-reopen"), member, 200), &again) != nil || again.Version != 4 || !again.ExpiresAt.Before(renewal.ExpiresAt) {
+	if json.Unmarshal(request("POST", testRedeem, pricedRequest(3, 3, "library-reopen"), member, 200), &again) != nil || again.Version != 4 || !again.ExpiresAt.Before(renewal.ExpiresAt) {
 		t.Fatal("reopening must start a fresh period")
 	}
 	if err := h.database.Table("user_hidden_library_grants").Where("id=?", again.ID).Update("expires_at", time.Now().Add(-time.Hour)).Error; err != nil {
@@ -219,12 +262,12 @@ func TestIntegrationHiddenLibrary(t *testing.T) {
 			t.Fatalf("missing pending expiry status for %s", path)
 		}
 	}
-	request("PUT", testConfig, strings.Replace(offer, "true", "false", 1), h.adminToken, 200)
+	edit(3, false)
 	hidden := string(request("GET", myLibraries, "", member, 200))
 	if strings.Contains(hidden, testLibraryID) || !strings.Contains(hidden, `"syncStatus":"awaiting_expiry"`) {
 		t.Fatal("expired off-sale library should be hidden without claiming a completed sync")
 	}
-	request("PUT", testConfig, offer, h.adminToken, 200)
+	edit(4, true)
 	for range 2 {
 		if err := h.submissions.Service.ExpireGrants(t.Context()); err != nil {
 			t.Fatal(err)
@@ -236,7 +279,7 @@ func TestIntegrationHiddenLibrary(t *testing.T) {
 	}
 	// 到期后再次兑换应使用原授权行的新版本，旧回收任务不得再次回收。
 	var reopened hiddenReceipt
-	if json.Unmarshal(request("POST", testRedeem, redeemRequest(5, "library-after-expiry"), member, 200), &reopened) != nil || reopened.ID != first.ID || reopened.Version != 6 || time.Until(reopened.ExpiresAt) < 29*24*time.Hour {
+	if json.Unmarshal(request("POST", testRedeem, pricedRequest(5, 5, "library-after-expiry"), member, 200), &reopened) != nil || reopened.ID != first.ID || reopened.Version != 6 || time.Until(reopened.ExpiresAt) < 29*24*time.Hour {
 		t.Fatal("expired grant did not restart from now")
 	}
 	if err := h.submissions.Service.ExpireGrants(t.Context()); err != nil {

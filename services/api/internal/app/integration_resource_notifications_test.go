@@ -111,8 +111,11 @@ func TestIntegrationHiddenLibraryReminders(t *testing.T) {
 	now := time.Now().In(loc).Truncate(time.Second)
 	seed := func(owner, library, status string, days int) models.UserHiddenLibraryGrant {
 		t.Helper()
-		cfg := models.HiddenLibraryConfig{LibraryID: library, LibraryName: "测试" + library, LibraryType: "movies", Enabled: true, PointsPerMonth: 15}
+		cfg := models.HiddenLibraryConfig{LibraryID: library, LibraryName: "兑换包" + library, LibraryType: "movies", Enabled: true, PointsPerMonth: 15}
 		if err := h.database.Create(&cfg).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := h.database.Create(&models.HiddenLibraryMember{PackageID: library, LibraryID: "film-b", LibraryName: "影展", LibraryType: "movies"}).Error; err != nil {
 			t.Fatal(err)
 		}
 		g := models.UserHiddenLibraryGrant{UserID: owner, LibraryID: library, Status: status, Version: 1, LastRedeemedAt: now.AddDate(0, 0, -28), ExpiresAt: now.AddDate(0, 0, days)}
@@ -134,7 +137,7 @@ func TestIntegrationHiddenLibraryReminders(t *testing.T) {
 			t.Fatalf("expected one reminder, got %d", len(probe.expiry))
 		}
 		msg := <-probe.expiry
-		if msg.GrantID != grant.ID || msg.TelegramID != telegramID || msg.LibraryName != "测试soon" || msg.ExpiresAt != deadline.In(loc).Format(time.RFC3339) {
+		if msg.GrantID != grant.ID || msg.TelegramID != telegramID || msg.LibraryName != "兑换包soon" || msg.ExpiresAt != deadline.In(loc).Format(time.RFC3339) {
 			t.Fatal("incorrect reminder recipient or deadline")
 		}
 		var stored models.UserHiddenLibraryGrant

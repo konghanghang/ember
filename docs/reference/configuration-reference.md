@@ -182,11 +182,11 @@ Web「系统设置 → 资源投稿」对应 API 的 `business` 组，使用数�
 
 | 键 | 默认值 | 作用 |
 | --- | --- | --- |
-| `RESOURCE_SUBMISSION_ENABLED` | `true` | 关闭后暂停新投稿、隐藏库兑换和续期，仍可处理已受理投稿，保留已购授权和到期回收 |
+| `RESOURCE_SUBMISSION_ENABLED` | `true` | 关闭后暂停新投稿、兑换包购买和续期，仍可处理已受理投稿，保留已购授权和到期回收 |
 | `RESOURCE_SUBMISSION_DAILY_LIMIT` | `5` | 每个会员按 `CRON_TIMEZONE` 自然日共用 1–50 次额度 |
 | `RESOURCE_SUBMISSION_DEFAULT_POINTS` | `10` | 受理时保存的基础分，范围 1–10000。调整只影响新投稿 |
 | `RESOURCE_SUBMISSION_BONUS_LIMIT` | `100` | 审核人确认入库时单条投稿可追加的积分上限，范围 0–10000。设为 0 只发基础分，不影响已入账流水 |
-| `HIDDEN_LIBRARY_DURATION_DAYS` | `30` | 每次兑换或续期增加 1–365 天，修改不追溯已生效授权 |
+| `HIDDEN_LIBRARY_DURATION_DAYS` | `30` | 每个兑换包独立计时，兑换或续期增加 1–365 天，修改不追溯已生效授权 |
 | `HIDDEN_LIBRARY_EXPIRY_REMIND_DAYS` | `3` | 临期提醒提前 0–15 天，0 表示关闭。启用 `CRON_ENABLED` 时按 `CRON_TIMEZONE` 每日 09:00 扫描，关闭提醒不影响到期回收 |
 | `RESOURCE_SUBMISSION_RECEIVE_DIR` | `/最近接收` | 源账号已有的非根绝对路径，须与整理工具监听目录一致，不能包含路径穿越 |
 

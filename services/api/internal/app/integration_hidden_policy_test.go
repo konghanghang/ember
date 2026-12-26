@@ -10,6 +10,7 @@ import (
 	embyint "github.com/konghang/ember/backend/internal/integrations/emby"
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/policy"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -48,9 +49,25 @@ func TestIntegrationHiddenLibraryPolicy(t *testing.T) {
 	}
 	now := time.Now()
 	// 停售后个人未到期授权继续有效，空模板也能显示和写入 Emby。
-	must(h.database.Create(&models.HiddenLibraryConfig{LibraryID: policyBonusGUID, LibraryName: "限时", LibraryType: "movies", PointsPerMonth: 10}).Error)
-	grant := models.UserHiddenLibraryGrant{UserID: member.ID, LibraryID: policyBonusGUID, Version: 1, Status: "active", LastRedeemedAt: now, ExpiresAt: now.Add(time.Hour)}
-	must(h.database.Create(&grant).Error)
+	addMember := func(packageID, libraryID, name string) {
+		t.Helper()
+		must(h.database.Create(&models.HiddenLibraryMember{PackageID: packageID, LibraryID: libraryID, LibraryName: name, LibraryType: "movies"}).Error)
+	}
+	// 个人来源按实际持有过的库记录，多个兑换包授予同一库只留一条。
+	remember := func(libraryID string) {
+		t.Helper()
+		must(h.database.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.UserHiddenLibraryHistory{UserID: member.ID, LibraryID: libraryID}).Error)
+	}
+	grantPackage := func(id string) models.UserHiddenLibraryGrant {
+		t.Helper()
+		must(h.database.Create(&models.HiddenLibraryConfig{LibraryID: id, LibraryName: "兑换包", LibraryType: "package", PointsPerMonth: 10}).Error)
+		addMember(id, policyBonusGUID, "限时")
+		grant := models.UserHiddenLibraryGrant{UserID: member.ID, LibraryID: id, Version: 1, Status: "active", LastRedeemedAt: now, ExpiresAt: now.Add(time.Hour)}
+		must(h.database.Create(&grant).Error)
+		remember(policyBonusGUID)
+		return grant
+	}
+	grant := grantPackage("movie-package")
 	check := func(user models.User, want ...string) {
 		t.Helper()
 		settings, err := svc.GetUserMediaLibrarySettings(user.ID)
@@ -132,9 +149,43 @@ func TestIntegrationHiddenLibraryPolicy(t *testing.T) {
 	must(h.database.Model(&grant).Updates(map[string]any{"status": "active", "expires_at": now.Add(-time.Minute)}).Error)
 	check(member, policyBaseGUID)
 	must(h.database.Model(&grant).Update("expires_at", now.Add(time.Hour)).Error)
-	must(h.database.Model(&models.HiddenLibraryConfig{}).Where("library_id = ?", policyBonusGUID).Update("unavailable", true).Error)
+	must(h.database.Model(&models.HiddenLibraryConfig{}).Where("library_id = ?", grant.LibraryID).Update("unavailable", true).Error)
 	check(member, policyBaseGUID)
-	must(h.database.Model(&models.HiddenLibraryConfig{}).Where("library_id = ?", policyBonusGUID).Update("unavailable", false).Error)
+	must(h.database.Model(&models.HiddenLibraryConfig{}).Where("library_id = ?", grant.LibraryID).Update("unavailable", false).Error)
+
+	// 两个包与套餐重叠时逐库去重，撤销一个包不影响另一包的有效成员。
+	overlap := grantPackage("all-package")
+	addMember(overlap.LibraryID, policyBaseGUID, "基础")
+	remember(policyBaseGUID)
+	check(member, policyBaseGUID, policyBonusGUID)
+	must(h.database.Model(&overlap).Update("status", "revoked").Error)
+	check(member, policyBaseGUID, policyBonusGUID)
+	check(other, policyBaseGUID)
+
+	// 两个包均移除限时库后，只剩来源历史，远端残留仍不能反向导入。
+	_, err = svc.SaveUserMediaLibraryPreferences(ctx, member.ID, []string{policyBaseGUID}, []string{policyBaseGUID, policyBonusGUID})
+	must(err)
+	emby[member.EmbyID] = []string{policyBaseGUID, policyBonusGUID}
+	addMember(grant.LibraryID, policyBaseGUID, "基础")
+	must(h.database.Where("library_id = ?", policyBonusGUID).Delete(&models.HiddenLibraryMember{}).Error)
+	preview, err := svc.BuildPlanGroupMediaLibrarySyncPreview(group.Key)
+	must(err)
+	if !preview.Consistent || !slices.Equal(preview.ExcludedLibraryIDs, []string{policyBonusGUID}) || len(preview.Candidates) != 1 || !slices.Equal(preview.Candidates[0].LibraryIDs, []string{policyBaseGUID}) {
+		t.Fatalf("removed package member leaked into template: %+v", preview)
+	}
+	_, err = svc.ApplyPlanGroupMediaLibrarySync(ctx, group.Key, policy.MediaLibrarySyncApplyRequest{LibraryIDs: []string{policyBaseGUID, policyBonusGUID}}, nil)
+	if !errors.Is(err, policy.ErrLibraryIDInvalid) {
+		t.Fatalf("removed member was accepted: %v", err)
+	}
+	check(member, policyBaseGUID)
+	// 保存当前剩余库不应抹去个人关闭偏好，重新加入包后仍保持关闭。
+	_, err = svc.SaveUserMediaLibraryPreferences(ctx, member.ID, []string{policyBaseGUID}, []string{policyBaseGUID})
+	must(err)
+	addMember(grant.LibraryID, policyBonusGUID, "限时")
+	check(member, policyBaseGUID)
+	_, err = svc.ResetUserMediaLibraryPreferences(ctx, member.ID)
+	must(err)
+	check(member, policyBaseGUID, policyBonusGUID)
 	h.seedPlanGroupLibraries(t, models.PlanGroupMediaLibrary{PlanGroupKey: group.Key, LibraryID: policyBonusGUID, LibraryName: "限时", LibraryType: "movies", SortOrder: 1})
 	check(member, policyBaseGUID, policyBonusGUID)
 	must(h.database.Model(&grant).Update("status", "revoked").Error)

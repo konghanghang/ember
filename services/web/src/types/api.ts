@@ -349,17 +349,30 @@ export type SubmissionActionResult = Pick<Submission, 'id' | 'status' | 'attempt
 export type LibraryGrantStatus = 'active' | 'expired' | 'revoked'
 export type LibrarySyncStatus = 'awaiting_expiry' | 'pending' | 'processing' | 'synced' | 'failed' | 'unknown'
 
-export interface HiddenLibraryConfig {
+export interface LibraryMember {
+  libraryId: string
+  libraryName: string
+  libraryType: string
+}
+
+interface PackageTerms {
+  libraryName: string
+  configVersion: number
   pointsPerMonth: number
   description: string
   sortOrder: number
   enabled: boolean
 }
 
-interface HiddenLibrary extends HiddenLibraryConfig {
+export interface HiddenLibraryConfig extends PackageTerms {
+  libraryIds: string[]
+  confirmedActiveCount?: number
+}
+
+interface HiddenLibrary extends PackageTerms {
+  /** 目录与授权层均使用稳定包 ID，成员才是 Emby 库。 */
   libraryId: string
-  libraryName: string
-  libraryType: string
+  members: LibraryMember[]
   unavailable: boolean
 }
 
@@ -369,6 +382,8 @@ export interface ManagedHiddenLibrary extends HiddenLibrary {
 
 export interface RedeemableLibrary extends HiddenLibrary {
   included: boolean
+  ownedLibraryIds: string[]
+  projectedExpiresAt: string
   expiresAt?: string
   status: LibraryGrantStatus | 'none'
   version: number
@@ -385,6 +400,7 @@ export interface LibraryCatalog {
 }
 
 export interface LibraryRedemption {
+  configVersion: number
   pointsPerMonth: number
   durationDays: number
   version: number
@@ -417,6 +433,12 @@ export interface LibraryGrantPage {
 }
 
 export interface PointEntry {
+  redemption?: {
+    libraryName: string
+    durationDays: number
+    expiresAt: string
+    members?: LibraryMember[]
+  }
   id: string
   delta: number
   balanceAfter: number

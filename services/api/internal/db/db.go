@@ -120,6 +120,8 @@ func VerifySchema() error {
 		{"user_point_balances", &models.UserPointBalance{}},
 		{"point_ledger", &models.PointLedger{}},
 		{"hidden_library_configs", &models.HiddenLibraryConfig{}},
+		{"hidden_library_members", &models.HiddenLibraryMember{}},
+		{"user_hidden_library_history", &models.UserHiddenLibraryHistory{}},
 		{"user_hidden_library_grants", &models.UserHiddenLibraryGrant{}},
 		{"resource_submissions", &models.ResourceSubmission{}},
 		{"resource_transfer_attempts", &models.ResourceTransferAttempt{}},
@@ -167,6 +169,8 @@ func VerifySchema() error {
 		return fmt.Errorf("数据库缺少必要的表：%s；请按 infrastructure/database/README.md 执行 SQL migration（本地空库可直接 `go run ./cmd/ember api`，启动期会自动应用）", strings.Join(missingTables, ", "))
 	}
 
+	// PostgreSQL 视图不能用 HasTable 校验，按视图名检查列指纹。
+	modelByTable["user_hidden_library_access"] = "user_hidden_library_access"
 	var missingColumns []string
 	for _, c := range schemaFingerprintColumns {
 		model, ok := modelByTable[c.table]
@@ -228,6 +232,18 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 	{"user_point_balances", "balance", "20261226_06_resource_points"},
 	{"point_ledger", "delta", "20261226_06_resource_points"},
 	{"point_ledger", "request_hash", "20261226_06_resource_points"},
+	{"hidden_library_configs", "config_version", "20261226_08_hidden_library_packages"},
+	{"hidden_library_members", "package_id", "20261226_08_hidden_library_packages"},
+	{"hidden_library_members", "library_id", "20261226_08_hidden_library_packages"},
+	{"hidden_library_members", "library_name", "20261226_08_hidden_library_packages"},
+	{"hidden_library_members", "library_type", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_history", "user_id", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_history", "library_id", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_access", "user_id", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_access", "library_id", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_access", "library_name", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_access", "library_type", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_access", "active", "20261226_08_hidden_library_packages"},
 	{"hidden_library_configs", "points_per_month", "20261226_07_hidden_libraries"},
 	{"hidden_library_configs", "unavailable", "20261226_07_hidden_libraries"},
 	{"user_hidden_library_grants", "version", "20261226_07_hidden_libraries"},
@@ -322,6 +338,8 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
 	{"point_ledger", "uq_point_ledger_request", "20261226_06_resource_points"},
 	{"point_ledger", "idx_point_ledger_user", "20261226_06_resource_points"},
+	{"hidden_library_members", "hidden_library_members_pkey", "20261226_08_hidden_library_packages"},
+	{"user_hidden_library_history", "user_hidden_library_history_pkey", "20261226_08_hidden_library_packages"},
 	{"user_hidden_library_grants", "uq_hidden_grant_user_library", "20261226_07_hidden_libraries"},
 	{"user_hidden_library_grants", "idx_hidden_grant_expiry", "20261226_07_hidden_libraries"},
 	{"resource_submissions", "uq_submission_active_share", "20261226_05_resource_submissions"},

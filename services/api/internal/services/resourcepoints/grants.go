@@ -16,10 +16,11 @@ import (
 )
 
 type RedeemInput struct {
-	Points  int64  `json:"pointsPerMonth"`
-	Days    int    `json:"durationDays"`
-	Version *int64 `json:"version"`
-	Key     string `json:"idempotencyKey"`
+	ConfigVersion int64  `json:"configVersion"`
+	Points        int64  `json:"pointsPerMonth"`
+	Days          int    `json:"durationDays"`
+	Version       *int64 `json:"version"`
+	Key           string `json:"idempotencyKey"`
 }
 
 type GrantResult struct {
@@ -47,12 +48,18 @@ func syncState(db *gorm.DB, userID string) string {
 	return state
 }
 
-func (s *Service) dispatch(ctx context.Context, userID string) string {
+func (s *Service) processSync(ctx context.Context, userID string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if err := s.libraries.ProcessPendingUserPolicySync(ctx, userID); err != nil {
 		logging.InfoCtx(ctx, "[HiddenLibrary] 同步未完成 userId=%s errorType=%T", userID, err)
 	}
+}
+
+func (s *Service) dispatch(ctx context.Context, userID string) string {
+	s.processSync(ctx, userID)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	return syncState(s.db.WithContext(ctx), userID)
 }
 
@@ -74,7 +81,7 @@ func checkLibraryPrice(db *gorm.DB, id string, in RedeemInput) (models.HiddenLib
 	if err != nil {
 		return offer, err
 	}
-	if !offer.Enabled || offer.Unavailable || offer.PointsPerMonth != in.Points {
+	if !matchesConfigVersion(offer, in.ConfigVersion) || !offer.Enabled || offer.Unavailable || offer.PointsPerMonth != in.Points {
 		return offer, ErrOfferChanged
 	}
 	return offer, nil
@@ -83,11 +90,15 @@ func checkLibraryPrice(db *gorm.DB, id string, in RedeemInput) (models.HiddenLib
 // Redeem 先重放已完成的请求，再查真实库清单，事务内重新验证会员、分组、价格和授权版本。
 func (s *Service) Redeem(ctx context.Context, userID, id string, in RedeemInput) (GrantResult, error) {
 	var result GrantResult
-	if in.Version == nil || *in.Version < 0 || in.Days < 1 || in.Points <= 0 || !requestKeyPattern.MatchString(in.Key) {
+	if in.ConfigVersion < 0 || in.Version == nil || *in.Version < 0 || in.Days < 1 || in.Points <= 0 || !requestKeyPattern.MatchString(in.Key) {
 		return result, ErrInvalid
 	}
 	db := s.db.WithContext(ctx)
 	l := models.PointLedger{UserID: userID, ReasonType: "hidden_library_redeem", Delta: -in.Points, IdempotencyKey: digest("redeem", userID, in.Key), RequestHash: digest(id, in.Points, in.Days, *in.Version)}
+	// 原单库请求按历史摘要重放，带版本的新请求不能跨配置复用同一键。
+	if in.ConfigVersion > 0 {
+		l.RequestHash = digest(id, in.Points, in.Days, *in.Version, in.ConfigVersion)
+	}
 	done, err := existingLedger(db, &l)
 	if err != nil {
 		return result, err
@@ -96,13 +107,17 @@ func (s *Service) Redeem(ctx context.Context, userID, id string, in RedeemInput)
 		if err = s.verifyExchange(ctx, db, userID, id, in); err != nil {
 			return result, err
 		}
+		inventory, err := s.inventory()
+		if err != nil {
+			return result, err
+		}
 		err = db.Transaction(func(tx *gorm.DB) error {
 			var err error
 			done, err = replayLedger(tx, &l)
 			if err != nil || done {
 				return err
 			}
-			return s.purchase(ctx, tx, id, in, &l)
+			return s.purchase(ctx, tx, id, in, &l, inventory)
 		})
 		if err != nil {
 			return result, err
@@ -133,19 +148,7 @@ func (s *Service) verifyExchange(ctx context.Context, db *gorm.DB, userID, id st
 	if _, err := checkLibraryPrice(db, id, in); err != nil {
 		return err
 	}
-	if err := checkExchangeTerms(ctx, in); err != nil {
-		return err
-	}
-	inventory, err := s.inventory()
-	if err != nil {
-		return err
-	}
-	if _, ok := inventory[id]; !ok {
-		// 缺失时拒绝扣费，空目录可能是服务暂时异常，不能自动清除授权。
-		logging.InfoCtx(ctx, "[HiddenLibrary] 兑换库未找到 libraryId=%s", id)
-		return ErrLibraryMissing
-	}
-	return nil
+	return checkExchangeTerms(ctx, in)
 }
 
 func checkExchangeTerms(ctx context.Context, in RedeemInput) error {
@@ -162,7 +165,20 @@ func checkExchangeTerms(ctx context.Context, in RedeemInput) error {
 	return nil
 }
 
-func (s *Service) purchase(ctx context.Context, tx *gorm.DB, id string, in RedeemInput, l *models.PointLedger) error {
+func (s *Service) purchase(ctx context.Context, tx *gorm.DB, id string, in RedeemInput, l *models.PointLedger, inventory map[string]policy.MediaLibraryOption) error {
+	// 与管理员修改成员遵守相同锁顺序，先锁包再锁用户，保证新兑换不会漏掉批量同步。
+	offer, err := checkLibraryPrice(tx.Clauses(clause.Locking{Strength: "SHARE"}), id, in)
+	if err != nil {
+		return err
+	}
+	members, err := packageMembers(tx, id)
+	if err != nil {
+		return err
+	}
+	if !membersAvailable(members, inventory) {
+		logging.InfoCtx(ctx, "[HiddenLibrary] 成员库不可用 packageId=%s", id)
+		return ErrLibraryMissing
+	}
 	user, err := lockedUser(tx, l.UserID)
 	if err != nil {
 		return err
@@ -173,15 +189,11 @@ func (s *Service) purchase(ctx context.Context, tx *gorm.DB, id string, in Redee
 	if err = checkExchangeTerms(ctx, in); err != nil {
 		return err
 	}
-	offer, err := checkLibraryPrice(tx.Clauses(clause.Locking{Strength: "SHARE"}), id, in)
-	if err != nil {
-		return err
-	}
 	allowed, err := templateSet(tx, &user)
 	if err != nil {
 		return err
 	}
-	if allowed[id] {
+	if fullyIncluded(members, allowed) {
 		return ErrOfferChanged
 	}
 	var g models.UserHiddenLibraryGrant
@@ -205,8 +217,11 @@ func (s *Service) purchase(ctx context.Context, tx *gorm.DB, id string, in Redee
 	if err = tx.Save(&g).Error; err != nil {
 		return err
 	}
+	if err = rememberMembers(tx, user.ID, members); err != nil {
+		return err
+	}
 	l.RefID = g.ID
-	l.Redemption = &models.LibraryReceipt{ID: g.ID, LibraryID: id, LibraryName: offer.LibraryName, ExpiresAt: g.ExpiresAt, Version: g.Version, PreviousExpiry: previous, DurationDays: in.Days}
+	l.Redemption = &models.LibraryReceipt{Members: members, ConfigVersion: offer.ConfigVersion, PointsPerMonth: offer.PointsPerMonth, ID: g.ID, LibraryID: id, LibraryName: offer.LibraryName, ExpiresAt: g.ExpiresAt, Version: g.Version, PreviousExpiry: previous, DurationDays: in.Days}
 	if err = postLedger(tx, l); err != nil {
 		return err
 	}
