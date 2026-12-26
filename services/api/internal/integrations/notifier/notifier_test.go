@@ -19,6 +19,24 @@ func (fn roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 	return fn(req)
 }
 
+func TestP115SeatNotification(t *testing.T) {
+	var got string
+	notifier := newCapturingNotifier(func(req *http.Request) (*http.Response, error) {
+		if req.URL.Path != "/notify/p115-seat" || req.Header.Get("X-Internal-Secret") != "test-secret" {
+			t.Fatal("unexpected seat notify request")
+		}
+		body, _ := io.ReadAll(req.Body)
+		got = string(body)
+		return okResponse(`{"ok":true,"sent":true}`), nil
+	})
+	notifier.NotifyP115Seat(context.Background(), P115SeatNotification{
+		TelegramID: 123, Event: "joined", Recipient: "passenger",
+	})
+	if got != `{"telegramId":123,"event":"joined","recipient":"passenger"}` {
+		t.Fatal("unexpected seat notify payload")
+	}
+}
+
 func TestNotifierEventName(t *testing.T) {
 	tests := []struct {
 		path string

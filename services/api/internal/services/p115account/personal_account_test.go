@@ -59,6 +59,38 @@ func TestServiceCreatePersonalAccountRejectsInvalidUIDBeforePersistence(t *testi
 	}
 }
 
+func TestSharedPersonalCookieCapacityFollowsProvider(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		oldUID        *string
+		oldCiphertext string
+		keep          bool
+	}{
+		{"same verified account", stringPointer("100"), "", true},
+		{"other verified account", stringPointer("200"), "", false},
+		{"same pending account", nil, "encrypted:UID=100_A1_1700000000", true},
+		{"other pending account", nil, "encrypted:UID=200_A1_1700000000", false},
+		{"unreadable pending account", nil, "invalid", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			limit := 5
+			store := &fakeAccountStore{accounts: map[string]*models.P115Account{
+				"account": {ID: "account", OwnerUserID: stringPointer("owner"), Role: models.P115AccountRolePlayback,
+					ProviderUserID: test.oldUID, CookieCiphertext: stringPointer(test.oldCiphertext), MaxConcurrentStreams: &limit},
+			}}
+			store.personalPolicy.seat.HostUserID = "owner"
+			service := newServiceWithDependencies(store, fakeCredentialCipher{})
+			got, err := service.ReplacePersonalCookie(context.Background(), "owner", "UID=00100_F1_1700000001")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if test.keep && (got.MaxConcurrentStreams == nil || *got.MaxConcurrentStreams != 5) || !test.keep && got.MaxConcurrentStreams != nil {
+				t.Fatal("wrong capacity after replacing host credential")
+			}
+		})
+	}
+}
+
 func TestServiceReplacePersonalCookieClearsProviderAndDirectoryButKeepsLimit(t *testing.T) {
 	providerUserID := "100"
 	targetParentID := "200"

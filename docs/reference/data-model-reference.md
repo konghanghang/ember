@@ -651,7 +651,19 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 - 本地排队超限、源读取预算耗尽、请求取消不回写故障；真实成功观察可恢复并清除冷却/错误，持续健康观察按 1 分钟采样；已有凭证代际条件与状态恢复边界保持
 - 未到期冷却不读取运行期 Cookie；冷却到期后在 PostgreSQL 行锁内延长 1 分钟租约并只放行一个半开探测，成功立即恢复，失败重新开始冷却
 - 个人账号解绑不物理删除：事务内写入不可复活 `revoked + disabled`，清空 owner、凭证、Provider、目录、并发和健康字段，保留 ID/role/alias/authMode/时间供 transfer provenance 引用；只有提交成功后才以该事务旧 Provider UID 通知本进程限流器。失败/回滚/重复解绑不误清理，未回满余额与等待队列保留至自然回收，不删除 Redis 租约，也不新增数据库字段
-- 个人 `maxConcurrentStreams` 在 Service 层限制为 `1..100`，并受当前有效套餐正数 `SimultaneousStreamLimit` 约束；已启用账号遇到套餐降低时数据库配置不回写，运行时使用两者较小值
+- 个人 `maxConcurrentStreams` 为账号容量（1–100）。车主预留乘客路数后再应用本人套餐上限，未参队用户沿用原选路和有效上限。
+
+### 2.20.1 私家车队
+
+[增量迁移](../../infrastructure/database/20261226_02_p115_shared_seats.sql)无需回填，车队绑定 Ember 用户，不引用具体的 115 凭证记录。状态变化以服务事务为准。
+
+| 表 | 关键约束 |
+| --- | --- |
+| `p115_seat_hosts` | `host_user_id` 主键，保存共享开关和风险确认时间。本次开启的确认时间与车主共同标识 `sharingVersion`，重复开启不改变版本。没有乘客时仍可保持车主身份 |
+| `p115_seats` | 关联车主和乘客用户。`active` 按乘客部分唯一，暂停仍占座。`ended` 留存结束原因和时间，删除用户前先结束关系 |
+| `p115_seat_invites` | 唯一摘要、有效期、核销与撤销时间。发码或关队时清理过期未核销记录。已用标记不会因使用者删除而消失 |
+| `p115_seat_join_attempts` | 按用户记录一小时窗口、尝试次数、连续失败与锁定截止，失败也提交计数 |
+| `p115_seat_notifications` | 按 `dedupe_key` 登记派发或观察状态，不能据此推断 Telegram 已送达 |
 
 ### 2.21 PlaybackTransferTask（115 播放秒传任务）
 
@@ -675,7 +687,7 @@ MediaGapScan                    （缺集扫描持久化记录，advisory lock �
 | LastErrorMessage | *string(500) | lastErrorMessage | Ember 生成的固定错误说明，不保存 Provider 原文 |
 | StartedAt | time.Time | startedAt | 本次任务开始时间 |
 | CompletedAt | *time.Time | completedAt | `succeeded` / `failed` 终态时间 |
-| LastAccessedAt | *time.Time | lastAccessedAt | 成功创建时间或复用访问的采样时间；复用按 1 分钟限频，时间不倒退；已清理记录不再刷新 |
+| LastAccessedAt | *time.Time | lastAccessedAt | 成功创建或复用采样时间，按账号、目录、文件 ID 定位全部关联记录（`idx_playback_transfer_tasks_physical`），每行每分钟至多刷新一次，不回退，不更新已清理行 |
 | CleanedAt | *time.Time | cleanedAt | 容量清理删除该文件或确认其已不在目标目录的时间；非空后不计入转存占用。迁移 `20261209_01_p115_playback_cleanup.sql`，部分索引 `idx_playback_transfer_tasks_cleanup`；管理端列表另有 `idx_playback_transfer_tasks_started_at`（同一迁移） |
 | CreatedAt | time.Time | createdAt | 创建时间 |
 | UpdatedAt | time.Time | updatedAt | 更新时间 |

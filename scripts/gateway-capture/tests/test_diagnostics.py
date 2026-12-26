@@ -241,6 +241,18 @@ class DiagnosticLogTests(unittest.TestCase):
             poisoned = logs.filter_line(log_line(code, stage=SECRET, reasonCode=SECRET, decision=SECRET))
             self.assertNotIn(SECRET, json.dumps(poisoned))
 
+    def test_private_seat_diagnostics_keep_only_role_and_limits(self):
+        row = logs.filter_line(log_line("direct_play_redirect", seatRole="passenger",
+            playbackAccountOwner="seat_host", userStreamLimit=1, seatId="private", inviteCode="private"))
+        self.assertEqual((row["seatRole"], row["playbackAccountOwner"], row["userStreamLimit"]),
+                         ("passenger", "seat_host", "1"))
+        self.assertNotIn("seatId", row)
+        self.assertNotIn("inviteCode", row)
+        invalid = logs.filter_line(log_line("direct_play_redirect", seatRole="username",
+            playbackAccountOwner="unknown", userStreamLimit=101))
+        for key in ("seatRole", "playbackAccountOwner", "userStreamLimit"):
+            self.assertNotIn(key, invalid)
+
     def test_existing_playback_resolution_failures_remain_observable(self):
         # Literal producer contracts from video.go, playback_info_resolver.go,
         # playback_revalidation.go, playback_session_lease.go and transfer_trigger.go.
@@ -248,7 +260,8 @@ class DiagnosticLogTests(unittest.TestCase):
             "playback_fallback": ["container_recovered", "route_not_accelerated", "request_not_eligible",
                 "playback_proof_missing", "playback_proof_expired", "playback_proof_mismatch", "media_not_direct_play", "direct_play_disabled"],
             "direct_play_fallback": ["invalid_request", "path_not_mapped", "account_unavailable", "personal_account_missing",
-                "account_concurrency_exceeded", "redis_unavailable", "head_lease_missing", "playback_route_changed",
+                "account_concurrency_exceeded", "user_concurrency_exceeded", "seat_unavailable",
+                "redis_unavailable", "head_lease_missing", "playback_route_changed",
                 "playback_lease_lost", "playback_resolve_timeout", "source_read_timeout", "transfer_quota_exceeded", "compatibility_quota_exceeded",
                 "playback_intent_required", "transfer_quota_commit_failed", "accounts_same", "provider_unavailable",
                 "rapid_upload_unavailable", "target_unavailable", "file_unavailable", "download_incompatible",

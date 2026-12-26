@@ -1110,6 +1110,59 @@ export interface P115TransferFailureSummaryResponse {
   data: P115TransferFailureSummaryItem[]
 }
 
+export interface P115SeatAvailability {
+  serviceable: boolean
+  unavailableReason: string
+}
+
+export interface P115Passenger extends P115SeatAvailability {
+  seatId: string
+  username: string
+  joinedAt: string
+  canEnd: boolean
+}
+
+export interface P115SeatInvite {
+  id: string
+  expiresAt: string
+}
+
+export interface CreatedP115SeatInvite extends P115SeatInvite {
+  inviteCode: string
+  businessTimezone: string
+}
+
+export interface P115SeatHost extends P115SeatAvailability {
+  businessTimezone: string
+  sharingEnabled: boolean
+  sharingVersion?: string
+  canEnable: boolean
+  canJoin: boolean
+  maxConcurrentStreams: number
+  capacity: number
+  availableSeats: number
+  ownerStreamLimit: number
+  occupiedStreams: number | null
+  passengerCount: number
+  passengers: P115Passenger[]
+  invites: P115SeatInvite[]
+}
+
+export interface AdminP115SeatHost extends P115SeatHost {
+  hostUserId: string
+  hostName: string
+}
+
+export interface P115Seat extends P115SeatAvailability {
+  businessTimezone: string
+  seatNumber?: string
+  seatId?: string
+  isPassenger: boolean
+  hostName?: string
+  joinedAt?: string
+  passengerCount: number
+}
+
 export interface PersonalP115Account {
   id: string
   providerUserId?: string
@@ -1692,7 +1745,7 @@ export type ActivePlaybackSourceType =
 
 export interface ActivePlaybackSource {
   type: ActivePlaybackSourceType | string
-  accountOwner?: 'personal' | 'system' | string
+  accountOwner?: 'personal' | 'system' | 'current_user' | 'shared' | 'seat_host' | string
   cacheHit?: boolean
 }
 

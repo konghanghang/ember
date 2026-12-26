@@ -8,6 +8,7 @@ import (
 
 	"github.com/konghang/ember/backend/internal/models"
 	"github.com/konghang/ember/backend/internal/services/p115account"
+	"github.com/konghang/ember/backend/internal/services/p115quota"
 )
 
 // TestIntegrationPlaybackRolesFollowPlan exercises the real SQL role filter:
@@ -138,5 +139,74 @@ func TestIntegrationPlaybackRolesFollowPlan(t *testing.T) {
 	}
 	if _, err := accounts.ResolvePlaybackRoute(ctx, "routing-admin", time.Now()); !errors.Is(err, p115account.ErrPersonalPlanPolicyUnavailable) {
 		t.Fatalf("missing template must not grant administrator defaults: %v", err)
+	}
+}
+
+// 实际套餐与关系选路贯穿 SQL、直链缓存、Redis 准入和转存任务，Provider 使用内存替身。
+func TestIntegrationSeatSourceOverridesSystemUntilExit(t *testing.T) {
+	ctx := t.Context()
+	database := newDirectPlayIntegrationDatabase(t)
+	accounts := seedDirectPlayAccounts(t, database)
+	var personal models.P115Account
+	if err := database.Where("role = ?", models.P115AccountRolePlayback).First(&personal).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Model(&personal).Update("provider_user_id", "5001").Error; err != nil {
+		t.Fatal(err)
+	}
+	group := models.PlanGroup{Key: "SEAT", Name: "Seat fixture", P115PlaybackMode: models.P115PlaybackModeSystem, P115PlaybackAccountID: &personal.ID, P115TransferHourlyLimit: 5, P115TransferDailyLimit: 10}
+	if err := database.Create(&group).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.PlanGroupEmbyPolicyTemplate{PlanGroupKey: group.Key, SimultaneousStreamLimit: 2}).Error; err != nil {
+		t.Fatal(err)
+	}
+	host, passenger := "seat-host", "seat-user"
+	for _, id := range []string{host, passenger} {
+		if err := database.Create(&models.User{ID: id, Username: id, Email: id + "@example.test", Role: "user", PlanGroup: &group.Key, ResourceAccessGranted: true}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	providerID, capacity := "5002", p115account.MinCleanupCapacityGB
+	personal.ID, personal.OwnerUserID, personal.ProviderUserID, personal.CleanupCapacityGB = "seat-account", &host, &providerID, &capacity
+	if err := database.Create(&personal).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := database.Create(&models.P115SeatHost{HostUserID: host, SharingEnabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	seat := models.P115Seat{HostUserID: &host, PassengerUserID: &passenger, Status: "active"}
+	if err := database.Create(&seat).Error; err != nil {
+		t.Fatal(err)
+	}
+	deriver, err := p115quota.NewKeyDeriver("fixture-key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := newFakeProvider()
+	service, err := NewRoutedService(database, accounts, provider, p115quota.NewMemoryLeaseStore(), deriver, "server-seat", time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := routedMediaPathRequest("GET", "seat-playback")
+	req.UserID = passenger
+	candidate, err := service.ResolveMediaPath(ctx, req)
+	if err != nil || candidate.Routing.PlaybackAccountOwner != "seat_host" || candidate.Routing.UserStreamLimit != 1 || candidate.PlaybackAccountRef == "" {
+		t.Fatalf("first seat resolve: %+v %v", candidate.Routing, err)
+	}
+	var task models.PlaybackTransferTask
+	if err := database.First(&task, "id = ?", candidate.TaskID).Error; err != nil || task.UserID == nil || *task.UserID != passenger || task.PlaybackAccountID != personal.ID {
+		t.Fatalf("wrong seat transfer attribution: %v", err)
+	}
+	if err := database.Model(&seat).Updates(map[string]any{"status": "ended", "ended_at": time.Now(), "end_reason": "left"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := service.ResolveMediaPath(ctx, req); !errors.Is(err, ErrPlaybackRouteChanged) || retry.URL != "" {
+		t.Fatalf("old session changed account: %v", err)
+	}
+	req.PlaySessionID = "after-exit"
+	after, err := service.ResolveMediaPath(ctx, req)
+	if err != nil || after.Routing.PlaybackAccountOwner != "shared" || after.DownloadCacheHit() || after.PlaybackAccountRef == candidate.PlaybackAccountRef {
+		t.Fatalf("new session did not use system: %+v %v", after.Routing, err)
 	}
 }

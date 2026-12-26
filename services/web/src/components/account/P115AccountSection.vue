@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Key, Loading, Setting } from '@element-plus/icons-vue'
 
@@ -15,9 +15,12 @@ import {
   updatePersonalP115Directory,
   validatePersonalP115Account,
 } from '@/api/console'
+import { useAuthStore } from '@/store/auth'
+import { getSeat, getSeatHost } from '@/api/p115Seats'
+import P115SeatPanel from './P115SeatPanel.vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberPageHeaderCard from '@/components/ember/layout/EmberPageHeaderCard.vue'
-import type { P115AccountStatus, PersonalP115Account, PersonalP115Usage } from '@/types/api'
+import type { P115AccountStatus, PersonalP115Account, PersonalP115Usage, P115SeatHost, P115Seat } from '@/types/api'
 import {
   cleanupCapacityInputValue,
   formatCleanupCapacityUsage,
@@ -33,6 +36,13 @@ const props = withDefaults(defineProps<{
   embedded: false
 })
 
+const auth = useAuthStore()
+let disposed = false
+onBeforeUnmount(() => { disposed = true })
+const seatsFailed = ref(false)
+const host = ref<P115SeatHost | null>(null)
+const seat = ref<P115Seat | null>(null)
+const passenger = computed(() => seat.value?.isPassenger === true)
 const account = ref<PersonalP115Account | null>(null)
 const usage = ref<PersonalP115Usage | PersonalP115Account | null>(null)
 const loading = ref(false)
@@ -55,27 +65,44 @@ const statusPresentation: Record<P115AccountStatus, { label: string; className: 
   revoked: { label: '已撤销', className: 'border-gray-200 bg-gray-50 text-gray-600' },
 }
 
-const showUsage = computed(() => Boolean(account.value) || usage.value?.p115PlaybackMode === 'system')
-const isBusy = computed(() => activeAction.value !== null)
+const showUsage = computed(() => passenger.value || Boolean(account.value) || usage.value?.p115PlaybackMode === 'system')
+const isBusy = computed(() => loading.value || seatsFailed.value || activeAction.value !== null)
 const isValidated = computed(() => account.value?.status === 'active')
 const isConfigured = computed(() => Boolean(
   account.value?.targetParentPath?.trim()
   && account.value.maxConcurrentStreams
   && account.value.maxConcurrentStreams > 0,
 ))
-const concurrencyUpperBound = computed(() => {
-  const planLimit = account.value?.simultaneousStreamLimit ?? 0
-  return planLimit > 0 ? planLimit : 100
-})
-const canEnable = computed(() => isValidated.value
-  && isConfigured.value
-  && (account.value?.maxConcurrentStreams ?? 0) <= concurrencyUpperBound.value)
+const concurrencyUpperBound = 100
+const invalidReduction = computed(() => Boolean(host.value?.sharingEnabled
+  && maxConcurrentStreams.value < host.value.maxConcurrentStreams && maxConcurrentStreams.value <= host.value.passengerCount))
+const canEnable = computed(() => isValidated.value && isConfigured.value)
 const clientLabel = computed(() => {
   const appType = account.value?.appType?.trim()
   return !appType || appType === 'unknown' ? '未识别' : appType
 })
 const lastCleanupLabel = computed(() => formatLastCleanup(account.value?.lastCleanupAt, account.value?.lastCleanupDeletedCount))
-const playbackModeLabel = computed(() => account.value?.p115PlaybackMode === 'system' ? '管理员账号' : '个人账号')
+const playbackModeLabel = computed(() => {
+  const mode = account.value?.p115PlaybackMode ?? usage.value?.p115PlaybackMode
+  if (!mode) return '—'
+  return mode === 'system' ? '管理员账号' : '个人账号'
+})
+
+async function loadSeats() {
+  try {
+    const [currentHost, currentSeat] = await Promise.all([getSeatHost(), getSeat()])
+    seatsFailed.value = false
+    host.value = currentHost
+    seat.value = currentSeat
+    if (currentSeat.isPassenger) {
+      createCookie.value = ''
+      replacementCookie.value = ''
+      showReplacement.value = false
+    }
+  } catch {
+    seatsFailed.value = true
+  }
+}
 
 function isHTTPStatus(error: unknown, status: number): boolean {
   return typeof error === 'object'
@@ -95,7 +122,9 @@ function applyAccount(next: PersonalP115Account | null): void {
 
 /** 复用账号摘要的可用统计；未绑定、摘要失败或用量不可用时独立查询本人用量。 */
 async function loadAccount(): Promise<void> {
+  if (loading.value || disposed) return
   loading.value = true
+  const seatsLoaded = loadSeats()
   loadFailed.value = false
   usage.value = null
   try {
@@ -109,6 +138,7 @@ async function loadAccount(): Promise<void> {
       loadFailed.value = true
     }
   } finally {
+    await seatsLoaded
     if (!usage.value) usage.value = await getPersonalP115Usage().catch(() => null)
     loading.value = false
   }
@@ -140,8 +170,10 @@ async function handleReplacement(): Promise<void> {
     await replacePersonalP115Cookie(cookie)
     replacementCookie.value = ''
     showReplacement.value = false
-    ElMessage.success('Cookie 已替换，请重新验证')
     await loadAccount()
+    ElMessage.success(host.value?.sharingEnabled && !account.value?.maxConcurrentStreams
+      ? 'Cookie 已替换，请重新验证并配置目录与播放路数'
+      : 'Cookie 已替换，请重新验证')
   } catch {
     // request 拦截器已展示替换失败原因，保留本次输入。
   } finally {
@@ -187,14 +219,14 @@ async function handleDirectory(): Promise<void> {
 /** 保存配置值；页面展示的 effective 值不会反向覆盖该输入。 */
 async function handleConcurrency(): Promise<void> {
   const value = maxConcurrentStreams.value
-  if (!Number.isInteger(value) || value < 1 || value > concurrencyUpperBound.value || !isValidated.value || isBusy.value) return
+  if (!Number.isInteger(value) || value < 1 || value > concurrencyUpperBound || invalidReduction.value || !isValidated.value || isBusy.value) return
   activeAction.value = 'concurrency'
   try {
     await updatePersonalP115Concurrency(value)
     ElMessage.success('最大播放路数已保存')
     await loadAccount()
-  } catch {
-    // request 拦截器已展示套餐或配置冲突，保留配置值。
+  } catch (error) {
+    if (isHTTPStatus(error, 409)) await loadAccount()
   } finally {
     activeAction.value = null
   }
@@ -208,14 +240,18 @@ async function handleCleanupCapacity(): Promise<void> {
     cleanupCapacityError.value = parsed.message
     return
   }
+  if (parsed.value === null && host.value?.sharingEnabled && account.value.cleanupCapacityGb) {
+    cleanupCapacityError.value = '共享期间不能清空容量上限'
+    return
+  }
   cleanupCapacityError.value = ''
   activeAction.value = 'capacity'
   try {
     await updatePersonalP115CleanupCapacity(parsed.value)
     ElMessage.success('容量上限已保存')
     await loadAccount()
-  } catch {
-    // request 拦截器已展示后端校验错误，保留输入便于修正。
+  } catch (error) {
+    if (isHTTPStatus(error, 409)) await loadAccount()
   } finally {
     activeAction.value = null
   }
@@ -231,8 +267,8 @@ async function handleEnabled(): Promise<void> {
     await setPersonalP115Enabled(enabled)
     ElMessage.success(enabled ? '115 账号已启用' : '115 账号已停用')
     await loadAccount()
-  } catch {
-    // 后端是启用前完整性和套餐校验的最终事实源。
+  } catch (error) {
+    if (isHTTPStatus(error, 409)) await loadAccount()
   } finally {
     activeAction.value = null
   }
@@ -241,9 +277,12 @@ async function handleEnabled(): Promise<void> {
 /** 解绑是不可逆凭证擦除，确认后由后端保留无凭证 tombstone。 */
 async function handleRevoke(): Promise<void> {
   if (!account.value || isBusy.value) return
+  const token = auth.token
+  const userId = auth.currentUserId
+  const accountId = account.value.id
   try {
     await ElMessageBox.confirm(
-      '解绑后 Cookie 和账号配置会被永久擦除，确定继续吗？',
+      host.value?.sharingEnabled ? '解绑将擦除凭证并暂停共享，已有车队成员会保留。确定继续吗？' : '解绑后 Cookie 和账号配置会被永久擦除，确定继续吗？',
       '解绑 115 账号',
       { confirmButtonText: '解绑', cancelButtonText: '取消', type: 'warning', confirmButtonClass: 'el-button--danger' },
     )
@@ -251,6 +290,7 @@ async function handleRevoke(): Promise<void> {
     return
   }
 
+  if (disposed || token !== auth.token || userId !== auth.currentUserId || accountId !== account.value?.id || isBusy.value) return
   activeAction.value = 'revoke'
   try {
     await revokePersonalP115Account()
@@ -287,7 +327,13 @@ onMounted(() => {
       </template>
     </EmberPageHeaderCard>
 
-    <section v-loading="loading" class="min-h-40">
+    <P115SeatPanel v-if="host && seat" :host="host" :seat="seat" :failed="seatsFailed" :default-source="playbackModeLabel" :disabled="isBusy" @refresh="loadAccount" />
+    <div v-if="seatsFailed" class="flex items-center justify-between rounded-xl bg-amber-50 p-4 text-sm text-amber-700">
+      车队信息暂不可用
+      <button type="button" class="cursor-pointer text-ember" @click="loadAccount">重试</button>
+    </div>
+
+    <section v-if="!seatsFailed" v-loading="loading" class="min-h-40">
       <EmberEmptyStateCard
         v-if="loadFailed"
         title="115 账号加载失败"
@@ -307,7 +353,7 @@ onMounted(() => {
       </EmberEmptyStateCard>
 
       <div v-else-if="account || !loading" class="space-y-6">
-        <div v-if="account" class="grid grid-cols-1 gap-3 md:grid-cols-4">
+        <div v-if="account && !passenger" class="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div
             v-for="step in [
               { label: '绑定 Cookie', done: true },
@@ -329,8 +375,8 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="grid grid-cols-1 gap-5" :class="{ 'xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]': showUsage }">
-          <div v-if="!account" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+        <div class="grid grid-cols-1 gap-5" :class="{ 'xl:grid-cols-[minmax(0,1.3fr)_minmax(18rem,0.7fr)]': showUsage && !passenger }">
+          <div v-if="!account && !passenger" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
             <div class="max-w-2xl">
               <h2 class="text-lg font-semibold text-gray-900">绑定个人账号</h2>
               <p v-if="props.embedded" class="mt-1 text-sm text-gray-500">
@@ -356,16 +402,16 @@ onMounted(() => {
                 {{ activeAction === 'create' ? '绑定中' : '绑定账号' }}
               </button>
             </div>
-            <div v-if="usage?.p115PlaybackMode === 'system'" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
-              绑定个人账号后，当前套餐仍使用管理员账号播放。
+            <div v-if="usage?.p115PlaybackMode === 'system' && !host?.sharingEnabled" class="mt-6 border-t border-gray-100 pt-5 text-sm text-gray-600">
+              套餐默认使用管理员账号，开启共享后使用个人账号。
             </div>
           </div>
 
-          <article v-else class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+          <article v-else-if="account && !passenger" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
             <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div>
                 <h2 class="text-lg font-semibold text-gray-900">个人账号状态</h2>
-                <p class="mt-1 text-sm text-gray-500">当前套餐使用{{ playbackModeLabel }}播放</p>
+                <p class="mt-1 text-sm text-gray-500">套餐默认来源 · {{ playbackModeLabel }}<span v-if="host?.sharingEnabled">　当前来源 · 个人账号</span></p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
                 <span
@@ -470,23 +516,23 @@ onMounted(() => {
             </div>
           </article>
 
-          <aside v-if="showUsage" class="space-y-5">
+          <aside v-if="showUsage" :class="passenger ? 'grid gap-5 md:grid-cols-2' : 'space-y-5'">
             <div class="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm">
               <div class="flex items-center gap-2 text-sm font-semibold text-gray-900">
                 <el-icon class="text-ember"><Setting /></el-icon>
-                {{ account ? '个人账号播放用量' : '本人播放用量' }}
+                {{ account && !passenger ? '个人账号播放用量' : '本人播放用量' }}
               </div>
-              <div v-if="account?.usageAvailable" class="mt-4 grid grid-cols-3 gap-3 text-center">
-                <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.reservedStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">准备中</div></div>
-                <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.activeStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">播放中</div></div>
-                <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.occupiedStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">总占用</div></div>
+              <div v-if="account?.usageAvailable && !passenger" class="mt-4 grid grid-cols-3 gap-3 text-center">
+                <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.reservedStreams ?? '—' }}</div><div class="mt-1 text-xs text-gray-500">准备中</div></div>
+                <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.activeStreams ?? '—' }}</div><div class="mt-1 text-xs text-gray-500">播放中</div></div>
+                <div><div class="text-xl font-semibold tabular-nums text-gray-900">{{ account.occupiedStreams ?? '—' }}</div><div class="mt-1 text-xs text-gray-500">总占用</div></div>
               </div>
-              <p v-else-if="account || !usage?.usageAvailable" class="mt-4 text-sm font-medium text-amber-700">用量不可用</p>
-              <div v-if="usage?.usageAvailable" class="mt-4" :class="{ 'border-t border-gray-100 pt-4': account }">
+              <p v-else-if="(account && !passenger) || !usage?.usageAvailable" class="mt-4 text-sm font-medium text-amber-700">用量不可用</p>
+              <div v-if="usage?.usageAvailable" class="mt-4" :class="{ 'border-t border-gray-100 pt-4': account && !passenger }">
                 <div class="grid grid-cols-3 gap-3 text-center">
-                  <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userReservedStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">本人准备中</div></div>
-                  <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userActiveStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">本人播放中</div></div>
-                  <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userOccupiedStreams ?? 0 }}</div><div class="mt-1 text-xs text-gray-500">本人总占用</div></div>
+                  <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userReservedStreams ?? '—' }}</div><div class="mt-1 text-xs text-gray-500">本人准备中</div></div>
+                  <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userActiveStreams ?? '—' }}</div><div class="mt-1 text-xs text-gray-500">本人播放中</div></div>
+                  <div><div class="text-lg font-semibold tabular-nums text-gray-900">{{ usage.userOccupiedStreams ?? '—' }}</div><div class="mt-1 text-xs text-gray-500">本人总占用</div></div>
                 </div>
               </div>
             </div>
@@ -495,15 +541,15 @@ onMounted(() => {
               <h2 class="text-sm font-semibold text-gray-900">套餐限制</h2>
               <dl class="mt-4 space-y-3 text-sm">
                 <div v-if="account" class="flex items-center justify-between gap-4"><dt class="text-gray-500">同时播放</dt><dd class="font-medium tabular-nums text-gray-900">{{ account.simultaneousStreamLimit === 0 ? '无有限上限' : `${account.simultaneousStreamLimit ?? '-'} 路` }}</dd></div>
-                <div class="flex items-center justify-between gap-4"><dt class="text-gray-500">滚动小时转存</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage?.usageAvailable ? `${usage.transferHourlyUsed ?? 0} / ${usage.transferHourlyLimit}` : '-' }}</dd></div>
-                <div class="flex items-center justify-between gap-4"><dt class="text-gray-500">每日转存</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage?.usageAvailable ? `${usage.transferDailyUsed ?? 0} / ${usage.transferDailyLimit}` : '-' }}</dd></div>
+                <div class="flex items-center justify-between gap-4"><dt class="text-gray-500">滚动小时转存</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage?.usageAvailable ? `${usage.transferHourlyUsed ?? '—'} / ${usage.transferHourlyLimit}` : '-' }}</dd></div>
+                <div class="flex items-center justify-between gap-4"><dt class="text-gray-500">每日转存</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage?.usageAvailable ? `${usage.transferDailyUsed ?? '—'} / ${usage.transferDailyLimit}` : '-' }}</dd></div>
                 <div v-if="usage?.usageAvailable && (usage.transferPending ?? 0) > 0" class="flex items-center justify-between gap-4"><dt class="text-gray-500">转存处理中</dt><dd class="font-medium tabular-nums text-gray-900">{{ usage.transferPending }}</dd></div>
               </dl>
             </div>
           </aside>
         </div>
 
-        <article v-if="account" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
+        <article v-if="account && !passenger" class="rounded-2xl border border-gray-100 bg-white p-6 shadow-sm">
           <h2 class="text-lg font-semibold text-gray-900">账号配置</h2>
           <div v-if="isValidated" class="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div>
@@ -528,7 +574,7 @@ onMounted(() => {
 
             <div>
               <label class="block space-y-2 text-sm font-medium text-gray-700">
-                <span>最大播放路数</span>
+                <span>账号最大播放路数</span>
                 <el-input-number
                   v-model="maxConcurrentStreams"
                   :min="1"
@@ -541,11 +587,12 @@ onMounted(() => {
               <button
                 type="button"
                 class="btn-ember mt-3 cursor-pointer rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
-                :disabled="maxConcurrentStreams < 1 || maxConcurrentStreams > concurrencyUpperBound || isBusy"
+                :disabled="maxConcurrentStreams < 1 || maxConcurrentStreams > concurrencyUpperBound || invalidReduction || isBusy"
                 @click="handleConcurrency"
               >
                 {{ activeAction === 'concurrency' ? '保存中' : '保存播放路数' }}
               </button>
+              <p v-if="invalidReduction && host" class="mt-2 text-sm text-red-600">当前车队至少需要 {{ host.passengerCount + 1 }} 路，请先移除部分乘客。</p>
             </div>
 
             <div>
@@ -563,7 +610,7 @@ onMounted(() => {
               <p v-if="cleanupCapacityError" class="mt-2 text-sm text-red-600" data-test="cleanup-capacity-error">
                 {{ cleanupCapacityError }}
               </p>
-              <p class="mt-2 text-xs text-gray-500">超出后每日 04:00 自动删除最久未访问的 Ember 转存文件，留空不清理。</p>
+              <p class="mt-2 text-xs text-gray-500">超出后每日 04:00 自动删除最久未访问的 Ember 转存文件，{{ host?.sharingEnabled ? '共享期间需保留上限。' : '留空不清理。' }}</p>
               <button
                 type="button"
                 class="btn-ember mt-3 cursor-pointer rounded-xl px-4 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"

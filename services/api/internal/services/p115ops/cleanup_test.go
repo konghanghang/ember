@@ -63,7 +63,10 @@ func (f *fakeCleanupProvider) SearchBySHA1(_ context.Context, _ p115integration.
 	return f.files[query.SHA1], nil
 }
 
-func (f *fakeCleanupProvider) DeleteFile(_ context.Context, _ p115integration.Credential, fileID string) error {
+func (f *fakeCleanupProvider) DeleteFile(ctx context.Context, _ p115integration.Credential, fileID string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := f.deleteErr[fileID]; err != nil {
 		return err
 	}
@@ -72,6 +75,8 @@ func (f *fakeCleanupProvider) DeleteFile(_ context.Context, _ p115integration.Cr
 }
 
 type fakeCleanupStore struct {
+	expireDelete   bool
+	recheck        func(CleanupAccountRef, CleanupCandidate, time.Time) (bool, error)
 	accounts       []CleanupAccountRef
 	usage          map[string]int64
 	candidates     map[string][]CleanupCandidate
@@ -91,11 +96,6 @@ func (f *fakeCleanupStore) TransferUsage(_ context.Context, accountID, _ string)
 func (f *fakeCleanupStore) Candidates(_ context.Context, accountID, _ string, accessedBefore time.Time, _ int) ([]CleanupCandidate, error) {
 	f.accessedBefore = accessedBefore
 	return f.candidates[accountID], nil
-}
-
-func (f *fakeCleanupStore) MarkCleaned(_ context.Context, taskID string, _ time.Time) error {
-	f.cleaned = append(f.cleaned, taskID)
-	return nil
 }
 
 func (f *fakeCleanupStore) RecordResult(_ context.Context, accountID string, _ time.Time, deleted int) error {
@@ -329,5 +329,75 @@ func TestClassifyCleanupProviderError(t *testing.T) {
 		if scope != tc.scope || outcome != tc.outcome {
 			t.Errorf("%v: scope=%v outcome=%q", tc.err, scope, outcome)
 		}
+	}
+}
+
+func (f *fakeCleanupStore) Finalize(ctx context.Context, ref CleanupAccountRef, c CleanupCandidate, at time.Time, remove func(context.Context) error) (bool, error) {
+	if f.recheck != nil {
+		if ok, err := f.recheck(ref, c, at.Add(-cleanupRecentAccessGuard)); !ok || err != nil {
+			return ok, err
+		}
+	}
+	if remove != nil {
+		if f.expireDelete && ref.AccountID == "pb" {
+			expired, cancel := context.WithTimeout(ctx, 0)
+			defer cancel()
+			ctx = expired
+		}
+		if err := remove(ctx); err != nil {
+			return false, err
+		}
+	}
+	f.cleaned = append(f.cleaned, c.TaskID)
+	return true, nil
+}
+
+func TestCleanupRechecksRecentAccessAfterProviderLookup(t *testing.T) {
+	for _, err := range []error{nil, errors.New("read failed")} {
+		service, _, provider, store := newCleanupFixture(200, 230, candidate("a", 40))
+		called := false
+		store.recheck = func(ref CleanupAccountRef, c CleanupCandidate, before time.Time) (bool, error) {
+			if len(provider.searched) != 1 || ref.AccountID != "pb" || ref.CapacityGB != 200 || c.TaskID != "a" || !before.Equal(cleanupNow.Add(-24*time.Hour)) {
+				t.Fatal("wrong final cleanup check")
+			}
+			called = true
+			return false, err
+		}
+		service.Run(context.Background())
+		if !called || len(provider.deleted) > 0 || len(store.cleaned) > 0 {
+			t.Fatalf("stale candidate must remain untouched: called=%v deleted=%v cleaned=%v", called, provider.deleted, store.cleaned)
+		}
+	}
+}
+
+func TestCleanupRefusesProviderMatchOutsideTargetParent(t *testing.T) {
+	c := candidate("a", 40)
+	service, _, provider, store := newCleanupFixture(200, 230, c)
+	provider.files[c.SHA1][0].ParentID = "other"
+	service.Run(context.Background())
+	if len(provider.deleted) != 0 || len(store.cleaned) != 0 {
+		t.Fatalf("different parent: deleted=%v cleaned=%v", provider.deleted, store.cleaned)
+	}
+}
+
+func TestCleanupDeleteDeadlineOnlyStopsCurrentAccount(t *testing.T) {
+	service, accounts, provider, store := newCleanupFixture(200, 300, candidate("a", 40), candidate("b", 40))
+	addSecondAccount(accounts, provider, store)
+	store.expireDelete = true
+	service.Run(context.Background())
+	if !slices.Equal(provider.deleted, []string{"f-z"}) || !slices.Equal(store.cleaned, []string{"z"}) || len(accounts.reported) > 0 {
+		t.Fatalf("internal deadline: deleted=%v cleaned=%v reported=%v", provider.deleted, store.cleaned, accounts.reported)
+	}
+}
+
+func TestCleanupCanceledWhileFinalizingStopsWholeRun(t *testing.T) {
+	service, accounts, provider, store := newCleanupFixture(200, 300, candidate("a", 40))
+	addSecondAccount(accounts, provider, store)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store.recheck = func(CleanupAccountRef, CleanupCandidate, time.Time) (bool, error) { cancel(); return false, ctx.Err() }
+	service.Run(ctx)
+	if len(provider.searched) != 1 || len(provider.deleted) > 0 || len(store.cleaned) > 0 || len(accounts.reported) > 0 {
+		t.Fatalf("cancelled: searched=%d deleted=%v cleaned=%v", len(provider.searched), provider.deleted, store.cleaned)
 	}
 }

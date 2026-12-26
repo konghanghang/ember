@@ -20,6 +20,8 @@ var (
 	ErrLockUnavailable            = errors.New("direct play transfer lock unavailable")
 	ErrPathNotMapped              = errors.New("direct play media path not mapped")
 	ErrPersonalAccountMissing     = errors.New("direct play personal 115 account missing")
+	ErrUserConcurrencyExceeded    = errors.New("direct play 115 member concurrency exceeded")
+	ErrSeatUnavailable            = errors.New("direct play 115 seat unavailable")
 	ErrAccountConcurrencyExceeded = errors.New("direct play 115 account concurrency exceeded")
 	ErrRedisUnavailable           = errors.New("direct play Redis unavailable")
 	ErrHeadLeaseMissing           = errors.New("direct play HEAD lease missing")

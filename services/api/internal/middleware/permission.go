@@ -26,7 +26,7 @@ func RequirePermission(action string) gin.HandlerFunc {
 	}
 }
 
-// AdminSessionOnly 在 AdminOnly 后限制任免及审计查询仅供管理员本人登录使用。
+// AdminSessionOnly 仅允许本人登录凭证，角色与动作权限由同一路由的鉴权中间件校验。
 func AdminSessionOnly(c *gin.Context) {
 	if c.GetString("authType") != "jwt" {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"error": "请使用管理员账号登录", "code": "permission_denied"})

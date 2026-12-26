@@ -70,7 +70,7 @@ func (s *Service) CreatePersonalAccount(ctx context.Context, ownerUserID, cookie
 	if err != nil {
 		return nil, err
 	}
-	appType, err := p115integration.DetectPersonalCookieAppType(cookie)
+	_, appType, err := p115integration.ParsePersonalCookie(cookie)
 	if err != nil {
 		return nil, ErrCookieInvalid
 	}
@@ -117,8 +117,7 @@ func (s *Service) GetPersonalAccount(ctx context.Context, ownerUserID string) (*
 	return summary, nil
 }
 
-// ReplacePersonalCookie resets Provider-derived fields and directory identity,
-// while retaining the configured concurrency value for later plan revalidation.
+// ReplacePersonalCookie 更换车主网盘时重新配置并发，同账号刷新凭证仍使用原配置。
 func (s *Service) ReplacePersonalCookie(ctx context.Context, ownerUserID, cookie string) (*PersonalAccountSummary, error) {
 	ownerUserID = strings.TrimSpace(ownerUserID)
 	if ownerUserID == "" {
@@ -129,7 +128,7 @@ func (s *Service) ReplacePersonalCookie(ctx context.Context, ownerUserID, cookie
 	if err != nil {
 		return nil, err
 	}
-	appType, err := p115integration.DetectPersonalCookieAppType(cookie)
+	providerID, appType, err := p115integration.ParsePersonalCookie(cookie)
 	if err != nil {
 		return nil, ErrCookieInvalid
 	}
@@ -142,6 +141,17 @@ func (s *Service) ReplacePersonalCookie(ctx context.Context, ownerUserID, cookie
 		AppType:          appType,
 		Status:           models.P115AccountStatusPending,
 		Enabled:          false,
+	}, func(previous *models.P115Account) bool {
+		if previous.ProviderUserID != nil {
+			return *previous.ProviderUserID == providerID
+		}
+		// 连续替换而尚未验证时，只能从锁定行的旧凭证识别账号。
+		oldCookie, err := s.cipher.Decrypt(stringValue(previous.CookieCiphertext))
+		if err != nil {
+			return false
+		}
+		id, _, err := p115integration.ParsePersonalCookie(oldCookie)
+		return err == nil && id == providerID
 	})
 	if err != nil {
 		return nil, err

@@ -219,6 +219,10 @@ func (*preIDAccounts) ResolvePlaybackRoute(_ context.Context, user string, _ tim
 	return route, nil
 }
 
+func (*preIDAccounts) RevalidatePlaybackRoute(context.Context, p115account.PlaybackRoute) error {
+	return nil
+}
+
 // AcquirePlaybackRoute preserves the selected account instead of sharing a target.
 func (*preIDAccounts) AcquirePlaybackRoute(_ context.Context, route p115account.PlaybackRoute) (p115account.ActiveAccountCredential, error) {
 	return p115account.ActiveAccountCredential{Role: models.P115AccountRolePlayback, ProviderUserID: route.ProviderUserID,
@@ -377,7 +381,7 @@ func (store *preIDTaskStore) MarkFailed(_ context.Context, id, _, _ string, _ ti
 }
 
 // TouchSucceeded implements the existing-file path without adding a new task.
-func (*preIDTaskStore) TouchSucceeded(context.Context, string, string, int64, time.Time) error {
+func (*preIDTaskStore) TouchSucceeded(context.Context, string, string, string, time.Time) error {
 	return nil
 }
 

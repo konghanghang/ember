@@ -12,6 +12,7 @@ var (
 	ErrLeaseIdentityInvalid       = errors.New("115 播放租约身份无效")
 	ErrLeaseStateInvalid          = errors.New("115 播放租约状态无效")
 	ErrAccountConcurrencyExceeded = errors.New("115 播放账号并发已满")
+	ErrUserConcurrencyExceeded    = errors.New("115 车队成员并发已满")
 )
 
 var (
@@ -19,14 +20,14 @@ var (
 	internalIDPattern   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 )
 
-// ReserveRequest identifies one 115 playback session and the selected
-// account-wide admission limit. User indexes are attribution-only.
+// ReserveRequest 在账号总量外仅对车队成员启用本人路数限制，零值不限制。
 type ReserveRequest struct {
 	PlaybackAccountKey   string
 	UserID               string
 	SessionFingerprint   string
 	DeviceFingerprint    string
 	MaxConcurrentStreams int
+	UserStreamLimit      int
 }
 
 // LeaseUsage separates short reservations from confirmed active/paused
@@ -212,13 +213,20 @@ func (s *MemoryLeaseStore) Reserve(ctx context.Context, request ReserveRequest, 
 	// 同设备带新 PlaySessionId 起播时，先回收该设备在同一账号上已确认发放的 reservation/paused 旧租约，不顶替 active 或在途请求。
 	s.reclaimStaleDeviceLeaseLocked(request, now)
 	accountUsage := s.accountUsageLocked(request.PlaybackAccountKey, now)
+	userUsage := s.userUsageLocked(request.UserID, now)
+	var limitErr error
 	if accountUsage.OccupiedStreams >= request.MaxConcurrentStreams {
+		limitErr = ErrAccountConcurrencyExceeded
+	} else if request.UserStreamLimit > 0 && userUsage.OccupiedStreams >= request.UserStreamLimit {
+		limitErr = ErrUserConcurrencyExceeded
+	}
+	if limitErr != nil {
 		return ReserveResult{
 			PlaybackAccountKey: request.PlaybackAccountKey,
 			UserID:             request.UserID,
 			Account:            accountUsage,
-			User:               s.userUsageLocked(request.UserID, now),
-		}, ErrAccountConcurrencyExceeded
+			User:               userUsage,
+		}, limitErr
 	}
 
 	expiresAt := now.Add(ReservationTTL)
@@ -346,7 +354,7 @@ func (s *MemoryLeaseStore) AccountUsage(ctx context.Context, accountKey string, 
 	return s.accountUsageLocked(accountKey, now), nil
 }
 
-// UserUsage returns attribution-only usage for one Ember user.
+// UserUsage 读取本人占用，车队新准入在 Reserve 中原子检查同一索引。
 func (s *MemoryLeaseStore) UserUsage(ctx context.Context, userID string, now time.Time) (LeaseUsage, error) {
 	if err := ctx.Err(); err != nil {
 		return LeaseUsage{}, err
@@ -364,7 +372,7 @@ func validateReserveRequest(request ReserveRequest) error {
 		!opaqueDigestPattern.MatchString(request.SessionFingerprint) ||
 		(request.DeviceFingerprint != "" && !opaqueDigestPattern.MatchString(request.DeviceFingerprint)) ||
 		!internalIDPattern.MatchString(request.UserID) ||
-		request.MaxConcurrentStreams < 1 {
+		request.MaxConcurrentStreams < 1 || request.UserStreamLimit < 0 {
 		return ErrLeaseIdentityInvalid
 	}
 	return nil

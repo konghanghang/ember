@@ -75,9 +75,9 @@ type MediaPathMapping struct {
 // RedirectCandidate is the internal handoff to the future playback gateway.
 // URL is deliberately excluded from JSON and persistent task state.
 type RedirectCandidate struct {
+	PlaybackAccountRef  string `json:"-"`
 	downloadCacheKey    string
-	resolvedSHA1        string
-	resolvedSize        int64
+	targetFileID        string
 	downloadCacheHit    bool
 	URL                 string                             `json:"-"`
 	ExpiresAt           time.Time                          `json:"expiresAt"`
@@ -101,6 +101,8 @@ type RoutingDiagnostics struct {
 	Routed                         bool
 	PlaybackMode                   models.P115PlaybackMode
 	PlaybackAccountOwner           string
+	SeatRole                       string
+	UserStreamLimit                int
 	AccountLimitsAvailable         bool
 	ConfiguredMaxConcurrentStreams int
 	EffectiveMaxConcurrentStreams  int
@@ -130,6 +132,7 @@ type accountRuntime interface {
 }
 
 type playbackAccountRouter interface {
+	RevalidatePlaybackRoute(context.Context, p115account.PlaybackRoute) error
 	ResolvePlaybackRoute(context.Context, string, time.Time) (p115account.PlaybackRoute, error)
 	AcquirePlaybackRoute(context.Context, p115account.PlaybackRoute) (p115account.ActiveAccountCredential, error)
 }
@@ -168,7 +171,7 @@ type taskStore interface {
 	IncrementAttempt(ctx context.Context, taskID string, at time.Time) error
 	MarkSucceeded(ctx context.Context, taskID string, target p115integration.File, at time.Time) error
 	MarkFailed(ctx context.Context, taskID, code, message string, at time.Time) error
-	TouchSucceeded(ctx context.Context, playbackAccountID, sha1 string, size int64, at time.Time) error
+	TouchSucceeded(ctx context.Context, playbackAccountID, parentID, fileID string, at time.Time) error
 }
 
 type taskLocker interface {
@@ -192,6 +195,7 @@ func taskLockWaited(lock taskLock) bool {
 }
 
 type transferQuotaContext struct {
+	route            *p115account.PlaybackRoute
 	UserID           string
 	HourlyLimit      int
 	DailyLimit       int
@@ -487,6 +491,9 @@ func (service *Service) resolveRoutedMediaPath(
 	finishRouting()
 	diagnostics := routingDiagnosticsFromRoute(route)
 	if err != nil {
+		if route.SeatRole != "" {
+			return RedirectCandidate{Routing: diagnostics}, mapSeatRouteError(ctx, err)
+		}
 		return RedirectCandidate{Routing: diagnostics}, mapPlaybackRouteError(err)
 	}
 	accountKey, err := service.keyDeriver.PlaybackAccountKey(route.ProviderUserID)
@@ -521,10 +528,11 @@ func (service *Service) resolveRoutedMediaPath(
 		admission, leaseErr := service.leases.Reserve(ctx, p115quota.ReserveRequest{
 			PlaybackAccountKey: accountKey, UserID: request.UserID, SessionFingerprint: fingerprint,
 			DeviceFingerprint: deviceFingerprint, MaxConcurrentStreams: route.EffectiveMaxConcurrentStreams,
+			UserStreamLimit: route.UserStreamLimit,
 		}, now)
 		finishAdmission()
 		if leaseErr != nil {
-			if errors.Is(leaseErr, p115quota.ErrAccountConcurrencyExceeded) {
+			if errors.Is(leaseErr, p115quota.ErrAccountConcurrencyExceeded) || errors.Is(leaseErr, p115quota.ErrUserConcurrencyExceeded) {
 				diagnostics.LeaseUsageAvailable = true
 				diagnostics.AccountUsage = admission.Account
 				diagnostics.UserUsage = admission.User
@@ -574,18 +582,22 @@ func (service *Service) resolveRoutedMediaPath(
 		}
 		defer releaseMedia()
 	}
+	// 排队期间车队关系与实际账号可能变化，在读取凭证与缓存前重新核对。
+	if err := service.revalidateRoute(ctx, &route); err != nil {
+		return RedirectCandidate{Routing: diagnostics}, err
+	}
 	finishAccounts := observeStep(ctx, "accounts")
 	source, playback, err := service.loadRoutedAccounts(ctx, route, location)
 	finishAccounts()
 	if err != nil {
 		return RedirectCandidate{Routing: diagnostics}, err
 	}
-	quotaContext := &transferQuotaContext{UserID: request.UserID, HourlyLimit: route.TransferHourlyLimit, DailyLimit: route.TransferDailyLimit}
+	quotaContext := &transferQuotaContext{route: &route, UserID: request.UserID, HourlyLimit: route.TransferHourlyLimit, DailyLimit: route.TransferDailyLimit}
 	mediaKey := mediaResolutionKey(requestKey, source, playback)
 	resolutionStarted := service.now()
 	candidate, mediaHit := service.cachedMediaCandidate(ctx, mediaKey, resolutionStarted, activeSession)
 	if mediaHit {
-		err = service.touchSucceeded(ctx, playback.Credential.AccountID, candidate.resolvedSHA1, candidate.resolvedSize)
+		err = service.touchSucceeded(ctx, playback, candidate.targetFileID)
 	} else {
 		candidate, err = service.resolveWithAccounts(
 			ctx, source, playback,
@@ -614,6 +626,11 @@ func (service *Service) resolveRoutedMediaPath(
 			return candidate, heartbeatErr
 		}
 	}
+	// Redis 只能确认账号和会话，直链发放前还需核对成员授权与换绑。
+	if err := service.revalidateRoute(ctx, &route); err != nil {
+		candidate.URL = ""
+		return candidate, err
+	}
 	finishConfirmation := observeStep(ctx, "leaseConfirm")
 	confirmation, err := service.leases.Confirm(ctx, confirmationRequest, service.now().UTC())
 	finishConfirmation()
@@ -625,6 +642,8 @@ func (service *Service) resolveRoutedMediaPath(
 		candidate.URL = ""
 		return candidate, ErrPlaybackLeaseLost
 	}
+	// 同设备换绑后 Redis 来源标记必须与实际播放账号、配置代次和成员关系一致。
+	candidate.PlaybackAccountRef = mediaDigest(route.AccountID, strconv.FormatInt(route.ConfigVersion, 10), "seat:"+route.SeatID)
 	candidate.Routing.AccountUsage, candidate.Routing.UserUsage = confirmation.Account, confirmation.User
 	if err := ctx.Err(); err != nil {
 		candidate.URL = ""
@@ -645,11 +664,16 @@ func routingDiagnosticsFromRoute(route p115account.PlaybackRoute) RoutingDiagnos
 		PlaybackMode: route.PlaybackMode, SimultaneousStreamLimit: route.SimultaneousStreamLimit,
 		TransferHourlyLimit: route.TransferHourlyLimit, TransferDailyLimit: route.TransferDailyLimit,
 	}
-	switch route.PlaybackMode {
-	case models.P115PlaybackModePersonal:
+	diagnostics.SeatRole = route.SeatRole
+	diagnostics.UserStreamLimit = route.UserStreamLimit
+	switch {
+	case route.SeatRole == "passenger":
+		diagnostics.Routed = true
+		diagnostics.PlaybackAccountOwner = "seat_host"
+	case route.SeatRole == "host" || route.PlaybackMode == models.P115PlaybackModePersonal:
 		diagnostics.Routed = true
 		diagnostics.PlaybackAccountOwner = "current_user"
-	case models.P115PlaybackModeSystem:
+	case route.PlaybackMode == models.P115PlaybackModeSystem:
 		diagnostics.Routed = true
 		diagnostics.PlaybackAccountOwner = "shared"
 	}
@@ -659,6 +683,29 @@ func routingDiagnosticsFromRoute(route p115account.PlaybackRoute) RoutingDiagnos
 		diagnostics.EffectiveMaxConcurrentStreams = route.EffectiveMaxConcurrentStreams
 	}
 	return diagnostics
+}
+
+// revalidateRoute 拒绝在旧账号、旧车队身份或旧容量快照上继续授权。
+func (service *Service) revalidateRoute(ctx context.Context, route *p115account.PlaybackRoute) error {
+	if route == nil {
+		return nil
+	}
+	if err := service.playbackRouter.RevalidatePlaybackRoute(ctx, *route); err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		cause := ErrStoreUnavailable
+		switch {
+		case errors.Is(err, p115account.ErrRuntimeStateChanged):
+			cause = ErrPlaybackRouteChanged
+		case errors.Is(err, context.Canceled):
+			cause = context.Canceled
+		case errors.Is(err, context.DeadlineExceeded):
+			cause = context.DeadlineExceeded
+		}
+		return withFailureContext(cause, FailureContext{probeInconclusive: true})
+	}
+	return nil
 }
 
 func (service *Service) loadRoutedAccounts(
@@ -703,6 +750,20 @@ func (service *Service) releaseNewReservation(ctx context.Context, fingerprint s
 	_, _ = service.leases.ReleaseReservation(releaseContext, fingerprint, service.now().UTC())
 }
 
+// 已识别车队身份后仍需查找实际账号，查询失败不能误报为车队暂停。
+func mapSeatRouteError(ctx context.Context, err error) error {
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
+	case errors.Is(err, p115account.ErrAccountUnavailable), errors.Is(err, p115account.ErrAccountCoolingDown), errors.Is(err, p115account.ErrAccountNotFound):
+		return ErrSeatUnavailable
+	default:
+		return ErrStoreUnavailable
+	}
+}
+
 func mapPlaybackRouteError(err error) error {
 	if errors.Is(err, p115account.ErrPersonalAccountMissing) {
 		return ErrPersonalAccountMissing
@@ -711,6 +772,9 @@ func mapPlaybackRouteError(err error) error {
 }
 
 func mapLeaseError(err error) error {
+	if errors.Is(err, p115quota.ErrUserConcurrencyExceeded) {
+		return ErrUserConcurrencyExceeded
+	}
 	if errors.Is(err, p115quota.ErrAccountConcurrencyExceeded) {
 		return ErrAccountConcurrencyExceeded
 	}
@@ -765,9 +829,6 @@ func (service *Service) resolveWithAccounts(
 		if !InspectFailure(resolveErr).sourceHealthFailed {
 			service.reportRuntimeHealth(ctx, source, p115account.RuntimeHealthSucceeded)
 		}
-		if resolveErr == nil {
-			candidate.resolvedSHA1, candidate.resolvedSize = sha1Value, sourceFile.Size
-		}
 	}()
 	query := p115integration.FileQuery{SHA1: sha1Value, Size: sourceFile.Size, ParentID: playback.TargetParentID}
 	targetGenKey := targetGenerationKey{
@@ -783,17 +844,7 @@ func (service *Service) resolveWithAccounts(
 		return RedirectCandidate{}, err
 	}
 	if found {
-		candidate, err := service.downloadCandidate(ctx, playback, *target, request.ClientUserAgent, "", true, request.downloadScope)
-		if err != nil {
-			return RedirectCandidate{}, err
-		}
-		if err := service.touchSucceeded(ctx, playback.Credential.AccountID, sha1Value, sourceFile.Size); err != nil {
-			return RedirectCandidate{}, err
-		}
-		finishHealth := observeStep(ctx, "healthUpdate")
-		service.reportPlaybackSuccess(ctx, playback, !candidate.downloadCacheHit)
-		finishHealth()
-		return candidate, nil
+		return service.issueTarget(ctx, playback, *target, request, quota, "", true)
 	}
 
 	finishLock := measureStage(ctx, "lockWait")
@@ -821,15 +872,27 @@ func (service *Service) resolveWithAccounts(
 		return RedirectCandidate{}, fmt.Errorf("%w: release", ErrLockUnavailable)
 	}
 	released = true
-	candidate, err = service.downloadCandidate(ctx, playback, lockedTarget, request.ClientUserAgent, taskID, preexisting, request.downloadScope)
-	if err != nil {
-		return RedirectCandidate{}, err
-	}
-	if preexisting {
-		if err := service.touchSucceeded(ctx, playback.Credential.AccountID, sha1Value, sourceFile.Size); err != nil {
+	return service.issueTarget(ctx, playback, lockedTarget, request, quota, taskID, preexisting)
+}
+
+// 车队播放与清理可能并行，复用文件须先登记保护，非车队仍只在成功取链后刷新访问。
+func (service *Service) issueTarget(ctx context.Context, playback p115account.ActiveAccountCredential, target p115integration.File, request ResolveRequest, quota *transferQuotaContext, taskID string, preexisting bool) (RedirectCandidate, error) {
+	shared := quota != nil && quota.route != nil && quota.route.SeatRole != ""
+	if preexisting && shared {
+		if err := service.touchSucceeded(ctx, playback, target.ID); err != nil {
 			return RedirectCandidate{}, err
 		}
 	}
+	candidate, err := service.downloadCandidate(ctx, playback, target, request.ClientUserAgent, taskID, preexisting, request.downloadScope)
+	if err != nil {
+		return RedirectCandidate{}, err
+	}
+	if preexisting && !shared {
+		if err := service.touchSucceeded(ctx, playback, target.ID); err != nil {
+			return RedirectCandidate{}, err
+		}
+	}
+	candidate.targetFileID = target.ID
 	finishHealth := observeStep(ctx, "healthUpdate")
 	service.reportPlaybackSuccess(ctx, playback, !candidate.downloadCacheHit)
 	finishHealth()
@@ -863,6 +926,26 @@ func (service *Service) loadAccounts(ctx context.Context) (p115account.ActiveAcc
 		)
 	}
 	return source, playback, nil
+}
+
+func (service *Service) checkUploadRoute(ctx context.Context, quota *transferQuotaContext) error {
+	if quota == nil {
+		return nil
+	}
+	return service.revalidateRoute(ctx, quota.route)
+}
+
+func (service *Service) failRouteCheck(ctx context.Context, taskID string, cause error) (p115integration.File, string, bool, error) {
+	code := "store_unavailable"
+	switch {
+	case errors.Is(cause, ErrPlaybackRouteChanged):
+		code = "playback_route_changed"
+	case errors.Is(cause, context.DeadlineExceeded):
+		code = "deadline_exceeded"
+	case errors.Is(cause, context.Canceled):
+		code = "canceled"
+	}
+	return service.failTask(ctx, taskID, code, "playback route check failed before upload", cause)
 }
 
 // resolveUnderLock repeats target lookup under the content lock when lock
@@ -910,6 +993,9 @@ func (service *Service) resolveUnderLock(
 		return p115integration.File{}, "", false, scopeErr
 	}
 	if quota != nil {
+		if err := service.checkUploadRoute(ctx, quota); err != nil {
+			return p115integration.File{}, "", false, err
+		}
 		quota.AdditionalScopes = scopes
 	}
 
@@ -984,6 +1070,10 @@ func (service *Service) resolveUnderLock(
 		FileName: sourceFile.Name, SHA1: query.SHA1, Size: query.Size,
 		TargetParentID: playback.TargetParentID, PreID: preID,
 	}
+	// preID 和挑战读取可能耗时，实际写入车主网盘前分别核对权限。
+	if err := service.checkUploadRoute(ctx, quota); err != nil {
+		return service.failRouteCheck(ctx, task.ID, err)
+	}
 	finishUpload := measureStage(ctx, "rapidUpload")
 	result, err := service.provider.InitRapidUpload(ctx, playback.Credential, uploadRequest)
 	finishUpload()
@@ -1017,6 +1107,9 @@ func (service *Service) resolveUnderLock(
 		}
 		if err := service.markStatus(ctx, task.ID, models.PlaybackTransferTaskStatusInitializing); err != nil {
 			return p115integration.File{}, "", false, err
+		}
+		if err := service.checkUploadRoute(ctx, quota); err != nil {
+			return service.failRouteCheck(ctx, task.ID, err)
 		}
 		finishUpload = measureStage(ctx, "rapidUpload")
 		result, err = service.provider.InitRapidUpload(ctx, playback.Credential, uploadRequest)
@@ -1311,11 +1404,13 @@ func (service *Service) markStatus(ctx context.Context, taskID string, status mo
 	return nil
 }
 
-// touchSucceeded records access only after a compatible download URL was issued.
-func (service *Service) touchSucceeded(ctx context.Context, playbackAccountID, sha1Value string, size int64) error {
+func (service *Service) touchSucceeded(ctx context.Context, playback p115account.ActiveAccountCredential, fileID string) error {
 	finish := observeStep(ctx, "accessTouch")
 	defer finish()
-	if err := service.store.TouchSucceeded(ctx, playbackAccountID, sha1Value, size, service.now().UTC()); err != nil {
+	if err := service.store.TouchSucceeded(ctx, playback.Credential.AccountID, playback.TargetParentID, fileID, service.now().UTC()); err != nil {
+		if errors.Is(err, ErrTargetUnavailable) {
+			return ErrTargetUnavailable
+		}
 		return fmt.Errorf("%w: touch", ErrStoreUnavailable)
 	}
 	return nil

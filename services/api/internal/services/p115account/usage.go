@@ -108,32 +108,37 @@ func (s *Service) personalUsage(ctx context.Context, ownerUserID string, policy 
 	return summary
 }
 
-// applyPersonalUsage reads account, user and transfer usage as one availability
-// unit. Missing Redis keys are real zeroes; any command failure keeps all counts null.
+// applyPersonalUsage 乘客只取本人用量，其他身份在账号与本人查询均成功时才展示计数。
 func (s *Service) applyPersonalUsage(ctx context.Context, summary *PersonalAccountSummary, account *models.P115Account, policy PersonalPlanPolicy) {
-	if summary == nil || account == nil || s.leases == nil || s.keyDeriver == nil ||
-		s.businessTimezone == nil || account.OwnerUserID == nil ||
-		account.ProviderUserID == nil || strings.TrimSpace(*account.ProviderUserID) == "" {
+	if summary == nil || account == nil || account.OwnerUserID == nil {
 		return
 	}
-	accountKey, err := s.keyDeriver.PlaybackAccountKey(*account.ProviderUserID)
-	if err != nil {
-		return
-	}
-	now := s.now().UTC()
-	accountUsage, err := s.leases.AccountUsage(ctx, accountKey, now)
-	if err != nil {
-		logging.InfoCtx(ctx, "[P115Quota] playback 用量读取失败 scope=personal accountId=%s errorType=%T", account.ID, err)
-		return
+	var usage *p115quota.LeaseUsage
+	if policy.seat.role() != "passenger" {
+		if s.leases == nil || s.keyDeriver == nil || s.businessTimezone == nil || account.ProviderUserID == nil || strings.TrimSpace(*account.ProviderUserID) == "" {
+			return
+		}
+		accountKey, err := s.keyDeriver.PlaybackAccountKey(*account.ProviderUserID)
+		if err != nil {
+			return
+		}
+		accountUsage, err := s.leases.AccountUsage(ctx, accountKey, s.now().UTC())
+		if err != nil {
+			logging.InfoCtx(ctx, "[P115Quota] playback 用量读取失败 scope=personal accountId=%s errorType=%T", account.ID, err)
+			return
+		}
+		usage = &accountUsage
 	}
 	personalUsage := s.personalUsage(ctx, *account.OwnerUserID, policy)
 	if !personalUsage.UsageAvailable {
 		return
 	}
+	if usage != nil {
+		summary.ReservedStreams = intPointer(usage.ReservedStreams)
+		summary.ActiveStreams = intPointer(usage.ActiveStreams)
+		summary.OccupiedStreams = intPointer(usage.OccupiedStreams)
+	}
 	summary.UsageAvailable = true
-	summary.ReservedStreams = intPointer(accountUsage.ReservedStreams)
-	summary.ActiveStreams = intPointer(accountUsage.ActiveStreams)
-	summary.OccupiedStreams = intPointer(accountUsage.OccupiedStreams)
 	summary.UserReservedStreams = personalUsage.UserReservedStreams
 	summary.UserActiveStreams = personalUsage.UserActiveStreams
 	summary.UserOccupiedStreams = personalUsage.UserOccupiedStreams

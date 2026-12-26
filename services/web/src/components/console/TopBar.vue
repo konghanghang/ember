@@ -46,6 +46,7 @@ const routeMeta: Record<string, { title: string }> = {
   'console-user-profile': { title: '用户画像' },
   'console-playback': { title: '播放中心' },
   'console-settings': { title: '系统设置' },
+  'console-p115-seats': { title: '115 车位' },
   'console-p115-accounts': { title: '115 账号' },
   'console-sessions': { title: '活跃会话' },
   'console-media-quality': { title: '媒体质量' },

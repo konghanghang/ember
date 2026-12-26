@@ -46,7 +46,7 @@ func (s *Service) SetCleanupCapacity(ctx context.Context, accountID string, capa
 	if account.Role != models.P115AccountRolePlayback {
 		return nil, ErrCleanupPlaybackOnly
 	}
-	updated, err := s.store.UpdateCleanupCapacity(ctx, account.ID, capacityGB)
+	updated, err := s.store.UpdateCleanupCapacity(ctx, account.ID, "", capacityGB)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (s *Service) SetPersonalCleanupCapacity(ctx context.Context, ownerUserID st
 	if err != nil {
 		return nil, err
 	}
-	updated, err := s.store.UpdateCleanupCapacity(ctx, account.ID, capacityGB)
+	updated, err := s.store.UpdateCleanupCapacity(ctx, account.ID, ownerUserID, capacityGB)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +103,19 @@ func (s *Service) PlaybackAccountBusy(ctx context.Context, account ActiveAccount
 	if err != nil {
 		return false, fmt.Errorf("%w: %T", ErrPlaybackUsageUnavailable, err)
 	}
-	return usage.OccupiedStreams > 0, nil
+	if usage.OccupiedStreams == 0 {
+		return false, nil
+	}
+	// 准备中的会话仍可能尚未写入目标访问记录，此时共享账号也禁止删除。
+	if usage.ReservedStreams > 0 || account.runtimeRef.ownerUserID == "" {
+		return true, nil
+	}
+	// 共享账号可能持续有播放，交由清理任务按单文件近期访问保护。
+	shared, err := s.store.SharingEnabled(ctx, account.runtimeRef.ownerUserID)
+	if err != nil {
+		return false, err
+	}
+	return !shared, nil
 }
 
 // readTransferUsage 读取转存占用；未注入读取器、非 playback、无目录或读取失败时返回 nil。

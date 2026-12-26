@@ -81,14 +81,22 @@
 | GET | `/api/v1/user/redemptions` | 我的兑换历史 |
 | GET | `/api/v1/user/p115-account` | 当前用户个人 115 playback 安全摘要；不返回 Cookie、内部目录 ID、Provider User-Agent 或 owner |
 | POST | `/api/v1/user/p115-account` | 仅提交 `{cookie}` 创建 `pending + disabled` 个人账号；客户端类型由后端派生 |
-| PUT | `/api/v1/user/p115-account/cookie` | 仅提交 `{cookie}` 替换凭证，清空旧 Provider/目录并回到 `pending + disabled` |
+| PUT | `/api/v1/user/p115-account/cookie` | 仅提交 `{cookie}` 替换凭证，清空旧 Provider/目录并回到 `pending + disabled`。开启共享时换到其他 UID 须重新设置并发 |
 | POST | `/api/v1/user/p115-account/validate` | 显式验证当前 Cookie；成功进入 `active + disabled` |
 | PUT | `/api/v1/user/p115-account/directory` | 提交已有目录路径，由后端解析并原子保存 path/内部 ID |
-| PUT | `/api/v1/user/p115-account/concurrency` | 保存 `1..100` 且不超过当前正数套餐 `SimultaneousStreamLimit` 的配置值 |
+| PUT | `/api/v1/user/p115-account/concurrency` | 设置账号总容量 `1..100`。调低时至少为在车人数加一，套餐上限只限制本人使用 |
 | PUT | `/api/v1/user/p115-account/cleanup-capacity` | 设置当前用户个人 playback 账号容量上限，请求与校验同管理端 `cleanup-capacity`；个人账号概要另含 `cleanupCapacityGb`、`transferUsageBytes`、`lastCleanupAt`、`lastCleanupDeletedCount` |
-| PUT | `/api/v1/user/p115-account/enabled` | 启停个人账号；启用时原子复验完整状态和当前套餐 |
+| PUT | `/api/v1/user/p115-account/enabled` | 启停个人账号；启用时验证账号配置和当前套餐，不按套餐截断总容量 |
 | DELETE | `/api/v1/user/p115-account` | 幂等解绑并写入无凭证 `revoked` tombstone；保留 transfer provenance |
 | GET | `/api/v1/user/p115-usage` | 本人播放归因、pending 与小时/自然日转存用量；Redis 故障时计数为 `null` |
+| GET | `/api/v1/user/p115-seats/host` | 本人车队、开启版本 `sharingVersion`、容量、乘客、有效邀请摘要及操作状态 |
+| PUT | `/api/v1/user/p115-seats/host` | `sharingEnabled` 必填，开启须 `riskAcknowledged=true`。关闭须提交当前 `sharingVersion`，解散全队并撤销未用邀请 |
+| POST | `/api/v1/user/p115-seats/host/invites` | 返回 `id`、`inviteCode`、`expiresAt`，仅此次可见明文，24 小时有效，不预扣名额。每车主滚动一小时最多 100 张，超出返回 429 |
+| DELETE | `/api/v1/user/p115-seats/host/invites/:inviteId` | 撤销本队未用邀请码 |
+| DELETE | `/api/v1/user/p115-seats/host/passengers/:seatId` | 车主移除本队乘客 |
+| GET | `/api/v1/user/p115-seat` | 本人乘客身份、完整 `seatId`、`seatNumber` 尾号、车队摘要、可用性和原因 |
+| POST | `/api/v1/user/p115-seat/join` | `inviteCode`，成功上车后核销。无效码 400、身份或容量冲突 409、尝试过多 429 |
+| DELETE | `/api/v1/user/p115-seat` | 本人退出车队，必填查询参数 `seatId`，使用完整车位 ID |
 | GET | `/api/v1/user/emby/config` | Emby 服务器地址 |
 | GET | `/api/v1/user/media/stats` | 媒体库统计 |
 | GET | `/api/v1/user/subscriptions` | 我的订阅 |
@@ -99,6 +107,8 @@
 ## 4. 管理路由与运营授权
 
 管理端按[路由注册](../../services/api/internal/app/routes.go)鉴权。默认 `AdminOnly` 接受超级管理员 JWT 或全局 Admin API Key。运营管理员保留 `role=user`，仅可凭本人 JWT 访问挂载 `RequirePermission` 且命中[动作白名单](../../services/api/internal/services/permission/policy.go)的接口。撤权后旧会话下一次管理请求即受限，功能失权返回 `403 permission_denied`。
+
+`sharingVersion` 是车队本次开启的版本标识，读取后原样提交。退车或关闭缺少目标标识返回 400，旧车位或旧版本返回 409，需刷新并重新确认。车队、乘客及新建邀请响应携带 `businessTimezone`，对应 `CRON_TIMEZONE`。车队后台三个入口均排除 Admin API Key。运营的车位查询和单人处置不授予 115 账号配置、转存任务或整队关闭权限。管理写入与越权拒绝进入操作审计。
 
 全局 Admin API Key 没有个人身份，不能访问统一认证路由、用户路由或 Internal API。运营任免、审计查询、`external-api-key`、`p115-accounts` 及 `p115/transfer-tasks` 只允许超级管理员 JWT，使用 API Key 返回 `403`。
 
@@ -144,6 +154,9 @@
 | POST | `/api/v1/admin/external-api-key` | 生成或轮换全局 Admin API Key；响应只在本次返回 `apiKey` 明文 |
 | DELETE | `/api/v1/admin/external-api-key` | 禁用全局 Admin API Key，清空 `external_api_key_hash` |
 | GET | `/api/v1/admin/redemptions` | 全部兑换历史（支持 `username` / `userId` / `code` 过滤） |
+| GET | `/api/v1/admin/p115-seats` | 本人 JWT，允许 `p115Seat.read`。`keyword` 搜索车主或乘客，返回 `data/total/page/pageSize`，含空车队和暂停中的车队 |
+| POST | `/api/v1/admin/p115-seats/:id/end` | 按车位 ID 强制下车，允许 `p115Seat.end`。运营必填 `reason`，禁止自涉及受保护目标 |
+| POST | `/api/v1/admin/p115-seats/hosts/:id/close` | 仅超级管理员本人 JWT，按车主用户 ID 解散车队，请求体必须携带列表返回的 `sharingVersion` |
 | GET | `/api/v1/admin/p115-accounts` | 管理员全局 115 账号概要列表（返回 `data`，排除个人/revoked；管理员 playback 同时返回 Redis 用量可用性与计数，以及绑定它的套餐分组 `boundPlanGroups: [{key,name}]`，未被绑定时为空数组） |
 | POST | `/api/v1/admin/p115-accounts` | 创建 `pending + disabled` 管理员账号，Cookie 只写；source 提交 `embyPathPrefix/sourceRootId`，playback 可在验证后通过路径配置（仅管理员 JWT） |
 | GET | `/api/v1/admin/p115-accounts/:id` | 查询单个 115 账号概要，不返回 Cookie（仅管理员 JWT） |

@@ -414,6 +414,54 @@ class P115AccountAlertEndpointTestCase(unittest.IsolatedAsyncioTestCase):
         notify.assert_awaited_once_with(server.tg_app.bot, payload)
 
 
+class P115SeatEndpointTestCase(unittest.IsolatedAsyncioTestCase):
+    def _request(self, **fields):
+        data = {"recipient": "passenger", "event": "joined", "telegramId": 123}
+        return P115AccountAlertEndpointTestCase._request({**data, **fields})
+
+    async def test_auth_and_payload_rejected_before_send(self):
+        request = P115AccountAlertEndpointTestCase._request({}, secret="wrong-secret")
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot:
+            self.assertEqual((await server.notify_p115_seat(request)).status_code, 401)
+            request.json.assert_not_awaited()
+            malformed = self._request()
+            malformed.json.side_effect = ValueError("invalid json")
+            self.assertEqual((await server.notify_p115_seat(malformed)).status_code, 400)
+            for fields in [
+                {"event": []}, {"recipient": "admin"}, {"telegramId": -100},
+                {"telegramId": True}, {"telegramId": "123"}, {"event": "approve"},
+            ]:
+                with self.subTest(fields=fields):
+                    response = await server.notify_p115_seat(self._request(**fields))
+                    self.assertEqual(response.status_code, 400)
+            bot.send_message.assert_not_awaited()
+
+    async def test_private_notification_only_uses_fixed_template(self):
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot:
+            for event in ("joined", "left", "removed", "closed", "paused", "resumed"):
+                messages = []
+                for recipient in ("host", "passenger"):
+                    response = await server.notify_p115_seat(
+                        self._request(event=event, recipient=recipient, reason="UNTRUSTED")
+                    )
+                    self.assertEqual(response, {"ok": True, "sent": True})
+                    kwargs = bot.send_message.await_args.kwargs
+                    self.assertEqual(kwargs["chat_id"], 123)
+                    self.assertNotIn("UNTRUSTED", kwargs["text"])
+                    self.assertNotIn("reply_markup", kwargs)
+                    messages.append(kwargs["text"])
+                self.assertNotEqual(*messages)
+
+    async def test_send_failure_is_sanitized(self):
+        with patch.object(server.tg_app, "bot", new=AsyncMock()) as bot:
+            bot.send_message.side_effect = RuntimeError("UNTRUSTED")
+            with self.assertLogs(level="ERROR") as logs:
+                response = await server.notify_p115_seat(self._request())
+            self.assertFalse(response["sent"])
+            self.assertNotIn("UNTRUSTED", str(logs.output))
+            bot.send_message.assert_awaited_once()
+
+
 class PollingLockRenewTestCase(unittest.IsolatedAsyncioTestCase):
     """polling 锁续租：瞬时失败在租约内重试，只有真丢锁才停止并请求进程退出。"""
 

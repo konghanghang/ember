@@ -50,24 +50,21 @@ func DetectCookieAppType(cookieHeader string) (string, bool) {
 	return appType, ok
 }
 
-// DetectPersonalCookieAppType validates the single Cookie UID locally and
-// returns a stable diagnostic client type without calling 115.
-func DetectPersonalCookieAppType(cookieHeader string) (string, error) {
-	if _, err := parseCookieProviderUserID(cookieHeader); err != nil {
-		return "", err
+// ParsePersonalCookie 从唯一合法 UID 提取规范化账号与客户端类型，不代表凭证已验证。
+func ParsePersonalCookie(cookieHeader string) (providerUserID, appType string, err error) {
+	id, err := parseCookieProviderUserID(cookieHeader)
+	if err != nil {
+		return "", "", err
 	}
-	uid, ok := singleCookieUID(cookieHeader)
-	if !ok {
-		return "", ErrCredentialRejected
-	}
+	uid, _ := singleCookieUID(cookieHeader)
 	parts := strings.Split(uid, "_")
 	if len(parts) < 2 || strings.TrimSpace(parts[1]) == "" {
-		return "", fmt.Errorf("%w: cookie UID ssoent is missing", ErrCredentialRejected)
+		return "", "", fmt.Errorf("%w: cookie UID ssoent is missing", ErrCredentialRejected)
 	}
 	if appType, ok := cookieAppTypeBySSOEnt[strings.ToUpper(strings.TrimSpace(parts[1]))]; ok {
-		return appType, nil
+		return id, appType, nil
 	}
-	return "unknown", nil
+	return id, "unknown", nil
 }
 
 func singleCookieUID(cookieHeader string) (string, bool) {

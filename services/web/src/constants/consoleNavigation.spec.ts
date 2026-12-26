@@ -45,6 +45,14 @@ describe('consoleNavigation', () => {
     expect(visibleShortcuts(viewer).filter(item => item.section === 'admin').map(item => item.title)).toEqual(['付费方案', '支付记录'])
   })
 
+  it('车队权限只开放车位管理，不能查看系统 115 账号', () => {
+    const viewer = { role: 'user', isAdmin: false, can: (p: string) => p === 'p115Seat.read' }
+    const items = paths(visibleNavSections(viewer))
+    expect(items).toContain('/console/p115-seats')
+    expect(items).not.toContain('/console/p115-accounts')
+    expect(paths(visibleNavSections({ ...viewer, can: () => false }))).not.toContain('/console/p115-seats')
+  })
+
   it('过滤后不留下空分组', () => {
     const sections = visibleNavSections({ isAdmin: true, role: 'admin' })
     for (const section of sections) {

@@ -69,9 +69,14 @@ if KEYS[6] and KEYS[6] ~= '' then
 end
 
 local accountReserved, accountActive, accountOccupied = counts(KEYS[1], KEYS[3])
+-- 同一会话和设备回收先于限额判断，避免旧播放因乘客上车被中断。
+local userReserved, userActive, userOccupied = counts(KEYS[2], KEYS[4])
+local userLimit = tonumber(ARGV[10])
 if accountOccupied >= tonumber(ARGV[5]) then
-  local userReserved, userActive, userOccupied = counts(KEYS[2], KEYS[4])
   return {-1, '', accountReserved, accountActive, accountOccupied, userReserved, userActive, userOccupied}
+end
+if userLimit > 0 and userOccupied >= userLimit then
+  return {-2, '', accountReserved, accountActive, accountOccupied, userReserved, userActive, userOccupied}
 end
 
 redis.call('ZADD', KEYS[1], tonumber(ARGV[6]), ARGV[3])
@@ -82,7 +87,7 @@ end
 redis.call('SET', KEYS[5], ARGV[9], 'PX', tonumber(ARGV[7]))
 
 accountReserved, accountActive, accountOccupied = counts(KEYS[1], KEYS[3])
-local userReserved, userActive, userOccupied = counts(KEYS[2], KEYS[4])
+userReserved, userActive, userOccupied = counts(KEYS[2], KEYS[4])
 return {1, 'reservation', accountReserved, accountActive, accountOccupied, userReserved, userActive, userOccupied}
 `)
 
@@ -192,7 +197,7 @@ func (s *RedisLeaseStore) Reserve(ctx context.Context, request ReserveRequest, n
 	}
 	values, err := reserveLeaseScript.Run(ctx, s.client, keys,
 		request.PlaybackAccountKey, request.UserID, request.SessionFingerprint, now.UnixMilli(), request.MaxConcurrentStreams,
-		expiresAt.UnixMilli(), ReservationTTL.Milliseconds(), LeaseIndexTTL.Milliseconds(), raw).Slice()
+		expiresAt.UnixMilli(), ReservationTTL.Milliseconds(), LeaseIndexTTL.Milliseconds(), raw, request.UserStreamLimit).Slice()
 	if err != nil {
 		return ReserveResult{}, mapRedisLeaseError(ctx, err)
 	}
@@ -200,7 +205,11 @@ func (s *RedisLeaseStore) Reserve(ctx context.Context, request ReserveRequest, n
 	if err != nil {
 		return ReserveResult{}, err
 	}
-	if code == -1 {
+	if code == -1 || code == -2 {
+		limitErr := ErrAccountConcurrencyExceeded
+		if code == -2 {
+			limitErr = ErrUserConcurrencyExceeded
+		}
 		accountUsage, userUsage, usageErr := redisLeaseUsages(values, 2)
 		if usageErr != nil {
 			return ReserveResult{}, usageErr
@@ -210,7 +219,7 @@ func (s *RedisLeaseStore) Reserve(ctx context.Context, request ReserveRequest, n
 			UserID:             request.UserID,
 			Account:            accountUsage,
 			User:               userUsage,
-		}, ErrAccountConcurrencyExceeded
+		}, limitErr
 	}
 	if code == 2 {
 		accountKey, valueErr := redisString(values, 1)
@@ -359,7 +368,7 @@ func (s *RedisLeaseStore) AccountUsage(ctx context.Context, accountKey string, n
 	return s.usage(ctx, accountLeasesKey(accountKey), accountActiveKey(accountKey), now)
 }
 
-// UserUsage cleans and counts one attribution-only user index pair.
+// UserUsage 清理过期成员并读取车队准入与用量展示共用的用户索引。
 func (s *RedisLeaseStore) UserUsage(ctx context.Context, userID string, now time.Time) (LeaseUsage, error) {
 	if !internalIDPattern.MatchString(userID) {
 		return LeaseUsage{}, ErrLeaseIdentityInvalid

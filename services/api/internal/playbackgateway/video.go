@@ -278,6 +278,7 @@ func (gateway *Gateway) serveVideo(
 	gateway.recordPlaybackSource(request.Context(), principal, proof.ItemID, playbacksource.Record{
 		Source:       sourceType,
 		AccountOwner: candidate.Routing.PlaybackAccountOwner,
+		AccountRef:   candidate.PlaybackAccountRef,
 		CacheHit:     candidate.DownloadCacheHit(),
 	})
 	writer.Header().Set("Location", candidate.URL)
@@ -538,6 +539,10 @@ func directPlayReasonCode(err error) string {
 		return "account_unavailable"
 	case errors.Is(err, directplay.ErrPersonalAccountMissing):
 		return "personal_account_missing"
+	case errors.Is(err, directplay.ErrSeatUnavailable):
+		return "seat_unavailable"
+	case errors.Is(err, directplay.ErrUserConcurrencyExceeded):
+		return "user_concurrency_exceeded"
 	case errors.Is(err, directplay.ErrAccountConcurrencyExceeded):
 		return "account_concurrency_exceeded"
 	case errors.Is(err, directplay.ErrRedisUnavailable):
@@ -774,7 +779,7 @@ func appendRoutingDecisionContext(fields []string, routing directplay.RoutingDia
 	if playbackMode == "personal" || playbackMode == "system" {
 		fields = append(fields, "playbackMode="+playbackMode)
 	}
-	if routing.PlaybackAccountOwner == "shared" || routing.PlaybackAccountOwner == "current_user" {
+	if routing.PlaybackAccountOwner == "shared" || routing.PlaybackAccountOwner == "current_user" || routing.PlaybackAccountOwner == "seat_host" {
 		fields = append(fields, "playbackAccountOwner="+routing.PlaybackAccountOwner)
 	}
 	if routing.AccountLimitsAvailable {
@@ -783,7 +788,14 @@ func appendRoutingDecisionContext(fields []string, routing directplay.RoutingDia
 			"accountEffectiveStreamLimit="+strconv.Itoa(routing.EffectiveMaxConcurrentStreams),
 		)
 	}
-	if playbackMode == "personal" {
+	inTeam := routing.SeatRole == "host" || routing.SeatRole == "passenger"
+	if inTeam {
+		fields = append(fields, "seatRole="+routing.SeatRole)
+		if routing.UserStreamLimit > 0 {
+			fields = append(fields, "userStreamLimit="+strconv.Itoa(routing.UserStreamLimit))
+		}
+	}
+	if playbackMode == "personal" || inTeam {
 		fields = append(fields, "simultaneousStreamLimit="+strconv.Itoa(routing.SimultaneousStreamLimit))
 	}
 	if routing.LeaseUsageAvailable {

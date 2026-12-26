@@ -505,6 +505,17 @@ func (n *BotNotifier) NotifyDeviceRisk(ctx context.Context, data DeviceRiskNotif
 	n.post(ctx, "/notify/device-risk", data)
 }
 
+// P115SeatNotification 只传收件人与模板标识，避免透传车队成员资料和管理原因。
+type P115SeatNotification struct {
+	TelegramID int64  `json:"telegramId"`
+	Event      string `json:"event"`
+	Recipient  string `json:"recipient"`
+}
+
+func (n *BotNotifier) NotifyP115Seat(ctx context.Context, data P115SeatNotification) {
+	n.post(ctx, "/notify/p115-seat", data)
+}
+
 // P115AccountAlertNotification 是 115 账号状态告警载荷；recipient=owner 时只私聊 OwnerTelegramID。
 type P115AccountAlertNotification struct {
 	Event           string `json:"event"`

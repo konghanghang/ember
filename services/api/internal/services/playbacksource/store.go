@@ -56,10 +56,17 @@ func (k Key) redisKey() string {
 
 // Record 保存网关在视频决策时写入的播放来源摘要，供管理后台「正在播放」展示。
 type Record struct {
+	AccountRef    string `json:"-"`
 	Source        string `json:"source"`
 	AccountOwner  string `json:"accountOwner,omitempty"`
 	CacheHit      bool   `json:"cacheHit,omitempty"`
 	UpdatedAtUnix int64  `json:"updatedAtUnix,omitempty"`
+}
+
+// redisRecord 仅在网关侧比较账号及凭证版本摘要，API 批量读取不携带该字段。
+type redisRecord struct {
+	Record
+	AccountRef string `json:"accountRef,omitempty"`
 }
 
 // Store 抽象播放来源的短生命周期读写接口，Gateway 负责写入/续期/清理，API 负责批量读取。
@@ -136,19 +143,18 @@ func (s *RedisStore) Record(ctx context.Context, key Key, record Record) error {
 	if record.Source == SourceP115Reuse {
 		raw, err := s.client.Get(ctx, redisKey).Bytes()
 		if err == nil {
-			var existing Record
-			if json.Unmarshal(raw, &existing) == nil && existing.Source == SourceP115Transfer {
+			var existing redisRecord
+			// 上下车或换绑后，即使同设备继续播放同一条目，也不能继承旧来源的转存标记。
+			if json.Unmarshal(raw, &existing) == nil && existing.Source == SourceP115Transfer &&
+				record.AccountRef != "" && existing.AccountRef == record.AccountRef && record.AccountOwner == existing.AccountOwner {
 				record.Source = SourceP115Transfer
-				if record.AccountOwner == "" {
-					record.AccountOwner = existing.AccountOwner
-				}
 			}
 		} else if !errors.Is(err, redis.Nil) {
 			return err
 		}
 	}
 
-	payload, err := json.Marshal(record)
+	payload, err := json.Marshal(redisRecord{Record: record, AccountRef: record.AccountRef})
 	if err != nil {
 		return err
 	}

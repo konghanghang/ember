@@ -66,7 +66,7 @@ func TestGatewayDiagnosticContractTimingProducer(t *testing.T) {
 			for entry := index * 2; entry < index*2+2; entry++ {
 				key := "contract-media-" + strconv.Itoa(entry)
 				media.put(key, RedirectCandidate{downloadCacheKey: "contract-download",
-					resolvedSHA1: directPlaySourceSHA1, resolvedSize: 1}, cacheTime, cacheTime, cacheTime.Add(time.Hour), "contract-session")
+					targetFileID: "fixture-target"}, cacheTime, cacheTime, cacheTime.Add(time.Hour), "contract-session")
 			}
 			start, end := index*2+1, index*2+3
 			if index == 0 {

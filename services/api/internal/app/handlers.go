@@ -13,6 +13,7 @@ import (
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
 	"github.com/konghang/ember/backend/internal/services/p115ops"
 	"github.com/konghang/ember/backend/internal/services/p115quota"
+	"github.com/konghang/ember/backend/internal/services/p115seat"
 	"github.com/konghang/ember/backend/internal/services/playbacksource"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 )
@@ -60,6 +61,7 @@ type appHandlers struct {
 	p115Account         *handlers.P115AccountHandler
 	p115TransferTask    *handlers.P115TransferTaskHandler
 	p115UserAccount     *handlers.P115UserAccountHandler
+	p115Seat            *handlers.P115SeatHandler
 	mediaLibraryOrder   *handlers.MediaLibraryOrderHandler
 }
 
@@ -122,6 +124,7 @@ func newAppHandlersWithP115Validator(validator p115integration.CredentialValidat
 		p115Account:         handlers.NewP115AccountHandler(p115AccountService),
 		p115TransferTask:    handlers.NewP115TransferTaskHandler(p115ops.NewTransferTaskService()),
 		p115UserAccount:     handlers.NewP115UserAccountHandler(p115AccountService),
+		p115Seat:            handlers.NewP115SeatHandler(p115seat.NewService(timezoneName).WithUsage(leaseStore, os.Getenv("CONFIG_ENCRYPTION_KEY"))),
 		mediaLibraryOrder:   handlers.NewMediaLibraryOrderHandler(policypkg.GetSharedDefaultViewOrderService()),
 	}, nil
 }

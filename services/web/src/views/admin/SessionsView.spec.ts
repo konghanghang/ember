@@ -68,7 +68,7 @@ describe('SessionsView', () => {
     vi.useRealTimers()
   })
 
-  it('嵌入态将 hideTitle 透传给页头卡，并展示活跃会话详情', async () => {
+  it.each([['personal', '个人 115'], ['current_user', '个人 115'], ['shared', '共享 115'], ['seat_host', '车主 115']])('嵌入态展示 %s 来源及会话详情', async (accountOwner, label) => {
     vi.mocked(getActiveSessions).mockResolvedValue({
       data: [
         {
@@ -97,7 +97,7 @@ describe('SessionsView', () => {
           },
           playbackSource: {
             type: 'p115_transfer',
-            accountOwner: 'personal',
+            accountOwner,
             cacheHit: true,
           },
         },
@@ -142,7 +142,7 @@ describe('SessionsView', () => {
     const sourceBadges = wrapper.findAll('[data-test="playback-source-badge"]')
     expect(sourceBadges).toHaveLength(2)
     expect(sourceBadges[0].text()).toBe('115 首次转存')
-    expect(sourceBadges[0].attributes('title')).toContain('个人 115')
+    expect(sourceBadges[0].attributes('title')).toContain(label)
     expect(sourceBadges[0].attributes('title')).toContain('命中直链缓存')
     expect(sourceBadges[1].text()).toBe('本地硬盘')
     wrapper.unmount()

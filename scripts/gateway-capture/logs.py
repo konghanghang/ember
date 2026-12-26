@@ -71,7 +71,8 @@ VIDEO_REASONS = {
     "media_not_direct_play", "invalid_request", "path_not_mapped", "account_unavailable", "accounts_same",
     "provider_unavailable", "provider_protocol", "file_unavailable", "rapid_upload_unavailable",
     "target_unavailable", "download_incompatible", "store_unavailable", "lock_unavailable", "direct_play_ready",
-    "personal_account_missing", "account_concurrency_exceeded", "redis_unavailable", "head_lease_missing",
+    "personal_account_missing", "account_concurrency_exceeded", "user_concurrency_exceeded", "seat_unavailable",
+    "redis_unavailable", "head_lease_missing",
     "playback_route_changed", "playback_lease_lost", "playback_resolve_timeout", "source_read_timeout",
     "transfer_quota_exceeded", "compatibility_quota_exceeded", "playback_intent_required", "transfer_quota_commit_failed",
 }
@@ -114,6 +115,8 @@ _ENUMS = {
     "characterClass": {"unavailable", "end", "double_quote", "single_quote", "backslash", "comma", "semicolon",
                        "equals", "percent", "space", "tab", "control", "other"},
     "decision": {"redirect", "fallback", "reject"},
+    "seatRole": {"host", "passenger"},
+    "playbackAccountOwner": {"current_user", "seat_host", "shared"},
     "stage": VIDEO_STAGES | {"source_parent", "source_list", "cookie_get", "download_url", "source_range",
                             "rapid_upload"},
     "reasonCode": VIDEO_REASONS | {"config_unavailable", "verified_live_session", "playback_info_superseded",
@@ -257,6 +260,8 @@ def filter_record(values):
         elif key in {"statusCode", "upstreamStatus", "providerHTTPStatus"}:
             if value == "0" or bounded_decimal(value, 599, minimum=100):
                 row[key] = value
+        elif key == "userStreamLimit" and bounded_decimal(value, 100, minimum=1):
+            row[key] = value
         elif key in _NUMERIC and bounded_decimal(value, 2**63 - 1):
             row[key] = value
         elif key in _BOOL and value in {"true", "false"}:

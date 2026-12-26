@@ -31,7 +31,7 @@ func TestUpdateCleanupCapacityOnlyWritesCapacityColumn(t *testing.T) {
 	mock.ExpectQuery(`SELECT \* FROM "p115_accounts"`).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "cleanup_capacity_gb"}).AddRow("pb", capacity))
 
-	account, err := (&gormAccountStore{db: database}).UpdateCleanupCapacity(context.Background(), "pb", &capacity)
+	account, err := (&gormAccountStore{db: database}).UpdateCleanupCapacity(context.Background(), "pb", "", &capacity)
 	if err != nil {
 		t.Fatalf("UpdateCleanupCapacity error: %v", err)
 	}

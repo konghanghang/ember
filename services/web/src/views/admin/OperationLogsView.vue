@@ -22,6 +22,7 @@ const results = {
 } as const
 const roles: Record<string, string> = { admin: '超级管理员', operator: '运营管理员', api_key: 'API Key', user: '普通用户', telegram: 'Telegram 审批或群管人员' }
 const actions: Record<string, string> = {
+  EndP115Seat: '强制乘客下车', CloseP115SeatHost: '强制关闭车队',
   SetOperator: '运营任免', ToggleUserStatus: '账号启停', UpdateAdminUserEmbyAccess: 'Emby 访问控制',
   RetryAdminUserPolicySync: '重试 Emby 同步', UpdateUserByAdmin: '编辑用户', CreateUserByAdmin: '创建用户',
   ResetPassword: '重置密码', DeleteUser: '删除用户', AdjustUserEntitlement: '调整权益', ExtendExpiry: '延长有效期',

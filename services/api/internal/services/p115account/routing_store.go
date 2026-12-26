@@ -12,13 +12,10 @@ import (
 
 var playbackRouteMetadataColumns = []string{
 	"id", "role", "owner_user_id", "provider_user_id", "target_parent_id", "target_parent_path",
-	"max_concurrent_streams", "status", "enabled", "cooldown_until", "config_version",
+	"max_concurrent_streams", "status", "enabled", "cooldown_until", "config_version", "cleanup_capacity_gb",
 }
 
-// ResolvePlaybackRouteMetadata locks the administrator or user's effective plan
-// references and reads the matching personal account or the plan group's bound
-// administrator account in one transaction snapshot. The plan, not the role,
-// determines the playback account source; an unbound system group has no account.
+// ResolvePlaybackRouteMetadata 车队关系优先于套餐来源，车主缺少账号时禁止借用其他来源。
 func (s *gormAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, ownerUserID string) (*models.P115Account, PersonalPlanPolicy, error) {
 	var account *models.P115Account
 	var policy PersonalPlanPolicy
@@ -30,9 +27,13 @@ func (s *gormAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, own
 		}
 		var selected models.P115Account
 		query := tx.Select(playbackRouteMetadataColumns)
-		if policy.PlaybackMode == models.P115PlaybackModePersonal {
+		if policy.seat.role() != "" || policy.PlaybackMode == models.P115PlaybackModePersonal {
+			selectedOwner := ownerUserID
+			if policy.seat.role() != "" {
+				selectedOwner = policy.seat.HostUserID
+			}
 			query = query.Where("owner_user_id = ? AND role = ? AND status <> ? AND enabled = ?",
-				ownerUserID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked, true)
+				selectedOwner, models.P115AccountRolePlayback, models.P115AccountStatusRevoked, true)
 		} else {
 			if policy.PlaybackAccountID == "" {
 				return gorm.ErrRecordNotFound

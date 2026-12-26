@@ -9,6 +9,7 @@ var operatorActions = []string{
 	"billing.plan.read", "billing.payment.lookup", "billing.redemption.lookup", "billing.group.read",
 	"playback.sessions.read", "playback.history.lookup", "mediaQuality.read",
 	"mediaGap.read", "mediaGap.dispatch", "mediaGap.review", "device.read", "device.logout",
+	"p115Seat.read", "p115Seat.end",
 	"telegram.keyword.manage", "telegram.verification.read", "telegram.ban.manage",
 }
 

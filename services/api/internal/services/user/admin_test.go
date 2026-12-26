@@ -144,7 +144,7 @@ func TestDeleteUserDeletesEmbyBeforeLocalRecord(t *testing.T) {
 			return &models.User{ID: userID, EmbyID: "emby_1"}, nil
 		},
 		newEmbyClient: func() embyClient { return client },
-		deleteUserRecord: func(user *models.User) error {
+		deleteUserRecord: func(_ context.Context, user *models.User) error {
 			deletedUserID = user.ID
 			return nil
 		},
@@ -253,7 +253,7 @@ func TestDeleteUserSkipsLocalDeleteWhenEmbyDeleteFails(t *testing.T) {
 			return &models.User{ID: userID, EmbyID: "emby_1"}, nil
 		},
 		newEmbyClient: func() embyClient { return client },
-		deleteUserRecord: func(user *models.User) error {
+		deleteUserRecord: func(_ context.Context, user *models.User) error {
 			t.Fatalf("local delete must not run when emby delete fails")
 			return nil
 		},
@@ -282,7 +282,7 @@ func TestDeleteUserWithoutEmbyIDDeletesLocalOnly(t *testing.T) {
 			t.Fatalf("emby client must not be created for users without emby id")
 			return nil
 		},
-		deleteUserRecord: func(user *models.User) error {
+		deleteUserRecord: func(_ context.Context, user *models.User) error {
 			deletedUserID = user.ID
 			return nil
 		},
@@ -491,7 +491,7 @@ func TestDeleteUserRevokesBeforeRemoteAndLocalDeletion(t *testing.T) {
 		newEmbyClient: func() embyClient {
 			return &orderedDeleteUserClient{stubUserEmbyClient: client, order: &order}
 		},
-		deleteUserRecord: func(*models.User) error {
+		deleteUserRecord: func(context.Context, *models.User) error {
 			order = append(order, "local_delete")
 			return nil
 		},
@@ -519,7 +519,7 @@ func TestDeleteUserStopsWhenPersonalP115TombstoneFails(t *testing.T) {
 			t.Fatal("Emby delete must not run after P115 tombstone failure")
 			return nil
 		},
-		deleteUserRecord: func(*models.User) error {
+		deleteUserRecord: func(context.Context, *models.User) error {
 			t.Fatal("local delete must not run after P115 tombstone failure")
 			return nil
 		},
@@ -546,7 +546,7 @@ func TestDeleteUserStopsWhenPendingPaymentsCannotBeClosed(t *testing.T) {
 			t.Fatal("Emby delete must not run after pending payment close failure")
 			return nil
 		},
-		deleteUserRecord: func(*models.User) error {
+		deleteUserRecord: func(context.Context, *models.User) error {
 			t.Fatal("local delete must not run after pending payment close failure")
 			return nil
 		},

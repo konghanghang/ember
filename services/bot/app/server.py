@@ -76,6 +76,7 @@ from app.handlers.group_moderation_handler import (
     handle_unban_command,
     keyword_rules_cache,
 )
+from app.handlers.p115_seat_notification import send_seat_notification
 from app.handlers.self_service_handler import (
     handle_buy,
     handle_buy_callback,
@@ -759,6 +760,23 @@ async def notify_device_risk(request: Request):
 
     data = await request.json()
     return await send_device_risk_notification(tg_app.bot, data)
+
+
+@app.post("/notify/p115-seat")
+async def notify_p115_seat(request: Request):
+    """仅向 API 指定的车主或乘客发送私聊通知。"""
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+
+    try:
+        data = await request.json()
+    except ValueError:
+        data = None
+    result = await send_seat_notification(tg_app.bot, data)
+    if result is None:
+        return JSONResponse(status_code=400, content={"ok": False, "sent": False, "error": "invalid_payload"})
+    return result
 
 
 @app.post("/notify/p115-account-alert")

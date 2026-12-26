@@ -17,6 +17,8 @@ import (
 	embytokenpkg "github.com/konghang/ember/backend/internal/services/embytoken"
 	entitlementpkg "github.com/konghang/ember/backend/internal/services/entitlement"
 	p115accountpkg "github.com/konghang/ember/backend/internal/services/p115account"
+	"github.com/konghang/ember/backend/internal/services/p115seat"
+	"github.com/konghang/ember/backend/internal/services/p115seatnotice"
 	paymentpkg "github.com/konghang/ember/backend/internal/services/payment"
 	policypkg "github.com/konghang/ember/backend/internal/services/policy"
 	"gorm.io/gorm"
@@ -47,7 +49,7 @@ type UserServiceDeps struct {
 	CreateUser                func(ctx context.Context, user *models.User) error
 	GetPlanGroupByKey         func(key string) (*models.PlanGroup, error)
 	SaveUser                  func(user *models.User) error
-	DeleteUserRecord          func(user *models.User) error
+	DeleteUserRecord          func(ctx context.Context, user *models.User) error
 	UpdateUserActive          func(userID string, isActive bool) error
 	ExtendExpiryStore         func(ctx context.Context, userID string, days int) (*models.User, error)
 	GetUserViewByID           func(userID string) (*UserView, error)
@@ -71,7 +73,7 @@ type UserService struct {
 	createUser                func(ctx context.Context, user *models.User) error
 	getPlanGroupByKey         func(key string) (*models.PlanGroup, error)
 	saveUser                  func(user *models.User) error
-	deleteUserRecord          func(user *models.User) error
+	deleteUserRecord          func(ctx context.Context, user *models.User) error
 	updateUserActive          func(userID string, isActive bool) error
 	extendExpiryStore         func(ctx context.Context, userID string, days int) (*models.User, error)
 	getUserViewByID           func(userID string) (*UserView, error)
@@ -186,9 +188,7 @@ func NewUserServiceWithDeps(deps UserServiceDeps) *UserService {
 		}
 	}
 	if service.deleteUserRecord == nil {
-		service.deleteUserRecord = func(user *models.User) error {
-			return db.DB.Delete(user).Error
-		}
+		service.deleteUserRecord = deleteUserAndSeats
 	}
 	if service.updateUserActive == nil {
 		service.updateUserActive = func(userID string, isActive bool) error {
@@ -306,5 +306,30 @@ func (s *UserService) syncEmbyPolicy(ctx context.Context, user *models.User, rea
 		return nil
 	}
 	user.EmbyDisabled = refreshed.EmbyDisabled
+	return nil
+}
+
+// 只有本地用户删除成功才结束车位，前置解绑或远端删除失败均不解散车队。
+func deleteUserAndSeats(ctx context.Context, user *models.User) error {
+	var ended []models.P115Seat
+	// 远端账号已删除，客户端断开也要完成本地收口。
+	err := db.DB.WithContext(context.WithoutCancel(ctx)).Transaction(func(tx *gorm.DB) error {
+		var err error
+		ended, err = p115seat.EndForDeletion(tx, user.ID)
+		if err != nil {
+			return err
+		}
+		return tx.Delete(user).Error
+	})
+	if err != nil {
+		return err
+	}
+	if len(ended) > 0 {
+		event := "left"
+		if ended[0].HostUserID == nil {
+			event = "closed"
+		}
+		p115seatnotice.Dispatch(ctx, event, ended...)
+	}
 	return nil
 }

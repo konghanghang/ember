@@ -196,6 +196,12 @@ export const routes: RouteRecordRaw[] = [
           component: () => import('../views/admin/TelegramModerationView.vue'),
         },
         {
+          path: 'p115-seats',
+          name: 'console-p115-seats',
+          meta: { ...adminRouteMeta, permission: 'p115Seat.read' },
+          component: () => import('../views/admin/P115SeatsView.vue'),
+        },
+        {
           path: 'p115-accounts',
           name: 'console-p115-accounts',
           meta: adminRouteMeta,

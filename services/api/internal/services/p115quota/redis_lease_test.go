@@ -297,3 +297,64 @@ func TestRedisLeaseStoreReclaimsSameDeviceReservationAndPausedOnly(t *testing.T)
 		t.Fatalf("active sess3 must stay intact, got %+v found=%t err=%v", s, found, err)
 	}
 }
+
+func TestSeatMemberLeaseLimits(t *testing.T) {
+	redisStore, _, _ := newTestRedisLeaseStore(t)
+	for name, store := range map[string]LeaseStore{"memory": NewMemoryLeaseStore(), "redis": redisStore} {
+		t.Run(name, func(t *testing.T) {
+			ctx, now := context.Background(), time.Now()
+			req := ReserveRequest{PlaybackAccountKey: strings.Repeat("a", 64), UserID: "passenger", MaxConcurrentStreams: 3, UserStreamLimit: 1}
+			var group sync.WaitGroup
+			var count atomic.Int32
+			for _, ch := range "bcdef" {
+				group.Add(1)
+				go func() {
+					defer group.Done()
+					r := req
+					r.SessionFingerprint = strings.Repeat(string(ch), 64)
+					res, err := store.Reserve(ctx, r, now)
+					if err == nil && res.Created {
+						count.Add(1)
+						return
+					}
+					if !errors.Is(err, ErrUserConcurrencyExceeded) || res.User.OccupiedStreams != 1 || res.Account.OccupiedStreams != 1 {
+						t.Errorf("duplicate member: %+v, %v", res, err)
+					}
+				}()
+			}
+			group.Wait()
+			if count.Load() != 1 {
+				t.Fatalf("member reserved %d times", count.Load())
+			}
+			req.SessionFingerprint = strings.Repeat("1", 64)
+			req.PlaybackAccountKey = strings.Repeat("0", 64)
+			if res, err := store.Reserve(ctx, req, now); !errors.Is(err, ErrUserConcurrencyExceeded) || res.Account.OccupiedStreams != 0 {
+				t.Fatalf("switched account lost old occupancy: %+v %v", res, err)
+			}
+			req.PlaybackAccountKey = strings.Repeat("a", 64)
+			req.UserID = "host"
+			req.UserStreamLimit = 2
+			for _, ch := range "12" {
+				req.SessionFingerprint = strings.Repeat(string(ch), 64)
+				if res, err := store.Reserve(ctx, req, now); err != nil || !res.Created {
+					t.Fatalf("owner: %+v %v", res, err)
+				}
+			}
+			req.UserStreamLimit = 1
+			if res, err := store.Reserve(ctx, req, now); err != nil || res.Created {
+				t.Fatalf("existing session: %+v %v", res, err)
+			}
+			if _, err := store.Stop(ctx, strings.Repeat("1", 64), now); err != nil {
+				t.Fatal(err)
+			}
+			req.SessionFingerprint = strings.Repeat("3", 64)
+			if _, err := store.Reserve(ctx, req, now); !errors.Is(err, ErrUserConcurrencyExceeded) {
+				t.Fatalf("vacant seat stolen by owner: %v", err)
+			}
+			req.UserID = "other"
+			if res, err := store.Reserve(ctx, req, now); err != nil || !res.Created {
+				t.Fatalf("other passenger: %+v %v", res, err)
+			}
+		})
+	}
+}

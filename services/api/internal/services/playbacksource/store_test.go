@@ -25,6 +25,7 @@ func TestRedisStorePreservesFirstTransferAcrossSubsequentReuseAndDeletesOnStop(t
 	if err := store.Record(ctx, key, Record{
 		Source:       SourceP115Transfer,
 		AccountOwner: "personal",
+		AccountRef:   "fixture-ref",
 		CacheHit:     false,
 	}); err != nil {
 		t.Fatalf("Record(transfer) error = %v", err)
@@ -34,6 +35,7 @@ func TestRedisStorePreservesFirstTransferAcrossSubsequentReuseAndDeletesOnStop(t
 	if err := store.Record(ctx, key, Record{
 		Source:       SourceP115Reuse,
 		AccountOwner: "personal",
+		AccountRef:   "fixture-ref",
 		CacheHit:     true,
 	}); err != nil {
 		t.Fatalf("Record(reuse) error = %v", err)
@@ -58,6 +60,7 @@ func TestRedisStorePreservesFirstTransferAcrossSubsequentReuseAndDeletesOnStop(t
 	if err := store.Record(ctx, key, Record{
 		Source:       SourceP115Reuse,
 		AccountOwner: "personal",
+		AccountRef:   "fixture-ref",
 		CacheHit:     false,
 	}); err != nil {
 		t.Fatalf("Record(reuse after delete) error = %v", err)
@@ -87,5 +90,33 @@ func TestNewRedisStoreFromURLReturnsNoopWhenEmptyOrInvalid(t *testing.T) {
 	}
 	if _, ok := invalidStore.(NoopStore); !ok {
 		t.Fatalf("expected NoopStore for invalid url, got %T", invalidStore)
+	}
+}
+
+func TestSeatSourceDoesNotInheritOtherAccountTransfer(t *testing.T) {
+	server := miniredis.RunT(t)
+	client := redis.NewClient(&redis.Options{Addr: server.Addr()})
+	defer client.Close()
+	store := NewRedisStore(client)
+	ctx := t.Context()
+	key := Key{EmbyUserID: "emby-u1", DeviceID: "dev-1", ItemID: "item-1"}
+	for _, tc := range []struct{ before, after, ref, want string }{
+		{"current_user", "seat_host", "host-a", SourceP115Reuse},
+		{"seat_host", "shared", "host-a", SourceP115Reuse},
+		{"shared", "current_user", "host-a", SourceP115Reuse},
+		{"seat_host", "seat_host", "host-b", SourceP115Reuse},
+		{"seat_host", "seat_host", "", SourceP115Reuse},
+		{"seat_host", "seat_host", "host-a", SourceP115Transfer},
+	} {
+		if err := store.Record(ctx, key, Record{Source: SourceP115Transfer, AccountOwner: tc.before, AccountRef: "host-a"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.Record(ctx, key, Record{Source: SourceP115Reuse, AccountOwner: tc.after, AccountRef: tc.ref}); err != nil {
+			t.Fatal(err)
+		}
+		records, err := store.BatchGet(ctx, []Key{key})
+		if err != nil || records[key].AccountOwner != tc.after || records[key].Source != tc.want || records[key].AccountRef != "" {
+			t.Fatalf("%+v: got %+v err=%v", tc, records[key], err)
+		}
 	}
 }

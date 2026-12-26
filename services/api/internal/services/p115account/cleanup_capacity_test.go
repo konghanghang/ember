@@ -129,7 +129,8 @@ func TestLoadCleanupCredentialRequiresActivePlayback(t *testing.T) {
 
 func TestPlaybackAccountBusyReadsLeaseOccupancy(t *testing.T) {
 	now := time.Date(2026, 12, 9, 4, 0, 0, 0, time.UTC)
-	service := newServiceWithDependencies(cleanupFixtureStore(), fakeCredentialCipher{})
+	store := cleanupFixtureStore()
+	service := newServiceWithDependencies(store, fakeCredentialCipher{})
 	service.now = func() time.Time { return now }
 	deriver, err := p115quota.NewKeyDeriver("fixture-root-key")
 	if err != nil {
@@ -157,6 +158,20 @@ func TestPlaybackAccountBusyReadsLeaseOccupancy(t *testing.T) {
 		t.Fatalf("reserved account: busy=%v err=%v", busy, err)
 	}
 
+	account.runtimeRef.ownerUserID = "user-1"
+	if busy, err = service.PlaybackAccountBusy(context.Background(), account); err != nil || !busy {
+		t.Fatalf("ordinary account: busy=%v err=%v", busy, err)
+	}
+	store.personalPolicy.seat.HostUserID = "user-1"
+	if busy, err = service.PlaybackAccountBusy(context.Background(), account); err != nil || !busy {
+		t.Fatalf("shared reservations must block cleanup: busy=%v err=%v", busy, err)
+	}
+	if _, err := leases.Advance(context.Background(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", p115quota.LeaseStateActive, now); err != nil {
+		t.Fatal(err)
+	}
+	if busy, err = service.PlaybackAccountBusy(context.Background(), account); err != nil || busy {
+		t.Fatalf("team account: busy=%v err=%v", busy, err)
+	}
 	service.leases = p115quota.UnavailableLeaseStore{}
 	if _, err := service.PlaybackAccountBusy(context.Background(), account); !errors.Is(err, ErrPlaybackUsageUnavailable) {
 		t.Fatalf("redis down: want ErrPlaybackUsageUnavailable, got %v", err)

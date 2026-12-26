@@ -150,25 +150,29 @@ func (store *gormTaskStore) MarkFailed(ctx context.Context, taskID, code, messag
 // taskAccessWriteInterval samples access observations, not transfer transitions.
 const taskAccessWriteInterval = time.Minute
 
-// TouchSucceeded samples access to the latest Ember-owned successful task in
-// one atomic statement. Recent accesses and external preexisting files are no-ops;
-// older requests cannot move the timestamp backwards or touch a different task.
-func (store *gormTaskStore) TouchSucceeded(ctx context.Context, playbackAccountID, sha1Value string, size int64, at time.Time) error {
-	result := store.database(ctx).Exec(`
-UPDATE playback_transfer_tasks
-SET last_accessed_at = ?, updated_at = ?
-WHERE id = (
-    SELECT id FROM playback_transfer_tasks
-    WHERE playback_account_id = ? AND sha1 = ? AND size = ? AND status = ? AND cleaned_at IS NULL
-    ORDER BY created_at DESC, id DESC
-    LIMIT 1
+// 与清理按 ID 同序锁定同一物理文件的全部成功记录，避免等待清理后向客户端签发已删除的目标。
+// 外部预存文件没有任务，仍可复用。按分钟采样，旧请求不能回退访问时间。
+func (store *gormTaskStore) TouchSucceeded(ctx context.Context, accountID, parentID, fileID string, at time.Time) error {
+	var available bool
+	err := store.database(ctx).Raw(`
+WITH physical AS (
+    SELECT id, cleaned_at FROM playback_transfer_tasks
+    WHERE playback_account_id = ? AND target_parent_id = ? AND target_file_id = ? AND status = ?
+    ORDER BY id FOR UPDATE
+), refreshed AS (
+    UPDATE playback_transfer_tasks AS task
+    SET last_accessed_at = ?, updated_at = ?
+    FROM physical
+    WHERE task.id = physical.id AND physical.cleaned_at IS NULL
+      AND (task.last_accessed_at IS NULL OR task.last_accessed_at <= ?)
 )
-AND status = ?
-AND (last_accessed_at IS NULL OR last_accessed_at <= ?)`,
-		at, at, playbackAccountID, sha1Value, size, models.PlaybackTransferTaskStatusSucceeded,
-		models.PlaybackTransferTaskStatusSucceeded, at.Add(-taskAccessWriteInterval))
-	if result.Error != nil {
-		return safeTaskStoreError(ctx, "touch_succeeded", result.Error)
+SELECT COALESCE(bool_or(cleaned_at IS NULL), true) FROM physical`,
+		accountID, parentID, fileID, models.PlaybackTransferTaskStatusSucceeded, at, at, at.Add(-taskAccessWriteInterval)).Row().Scan(&available)
+	if err != nil {
+		return safeTaskStoreError(ctx, "touch_succeeded", err)
+	}
+	if !available {
+		return ErrTargetUnavailable
 	}
 	return nil
 }

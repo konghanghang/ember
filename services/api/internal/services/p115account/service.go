@@ -39,6 +39,8 @@ type accountStore interface {
 	ListBoundPlanGroups(ctx context.Context) (map[string][]BoundPlanGroup, error)
 	GetByID(ctx context.Context, id string) (*models.P115Account, error)
 	GetByOwner(ctx context.Context, ownerUserID string) (*models.P115Account, error)
+	CheckPlaybackRoute(ctx context.Context, route PlaybackRoute) error
+	SharingEnabled(ctx context.Context, ownerUserID string) (bool, error)
 	ResolvePlaybackRouteMetadata(ctx context.Context, ownerUserID string) (*models.P115Account, PersonalPlanPolicy, error)
 	GetPersonalPlaybackMetadata(ctx context.Context, ownerUserID string) (*models.P115Account, error)
 	GetPersonalPlanPolicy(ctx context.Context, ownerUserID string) (PersonalPlanPolicy, error)
@@ -47,7 +49,7 @@ type accountStore interface {
 	GetActiveRuntimeByRole(ctx context.Context, role models.P115AccountRole) (*models.P115Account, error)
 	AcquirePlaybackRoute(ctx context.Context, route PlaybackRoute, now, probeUntil time.Time) (*models.P115Account, error)
 	ReplaceCredential(ctx context.Context, id string, replacement credentialReplacement) (*models.P115Account, error)
-	ReplacePersonalCredential(ctx context.Context, ownerUserID string, replacement credentialReplacement) (*models.P115Account, error)
+	ReplacePersonalCredential(ctx context.Context, ownerUserID string, replacement credentialReplacement, sameProvider func(*models.P115Account) bool) (*models.P115Account, error)
 	CompleteValidationSuccess(ctx context.Context, id, expectedCiphertext, providerUserID string, at time.Time) (*models.P115Account, error)
 	CompleteValidationRejected(ctx context.Context, id, expectedCiphertext string, at time.Time) (*models.P115Account, error)
 	CompleteValidationError(ctx context.Context, id, expectedCiphertext, code, message string, at time.Time) (*models.P115Account, error)
@@ -59,7 +61,7 @@ type accountStore interface {
 	UpdatePersonalConcurrency(ctx context.Context, ownerUserID string, maxConcurrentStreams int) (*models.P115Account, PersonalPlanPolicy, error)
 	SetPersonalEnabled(ctx context.Context, ownerUserID string, enabled bool) (*models.P115Account, PersonalPlanPolicy, error)
 	RevokePersonal(ctx context.Context, ownerUserID string) (string, error)
-	UpdateCleanupCapacity(ctx context.Context, id string, capacityGB *int) (*models.P115Account, error)
+	UpdateCleanupCapacity(ctx context.Context, id, ownerUserID string, capacityGB *int) (*models.P115Account, error)
 }
 
 type credentialReplacement struct {

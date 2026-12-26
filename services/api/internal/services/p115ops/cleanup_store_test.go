@@ -36,7 +36,7 @@ const cleanableWhere = `WHERE \(?playback_account_id = \$1 AND target_parent_id 
 
 func TestGormCleanupStoreUsageOnlyCountsCleanableTasks(t *testing.T) {
 	mock := useMockGlobalDB(t)
-	mock.ExpectQuery(`SELECT COALESCE\(SUM\(size\), 0\) FROM "playback_transfer_tasks" `+cleanableWhere).
+	mock.ExpectQuery(`SELECT COALESCE\(SUM\(size\), 0\) FROM .*MAX\(size\).*FROM "playback_transfer_tasks" `+cleanableWhere+` GROUP BY .*target_file_id`).
 		WithArgs("pb", "900").
 		WillReturnRows(sqlmock.NewRows([]string{"coalesce"}).AddRow(int64(5) << 30))
 
@@ -53,8 +53,8 @@ func TestGormCleanupStoreCandidatesOrderOldestFirstAndExcludeRecent(t *testing.T
 	mock := useMockGlobalDB(t)
 	cutoff := time.Date(2026, 12, 8, 20, 0, 0, 0, time.UTC)
 	fileID := "file-1"
-	mock.ExpectQuery(`SELECT \* FROM "playback_transfer_tasks" `+cleanableWhere+
-		` AND COALESCE\(last_accessed_at, completed_at, started_at\) < \$3 ORDER BY COALESCE\(last_accessed_at, completed_at, started_at\) ASC, id ASC LIMIT \$4`).
+	mock.ExpectQuery(`SELECT MIN.*FROM "playback_transfer_tasks" `+cleanableWhere+
+		` GROUP BY .*target_file_id.*HAVING MAX.*last_accessed_at.*ORDER BY MAX.*LIMIT`).
 		WithArgs("pb", "900", cutoff, 500).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "sha1", "size", "target_file_id", "target_parent_id"}).
 			AddRow("task-1", "sha", int64(10), fileID, "900"))
@@ -83,15 +83,16 @@ func TestGormCleanupStoreListsOnlyActiveEnabledPlaybackWithCapacity(t *testing.T
 	}
 }
 
-func TestGormCleanupStoreMarkCleanedIsConditional(t *testing.T) {
+func TestGormCleanupStoreRechecksEveryTaskBeforeDeleting(t *testing.T) {
 	mock := useMockGlobalDB(t)
-	at := time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)
-	mock.ExpectExec(`UPDATE "playback_transfer_tasks" SET "cleaned_at"=\$1,"updated_at"=\$2 WHERE id = \$3 AND cleaned_at IS NULL`).
-		WithArgs(at, at, "task-1").
-		WillReturnResult(sqlmock.NewResult(0, 1))
-
-	if err := (gormCleanupStore{}).MarkCleaned(context.Background(), "task-1", at); err != nil {
-		t.Fatal(err)
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT .*FROM "playback_transfer_tasks" `+cleanableWhere+`.*target_file_id = .*ORDER BY id ASC FOR UPDATE`).
+		WithArgs("pb", "900", "f-a").WillReturnRows(sqlmock.NewRows([]string{"id", "sha1", "size", "last_accessed_at"}).
+		AddRow("a", "sha-a", 2*gib, cleanupNow.Add(-48*time.Hour)).AddRow("b", "sha-a", 2*gib, cleanupNow.Add(-time.Minute)))
+	mock.ExpectCommit()
+	ok, err := (gormCleanupStore{}).Finalize(context.Background(), CleanupAccountRef{AccountID: "pb", CapacityGB: 200}, candidate("a", 2), cleanupNow, func(context.Context) error { t.Fatal("recent duplicate deleted"); return nil })
+	if err != nil || ok {
+		t.Fatalf("status=%v err=%v", ok, err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

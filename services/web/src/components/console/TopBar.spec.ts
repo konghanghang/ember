@@ -46,6 +46,7 @@ const routeTitles = [
   ['console-billing', '计费中心'],
   ['console-playback', '播放中心'],
   ['console-media-gaps', '缺集管理'],
+  ['console-p115-seats', '115 车位'],
   ['console-p115-accounts', '115 账号'],
   ['console-p115', '115 网盘'],
   ['console-my-playback', '播放记录'],

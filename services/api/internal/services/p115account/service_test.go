@@ -160,7 +160,9 @@ func (s *fakeAccountStore) ResolvePlaybackRouteMetadata(ctx context.Context, own
 		return nil, PersonalPlanPolicy{}, err
 	}
 	var account *models.P115Account
-	if policy.PlaybackMode == models.P115PlaybackModePersonal {
+	if policy.seat.HostUserID != "" {
+		account, err = s.GetPersonalPlaybackMetadata(ctx, policy.seat.HostUserID)
+	} else if policy.PlaybackMode == models.P115PlaybackModePersonal {
 		account, err = s.GetPersonalPlaybackMetadata(ctx, ownerUserID)
 	} else {
 		account, err = s.boundPlaybackMetadata(policy.PlaybackAccountID)
@@ -270,12 +272,15 @@ func (s *fakeAccountStore) ReplaceCredential(_ context.Context, id string, repla
 	return &copy, nil
 }
 
-func (s *fakeAccountStore) ReplacePersonalCredential(_ context.Context, ownerUserID string, replacement credentialReplacement) (*models.P115Account, error) {
+func (s *fakeAccountStore) ReplacePersonalCredential(_ context.Context, ownerUserID string, replacement credentialReplacement, sameProvider func(*models.P115Account) bool) (*models.P115Account, error) {
 	account, err := s.GetByOwner(context.Background(), ownerUserID)
 	if err != nil {
 		return nil, err
 	}
 	stored := s.accounts[account.ID]
+	if s.personalPolicy.seat.HostUserID == ownerUserID && !sameProvider(stored) {
+		stored.MaxConcurrentStreams = nil
+	}
 	stored.CookieCiphertext = stringPointer(replacement.CookieCiphertext)
 	stored.AppType = stringPointer(replacement.AppType)
 	stored.UserAgent = stringPointer(personalProviderUserAgent)
@@ -1050,7 +1055,7 @@ func mutateSourceInput(mutate func(*CreateAccountInput)) CreateAccountInput {
 
 type P115Role = models.P115AccountRole
 
-func (s *fakeAccountStore) UpdateCleanupCapacity(_ context.Context, id string, capacity *int) (*models.P115Account, error) {
+func (s *fakeAccountStore) UpdateCleanupCapacity(_ context.Context, id, ownerUserID string, capacity *int) (*models.P115Account, error) {
 	s.cleanupCapacityCalls++
 	s.cleanupCapacityID = id
 	account, ok := s.accounts[id]
@@ -1060,4 +1065,12 @@ func (s *fakeAccountStore) UpdateCleanupCapacity(_ context.Context, id string, c
 	account.CleanupCapacityGB = capacity
 	copy := *account
 	return &copy, nil
+}
+
+func (s *fakeAccountStore) CheckPlaybackRoute(_ context.Context, route PlaybackRoute) error {
+	return s.personalPolicy.seat.checkCurrent(route)
+}
+
+func (s *fakeAccountStore) SharingEnabled(_ context.Context, userID string) (bool, error) {
+	return userID != "" && userID == s.personalPolicy.seat.HostUserID, nil
 }

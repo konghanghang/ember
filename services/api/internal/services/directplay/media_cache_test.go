@@ -210,7 +210,7 @@ func TestMediaCacheMissingURLAndDifferentPath(t *testing.T) {
 func TestMediaCacheBoundAndClockRollback(t *testing.T) {
 	cache := newMediaResolutionCache(2)
 	now := time.Now()
-	c := RedirectCandidate{downloadCacheKey: "opaque", resolvedSHA1: directPlaySourceSHA1, resolvedSize: 1}
+	c := RedirectCandidate{downloadCacheKey: "opaque", targetFileID: "fixture-target"}
 	cache.put("a", c, now, now, now.Add(time.Minute), "")
 	cache.put("b", c, now, now, now.Add(10*time.Second), "")
 	cache.put("c", c, now, now, now.Add(time.Minute), "")

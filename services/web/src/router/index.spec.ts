@@ -152,6 +152,19 @@ describe('router auth guard', () => {
     expect(auth.token).toBe('tok-operator')
   })
 
+  it('车队管理按独立权限准入，撤权后重新直达被拒绝', async () => {
+    const auth = useAuthStore()
+    auth.setAuth('operator', buildUser({ isOperator: true, permissions: ['p115Seat.read'] }))
+    const router = buildTestRouter()
+    await router.push('/console/p115-seats')
+    expect(router.currentRoute.value.name).toBe('console-p115-seats')
+    await router.push('/console/p115-accounts')
+    expect(router.currentRoute.value.name).toBe('console-dashboard')
+    useUserStore().setProfile(buildUser())
+    await router.push('/console/p115-seats')
+    expect(router.currentRoute.value.name).toBe('console-dashboard')
+  })
+
   it('blocks admin routes for a regular user after profile loading', async () => {
     getProfileMock.mockResolvedValue(buildUser({ role: 'user' }))
     const authStore = useAuthStore()

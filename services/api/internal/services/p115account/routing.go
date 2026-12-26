@@ -14,6 +14,10 @@ import (
 // PlaybackRoute is the non-secret account selection used before Redis
 // admission. Cookie ciphertext is deliberately absent from this boundary.
 type PlaybackRoute struct {
+	RequesterUserID                string
+	SeatRole                       string
+	SeatID                         string
+	UserStreamLimit                int
 	PlaybackMode                   models.P115PlaybackMode
 	AccountID                      string
 	OwnerUserID                    string
@@ -39,10 +43,14 @@ func (s *Service) ResolvePlaybackRoute(ctx context.Context, ownerUserID string, 
 	}
 	account, policy, err := s.store.ResolvePlaybackRouteMetadata(ctx, ownerUserID)
 	route := PlaybackRoute{
+		RequesterUserID: ownerUserID, SeatRole: policy.seat.role(), SeatID: policy.seat.SeatID,
 		PlaybackMode: policy.PlaybackMode, SimultaneousStreamLimit: policy.SimultaneousStreamLimit,
 		TransferHourlyLimit: policy.TransferHourlyLimit, TransferDailyLimit: policy.TransferDailyLimit,
 	}
 	if err != nil {
+		if route.SeatRole != "" && errors.Is(err, ErrAccountNotFound) {
+			return route, ErrAccountUnavailable
+		}
 		if policy.PlaybackMode == models.P115PlaybackModePersonal && errors.Is(err, ErrAccountNotFound) {
 			return route, ErrPersonalAccountMissing
 		}
@@ -56,21 +64,27 @@ func (s *Service) ResolvePlaybackRoute(ctx context.Context, ownerUserID string, 
 
 	configured := *account.MaxConcurrentStreams
 	effective := configured
-	if policy.PlaybackMode == models.P115PlaybackModePersonal && policy.SimultaneousStreamLimit > 0 && effective > policy.SimultaneousStreamLimit {
-		effective = policy.SimultaneousStreamLimit
+	if route.SeatRole != "" {
+		route.UserStreamLimit = policy.seat.limit(configured, policy.SimultaneousStreamLimit)
+	} else if policy.PlaybackMode == models.P115PlaybackModePersonal {
+		effective = HostStreamLimit(configured, 0, policy.SimultaneousStreamLimit)
 	}
 	owner := ""
 	if account.OwnerUserID != nil {
 		owner = *account.OwnerUserID
 	}
-	return PlaybackRoute{
-		PlaybackMode: policy.PlaybackMode, AccountID: account.ID, OwnerUserID: owner,
-		ProviderUserID: strings.TrimSpace(*account.ProviderUserID), TargetParentID: strings.TrimSpace(*account.TargetParentID),
-		TargetParentPath: strings.TrimSpace(*account.TargetParentPath), ConfiguredMaxConcurrentStreams: configured,
-		EffectiveMaxConcurrentStreams: effective, SimultaneousStreamLimit: policy.SimultaneousStreamLimit,
-		TransferHourlyLimit: policy.TransferHourlyLimit, TransferDailyLimit: policy.TransferDailyLimit,
-		Status: account.Status, CooldownUntil: account.CooldownUntil, ConfigVersion: account.ConfigVersion,
-	}, nil
+	route.AccountID, route.OwnerUserID = account.ID, owner
+	route.ProviderUserID = strings.TrimSpace(*account.ProviderUserID)
+	route.TargetParentID = strings.TrimSpace(*account.TargetParentID)
+	route.TargetParentPath = strings.TrimSpace(*account.TargetParentPath)
+	route.ConfiguredMaxConcurrentStreams, route.EffectiveMaxConcurrentStreams = configured, effective
+	route.Status, route.CooldownUntil, route.ConfigVersion = account.Status, account.CooldownUntil, account.ConfigVersion
+	return route, nil
+}
+
+// RevalidatePlaybackRoute 在复用缓存、转存和签发前核验当前身份及实际账号。
+func (s *Service) RevalidatePlaybackRoute(ctx context.Context, route PlaybackRoute) error {
+	return s.store.CheckPlaybackRoute(ctx, route)
 }
 
 // AcquirePlaybackRoute locks and loads the exact account generation selected
@@ -102,7 +116,7 @@ func (s *Service) AcquirePlaybackRoute(ctx context.Context, route PlaybackRoute)
 
 // logSystemRouteUnavailable 记录 system 分组无法使用绑定账号的原因，便于区分未绑定与账号不可用。
 func logSystemRouteUnavailable(ctx context.Context, ownerUserID string, policy PersonalPlanPolicy, err error) {
-	if policy.PlaybackMode != models.P115PlaybackModeSystem {
+	if policy.seat.role() != "" || policy.PlaybackMode != models.P115PlaybackModeSystem {
 		return
 	}
 	var reason string
@@ -129,7 +143,11 @@ func validatePlaybackRouteAccount(account *models.P115Account, policy PersonalPl
 		account.MaxConcurrentStreams == nil || *account.MaxConcurrentStreams < 1 {
 		return ErrAccountUnavailable
 	}
-	if mode == models.P115PlaybackModePersonal {
+	if policy.seat.role() != "" {
+		if account.OwnerUserID == nil || *account.OwnerUserID != policy.seat.HostUserID || !policy.seat.allowed(ownerUserID, *account.MaxConcurrentStreams, account.CleanupCapacityGB != nil) {
+			return ErrAccountUnavailable
+		}
+	} else if mode == models.P115PlaybackModePersonal {
 		if account.OwnerUserID == nil || *account.OwnerUserID != ownerUserID {
 			return ErrAccountUnavailable
 		}

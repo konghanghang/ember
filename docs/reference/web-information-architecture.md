@@ -259,9 +259,10 @@
 - 页面职责：
   - 按“绑定 Cookie → 验证 Cookie → 配置已有目录/最大路数 → 启用”渐进披露当前用户唯一个人 playback
   - Cookie 只存在于密码输入框，创建/替换成功后立即销毁，不回显 Provider User-Agent、owner 或内部目录 ID
-  - 同时展示账号配置值、按套餐计算的有效值、`SimultaneousStreamLimit`，以及账号/本人 reservation、真实活跃、总占用和转存用量
+  - 账号总容量与本人可用路数分开，展示`SimultaneousStreamLimit`，以及账号/本人 reservation、真实活跃、总占用和转存用量
+  - 车队身份读取失败时保留重试及可确认的本人用量，隐藏身份不明的写入口。单次邀请码在发码后的刷新失败时仍可复制，换账号后清除。确认操作前后核对会话，旧车位或共享版本冲突时重新加载。
   - Redis 可用且 Key 缺失显示零；读取失败显示“用量不可用”，不把 `null` 渲染成成功读取的零
-  - 当前套餐为 `system` 时仍允许维护个人账号。未绑定个人账号也可查看本人播放和转存用量，共享账号合计用量仅在管理端展示
+  - 两种套餐均允许维护个人账号和参与车队。车主和乘客身份互斥，解绑不隐藏车队管理入口。未绑定个人账号也可查看本人播放和转存用量，共享账号合计用量仅在管理端展示
 - 数据源：
   - `GET/POST/DELETE /api/v1/user/p115-account`
   - `PUT /api/v1/user/p115-account/cookie`
@@ -270,6 +271,12 @@
   - `PUT /api/v1/user/p115-account/concurrency`
   - `PUT /api/v1/user/p115-account/enabled`
   - `GET /api/v1/user/p115-usage`
+  - `/api/v1/user/p115-seats/host` 管理共享、邀请和乘客，`/api/v1/user/p115-seat` 查询本人车位、上车和退车
+
+### 私家车队管理
+
+- `/console/p115-seats` 对超级管理员及有 `p115Seat.read` 的运营开放，可搜索车主或乘客、查看车队与用量。
+- 持有 `p115Seat.end` 的运营只能处置允许的目标，必须填写原因。关闭整队仅限超级管理员本人。菜单、路由、按钮和直接请求分别校验权限。
 
 ### 3.6 管理端播放中心
 

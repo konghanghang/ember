@@ -645,7 +645,7 @@ func (s *UserService) DeleteUserWithContext(ctx context.Context, userID, operato
 		}
 	}
 
-	if err := s.deleteUserRecord(user); err != nil {
+	if err := s.deleteUserRecord(ctx, user); err != nil {
 		return err
 	}
 

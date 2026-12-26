@@ -625,7 +625,7 @@ Content-Type: application/json
 - 下载接口额外满足内容下载权限。
 - 相同 Token 最近一次 `PlaybackInfo` 已被当前 Emby Server 成功接受，且 ItemId、MediaSourceId、PlaySessionId 与本次直连请求一致。
 
-115 `302` 后视频字节不再经过 Emby；现有版本化合同和运行证据不能证明 Emby `SimultaneousStreamLimit` 会拦截这类分流播放，该效果保持“未证实”。当前实现只为实际选中的 115 playback 账号维护 Redis 租约并执行账号上限：个人账号配置值受当前有效套餐模板约束，管理员共享 playback 按所有 `system` 用户合计；Redis 用户索引只用于展示和归因，不新增 Gateway 用户级总并发门控。
+115 `302` 后视频字节不再经过 Emby；现有版本化合同和运行证据不能证明 Emby `SimultaneousStreamLimit` 会拦截这类分流播放，该效果保持“未证实”。Gateway 对实际 115 账号执行总占用校验。仅车队路径额外用已有用户索引对新增租约校验本人可用路数，不计算原服与直链合计并发。账号容量独立配置，车主按容量减在车人数后再受本人正数套餐上限约束，乘客各限一路。未参队的个人账号仍按配置与本人正数套餐上限取小，管理员账号仍按使用该账号的用户合计。详见[车队选路](./p115-playback-end-to-end-flow.md#私家车位)。
 
 Token 映射只证明“该 Token 曾由该 Server 签发给该 Emby 用户”，不能单独证明 Token 此刻仍被 Emby 接受。首期必须把近期成功的 GET/POST `PlaybackInfo` 作为 115 加速授权证据；缺少证明的合法请求不能获得 302，但仍 fallback 到 Emby。Token 被撤销或用户状态变化后拒绝所有受保护请求并清除对应直链缓存和未签发会话；已经建立的 115 CDN 连接只能等到断线、重连或链接过期。
 

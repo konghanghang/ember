@@ -16,7 +16,25 @@ import {
   updatePersonalP115Directory,
   validatePersonalP115Account,
 } from '@/api/console'
+import * as seats from '@/api/p115Seats'
 import { ElMessageBox } from 'element-plus'
+
+const auth = vi.hoisted(() => ({ token: 'session', currentUserId: 'user' }))
+vi.mock('@/store/auth', () => ({ useAuthStore: () => auth }))
+
+vi.mock('@/api/p115Seats', () => ({
+  getSeatHost: vi.fn(), getSeat: vi.fn(), setSeatSharing: vi.fn(), joinSeat: vi.fn(), leaveSeat: vi.fn(),
+  createSeatInvite: vi.fn(), revokeSeatInvite: vi.fn(), removePassenger: vi.fn(),
+}))
+
+const emptyHost = {
+  sharingVersion: 'v1',
+  businessTimezone: 'Asia/Tokyo',
+  sharingEnabled: false, serviceable: false, unavailableReason: '', canEnable: false, canJoin: true,
+  capacity: 0, maxConcurrentStreams: 0, availableSeats: 0, passengerCount: 0, ownerStreamLimit: 0,
+  passengers: [], invites: [], occupiedStreams: null,
+}
+const emptySeat = { businessTimezone: 'Asia/Tokyo', isPassenger: false, serviceable: false, unavailableReason: '', hostName: '', passengerCount: 0 }
 
 vi.mock('@/api/console', () => ({
   createPersonalP115Account: vi.fn(),
@@ -126,6 +144,8 @@ function findButton(wrapper: ReturnType<typeof mountView>, label: string) {
 describe('P115AccountSection', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.mocked(seats.getSeatHost).mockResolvedValue(emptyHost)
+    vi.mocked(seats.getSeat).mockResolvedValue(emptySeat)
     vi.mocked(createPersonalP115Account).mockResolvedValue(personalAccount())
     vi.mocked(getPersonalP115Usage).mockResolvedValue({
       p115PlaybackMode: 'personal',
@@ -232,7 +252,7 @@ describe('P115AccountSection', () => {
     expect(wrapper.text()).toContain('验证异常')
   })
 
-  it('验证后按当前套餐上限配置目录和并发', async () => {
+  it('允许保存高于本人套餐上限的账号容量', async () => {
     vi.mocked(getPersonalP115Account)
       .mockResolvedValueOnce(personalAccount({
         status: 'active',
@@ -257,11 +277,11 @@ describe('P115AccountSection', () => {
     expect(updatePersonalP115Directory).toHaveBeenCalledWith('/Playback')
 
     const maxInput = wrapper.get('input[type="number"]')
-    expect(maxInput.attributes('max')).toBe('3')
-    await maxInput.setValue('2')
+    expect(maxInput.attributes('max')).toBe('100')
+    await maxInput.setValue('5')
     await findButton(wrapper, '保存播放路数').trigger('click')
     await flushPromises()
-    expect(updatePersonalP115Concurrency).toHaveBeenCalledWith(2)
+    expect(updatePersonalP115Concurrency).toHaveBeenCalledWith(5)
   })
 
   it('套餐降低时分别展示配置值和有效值，不把较小值写回表单', async () => {
@@ -275,6 +295,7 @@ describe('P115AccountSection', () => {
     const wrapper = mountView()
     await flushPromises()
 
+    expect(findButton(wrapper, '启用账号').attributes('disabled')).toBeUndefined()
     expect(wrapper.text()).toContain('配置 8 路')
     expect(wrapper.text()).toContain('当前有效 3 路')
     expect((wrapper.get('input[type="number"]').element as HTMLInputElement).value).toBe('8')
@@ -472,5 +493,189 @@ describe('P115AccountSection', () => {
 
     expect(updatePersonalP115CleanupCapacity).not.toHaveBeenCalled()
     expect(wrapper.get('[data-test="cleanup-capacity-error"]').text()).toBe('容量上限必须留空或不小于 200GB')
+  })
+
+  it('共享期间阻止降到在车人数以下和清空清理容量，容量不足仍能逐步调高', async () => {
+    const account = personalAccount({ enabled: true, status: 'active', maxConcurrentStreams: 5, cleanupCapacityGb: 500 })
+    vi.mocked(getPersonalP115Account).mockResolvedValue(account)
+    const host = { ...emptyHost, sharingEnabled: true, canJoin: false, maxConcurrentStreams: 5, passengerCount: 4 }
+    vi.mocked(seats.getSeatHost).mockResolvedValue(host)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('input[type="number"]').setValue('4')
+    expect(findButton(wrapper, '保存播放路数').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('至少需要 5 路')
+    await wrapper.get('input[placeholder="例如：500"]').setValue('')
+    await findButton(wrapper, '保存容量上限').trigger('click')
+    expect(updatePersonalP115CleanupCapacity).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('不能清空容量上限')
+    vi.mocked(getPersonalP115Account).mockResolvedValue({ ...account, maxConcurrentStreams: 2 })
+    vi.mocked(seats.getSeatHost).mockResolvedValue({ ...host, maxConcurrentStreams: 2 })
+    await findButton(wrapper, '刷新车队').trigger('click')
+    await flushPromises()
+    await wrapper.get('input[type="number"]').setValue('3')
+    await findButton(wrapper, '保存播放路数').trigger('click')
+    await flushPromises()
+    expect(updatePersonalP115Concurrency).toHaveBeenCalledWith(3)
+  })
+
+  it.each([true, false])('替换 Cookie 后根据新账号配置决定是否允许首次设置 2 路（更换 UID %s）', async (changed) => {
+    const old = personalAccount({ status: 'active', maxConcurrentStreams: 5, enabled: true })
+    const account = { ...old, maxConcurrentStreams: changed ? undefined : 5 }
+    const host = { ...emptyHost, sharingEnabled: true, passengerCount: 4, maxConcurrentStreams: 5 }
+    vi.mocked(getPersonalP115Account).mockResolvedValueOnce(old).mockResolvedValue(account)
+    vi.mocked(seats.getSeatHost).mockResolvedValueOnce(host).mockResolvedValue({ ...host, maxConcurrentStreams: changed ? 0 : 5 })
+    const view = mountView()
+    await flushPromises()
+    await findButton(view, '替换 Cookie').trigger('click')
+    await view.get('input[placeholder="粘贴新的完整 Cookie"]').setValue('test-placeholder')
+    await findButton(view, '确认替换').trigger('click')
+    await flushPromises()
+    await view.get('input[type="number"]').setValue('2')
+    await findButton(view, '保存播放路数').trigger('click')
+    await flushPromises()
+    if (changed) expect(updatePersonalP115Concurrency).toHaveBeenCalledWith(2)
+    else expect(updatePersonalP115Concurrency).not.toHaveBeenCalled()
+  })
+
+  it('车队接口单侧失败不将身份推断为未入队，不允许写账号', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValue({ response: { status: 404 } })
+    vi.mocked(seats.getSeat).mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('车队信息暂不可用')
+    expect(wrapper.text()).not.toContain('绑定个人账号')
+    expect(wrapper.text()).not.toContain('开启共享')
+  })
+
+  it('创建邀请成功后即使刷新失败，也能复制本次邀请码', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount())
+    vi.mocked(seats.getSeatHost).mockResolvedValueOnce({ ...emptyHost, sharingEnabled: true, serviceable: true, availableSeats: 1 })
+      .mockRejectedValueOnce(new Error('offline'))
+    vi.mocked(seats.createSeatInvite).mockResolvedValueOnce({ id: 'invite', inviteCode: 'EXAMPLE', expiresAt: '2026-12-26T00:00:00Z', businessTimezone: 'Asia/Tokyo' })
+    const wrapper = mountView()
+    await flushPromises()
+    await findButton(wrapper, '生成邀请码').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('EXAMPLE')
+    expect(wrapper.text()).toContain('车队信息暂不可用')
+  })
+
+  it.each(['unmount', 'switch'])('关闭车队等待确认时发生 %s 则不提交', async (event) => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount())
+    vi.mocked(seats.getSeatHost).mockResolvedValueOnce({ ...emptyHost, sharingEnabled: true })
+    const wrapper = mountView()
+    await flushPromises()
+    vi.mocked(ElMessageBox.confirm).mockImplementationOnce(async () => {
+      if (event === 'unmount') wrapper.unmount()
+      else auth.token = 'other'
+      return 'confirm' as never
+    })
+    await findButton(wrapper, '关闭共享').trigger('click')
+    await flushPromises()
+    auth.token = 'session'
+    expect(seats.setSeatSharing).not.toHaveBeenCalled()
+  })
+
+  it('旧车位退出遇到冲突重新读取，不能再次对新成员关系操作', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValue({ response: { status: 404 } })
+    vi.mocked(seats.getSeat).mockResolvedValueOnce({ ...emptySeat, isPassenger: true, seatId: 'old', seatNumber: 'old' })
+    vi.mocked(seats.leaveSeat).mockRejectedValueOnce({ response: { status: 409 } })
+    const view = mountView()
+    await flushPromises()
+    await findButton(view, '退出车队').trigger('click')
+    await flushPromises()
+    expect(seats.leaveSeat).toHaveBeenCalledWith('old')
+    expect(view.text()).not.toContain('退出车队')
+  })
+
+  it('大量未用邀请按页显示，最后一个仍可核对与撤销', async () => {
+    const invites = Array.from({ length: 11 }, (_, id) => ({ id: 'invite-' + id, expiresAt: '2026-12-26T00:00:00Z' }))
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount())
+    vi.mocked(seats.getSeatHost).mockResolvedValue({ ...emptyHost, sharingEnabled: true, invites })
+    const view = mountView()
+    await flushPromises()
+    expect(view.findAll('button[aria-label^="撤销邀请"]')).toHaveLength(10)
+    await findButton(view, '下一页').trigger('click')
+    await findButton(view, '撤销').trigger('click')
+    await flushPromises()
+    expect(seats.revokeSeatInvite).toHaveBeenCalledWith('invite-10')
+  })
+
+  it('上车后代替原套餐来源，隐藏个人配置，展示本人用量，退出后恢复绑定入口', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValue({ response: { status: 404 } })
+    vi.mocked(seats.getSeat).mockResolvedValueOnce(emptySeat).mockResolvedValueOnce({
+      ...emptySeat, isPassenger: true, hostName: 'a***z', joinedAt: '2026-12-26T00:10:00Z', seatId: 'full-1xy234', seatNumber: '1xy234', serviceable: true, passengerCount: 1,
+    }).mockResolvedValueOnce(emptySeat)
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('input[placeholder="输入车位邀请码"]').setValue(' example ')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(seats.joinSeat).toHaveBeenCalledWith('example')
+    expect(wrapper.text()).toContain('a***z')
+    expect(wrapper.text()).toContain('1xy234')
+    expect(wrapper.text()).toContain('09:10')
+    expect(wrapper.text()).toContain('本人播放中')
+    expect(wrapper.text()).not.toContain('绑定个人账号')
+    expect(wrapper.html()).not.toContain('example')
+    await findButton(wrapper, '退出车队').trigger('click')
+    await flushPromises()
+    expect(seats.leaveSeat).toHaveBeenCalledWith('full-1xy234')
+    expect(wrapper.text()).toContain('绑定个人账号')
+  })
+
+  it('解绑后车主仍能管理车队，不能新增邀请或加入他人车队', async () => {
+    vi.mocked(getPersonalP115Account).mockRejectedValue({ response: { status: 404 } })
+    vi.mocked(seats.getSeatHost).mockResolvedValue({
+      ...emptyHost, sharingEnabled: true, canJoin: false, unavailableReason: '账号未绑定', passengerCount: 2,
+      passengers: ['seat-a12345', 'seat-b12345'].map(seatId => ({
+        seatId, username: 'b***e', serviceable: false, unavailableReason: '暂停', joinedAt: '2026-12-25T00:00:00Z', canEnd: true,
+      })),
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('账号未绑定')
+    expect(wrapper.text()).not.toContain('加入车队')
+    expect(findButton(wrapper, '生成邀请码').attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('a12345')
+    expect(wrapper.text()).toContain('b12345')
+    expect(wrapper.text()).toContain('09:00')
+    await wrapper.get('button[aria-label*="b12345"]').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(ElMessageBox.confirm).mock.calls[0][0]).toContain('b12345')
+    expect(seats.removePassenger).toHaveBeenCalledWith('seat-b12345')
+    await findButton(wrapper, '关闭共享').trigger('click')
+    await flushPromises()
+    expect(seats.setSeatSharing).toHaveBeenCalledWith(false, 'v1')
+  })
+
+  it('启用共享需确认风险，邀请码仅生成时显示，撤销后销毁', async () => {
+    vi.mocked(getPersonalP115Account).mockResolvedValue(personalAccount({ enabled: true, status: 'active', maxConcurrentStreams: 3 }))
+    const invite = { id: 'inv-abc123', expiresAt: '2026-12-27T00:00:00Z' }
+    const host = { ...emptyHost, sharingEnabled: true, canJoin: false, serviceable: true, availableSeats: 2, capacity: 2, maxConcurrentStreams: 3 }
+    vi.mocked(seats.getSeatHost).mockResolvedValueOnce({ ...emptyHost, canEnable: true }).mockResolvedValueOnce(host)
+      .mockResolvedValueOnce({ ...host, invites: [{ ...invite, id: 'inv-abc124' }, invite] }).mockResolvedValue(host)
+    vi.mocked(seats.createSeatInvite).mockResolvedValue({ ...invite, inviteCode: 'SAMPLE', businessTimezone: 'Asia/Tokyo' })
+    const wrapper = mountView()
+    await flushPromises()
+    vi.mocked(ElMessageBox.confirm).mockRejectedValueOnce('cancel')
+    await findButton(wrapper, '开启共享').trigger('click')
+    await flushPromises()
+    expect(seats.setSeatSharing).not.toHaveBeenCalled()
+    await findButton(wrapper, '开启共享').trigger('click')
+    await flushPromises()
+    expect(seats.setSeatSharing).toHaveBeenCalledWith(true)
+    await findButton(wrapper, '生成邀请码').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('SAMPLE')
+    expect(wrapper.text().match(/abc123/g)).toHaveLength(2)
+    expect(wrapper.text()).toContain('abc124')
+    expect(wrapper.text()).toContain('09:00')
+    await wrapper.get('button[aria-label*="abc123"]').trigger('click')
+    await flushPromises()
+    expect(vi.mocked(ElMessageBox.confirm).mock.calls.at(-1)?.[0]).toContain('abc123')
+    expect(seats.revokeSeatInvite).toHaveBeenCalledWith('inv-abc123')
+    expect(wrapper.text()).not.toContain('SAMPLE')
   })
 })

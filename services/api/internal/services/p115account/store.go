@@ -303,9 +303,8 @@ func (s *gormAccountStore) ReplaceCredential(ctx context.Context, id string, rep
 	return &account, nil
 }
 
-// ReplacePersonalCredential resets Provider-derived state for the user's
-// current account while preserving only its configured concurrency value.
-func (s *gormAccountStore) ReplacePersonalCredential(ctx context.Context, ownerUserID string, replacement credentialReplacement) (*models.P115Account, error) {
+// ReplacePersonalCredential 锁定当前绑定，在同一事务复核共享状态并重置凭证相关配置。
+func (s *gormAccountStore) ReplacePersonalCredential(ctx context.Context, ownerUserID string, replacement credentialReplacement, sameProvider func(*models.P115Account) bool) (*models.P115Account, error) {
 	var account models.P115Account
 	err := s.database(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -313,7 +312,7 @@ func (s *gormAccountStore) ReplacePersonalCredential(ctx context.Context, ownerU
 			First(&account).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&models.P115Account{}).Where("id = ?", account.ID).Updates(map[string]interface{}{
+		updates := map[string]interface{}{
 			"cookie_ciphertext":  replacement.CookieCiphertext,
 			"app_type":           replacement.AppType,
 			"user_agent":         personalProviderUserAgent,
@@ -329,7 +328,17 @@ func (s *gormAccountStore) ReplacePersonalCredential(ctx context.Context, ownerU
 			"last_error_message": nil,
 			"updated_at":         gorm.Expr("CURRENT_TIMESTAMP"),
 			"config_version":     gorm.Expr("config_version + 1"),
-		}).Error; err != nil {
+		}
+		if account.MaxConcurrentStreams != nil {
+			shared, err := sharingEnabled(tx, ownerUserID)
+			if err != nil {
+				return err
+			}
+			if shared && !sameProvider(&account) {
+				updates["max_concurrent_streams"] = nil
+			}
+		}
+		if err := tx.Model(&models.P115Account{}).Where("id = ?", account.ID).Updates(updates).Error; err != nil {
 			return mapP115AccountConstraintError(err)
 		}
 		return tx.Where("id = ?", account.ID).First(&account).Error
@@ -594,7 +603,7 @@ func safeP115AccountStoreError(ctx context.Context, operation string, err error)
 		errors.Is(err, ErrAccountUnavailable) || errors.Is(err, ErrRoleAlreadyEnabled) ||
 		errors.Is(err, ErrProviderUserAlreadyEnabled) || errors.Is(err, ErrPersonalAccountAlreadyExists) ||
 		errors.Is(err, ErrSourceLocationOnly) || errors.Is(err, ErrPersonalPlanPolicyUnavailable) ||
-		errors.Is(err, ErrMaxConcurrentStreamsInvalid) || errors.Is(err, ErrMaxConcurrentStreamsExceedsPlan) {
+		errors.Is(err, ErrMaxConcurrentStreamsInvalid) || errors.Is(err, ErrSeatCapacityConflict) || errors.Is(err, ErrSeatCleanupRequired) {
 		return err
 	}
 
@@ -626,8 +635,33 @@ func mapP115AccountConstraintError(err error) error {
 }
 
 // UpdateCleanupCapacity 只写容量上限列，不改 updated_at 与 config_version，避免打断进行中的运行期健康 CAS。
-func (s *gormAccountStore) UpdateCleanupCapacity(ctx context.Context, id string, capacityGB *int) (*models.P115Account, error) {
-	result := s.database(ctx).Model(&models.P115Account{}).
+func (s *gormAccountStore) UpdateCleanupCapacity(ctx context.Context, id, ownerUserID string, capacityGB *int) (*models.P115Account, error) {
+	db := s.database(ctx)
+	if ownerUserID == "" || capacityGB != nil {
+		return s.writeCapacity(ctx, db, id, capacityGB)
+	}
+	var account *models.P115Account
+	err := db.Transaction(func(tx *gorm.DB) error {
+		// 和开启共享使用同一用户锁，避免先读到未开启、后清空配置。
+		var user models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Where("id=?", ownerUserID).First(&user).Error; err != nil {
+			return err
+		}
+		enabled, err := sharingEnabled(tx, ownerUserID)
+		if err != nil {
+			return err
+		}
+		if enabled {
+			return ErrSeatCleanupRequired
+		}
+		account, err = s.writeCapacity(ctx, tx, id, nil)
+		return err
+	})
+	return account, safeP115AccountStoreError(ctx, "clear_personal_cleanup_capacity", err)
+}
+
+func (s *gormAccountStore) writeCapacity(ctx context.Context, tx *gorm.DB, id string, capacityGB *int) (*models.P115Account, error) {
+	result := tx.Model(&models.P115Account{}).
 		Where("id = ? AND status <> ?", id, models.P115AccountStatusRevoked).
 		UpdateColumn("cleanup_capacity_gb", capacityGB)
 	if result.Error != nil {
@@ -636,5 +670,5 @@ func (s *gormAccountStore) UpdateCleanupCapacity(ctx context.Context, id string,
 	if result.RowsAffected == 0 {
 		return nil, ErrAccountNotFound
 	}
-	return s.GetByID(ctx, id)
+	return (&gormAccountStore{db: tx}).GetByID(ctx, id)
 }

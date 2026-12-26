@@ -1027,3 +1027,20 @@ func (service *fakeDirectPlayService) snapshot() []directplay.MediaPathResolveRe
 	defer service.mu.Unlock()
 	return append([]directplay.MediaPathResolveRequest(nil), service.requests...)
 }
+
+func TestGatewaySeatLimitsAndDiagnostics(t *testing.T) {
+	if directPlayReasonCode(directplay.ErrUserConcurrencyExceeded) != "user_concurrency_exceeded" || directPlayReasonCode(directplay.ErrSeatUnavailable) != "seat_unavailable" {
+		t.Fatal("missing seat fallback classification")
+	}
+	routing := directplay.RoutingDiagnostics{Routed: true, PlaybackMode: "system", PlaybackAccountOwner: "seat_host", SeatRole: "passenger", UserStreamLimit: 1, SimultaneousStreamLimit: 2}
+	fields := strings.Join(appendRoutingDecisionContext(nil, routing), " ")
+	for _, expected := range []string{"playbackMode=system", "playbackAccountOwner=seat_host", "seatRole=passenger", "userStreamLimit=1", "simultaneousStreamLimit=2"} {
+		if !strings.Contains(fields, expected) {
+			t.Fatalf("missing %s: %s", expected, fields)
+		}
+	}
+	routing.SeatRole = "forbidden"
+	if strings.Contains(strings.Join(appendRoutingDecisionContext(nil, routing), " "), "forbidden") {
+		t.Fatal("arbitrary seat value logged")
+	}
+}

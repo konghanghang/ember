@@ -104,7 +104,7 @@ func TestCacheDiagnosticsMediaReasons(t *testing.T) {
 			key, downloadKey := "media-fixture", "download-fixture"
 			s.downloadCache.put(downloadKey, p.download, now)
 			entry, _ := s.downloadCache.getEntry(downloadKey, now)
-			candidate := RedirectCandidate{downloadCacheKey: downloadKey, resolvedSHA1: directPlaySourceSHA1, resolvedSize: 1}
+			candidate := RedirectCandidate{downloadCacheKey: downloadKey, targetFileID: "fixture-target"}
 			s.mediaCache.put(key, candidate, now, now, entry.expiresAt, "original-session")
 			activeSession, outcome, reason := "", "miss", name
 			switch name {
@@ -239,7 +239,7 @@ func TestCacheDiagnosticsCapacitySnapshots(t *testing.T) {
 	s.mediaCache, s.downloadCache = newMediaResolutionCache(2), newDownloadURLCache(2)
 	now := s.now()
 	s.now = func() time.Time { return now }
-	media := RedirectCandidate{downloadCacheKey: "url", resolvedSHA1: directPlaySourceSHA1, resolvedSize: 1}
+	media := RedirectCandidate{downloadCacheKey: "url", targetFileID: "fixture-target"}
 	s.mediaCache.put("later", media, now, now, now.Add(time.Minute), "")
 	s.mediaCache.put("earlier", media, now, now, now.Add(30*time.Second), "")
 	if _, found := s.mediaCache.get("earlier", now); !found {
@@ -329,7 +329,7 @@ func TestCacheDiagnosticsConcurrentCapacitySnapshots(t *testing.T) {
 	s, p, _, _ := cacheDownloadFixture(t)
 	s.mediaCache, s.downloadCache = newMediaResolutionCache(1), newDownloadURLCache(1)
 	now := s.now()
-	media := RedirectCandidate{downloadCacheKey: "url", resolvedSHA1: directPlaySourceSHA1, resolvedSize: 1}
+	media := RedirectCandidate{downloadCacheKey: "url", targetFileID: "fixture-target"}
 	s.mediaCache.put("initial", media, now, now, now.Add(time.Minute), "")
 	s.downloadCache.put("url", p.download, now)
 	var workers sync.WaitGroup

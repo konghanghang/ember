@@ -232,7 +232,6 @@ func handleP115AccountError(c *gin.Context, err error) {
 	case errors.Is(err, p115accountpkg.ErrAccountUnavailable),
 		errors.Is(err, p115accountpkg.ErrCredentialChanged),
 		errors.Is(err, p115accountpkg.ErrRuntimeStateChanged),
-		errors.Is(err, p115accountpkg.ErrMaxConcurrentStreamsExceedsPlan),
 		errors.Is(err, p115accountpkg.ErrRoleAlreadyEnabled),
 		errors.Is(err, p115accountpkg.ErrProviderUserAlreadyEnabled),
 		errors.Is(err, p115accountpkg.ErrPersonalAccountAlreadyExists):
@@ -274,6 +273,8 @@ func isP115AccountInputError(err error) bool {
 		errors.Is(err, p115accountpkg.ErrSourceLocationOnly) ||
 		errors.Is(err, p115accountpkg.ErrPlaybackConfigOnly) ||
 		errors.Is(err, p115accountpkg.ErrTargetParentPathRequired) ||
+		errors.Is(err, p115accountpkg.ErrSeatCapacityConflict) ||
+		errors.Is(err, p115accountpkg.ErrSeatCleanupRequired) ||
 		errors.Is(err, p115accountpkg.ErrMaxConcurrentStreamsInvalid) ||
 		errors.Is(err, p115integration.ErrDirectoryNotFound) ||
 		errors.Is(err, p115integration.ErrDirectoryAmbiguous) ||

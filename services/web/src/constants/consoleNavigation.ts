@@ -19,6 +19,7 @@ import {
   Trophy,
   User,
   UserFilled,
+  Van,
   VideoPlay,
   Warning,
 } from '@element-plus/icons-vue'
@@ -119,6 +120,7 @@ export const consoleNavSections: ConsoleNavSection[] = [
         title: '系统',
         items: [
           { title: '设备管理', permission: 'device.read', path: '/console/devices', icon: Iphone },
+          { title: '115 车位', permission: 'p115Seat.read', path: '/console/p115-seats', icon: Van },
           { title: '115 账号', path: '/console/p115-accounts', icon: Key },
           { title: 'Telegram 群管', permission: 'telegram.verification.read', path: '/console/telegram-moderation', icon: Document },
           { title: '操作审计', path: '/console/operation-logs', icon: Document },

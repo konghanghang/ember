@@ -18,6 +18,7 @@ type fakeRoutedAccountRuntime struct {
 	fakeAccountLoader
 	route        p115account.PlaybackRoute
 	routeErr     error
+	revalidate   func() error
 	acquireErr   error
 	acquireCalls int
 	sourceLoads  int
@@ -44,6 +45,23 @@ func (runtime *fakeRoutedAccountRuntime) ResolvePlaybackRoute(_ context.Context,
 		route.OwnerUserID = userID
 	}
 	return route, nil
+}
+
+func TestSeatRouteLookupDistinguishesStorageAndAccountFailures(t *testing.T) {
+	for _, tc := range []struct{ source, want error }{
+		{errors.New("lookup failed"), ErrStoreUnavailable},
+		{context.Canceled, context.Canceled},
+		{context.DeadlineExceeded, context.DeadlineExceeded},
+		{p115account.ErrAccountUnavailable, ErrSeatUnavailable},
+		{p115account.ErrAccountCoolingDown, ErrSeatUnavailable},
+	} {
+		accounts := &fakeRoutedAccountRuntime{route: p115account.PlaybackRoute{SeatRole: "passenger", PlaybackMode: models.P115PlaybackModeSystem}, routeErr: tc.source}
+		service := newRoutedDirectPlayForTest(t, accounts, newFakeProvider(), p115quota.NewMemoryLeaseStore())
+		candidate, err := service.ResolveMediaPath(context.Background(), routedMediaPathRequest("GET", "seat-lookup"))
+		if !errors.Is(err, tc.want) || candidate.URL != "" || accounts.acquireCalls != 0 {
+			t.Errorf("lookup %v: got %v, want %v without credential acquisition or redirect", tc.source, err, tc.want)
+		}
+	}
 }
 
 func TestRoutedResolveMediaPathKeepsKnownPolicyDiagnosticsWhenAccountIsMissing(t *testing.T) {
@@ -579,5 +597,211 @@ func TestRoutedSameDeviceNewPlaySessionReclaimsReservationAndPaused(t *testing.T
 	fourth := routedMediaPathRequest("GET", "session-4")
 	if _, err := service.ResolveMediaPath(context.Background(), fourth); !errors.Is(err, ErrAccountConcurrencyExceeded) {
 		t.Fatalf("ResolveMediaPath(session-4 replace active) error = %v, want ErrAccountConcurrencyExceeded", err)
+	}
+}
+
+func (runtime *fakeRoutedAccountRuntime) RevalidatePlaybackRoute(context.Context, p115account.PlaybackRoute) error {
+	if runtime.revalidate != nil {
+		return runtime.revalidate()
+	}
+	return nil
+}
+
+func passengerRuntime() *fakeRoutedAccountRuntime {
+	route := routedPlaybackFixture()
+	route.PlaybackMode = models.P115PlaybackModeSystem
+	route.OwnerUserID = "host"
+	route.SeatRole = "passenger"
+	route.SeatID = "seat-1"
+	route.UserStreamLimit = 1
+	return &fakeRoutedAccountRuntime{route: route}
+}
+
+func TestPassengerRoutingChargesRequesterAndReservesOnlyOne(t *testing.T) {
+	ctx := context.Background()
+	leases := p115quota.NewMemoryLeaseStore()
+	provider := newFakeProvider()
+	service := newRoutedDirectPlayForTest(t, passengerRuntime(), provider, leases)
+	req := routedMediaPathRequest("GET", "first")
+	result, err := service.ResolveMediaPath(ctx, req)
+	if err != nil || result.Routing.PlaybackAccountOwner != "seat_host" || result.Routing.SeatRole != "passenger" || result.Routing.UserStreamLimit != 1 {
+		t.Fatalf("route=%+v err=%v", result.Routing, err)
+	}
+	if initiator := service.store.(*fakeTaskStore).initiator; initiator == nil || *initiator != req.UserID {
+		t.Fatal("wrong task initiator")
+	}
+	start, end := p115quota.DayWindow(service.now(), service.businessTimezone)
+	for user, want := range map[string]int{"host": 0, req.UserID: 1} {
+		usage, err := leases.TransferUsage(ctx, p115quota.TransferUsageRequest{UserID: user, DayStart: start, DayEnd: end}, service.now())
+		if err != nil || usage.DailyUsed != want {
+			t.Fatalf("initiator quota %s %+v %v", user, usage, err)
+		}
+	}
+	req.PlaySessionID = "second"
+	req.DeviceID = "second-device"
+	result, err = service.ResolveMediaPath(ctx, req)
+	if !errors.Is(err, ErrUserConcurrencyExceeded) || result.URL != "" || !result.Routing.LeaseUsageAvailable || result.Routing.UserUsage.OccupiedStreams != 1 || result.Routing.AccountUsage.OccupiedStreams != 1 {
+		t.Fatalf("unexpected second stream: %+v err=%v", result.Routing, err)
+	}
+}
+
+func TestSeatRouteRevokedDuringTransferOrReuse(t *testing.T) {
+	for _, stage := range []string{"admission", "preid", "challenge", "issued", "cached"} {
+		t.Run(stage, func(t *testing.T) {
+			ctx := context.Background()
+			leases := p115quota.NewMemoryLeaseStore()
+			accounts := passengerRuntime()
+			provider := newFakeProvider()
+			service := newRoutedDirectPlayForTest(t, accounts, provider, leases)
+			store := service.store.(*fakeTaskStore)
+			req := routedMediaPathRequest("GET", "first")
+			if stage == "challenge" {
+				provider.uploadResults = []p115integration.RapidUploadResult{{Status: p115integration.RapidUploadRangeChallenge, Challenge: &p115integration.RapidUploadChallenge{Range: p115integration.ByteRange{Start: 10, End: 19}, SignKey: "fixture-sign-key"}}}
+			}
+			if stage == "cached" {
+				provider.searchResults = [][]p115integration.File{{provider.targetFile}}
+				if _, err := service.ResolveMediaPath(ctx, req); err != nil {
+					t.Fatal(err)
+				}
+				req.PlaySessionID = "cached"
+				providerCalls := len(provider.calls)
+				defer func() {
+					if len(provider.calls) != providerCalls {
+						t.Error("expected cached candidate")
+					}
+				}()
+			}
+			accounts.revalidate = func() error {
+				switch {
+				case stage == "admission",
+					stage == "preid" && len(provider.rangeRequests) > 0,
+					stage == "challenge" && len(provider.rangeRequests) > 1,
+					stage == "issued" && store.succeededTaskID != "",
+					stage == "cached" && store.touchCount > 1:
+					return p115account.ErrRuntimeStateChanged
+				}
+				return nil
+			}
+			result, err := service.ResolveMediaPath(ctx, req)
+			if !errors.Is(err, ErrPlaybackRouteChanged) || result.URL != "" {
+				t.Fatalf("route change url=%t err=%v", result.URL != "", err)
+			}
+			usage, err := leases.UserUsage(ctx, req.UserID, service.now())
+			if err != nil || usage.OccupiedStreams != 0 {
+				t.Fatalf("reservation leaked %+v err=%v", usage, err)
+			}
+			if stage == "admission" && len(provider.calls) > 0 {
+				t.Fatal("invalid route reached provider")
+			}
+			if stage == "preid" || stage == "challenge" {
+				want := 0
+				if stage == "challenge" {
+					want = 1
+				}
+				if len(provider.uploadRequests) != want || store.failedCode != "playback_route_changed" {
+					t.Fatalf("uploads=%d taskError=%q", len(provider.uploadRequests), store.failedCode)
+				}
+			}
+		})
+	}
+}
+
+func TestPlaybackSourceReferenceTracksAccountGeneration(t *testing.T) {
+	accounts := &fakeRoutedAccountRuntime{route: routedPlaybackFixture()}
+	provider := newFakeProvider()
+	provider.searchResults = [][]p115integration.File{{provider.targetFile}, {provider.targetFile}}
+	service := newRoutedDirectPlayForTest(t, accounts, provider, p115quota.NewMemoryLeaseStore())
+	resolve := func() string {
+		t.Helper()
+		candidate, err := service.ResolveMediaPath(t.Context(), routedMediaPathRequest("GET", "same-session"))
+		if err != nil || candidate.PlaybackAccountRef == "" || strings.Contains(candidate.PlaybackAccountRef, accounts.route.AccountID) {
+			t.Fatalf("non-opaque or missing account reference, err=%v", err)
+		}
+		return candidate.PlaybackAccountRef
+	}
+	before := resolve()
+	if resolve() != before {
+		t.Fatal("reused source changed identity")
+	}
+	accounts.route.ConfigVersion++
+	if resolve() == before {
+		t.Fatal("account version change inherited prior transfer")
+	}
+}
+
+func TestRevalidateRouteClassifiesFailure(t *testing.T) {
+	for _, tc := range []struct{ failure, want error }{
+		{p115account.ErrRuntimeStateChanged, ErrPlaybackRouteChanged},
+		{p115account.ErrStoreUnavailable, ErrStoreUnavailable},
+		{context.DeadlineExceeded, context.DeadlineExceeded},
+		{context.Canceled, context.Canceled},
+	} {
+		accounts := passengerRuntime()
+		accounts.revalidate = func() error { return tc.failure }
+		service := newRoutedDirectPlayForTest(t, accounts, newFakeProvider(), p115quota.NewMemoryLeaseStore())
+		result, err := service.ResolveMediaPath(t.Context(), routedMediaPathRequest("GET", "changed"))
+		if !errors.Is(err, tc.want) || result.URL != "" {
+			t.Errorf("%v mapped to %v, want %v", tc.failure, err, tc.want)
+		}
+	}
+}
+
+func TestSeatReuseTouchesBeforeDownload(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		provider := newFakeProvider()
+		if locked {
+			provider.searchResults = append(provider.searchResults, nil)
+		}
+		provider.searchResults = append(provider.searchResults, []p115integration.File{provider.targetFile})
+		provider.downloadErr = p115integration.ErrProviderUnavailable
+		service := newRoutedDirectPlayForTest(t, passengerRuntime(), provider, p115quota.NewMemoryLeaseStore())
+		service.locker = &fakeTaskLocker{waited: locked}
+		if _, err := service.ResolveMediaPath(t.Context(), routedMediaPathRequest("GET", "touch")); err == nil {
+			t.Fatal("expected download failure")
+		}
+		if count := service.store.(*fakeTaskStore).touchCount; count != 1 {
+			t.Fatalf("locked=%v, expected protection before failed download, count=%d", locked, count)
+		}
+	}
+}
+
+func TestSeatCacheProtectsOriginalPhysicalFile(t *testing.T) {
+	provider := newFakeProvider()
+	provider.searchResults = [][]p115integration.File{{provider.targetFile}}
+	service := newRoutedDirectPlayForTest(t, passengerRuntime(), provider, p115quota.NewMemoryLeaseStore())
+	store := service.store.(*fakeTaskStore)
+	req := routedMediaPathRequest("GET", "touch-cache")
+	if _, err := service.ResolveMediaPath(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	store.touchTarget = [3]string{}
+	store.touchErr = ErrTargetUnavailable
+	result, err := service.ResolveMediaPath(t.Context(), req)
+	want := [3]string{"personal-account", provider.targetFile.ParentID, provider.targetFile.ID}
+	if !errors.Is(err, ErrTargetUnavailable) || result.URL != "" || !result.DownloadCacheHit() || store.touchTarget != want {
+		t.Fatalf("cache got=%v, err=%v hit=%t", store.touchTarget, err, result.DownloadCacheHit())
+	}
+}
+
+func TestSeatRevalidationStoreFailureRecordsTaskReason(t *testing.T) {
+	accounts := passengerRuntime()
+	provider := newFakeProvider()
+	leases := p115quota.NewMemoryLeaseStore()
+	service := newRoutedDirectPlayForTest(t, accounts, provider, leases)
+	accounts.revalidate = func() error {
+		if len(provider.rangeRequests) > 0 {
+			return p115account.ErrStoreUnavailable
+		}
+		return nil
+	}
+	req := routedMediaPathRequest("GET", "store-check")
+	candidate, err := service.ResolveMediaPath(t.Context(), req)
+	if !errors.Is(err, ErrStoreUnavailable) || candidate.URL != "" || len(provider.uploadRequests) != 0 || service.store.(*fakeTaskStore).failedCode != "store_unavailable" {
+		t.Fatalf("revalidation err=%v, task=%s", err, service.store.(*fakeTaskStore).failedCode)
+	}
+	start, end := p115quota.DayWindow(service.now(), service.businessTimezone)
+	usage, err := leases.TransferUsage(t.Context(), p115quota.TransferUsageRequest{UserID: req.UserID, DayStart: start, DayEnd: end}, service.now())
+	if err != nil || usage.Pending != 0 || usage.DailyUsed != 0 {
+		t.Fatalf("left pending quota %+v %v", usage, err)
 	}
 }

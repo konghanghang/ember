@@ -688,6 +688,8 @@ type fakeTaskStore struct {
 	initiator       *string
 	incrementCount  int
 	touchCount      int
+	touchTarget     [3]string
+	touchErr        error
 	statuses        []models.PlaybackTransferTaskStatus
 	succeededTaskID string
 	failedTaskID    string
@@ -725,9 +727,10 @@ func (store *fakeTaskStore) MarkFailed(_ context.Context, taskID, code, _ string
 	return nil
 }
 
-func (store *fakeTaskStore) TouchSucceeded(_ context.Context, _ string, _ string, _ int64, _ time.Time) error {
+func (store *fakeTaskStore) TouchSucceeded(_ context.Context, account, parent, file string, _ time.Time) error {
 	store.touchCount++
-	return nil
+	store.touchTarget = [3]string{account, parent, file}
+	return store.touchErr
 }
 
 type fakeTaskLocker struct {

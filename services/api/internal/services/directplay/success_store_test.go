@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -16,12 +17,13 @@ import (
 // successSQLStub records database round trips without interpreting PostgreSQL;
 // real conditional-update semantics are covered by the integration test.
 type successSQLStub struct {
-	query    string
-	args     []driver.NamedValue
-	execs    int
-	reads    int
-	affected int64
-	err      error
+	query     string
+	args      []driver.NamedValue
+	execs     int
+	reads     int
+	available bool
+	read      bool
+	err       error
 }
 
 // Connect returns the in-process statement recorder.
@@ -49,24 +51,35 @@ func (s *successSQLStub) ExecContext(_ context.Context, query string, args []dri
 	s.execs++
 	s.query = query
 	s.args = append([]driver.NamedValue(nil), args...)
-	return driver.RowsAffected(s.affected), s.err
+	return driver.RowsAffected(0), s.err
 }
 
-// QueryContext detects a regression to a separate lookup before the update.
-func (s *successSQLStub) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+func (s *successSQLStub) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
 	s.reads++
-	return nil, errors.New("unexpected separate read")
+	s.query = query
+	s.args = append([]driver.NamedValue(nil), args...)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s, nil
+}
+
+func (*successSQLStub) Columns() []string { return []string{"available"} }
+func (s *successSQLStub) Next(dest []driver.Value) error {
+	if s.read {
+		return io.EOF
+	}
+	dest[0] = s.available
+	s.read = true
+	return nil
 }
 
 // TestTouchSucceededUsesOneConditionalStatement fixes the round-trip budget,
 // zero-row no-op contract, deterministic task selection and safe error mapping.
 func TestTouchSucceededUsesOneConditionalStatement(t *testing.T) {
-	for _, name := range []string{"updated", "recent_or_missing", "database_error"} {
+	for _, name := range []string{"available", "cleaned", "database_error"} {
 		t.Run(name, func(t *testing.T) {
-			stub := &successSQLStub{affected: 1}
-			if name == "recent_or_missing" {
-				stub.affected = 0
-			}
+			stub := &successSQLStub{available: name == "available"}
 			if name == "database_error" {
 				stub.err = errors.New("fixture database failure")
 			}
@@ -77,23 +90,27 @@ func TestTouchSucceededUsesOneConditionalStatement(t *testing.T) {
 				t.Fatal(err)
 			}
 			at := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
-			err = (&gormTaskStore{db: database}).TouchSucceeded(context.Background(), "playback", directPlaySourceSHA1, 1024, at)
+			err = (&gormTaskStore{db: database}).TouchSucceeded(context.Background(), "playback", "directory", "file", at)
 			if name == "database_error" {
 				if err == nil || strings.Contains(err.Error(), "fixture database failure") {
 					t.Fatalf("unsafe database error: %v", err)
 				}
+			} else if name == "cleaned" {
+				if !errors.Is(err, ErrTargetUnavailable) {
+					t.Fatalf("cleaned: %v", err)
+				}
 			} else if err != nil {
 				t.Fatal(err)
 			}
-			if stub.reads != 0 || stub.execs != 1 {
+			if stub.reads != 1 || stub.execs != 0 {
 				t.Fatalf("round trips reads=%d writes=%d", stub.reads, stub.execs)
 			}
-			for _, clause := range []string{"UPDATE playback_transfer_tasks", "ORDER BY created_at DESC, id DESC", "LIMIT 1", "last_accessed_at IS NULL OR last_accessed_at <=", "AND cleaned_at IS NULL"} {
+			for _, clause := range []string{"UPDATE playback_transfer_tasks", "ORDER BY id FOR UPDATE", "target_parent_id =", "target_file_id =", "task.last_accessed_at IS NULL OR task.last_accessed_at <=", "physical.cleaned_at IS NULL"} {
 				if !strings.Contains(stub.query, clause) {
-					t.Fatalf("missing guard %q in %s", clause, stub.query)
+					t.Fatalf("missing %s", clause)
 				}
 			}
-			if len(stub.args) != 8 || stub.args[0].Value != at || stub.args[1].Value != at || stub.args[2].Value != "playback" || stub.args[3].Value != directPlaySourceSHA1 || stub.args[4].Value != int64(1024) || stub.args[5].Value != "succeeded" || stub.args[6].Value != "succeeded" || stub.args[7].Value != at.Add(-time.Minute) {
+			if len(stub.args) != 7 || stub.args[0].Value != "playback" || stub.args[1].Value != "directory" || stub.args[2].Value != "file" || stub.args[3].Value != "succeeded" || stub.args[4].Value != at || stub.args[5].Value != at || stub.args[6].Value != at.Add(-time.Minute) {
 				t.Fatal("wrong account/content/status/time parameter binding")
 			}
 		})

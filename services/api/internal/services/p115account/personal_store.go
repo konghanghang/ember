@@ -48,24 +48,28 @@ func (s *gormAccountStore) UpdatePersonalDirectory(
 	return s.GetByOwner(ctx, ownerUserID)
 }
 
-// UpdatePersonalConcurrency locks the owned account and its current plan
-// policy, validates the limit, and writes the account in one transaction.
+// UpdatePersonalConcurrency 先锁本人，再锁账号，与上车事务串行校验人数和容量。
 func (s *gormAccountStore) UpdatePersonalConcurrency(ctx context.Context, ownerUserID string, maxConcurrentStreams int) (*models.P115Account, PersonalPlanPolicy, error) {
 	var account models.P115Account
 	var policy PersonalPlanPolicy
 	err := s.database(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("owner_user_id = ? AND role = ? AND status <> ?", ownerUserID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked).
-			First(&account).Error; err != nil {
-			return err
-		}
 		var err error
 		policy, err = s.loadPersonalPlanPolicy(tx, ownerUserID, true)
 		if err != nil {
 			return err
 		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("owner_user_id = ? AND role = ? AND status <> ?", ownerUserID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked).
+			First(&account).Error; err != nil {
+			return err
+		}
 		if _, err := effectivePersonalConcurrentLimit(maxConcurrentStreams, policy.SimultaneousStreamLimit); err != nil {
 			return err
+		}
+		if policy.seat.role() == "host" {
+			if err := checkSeatReduction(account.MaxConcurrentStreams, maxConcurrentStreams, policy.seat.PassengerCount); err != nil {
+				return err
+			}
 		}
 		if err := tx.Model(&models.P115Account{}).Where("id = ?", account.ID).Updates(map[string]interface{}{
 			"max_concurrent_streams": maxConcurrentStreams,
@@ -92,17 +96,19 @@ func (s *gormAccountStore) SetPersonalEnabled(ctx context.Context, ownerUserID s
 	var account models.P115Account
 	var policy PersonalPlanPolicy
 	err := s.database(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("owner_user_id = ? AND role = ? AND status <> ?", ownerUserID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked).
-			First(&account).Error; err != nil {
-			return err
-		}
 		if enabled {
 			var err error
 			policy, err = s.loadPersonalPlanPolicy(tx, ownerUserID, true)
 			if err != nil {
 				return err
 			}
+		}
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("owner_user_id = ? AND role = ? AND status <> ?", ownerUserID, models.P115AccountRolePlayback, models.P115AccountStatusRevoked).
+			First(&account).Error; err != nil {
+			return err
+		}
+		if enabled {
 			if err := validateP115AccountEnableState(&account); err != nil {
 				return err
 			}
@@ -186,6 +192,11 @@ func (s *gormAccountStore) loadPlanPolicy(tx *gorm.DB, ownerUserID string, lock 
 	}
 	if err := validatePersonalPlanPolicy(policy); err != nil {
 		return PersonalPlanPolicy{}, err
+	}
+	if user.Role == "user" {
+		if err := membershipQuery(tx, ownerUserID).Scan(&policy.seat).Error; err != nil {
+			return PersonalPlanPolicy{}, err
+		}
 	}
 	return policy, nil
 }

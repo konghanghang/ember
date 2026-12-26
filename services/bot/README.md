@@ -89,6 +89,7 @@ cp .env.example .env.local
 - `POST /notify/payment`
 - `POST /notify/ranking`
 - `POST /notify/p115-account-alert`（由 Gateway 调用，推送 115 账号状态告警）
+- `POST /notify/p115-seat`（仅内部鉴权，按 `telegramId` 私聊车主或乘客。固定模板覆盖上车、退出、移除、解散、暂停和恢复，无管理按钮）
 
 以上入口都要求 `X-Internal-Secret`。
 

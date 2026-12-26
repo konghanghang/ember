@@ -21,6 +21,7 @@
 - `20261213_02_playback_transfer_task_user.sql`：转存任务新增可空的发起人 `user_id` 和非空值索引，历史记录不回填，删除用户不清除任务归属
 - [20261224_01_media_gap_classification.sql](./20261224_01_media_gap_classification.sql) 为 `media_gaps` 增加分类、库存依据和人工复核决定。可重复执行，保留原工单状态，存量分类由后续扫描填充
 - [20261226_01_operator_permissions.sql](./20261226_01_operator_permissions.sql) 为 `users` 增加 `is_operator` 和角色约束，创建管理审计表及时间索引。可重复执行，历史用户默认无运营授权，无需回填
+- [20261226_02_p115_shared_seats.sql](./20261226_02_p115_shared_seats.sql) 按 Ember 用户创建 115 私家车队、成员历史、邀请、兑换限流和通知去重表，并为转存任务增加物理文件索引。可重复执行，已有用户默认未参队，无需回填。物理删除用户前应在同一事务内结束其车位关系
 - `archive/`：仅供追溯，不参与任何运行时链路
 
 当前升级支持窗口：

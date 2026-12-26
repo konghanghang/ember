@@ -41,7 +41,7 @@ func (service *Service) cachedMediaCandidate(ctx context.Context, key string, no
 	result := entry.result
 	return RedirectCandidate{URL: result.URL, ExpiresAt: result.ExpiresAt, HeaderMode: result.HeaderMode,
 		ConcurrentOpenLimit: result.ConcurrentOpenLimit, Preexisting: true, downloadCacheHit: true,
-		downloadCacheKey: media.downloadKey, resolvedSHA1: media.sha1, resolvedSize: media.size}, true
+		downloadCacheKey: media.downloadKey, targetFileID: media.targetFileID}, true
 }
 
 // dependentURLCacheReason names only the failure seen in this dependency
@@ -64,11 +64,10 @@ func dependentURLCacheReason(reason string) string {
 // mediaResolution stores content identity and its originating session. Fixed
 // freshness governs other sessions; retainedUntil bounds live-session reuse.
 type mediaResolution struct {
-	downloadKey, sha1    string
-	size                 int64
-	createdAt, expiresAt time.Time
-	retainedUntil        time.Time
-	sessionID            string
+	downloadKey, targetFileID string
+	createdAt, expiresAt      time.Time
+	retainedUntil             time.Time
+	sessionID                 string
 }
 
 // mediaResolutionCache bounds path reuse without background work. Neither
@@ -169,8 +168,7 @@ func (cache *mediaResolutionCache) put(key string, candidate RedirectCandidate, 
 	if urlDeadline.Before(deadline) {
 		deadline = urlDeadline
 	}
-	if key == "" || cache.capacity <= 0 || candidate.downloadCacheKey == "" || candidate.resolvedSHA1 == "" ||
-		candidate.resolvedSize <= 0 || now.Before(startedAt) || !deadline.After(now) {
+	if key == "" || cache.capacity <= 0 || candidate.downloadCacheKey == "" || candidate.targetFileID == "" || now.Before(startedAt) || !deadline.After(now) {
 		return
 	}
 	cache.mu.Lock()
@@ -187,5 +185,5 @@ func (cache *mediaResolutionCache) put(key string, candidate RedirectCandidate, 
 		cache.evictions++
 	}
 	cache.entries[key] = mediaResolution{downloadKey: candidate.downloadCacheKey,
-		sha1: candidate.resolvedSHA1, size: candidate.resolvedSize, createdAt: startedAt, expiresAt: deadline, retainedUntil: urlDeadline, sessionID: sessionID}
+		targetFileID: candidate.targetFileID, createdAt: startedAt, expiresAt: deadline, retainedUntil: urlDeadline, sessionID: sessionID}
 }

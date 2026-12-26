@@ -117,6 +117,11 @@ func VerifySchema() error {
 		{"playback_ranking_batches", &models.PlaybackRankingBatch{}},
 		{"media_quality_caches", &models.MediaQualityCache{}},
 		{"p115_accounts", &models.P115Account{}},
+		{"p115_seat_hosts", &models.P115SeatHost{}},
+		{"p115_seats", &models.P115Seat{}},
+		{"p115_seat_invites", &models.P115SeatInvite{}},
+		{"p115_seat_join_attempts", &models.P115SeatJoinAttempt{}},
+		{"p115_seat_notifications", &models.P115SeatNotification{}},
 		{"playback_transfer_tasks", &models.PlaybackTransferTask{}},
 		{"client_blacklists", &models.ClientBlacklist{}},
 		{"device_actions", &models.DeviceAction{}},
@@ -209,6 +214,11 @@ type schemaFingerprintIndex struct {
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"在已有表上 ADD COLUMN"
 // 的代表性列追加到这里；漏维护会导致 VerifySchema 放过缺该 migration 的环境。
 var schemaFingerprintColumns = []schemaFingerprintColumn{
+	{"p115_seat_hosts", "sharing_enabled", "20261226_02_p115_shared_seats"},
+	{"p115_seats", "passenger_user_id", "20261226_02_p115_shared_seats"},
+	{"p115_seat_invites", "used_at", "20261226_02_p115_shared_seats"},
+	{"p115_seat_join_attempts", "locked_until", "20261226_02_p115_shared_seats"},
+	{"p115_seat_notifications", "dedupe_key", "20261226_02_p115_shared_seats"},
 	{"users", "is_operator", "20261226_01_operator_permissions"},
 	{"admin_operation_logs", "trace_id", "20261226_01_operator_permissions"},
 	{"media_gaps", "category", "20261224_01_media_gap_classification"},
@@ -278,10 +288,15 @@ var schemaFingerprintColumns = []schemaFingerprintColumn{
 // 维护规则：每次在 infrastructure/database/ 新增顶层 migration 后，把其中"CREATE [UNIQUE] INDEX"
 // 的代表性索引追加到这里；尤其是带业务约束（partial unique / 复合唯一）的索引必须列入。
 var schemaFingerprintIndexes = []schemaFingerprintIndex{
+	{"p115_seats", "uq_p115_seats_active_passenger", "20261226_02_p115_shared_seats"},
+	{"p115_seats", "idx_p115_seats_host_status", "20261226_02_p115_shared_seats"},
+	{"p115_seat_invites", "uq_p115_seat_invites_code_hash", "20261226_02_p115_shared_seats"},
+	{"p115_seat_invites", "idx_p115_seat_invites_host", "20261226_02_p115_shared_seats"},
 	{"admin_operation_logs", "idx_admin_operation_logs_created", "20261226_01_operator_permissions"},
 	{"plan_groups", "idx_plan_groups_p115_playback_account", "20261213_01_p115_admin_playback_accounts"},
 	{"p115_accounts", "uq_p115_accounts_enabled_shared_source", "20261213_01_p115_admin_playback_accounts"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_user_id", "20261213_02_playback_transfer_task_user"},
+	{"playback_transfer_tasks", "idx_playback_transfer_tasks_physical", "20261226_02_p115_shared_seats"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_cleanup", "20261209_01_p115_playback_cleanup"},
 	{"playback_transfer_tasks", "idx_playback_transfer_tasks_started_at", "20261209_01_p115_playback_cleanup"},
 	{"telegram_group_verifications", "uq_telegram_group_verifications_token_hash", "20261202_02_telegram_group_moderation"},

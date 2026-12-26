@@ -139,6 +139,19 @@ func TestServicePersonalSummaryIncludesAccountUserAndTransferUsage(t *testing.T)
 		summary.TransferDailyUsed == nil || *summary.TransferDailyUsed != 1 {
 		t.Fatalf("summary = %+v", summary)
 	}
+	// 乘客保留原有绑定，但只向其返回本人用量。
+	store.personalPolicy.seat = seatMembership{SeatID: "seat", HostUserID: "owner", Eligible: true, PassengerCount: 1}
+	summary, err = service.GetPersonalAccount(context.Background(), "user-1")
+	if err != nil || summary.ID != "personal" || !summary.UsageAvailable || summary.ActiveStreams != nil || summary.OccupiedStreams != nil || summary.ReservedStreams != nil ||
+		summary.UserActiveStreams == nil || *summary.UserActiveStreams != 1 || summary.TransferHourlyUsed == nil || *summary.TransferHourlyUsed != 1 {
+		t.Fatalf("passenger summary=%+v err=%v", summary, err)
+	}
+	store.personalPolicy.seat = seatMembership{HostUserID: "user-1", Eligible: true, PassengerCount: 1}
+	summary, err = service.GetPersonalAccount(context.Background(), "user-1")
+	if err != nil || summary.EffectiveMaxConcurrentStreams == nil || *summary.EffectiveMaxConcurrentStreams != 1 || summary.ActiveStreams == nil || *summary.ActiveStreams != 1 {
+		t.Fatalf("owner summary=%+v err=%v", summary, err)
+	}
+
 }
 
 func TestServiceGetPersonalUsageWorksForSystemModeWithoutPersonalAccount(t *testing.T) {

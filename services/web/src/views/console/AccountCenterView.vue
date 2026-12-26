@@ -713,7 +713,7 @@ onMounted(() => {
               </RouterLink>
             </template>
           </EmberEmptyStateCard>
-          <P115AccountSection v-else :embedded="true" />
+          <P115AccountSection v-else :key="authStore.currentUserId" :embedded="true" />
         </div>
         <!-- 基本资料：账号信息、邮箱、Telegram 绑定与管理员 Emby 关联。 -->
         <div

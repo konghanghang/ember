@@ -109,8 +109,9 @@ function playbackSourceTitle(source: ActivePlaybackSource | undefined): string {
   if (!source) return ''
   if (source.type === 'p115_transfer' || source.type === 'p115_reuse') {
     const parts: string[] = []
-    if (source.accountOwner === 'personal') parts.push('个人 115')
-    else if (source.accountOwner === 'system') parts.push('共享 115')
+    if (source.accountOwner === 'personal' || source.accountOwner === 'current_user') parts.push('个人 115')
+    else if (source.accountOwner === 'seat_host') parts.push('车主 115')
+    else if (source.accountOwner === 'system' || source.accountOwner === 'shared') parts.push('共享 115')
     if (source.type === 'p115_transfer') {
       parts.push(source.cacheHit ? '本次新转存 · 后续命中直链缓存' : '本次新转存')
     } else {

@@ -2,6 +2,7 @@ package directplay
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -9,9 +10,9 @@ import (
 	"github.com/konghang/ember/backend/internal/models"
 )
 
-// TestIntegrationTouchSucceededSamplesLatestTask checks real PostgreSQL update
-// semantics, including deterministic selection and concurrent no-op row versions.
-func TestIntegrationTouchSucceededSamplesLatestTask(t *testing.T) {
+// TestIntegrationTouchSucceededProtectsPhysicalFile checks real PostgreSQL update
+// semantics, including all duplicate records and concurrent no-op row versions.
+func TestIntegrationTouchSucceededProtectsPhysicalFile(t *testing.T) {
 	database := newDirectPlayIntegrationDatabase(t)
 	accounts := seedDirectPlayAccounts(t, database)
 	source, err := accounts.LoadActiveCredentialByRole(context.Background(), models.P115AccountRoleSource)
@@ -25,18 +26,25 @@ func TestIntegrationTouchSucceededSamplesLatestTask(t *testing.T) {
 	at := time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
 	old := at.Add(-time.Hour)
 	fileID, pickCode := "fixture-file", "fixture-pick"
-	for _, id := range []string{"sample_a", "sample_b"} {
+	for _, id := range []string{"sample_a", "sample_b", "other_dir", "other_file"} {
 		task := models.PlaybackTransferTask{ID: id, SourceAccountID: source.Credential.AccountID, PlaybackAccountID: playback.Credential.AccountID,
 			SHA1: directPlaySourceSHA1, Size: 1024, FileName: "fixture.mkv", TargetParentID: playback.TargetParentID,
 			Status: models.PlaybackTransferTaskStatusSucceeded, TargetFileID: &fileID, TargetPickCode: &pickCode,
 			StartedAt: old, CompletedAt: &old, LastAccessedAt: &old, CreatedAt: old, UpdatedAt: old}
+		if id == "other_dir" {
+			task.TargetParentID = "different"
+		}
+		if id == "other_file" {
+			other := "another-file"
+			task.TargetFileID = &other
+		}
 		if err := database.Create(&task).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	store := &gormTaskStore{db: database}
 	touch := func(at time.Time) error {
-		return store.TouchSucceeded(context.Background(), playback.Credential.AccountID, directPlaySourceSHA1, 1024, at)
+		return store.TouchSucceeded(context.Background(), playback.Credential.AccountID, playback.TargetParentID, fileID, at)
 	}
 	load := func(id string) models.PlaybackTransferTask {
 		t.Helper()
@@ -57,8 +65,8 @@ func TestIntegrationTouchSucceededSamplesLatestTask(t *testing.T) {
 	if err := touch(at); err != nil {
 		t.Fatal(err)
 	}
-	if !load("sample_b").LastAccessedAt.Equal(at) || !load("sample_a").LastAccessedAt.Equal(old) {
-		t.Fatal("wrong latest task selected")
+	if !load("sample_b").LastAccessedAt.Equal(at) || !load("sample_a").LastAccessedAt.Equal(at) || !load("other_dir").LastAccessedAt.Equal(old) || !load("other_file").LastAccessedAt.Equal(old) {
+		t.Fatal("only matching physical file records must be updated")
 	}
 	version := rowVersion()
 	var workers sync.WaitGroup
@@ -89,15 +97,20 @@ func TestIntegrationTouchSucceededSamplesLatestTask(t *testing.T) {
 		t.Fatal("window boundary failed to refresh")
 	}
 	version = rowVersion()
-	for _, input := range []struct {
-		account string
-		size    int64
-	}{{"missing", 1024}, {playback.Credential.AccountID, 2048}} {
-		if err := store.TouchSucceeded(context.Background(), input.account, directPlaySourceSHA1, input.size, at.Add(2*time.Minute)); err != nil {
+	for _, input := range []struct{ account, parent, file string }{
+		{"missing", playback.TargetParentID, fileID}, {playback.Credential.AccountID, "missing", fileID}, {playback.Credential.AccountID, playback.TargetParentID, "missing"},
+	} {
+		if err := store.TouchSucceeded(t.Context(), input.account, input.parent, input.file, at.Add(2*time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if rowVersion() != version {
-		t.Fatal("different account or content affected the task")
+		t.Fatal("different physical file touched")
+	}
+	if err := database.Model(&models.PlaybackTransferTask{}).Where("id in ?", []string{"sample_a", "sample_b"}).Update("cleaned_at", at.Add(time.Hour)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := touch(at.Add(2 * time.Hour)); !errors.Is(err, ErrTargetUnavailable) {
+		t.Fatalf("removed target accepted: %v", err)
 	}
 }

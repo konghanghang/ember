@@ -11,6 +11,7 @@ import (
 // PersonalPlanPolicy is the exact current plan-group policy used to validate a
 // personal account configuration and compute its runtime effective limit.
 type PersonalPlanPolicy struct {
+	seat         seatMembership
 	PlanGroupKey string
 	PlaybackMode models.P115PlaybackMode
 	// PlaybackAccountID 是 system 分组绑定的管理员播放账号，未绑定或 personal 时为空。
@@ -68,8 +69,7 @@ func (s *Service) UpdatePersonalDirectory(ctx context.Context, ownerUserID, targ
 	return personalAccountSummary(updated), nil
 }
 
-// UpdatePersonalConcurrency atomically validates the requested account limit
-// against the user's current plan policy and persists it.
+// UpdatePersonalConcurrency 保存账号容量，套餐只限制本人使用。
 func (s *Service) UpdatePersonalConcurrency(ctx context.Context, ownerUserID string, maxConcurrentStreams int) (*PersonalAccountSummary, error) {
 	ownerUserID = strings.TrimSpace(ownerUserID)
 	if ownerUserID == "" {
@@ -113,10 +113,7 @@ func effectivePersonalConcurrentLimit(configured, simultaneous int) (int, error)
 	if configured < 1 || configured > 100 || simultaneous < 0 || simultaneous > 100 {
 		return 0, ErrMaxConcurrentStreamsInvalid
 	}
-	if simultaneous > 0 && configured > simultaneous {
-		return 0, ErrMaxConcurrentStreamsExceedsPlan
-	}
-	return configured, nil
+	return HostStreamLimit(configured, 0, simultaneous), nil
 }
 
 func applyPersonalPlanPolicy(summary *PersonalAccountSummary, policy PersonalPlanPolicy) error {
@@ -132,10 +129,11 @@ func applyPersonalPlanPolicy(summary *PersonalAccountSummary, policy PersonalPla
 	summary.TransferDailyLimit = intPointer(policy.TransferDailyLimit)
 	summary.SimultaneousStreamLimit = intPointer(policy.SimultaneousStreamLimit)
 	if summary.MaxConcurrentStreams != nil {
-		effective := *summary.MaxConcurrentStreams
-		if policy.SimultaneousStreamLimit > 0 && effective > policy.SimultaneousStreamLimit {
-			effective = policy.SimultaneousStreamLimit
+		passengers := 0
+		if policy.seat.role() == "host" {
+			passengers = policy.seat.PassengerCount
 		}
+		effective := HostStreamLimit(*summary.MaxConcurrentStreams, passengers, policy.SimultaneousStreamLimit)
 		summary.EffectiveMaxConcurrentStreams = intPointer(effective)
 	}
 	return nil

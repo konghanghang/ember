@@ -85,7 +85,7 @@ func TestValidatePersonalConcurrentLimit(t *testing.T) {
 	}{
 		{name: "unlimited template", configured: 100, simultaneous: 0, want: 100},
 		{name: "positive cap", configured: 3, simultaneous: 3, want: 3},
-		{name: "above plan", configured: 4, simultaneous: 3, wantErr: ErrMaxConcurrentStreamsExceedsPlan},
+		{name: "above plan", configured: 4, simultaneous: 3, want: 3},
 		{name: "zero", configured: 0, simultaneous: 3, wantErr: ErrMaxConcurrentStreamsInvalid},
 		{name: "over account cap", configured: 101, simultaneous: 0, wantErr: ErrMaxConcurrentStreamsInvalid},
 	}
@@ -115,8 +115,9 @@ func TestServiceUpdatePersonalConcurrencyUsesCurrentPlanPolicy(t *testing.T) {
 	if store.personalConcurrencyOwner != "user-1" || store.personalConcurrencyMax != 3 || result.EffectiveMaxConcurrentStreams == nil || *result.EffectiveMaxConcurrentStreams != 3 {
 		t.Fatalf("concurrency result=%+v storeOwner=%q storeMax=%d", result, store.personalConcurrencyOwner, store.personalConcurrencyMax)
 	}
-	if _, err := service.UpdatePersonalConcurrency(context.Background(), "user-1", 4); !errors.Is(err, ErrMaxConcurrentStreamsExceedsPlan) {
-		t.Fatalf("above-plan error = %v", err)
+	result, err = service.UpdatePersonalConcurrency(context.Background(), "user-1", 4)
+	if err != nil || store.personalConcurrencyMax != 4 || *result.EffectiveMaxConcurrentStreams != 3 {
+		t.Fatalf("above-plan summary = %+v, error = %v", result, err)
 	}
 }
 
@@ -154,8 +155,8 @@ func TestServiceSetPersonalEnabledDelegatesAtomicPlanRecheck(t *testing.T) {
 	if store.personalEnabledOwner != "user-1" || !store.personalEnabledValue || !result.Enabled {
 		t.Fatalf("enable result=%+v owner=%q value=%t", result, store.personalEnabledOwner, store.personalEnabledValue)
 	}
-	store.personalEnableErr = ErrMaxConcurrentStreamsExceedsPlan
-	if _, err := service.SetPersonalEnabled(context.Background(), "user-1", true); !errors.Is(err, ErrMaxConcurrentStreamsExceedsPlan) {
+	store.personalEnableErr = ErrPersonalPlanPolicyUnavailable
+	if _, err := service.SetPersonalEnabled(context.Background(), "user-1", true); !errors.Is(err, ErrPersonalPlanPolicyUnavailable) {
 		t.Fatalf("SetPersonalEnabled() error = %v", err)
 	}
 }
