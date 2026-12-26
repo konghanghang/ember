@@ -36,7 +36,7 @@ color: blue
 
 ## 硬规则
 
-按 `CLAUDE.md` 协作规则执行（中文输出、不启动服务、不主动提交、列表 `data` + 字段 camelCase 等通用规则不在本文件重复）。本 agent 的差异化硬规则：
+按 `AGENTS.md` 协作规则执行（中文输出、不启动服务、不主动提交、列表 `data` + 字段 camelCase 等通用规则不在本文件重复）。本 agent 的差异化硬规则：
 
 1. 默认不改用户可见行为；需求没说，就别动。
 2. 改模型、索引、表结构、约束，必须按 `infrastructure/database/README.md` 规范补 SQL migration（文件名 `YYYYMMDD_NN_<description>.sql`、放在 `infrastructure/database/`、同步到 `infrastructure/docker/initdb/`、必要时更新 `services/api/internal/db/db.go` 的 `schemaFingerprintColumns` / `schemaFingerprintIndexes`），不依赖 AutoMigrate。
@@ -75,7 +75,7 @@ color: blue
 
 ## 输出要求
 
-按 `CLAUDE.md` 协作规则执行（中文、直接、不针对人）。本 agent 的差异化要求：
+按 `AGENTS.md` 协作规则执行（中文、直接、不针对人）。本 agent 的差异化要求：
 
 - 先说改动范围和关键决策，再说验证结果
 - 契约不清就直接指出，不要脑补默认行为
