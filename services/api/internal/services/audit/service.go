@@ -15,6 +15,9 @@ import (
 	"gorm.io/gorm"
 )
 
+// Telegram ChatID.ANONYMOUS_ADMIN 是群匿名管理员共享的占位身份，仅用于审计展示。
+const anonymousGroupAdminID int64 = 1087968824
+
 type entryKey struct{}
 type Record struct {
 	models.AdminOperationLog
@@ -77,6 +80,10 @@ func resolveActor(store *gorm.DB, e *Record) bool {
 		}
 		e.OperatorID = "tg:" + permission.MaskTelegramID(e.telegramID)
 		e.OperatorRole = "telegram"
+		if e.telegramID == anonymousGroupAdminID {
+			e.OperatorName = "群匿名管理员"
+			return true
+		}
 		var actor models.User
 		if store.Select("id", "username", "role", "is_operator").Where("telegram_id = ?", e.telegramID).Take(&actor).Error == nil {
 			e.OperatorID = actor.ID

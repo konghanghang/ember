@@ -462,6 +462,62 @@ def test_quick_unban_keeps_record_active_when_telegram_unban_fails(monkeypatch):
     query.edit_message_text.assert_not_awaited()
 
 
+def test_anonymous_group_commands_require_current_group_and_protect_targets(monkeypatch):
+    async def run():
+        group = _make_settings().group_chat_id
+        anonymous = 1087968824
+        monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
+        monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
+        monkeypatch.setattr(mod.api_client, "operator_permissions", AsyncMock(return_value=set()))
+        for method in ("record_group_ban", "mark_group_unbanned", "report_action_denied"):
+            monkeypatch.setattr(mod.api_client, method, AsyncMock(return_value={}))
+        bot = SimpleNamespace(
+            id=999, get_chat_member=AsyncMock(return_value=SimpleNamespace(status="member")),
+            ban_chat_member=AsyncMock(), unban_chat_member=AsyncMock(), delete_message=AsyncMock(),
+        )
+        message = SimpleNamespace(
+            chat_id=group, chat=SimpleNamespace(type="supergroup"), message_id=20,
+            from_user=SimpleNamespace(id=anonymous, full_name="Group"),
+            sender_chat=SimpleNamespace(id=group, type="supergroup"), reply_to_message=None,
+            reply_text=AsyncMock(return_value=SimpleNamespace(chat_id=group, message_id=21)),
+        )
+        update = SimpleNamespace(message=message)
+        context = SimpleNamespace(bot=bot, args=["300"])
+        await mod.handle_ban_command(update, context)
+        await mod.handle_unban_command(update, context)
+        bot.ban_chat_member.assert_awaited_once_with(chat_id=group, user_id=300, until_date=None)
+        bot.unban_chat_member.assert_awaited_once_with(chat_id=group, user_id=300, only_if_banned=True)
+        ban = mod.api_client.record_group_ban.await_args.kwargs
+        unban = mod.api_client.mark_group_unbanned.await_args.kwargs
+        assert ban["operator_name"] == unban["unbanned_by"] == "群匿名管理员"
+        assert ban["operator_telegram_id"] == unban["admin_telegram_id"] == anonymous
+        assert ban["operator_only"] is unban["operator_only"] is False
+
+        bot.get_chat_member.return_value = SimpleNamespace(status="administrator")
+        await mod.handle_ban_command(update, context)
+        assert "不能封禁" in message.reply_text.await_args.args[0]
+        bot.get_chat_member.return_value = SimpleNamespace(status="member")
+
+        # 代发消息不得回退到个人权限，匿名占位账号也不能单独授权。
+        mod._is_group_or_bot_admin.return_value = True
+        for actor, sender in (
+            (136817688, SimpleNamespace(id=-200, type="channel")),
+            (anonymous, SimpleNamespace(id=-201, type="supergroup")),
+            (anonymous, None),
+        ):
+            message.from_user.id = actor
+            message.sender_chat = sender
+            await mod.handle_ban_command(update, context)
+            await mod.handle_unban_command(update, context)
+        assert mod.api_client.report_action_denied.await_count == 7
+        bot.ban_chat_member.assert_awaited_once()
+        bot.unban_chat_member.assert_awaited_once()
+        mod._is_group_or_bot_admin.assert_not_awaited()
+        mod.api_client.operator_permissions.assert_not_awaited()
+
+    asyncio.run(run())
+
+
 def test_ban_permission_uses_group_admin_status_for_non_config_admin(monkeypatch):
     async def run():
         monkeypatch.setattr(mod.api_client, "operator_permissions", AsyncMock(return_value=set()))

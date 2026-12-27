@@ -33,6 +33,7 @@ Ember 是一个 Emby 媒体服务器的用户管理系统，提供：
 - 求片订阅（TMDB 搜索 → 管理员审批 → MoviePilot 自动下载）
 - 播放排行榜（日榜 / 周榜，从 Emby PlaybackActivity 生成）
 - Telegram Bot（订阅审批、新用户通知、排行榜推送、欢迎消息、账号绑定/查询/续期、媒体库统计、媒体库显示偏好、群管网页 Turnstile 入群验证、关键词回复与 `/ban` / `/unban` 封禁管理）
+  - [群管命令](reference/bot-architecture-reference.md)在配置群内校验匿名管理员占位身份和发送群。API 以「群匿名管理员」记录此类操作，不关联个人账号。
 - 定时任务（过期检查、验证码清理、排行榜生成、Emby Policy 同步）
 
 ## 2. 技术栈

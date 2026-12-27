@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 
 GROUP_VERIFY_APPROVE_PREFIX = "gv:approve:"
 GROUP_BAN_UNBAN_PREFIX = "gb:unban:"
+# Telegram ChatID.ANONYMOUS_ADMIN 仅标识匿名发言，授权还需核对发送群。
+ANONYMOUS_ADMIN_ID = 1087968824
 KEYWORD_RULES_CACHE_TTL_SECONDS = 30.0
 WELCOME_MESSAGE_NAMES_PLACEHOLDER = "{names}"
 WELCOME_MESSAGE_NOTIFY_LINK_PLACEHOLDER = "{notifyGroupLink}"
@@ -568,6 +570,23 @@ async def handle_group_keyword_message(update: Update, context: ContextTypes.DEF
         return
 
 
+async def _command_actor(bot: Any, message: Any, target: int, action: str) -> tuple[str, bool] | None:
+    """在已配置群内解析命令操作者名称和运营限制，代发消息不得借用个人权限。"""
+    actor = message.from_user.id
+    sender = getattr(message, "sender_chat", None)
+    if sender is not None or actor == ANONYMOUS_ADMIN_ID:
+        if actor == ANONYMOUS_ADMIN_ID and sender is not None and sender.id == message.chat_id:
+            return "群匿名管理员", False
+    elif await _is_group_or_bot_admin(bot, message.chat_id, actor):
+        return _display_name(message.from_user), False
+    elif await _operator_can_moderate(message.chat_id, actor, target):
+        return _display_name(message.from_user), True
+
+    await api_client.report_action_denied(actor, action)
+    await message.reply_text("⚠️ 仅群管理员或获授权的运营可执行此操作")
+    return None
+
+
 async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """处理群内 /ban [时长] [原因] 或 /ban <user_id> [时长] [原因]。"""
     message = update.message
@@ -599,11 +618,10 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await message.reply_text("用法：回复违规消息发送 <code>/ban [时长] [原因]</code>，或 <code>/ban &lt;user_id&gt; [时长] [原因]</code>", parse_mode="HTML")
         return
 
-    operator_only = not await _is_group_or_bot_admin(context.bot, chat_id, message.from_user.id)
-    if operator_only and not await _operator_can_moderate(chat_id, message.from_user.id, target_user_id):
-        await api_client.report_action_denied(message.from_user.id, "telegram.ban")
-        await message.reply_text("⚠️ 仅群管理员或获授权的运营可执行此操作")
+    actor = await _command_actor(context.bot, message, target_user_id, "telegram.ban")
+    if actor is None:
         return
+    operator_name, operator_only = actor
     if await _is_protected_group_member(context.bot, chat_id, target_user_id):
         await api_client.report_action_denied(message.from_user.id, "telegram.ban")
         await message.reply_text("⚠️ 不能封禁群主、群管理员或 Bot 自身")
@@ -653,7 +671,7 @@ async def handle_ban_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         reason=reason,
         operator_telegram_id=message.from_user.id,
         operator_only=operator_only,
-        operator_name=_display_name(message.from_user),
+        operator_name=operator_name,
         expires_at=expires_at_iso,
     )
     ban_id = str(((rec or {}).get("data") or {}).get("id") or "")
@@ -699,11 +717,10 @@ async def handle_unban_command(update: Update, context: ContextTypes.DEFAULT_TYP
         await message.reply_text("用法：回复消息发送 <code>/unban</code> 或 <code>/unban &lt;user_id&gt;</code>", parse_mode="HTML")
         return
 
-    operator_only = not await _is_group_or_bot_admin(context.bot, chat_id, message.from_user.id)
-    if operator_only and not await _operator_can_moderate(chat_id, message.from_user.id, target_user_id):
-        await api_client.report_action_denied(message.from_user.id, "telegram.unban")
-        await message.reply_text("⚠️ 仅群管理员或获授权的运营可执行此操作")
+    actor = await _command_actor(context.bot, message, target_user_id, "telegram.unban")
+    if actor is None:
         return
+    operator_name, operator_only = actor
     try:
         await context.bot.unban_chat_member(
             chat_id=chat_id,
@@ -719,7 +736,7 @@ async def handle_unban_command(update: Update, context: ContextTypes.DEFAULT_TYP
     await api_client.mark_group_unbanned(
         chat_id=chat_id,
         telegram_user_id=target_user_id,
-        unbanned_by=_display_name(message.from_user),
+        unbanned_by=operator_name,
         admin_telegram_id=message.from_user.id,
         operator_only=operator_only,
     )
