@@ -21,6 +21,24 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestScanConfigDoesNotWriteSharedService(t *testing.T) {
+	swapGlobalDB(t, nil)
+	t.Setenv("TMDB_API_KEY", "fixture")
+	t.Setenv("EMBY_URL", "https://example.invalid")
+	t.Setenv("EMBY_API_KEY", "fixture")
+	svc := &Service{embyService: inventoryClient(func(map[string]string) string { return "{}" })}
+	if !svc.IsConfigured() || svc.tmdbAPIKey != "" {
+		t.Fatal("preflight must read current settings without storing them on the shared service")
+	}
+	if _, err := svc.Scan(t.Context(), ScanRequest{TMDBID: "12"}); err == nil || errors.Is(err, ErrMediaGapNotConfigured) || svc.tmdbAPIKey != "" {
+		t.Fatalf("scan must use its own settings, err=%v", err)
+	}
+	t.Setenv("EMBY_API_KEY", "")
+	if svc.IsConfigured() {
+		t.Fatal("preflight must detect removed Emby credentials")
+	}
+}
+
 func TestIsScannableSeriesRequiresPhysicalSeriesAndTmdbID(t *testing.T) {
 	cases := []struct {
 		name              string

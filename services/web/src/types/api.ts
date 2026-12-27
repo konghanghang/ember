@@ -1088,6 +1088,7 @@ export interface MediaGapScanRequest {
 export type MediaGapScanState = 'idle' | 'running' | 'succeeded' | 'partial' | 'failed'
 
 export interface MediaGapScanStatus {
+  seriesNotFound?: boolean
   failures?: Array<{ tmdbId: string; seriesName: string; season?: number; reason: string; stockOnly?: boolean }>
   scanId?: string
   scope?: 'all' | 'series'

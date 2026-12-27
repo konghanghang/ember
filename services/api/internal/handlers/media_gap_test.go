@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/konghang/ember/backend/internal/middleware"
 	mediagappkg "github.com/konghang/ember/backend/internal/services/mediagap"
 )
 
@@ -312,7 +313,20 @@ func TestStockOnlyScanRequiresSeries(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"stockOnly":true,"tmdbId":" 123 ","force":true}`), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if got := payload.scanRequest(); !got.StockOnly || got.TMDBID != "123" || !got.Force {
+	if got, err := payload.scanRequest(); err != nil || !got.StockOnly || got.TMDBID != "123" || !got.Force {
 		t.Fatalf("request=%+v", got)
+	}
+}
+
+func TestMediaGapOperatorScanErrorIsSanitized(t *testing.T) {
+	h := &MediaGapHandler{scanManager: &mediaGapScanManager{status: mediaGapAsyncScanStatus{
+		Status: mediaGapScanStateFailed, Message: "缺集扫描失败", Error: "Emby: private-upstream-body",
+	}}}
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Set("principal", middleware.AuthPrincipal{UserID: "operator", Role: "user", IsActive: true, IsOperator: true})
+	h.GetMediaGapScanStatus(c)
+	if strings.Contains(w.Body.String(), "private-upstream-body") || !strings.Contains(w.Body.String(), "缺集扫描失败") {
+		t.Fatal("运营只能读取安全错误摘要")
 	}
 }

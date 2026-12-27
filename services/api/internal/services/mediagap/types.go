@@ -119,6 +119,7 @@ type ScanRequest struct {
 }
 
 type ScanResult struct {
+	SeriesNotFound   bool          `json:"seriesNotFound,omitempty"`
 	Failures         []ScanFailure `json:"failures,omitempty"`
 	ScannedAt        time.Time     `json:"scannedAt"`
 	ScannedSeries    int           `json:"scannedSeries"`

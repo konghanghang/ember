@@ -44,9 +44,6 @@ func TestScanSeriesBatchResults(t *testing.T) {
 // fixtureGapEmby 提供已激活季的最小库存，禁止访问真实 Emby。
 type fixtureGapEmby struct{}
 
-// IsConfigured 返回 fixture 已就绪。
-func (fixtureGapEmby) IsConfigured() bool { return true }
-
 // GetWithAPIKey 返回一个真实文件条目的固定库存。
 func (fixtureGapEmby) GetWithAPIKey(string, map[string]string) ([]byte, error) {
 	return []byte(`{"Items":[{"Id":"ep1","ParentIndexNumber":1,"IndexNumber":1,"Path":"/fixture/ep1.mkv"}],"TotalRecordCount":1}`), nil

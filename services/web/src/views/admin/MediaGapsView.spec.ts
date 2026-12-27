@@ -25,7 +25,7 @@ import {
   searchMediaGap,
 } from '@/api/admin'
 
-const viewer = vi.hoisted(() => ({ isAdmin: true, can: () => true }))
+const viewer = vi.hoisted(() => ({ isAdmin: true, can: (_permission: string): boolean => true }))
 vi.mock('@/store/auth', () => ({ useAuthStore: () => viewer }))
 
 vi.mock('@/api/admin', () => ({
@@ -135,6 +135,11 @@ function mountView() {
         EmberSearchInput: trueStub,
         EmberSelectField: trueStub,
         EmberDateRangeField: trueStub,
+        'el-input': defineComponent({
+          props: ['modelValue'],
+          emits: ['update:modelValue'],
+          template: `<input :value="modelValue" @input="$emit('update:modelValue', $event.target.value)" />`,
+        }),
         'el-icon': passthroughStub,
         'el-tag': passthroughStub,
         'el-pagination': trueStub,
@@ -208,6 +213,7 @@ async function resolvePending(): Promise<void> {
 describe('MediaGapsView', () => {
   beforeEach(() => {
     viewer.isAdmin = true
+    viewer.can = () => true
     vi.clearAllMocks()
     vi.mocked(deleteMediaGap).mockReset()
     vi.mocked(batchDeleteMediaGaps).mockReset()
@@ -268,11 +274,11 @@ describe('MediaGapsView', () => {
   })
 
   // 构造服务端按季返回的工单，历史记录可能与待补项同时出现。
-  function mockSeason(gaps: MediaGapItem[]) {
+  function mockSeason(gaps: MediaGapItem[], tmdbId?: string) {
     const res = emptyGroupedResponse()
     vi.mocked(getGroupedMediaGaps).mockResolvedValueOnce({
       ...res,
-      data: [{ ...res.summary, key: 'series', seriesName: 'Demo', gaps, seasons: [{ season: 1, gaps }], totalGaps: gaps.length }],
+      data: [{ ...res.summary, key: 'series', seriesName: 'Demo', tmdbId, gaps, seasons: [{ season: 1, gaps }], totalGaps: gaps.length }],
       total: 1, itemTotal: gaps.length
     })
   }
@@ -385,6 +391,106 @@ describe('MediaGapsView', () => {
     wrapper.unmount()
   })
 
+  it('运营可指定单个 TMDB ID，非法输入不会触发全库扫描，未找到时提示并刷新', async () => {
+    viewer.isAdmin = false
+    vi.mocked(scanMediaGaps).mockResolvedValueOnce({ data: { scanId: 'one', running: true, status: 'running' } })
+    const wrapper = mountView()
+    await resolvePending()
+    expect(wrapper.text()).not.toContain('触发全库扫描')
+    const open = wrapper.get('[data-test="scan-series"]')
+    await open.trigger('click')
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    expect(dialog.attributes('data-title')).toBe('指定剧集扫描')
+    const confirm = dialog.get('button.btn-ember')
+    for (const invalid of ['', '  ', '0', '-1', '123,234', '1.2', '1e2', '9223372036854775808']) {
+      await dialog.get('input').setValue(invalid)
+      expect(confirm.attributes('disabled')).toBeDefined()
+    }
+    expect(scanMediaGaps).not.toHaveBeenCalled()
+    await dialog.get('input').setValue('  000123  ')
+    await confirm.trigger('click')
+    await resolvePending()
+    expect(scanMediaGaps).toHaveBeenCalledWith({ tmdbId: '123', force: true })
+    expect(open.attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-test="form-dialog"]').exists()).toBe(false)
+    const message = 'Emby 中未找到该剧'
+    vi.mocked(getMediaGapScanStatus).mockResolvedValueOnce({ data: {
+      scanId: 'one', status: 'succeeded', running: false, seriesNotFound: true, message
+    } })
+    await vi.advanceTimersByTimeAsync(3000)
+    await resolvePending()
+    expect(ElMessage.warning).toHaveBeenCalledWith(message)
+    expect(wrapper.text()).toContain(message)
+    expect(getGroupedMediaGaps).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('提交时已有其他扫描，关闭确认框并同步运行状态', async () => {
+    const wrapper = mountView()
+    await resolvePending()
+    const open = wrapper.get('[data-test="scan-series"]')
+    await open.trigger('click')
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    await dialog.get('input').setValue('123')
+    vi.mocked(scanMediaGaps).mockRejectedValueOnce({ isAxiosError: true, response: { status: 409 } })
+    vi.mocked(getMediaGapScanStatus).mockResolvedValueOnce({ data: {
+      scanId: 'other', status: 'running', running: true
+    } })
+    await dialog.get('button.btn-ember').trigger('click')
+    await resolvePending()
+    expect(wrapper.find('[data-test="form-dialog"]').exists()).toBe(false)
+    expect(open.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('运营从卡片重扫整剧，取消不提交，提交期间禁止重复请求', async () => {
+    viewer.isAdmin = false
+    mockSeason([buildGap({ episode: 2, status: 'IGNORED' })], '123')
+    let finish!: () => void
+    vi.mocked(scanMediaGaps).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => resolve({ data: { scanId: 'one', running: true } })
+    }))
+    const wrapper = mountView()
+    await resolvePending()
+    const open = wrapper.get('[data-test="rescan-series"]')
+    await open.trigger('click')
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    expect(dialog.text()).toContain('Demo')
+    expect(dialog.text()).toContain('123')
+    await dialog.get('button').trigger('click')
+    expect(scanMediaGaps).not.toHaveBeenCalled()
+    await open.trigger('click')
+    const confirm = wrapper.get('[data-test="form-dialog-footer"] button.btn-ember')
+    await confirm.trigger('click')
+    await confirm.trigger('click')
+    expect(open.attributes('disabled')).toBeDefined()
+    expect(scanMediaGaps).toHaveBeenCalledTimes(1)
+    expect(scanMediaGaps).toHaveBeenCalledWith({ tmdbId: '123', force: true })
+    finish()
+    await resolvePending()
+    wrapper.unmount()
+  })
+
+  it('缺少 TMDB ID 时禁用重扫，运营撤权后旧弹窗不能发起扫描', async () => {
+    viewer.isAdmin = false
+    mockSeason([buildGap()])
+    const wrapper = mountView()
+    await resolvePending()
+    expect(wrapper.get('[data-test="rescan-series"]').attributes('disabled')).toBeDefined()
+    await wrapper.get('[data-test="scan-series"]').trigger('click')
+    await wrapper.get('[data-test="form-dialog"] input').setValue('123')
+    viewer.can = (permission) => permission !== 'mediaGap.scanSeries'
+    await wrapper.get('[data-test="form-dialog-footer"] button.btn-ember').trigger('click')
+    expect(scanMediaGaps).not.toHaveBeenCalled()
+    wrapper.unmount()
+    mockSeason([buildGap()], '123')
+    const denied = mountView()
+    await resolvePending()
+    expect(denied.find('[data-test="scan-series"]').exists()).toBe(false)
+    expect(denied.find('[data-test="rescan-series"]').exists()).toBe(false)
+    denied.unmount()
+  })
+
   it('P1-2: 扫描接口抛错后按钮恢复可点（scanStatus.running 单一事实源驱动 disabled）', async () => {
     vi.mocked(scanMediaGaps).mockRejectedValueOnce(new Error('boom'))
 
@@ -398,7 +504,13 @@ describe('MediaGapsView', () => {
 
     // 触发扫描：确认框通过，scanMediaGaps 抛错
     await findScanButton()!.trigger('click')
+    expect(scanMediaGaps).not.toHaveBeenCalled()
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    expect(dialog.attributes('data-title')).toBe('触发全库扫描')
+    expect(dialog.attributes('data-width')).toBe('400px')
+    await dialog.get('button.btn-ember').trigger('click')
     await flushPromises()
+    expect(scanMediaGaps).toHaveBeenCalledWith(undefined)
 
     // 错误由 request 拦截器统一弹窗，本视图不重复弹
     expect(ElMessage.error).not.toHaveBeenCalled()
@@ -411,6 +523,10 @@ describe('MediaGapsView', () => {
   })
 
   it('P1-2: 扫描启动后 scanStatus.running=true 时按钮置灰，文案切到"扫描中"', async () => {
+    let finishInitial!: () => void
+    vi.mocked(getMediaGapScanStatus).mockImplementationOnce(() => new Promise((resolve) => {
+      finishInitial = () => resolve({ data: idleScanStatus() })
+    }))
     const started: MediaGapScanResponse = {
       async: true,
       running: true,
@@ -428,7 +544,17 @@ describe('MediaGapsView', () => {
         .find((btn) => btn.text().includes('触发全库扫描') || btn.text().includes('扫描中'))
 
     await findScanButton()!.trigger('click')
+    expect(scanMediaGaps).not.toHaveBeenCalled()
+    const dialog = wrapper.get('[data-test="form-dialog"]')
+    expect(dialog.attributes('data-title')).toBe('触发全库扫描')
+    expect(dialog.attributes('data-width')).toBe('400px')
+    await dialog.get('button.btn-ember').trigger('click')
     await flushPromises()
+    expect(scanMediaGaps).toHaveBeenCalledWith(undefined)
+    // 挂载发起的旧状态请求迟到，不能重新启用扫描操作。
+    finishInitial()
+    await resolvePending()
+    expect(wrapper.get('[data-test="scan-series"]').attributes('disabled')).toBeDefined()
 
     const scanButton = findScanButton()
     expect(scanButton).toBeTruthy()
@@ -691,9 +817,9 @@ describe('MediaGapsView', () => {
     expect(ElMessage.warning).toHaveBeenCalledWith('扫描部分完成')
     expect(getGroupedMediaGaps).toHaveBeenCalledTimes(before + 1)
     expect(wrapper.text()).toContain('失败剧集 S2：季元数据获取失败')
-    vi.mocked(ElMessageBox.confirm).mockResolvedValueOnce('confirm' as never)
     vi.mocked(scanMediaGaps).mockResolvedValueOnce({ data: { scanId: 'retry-1', running: true, status: 'running' } })
     await wrapper.findAll('button').find((button) => button.text() === '重试该剧')!.trigger('click')
+    await wrapper.get('[data-test="form-dialog-footer"] button.btn-ember').trigger('click')
     await resolvePending()
     expect(vi.mocked(scanMediaGaps).mock.lastCall?.[0]).toStrictEqual(
       stockOnly ? { tmdbId: '123', force: true, stockOnly: true } : { tmdbId: '123', force: true }

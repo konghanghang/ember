@@ -11,6 +11,7 @@ import (
 	"github.com/konghang/ember/backend/internal/async"
 	"github.com/konghang/ember/backend/internal/logging"
 	"github.com/konghang/ember/backend/internal/models"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	mediagappkg "github.com/konghang/ember/backend/internal/services/mediagap"
 )
 
@@ -27,6 +28,7 @@ const (
 )
 
 type mediaGapAsyncScanStatus struct {
+	SeriesNotFound   bool                      `json:"seriesNotFound,omitempty"`
 	Failures         []mediagappkg.ScanFailure `json:"failures,omitempty"`
 	ScanID           string                    `json:"scanId,omitempty"`
 	Scope            string                    `json:"scope,omitempty"`
@@ -87,10 +89,14 @@ func (m *mediaGapScanManager) Start(ctx context.Context, req mediagappkg.ScanReq
 		current := m.status
 		m.mu.RUnlock()
 		if errors.Is(err, mediagappkg.ErrMediaGapScanInProgress) {
-			current.Message = "另一节点正在执行缺集扫描，请稍后查看状态"
+			if !current.Running {
+				current = mediaGapAsyncScanStatus{Status: mediaGapScanStateRunning, Running: true}
+			}
+			current.Message = "已有缺集扫描正在执行，请稍后查看状态"
 			return current, false
 		}
-		current.Message = "缺集扫描启动失败：" + err.Error()
+		logging.InfoCtx(ctx, "[MediaGap] 申请扫描锁失败 errorType=%T", err)
+		current.Message = "缺集扫描启动失败，请稍后重试"
 		current.Status = mediaGapScanStateFailed
 		current.Error = err.Error()
 		return current, false
@@ -118,8 +124,9 @@ func (m *mediaGapScanManager) Start(ctx context.Context, req mediagappkg.ScanReq
 	startedStatus := m.status
 	m.mu.Unlock()
 
+	recordResult := audit.Async(ctx, "MediaGapScanResult")
 	async.SafeGoCtx(ctx, "mediagap.scan", func(ctx context.Context) {
-		m.run(ctx, scanID, req, handle)
+		m.run(ctx, scanID, req, handle, recordResult)
 	})
 	return startedStatus, true
 }
@@ -131,7 +138,7 @@ func (m *mediaGapScanManager) Status() mediaGapAsyncScanStatus {
 }
 
 // run 无论正常返回、取消还是 panic，均使用独立上下文写终态并释放扫描锁。
-func (m *mediaGapScanManager) run(ctx context.Context, scanID string, req mediagappkg.ScanRequest, handle *mediagappkg.MediaGapScanLockHandleHolder) {
+func (m *mediaGapScanManager) run(ctx context.Context, scanID string, req mediagappkg.ScanRequest, handle *mediagappkg.MediaGapScanLockHandleHolder, recordResult func(bool)) {
 	ctx, cancel := context.WithTimeout(ctx, mediaGapAsyncScanTimeout)
 	defer cancel()
 	var result *mediagappkg.ScanResult
@@ -141,7 +148,7 @@ func (m *mediaGapScanManager) run(ctx context.Context, scanID string, req mediag
 			logging.InfoCtx(ctx, "[MediaGap] 扫描异常 scanId=%s panicType=%T", scanID, recovered)
 			err = errors.New("扫描异常中止，请重试")
 		}
-		m.finish(ctx, scanID, handle, result, err)
+		m.finish(ctx, scanID, handle, result, err, recordResult)
 	}()
 	result, err = m.scanFn(ctx, req)
 	if err == nil && ctx.Err() != nil {
@@ -150,11 +157,17 @@ func (m *mediaGapScanManager) run(ctx context.Context, scanID string, req mediag
 }
 
 // finish 将不完整扫描与成功区分；持久化仍使用 failed 并保存摘要，避免伪成功审计。
-func (m *mediaGapScanManager) finish(ctx context.Context, scanID string, handle *mediagappkg.MediaGapScanLockHandleHolder, result *mediagappkg.ScanResult, err error) {
+func (m *mediaGapScanManager) finish(ctx context.Context, scanID string, handle *mediagappkg.MediaGapScanLockHandleHolder, result *mediagappkg.ScanResult, err error, recordResult func(bool)) {
 	finishedAt := time.Now().UTC()
 	status := mediaGapScanStateSucceeded
 	message := "缺集扫描完成"
 	errMsg := ""
+	if result != nil && result.SeriesNotFound {
+		message = "Emby 中未找到该剧"
+		if result.Updated > 0 {
+			message = fmt.Sprintf("Emby 中未找到该剧，已将 %d 条未收口工单标记为待复核", result.Updated)
+		}
+	}
 	if result != nil && result.SkippedSeries > 0 {
 		status = mediaGapScanStatePartial
 		message = fmt.Sprintf("扫描部分完成：成功 %d 部，失败 %d 部", result.ScannedSeries, result.SkippedSeries)
@@ -176,6 +189,7 @@ func (m *mediaGapScanManager) finish(ctx context.Context, scanID string, handle 
 	finalizeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	m.recorder.FinishAndReleaseHolder(finalizeCtx, handle, scanID, finalStatus, errMsg)
+	recordResult(status == mediaGapScanStateSucceeded)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.status.ScanID != scanID {
@@ -187,6 +201,7 @@ func (m *mediaGapScanManager) finish(ctx context.Context, scanID string, handle 
 	m.status.Message = message
 	m.status.Error = errMsg
 	if result != nil {
+		m.status.SeriesNotFound = result.SeriesNotFound
 		m.status.Count = result.Created + result.Updated + result.Ingested
 		m.status.ScannedSeries = result.ScannedSeries
 		m.status.SkippedSeries = result.SkippedSeries

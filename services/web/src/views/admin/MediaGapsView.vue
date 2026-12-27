@@ -59,6 +59,7 @@ import type {
   MediaGapGroupedSortMode,
   MediaGapItem,
   MediaGapListQuery,
+  MediaGapScanRequest,
   MediaGapScanStatus,
   MediaGapSearchCandidate,
   MediaGapSearchResult,
@@ -67,6 +68,10 @@ import type {
 
 type MediaGapViewMode = 'grouped' | 'table'
 type MediaGapSortMode = MediaGapGroupedSortMode
+type ScanDialog =
+  | { mode: 'all' }
+  | { mode: 'input' }
+  | { mode: 'rescan'; tmdbId?: string; seriesName: string; stockOnly?: boolean }
 
 const authStore = useAuthStore()
 const reviewScope = computed(() => {
@@ -87,6 +92,10 @@ const scanStatus = ref<MediaGapScanStatus>({
 // 扫描启动请求提交中标志：scanStatus.running 只在服务端响应后才置位，请求在途期间用它锁住按钮，
 // 防止用户重复确认触发并发扫描（后端会把后续请求映射为 409）。finally 复位保证抛错后不卡死。
 const scanSubmitting = ref(false)
+const scanBusy = computed(() => scanSubmitting.value || scanStatus.value.running)
+const scanDialog = ref<ScanDialog | null>(null)
+const scanInput = ref('')
+const scanTitles = { all: '触发全库扫描', input: '指定剧集扫描', rescan: '重新扫描' }
 const tableData = ref<MediaGapItem[]>([])
 const groupedData = ref<MediaGapGroupedSeries[]>([])
 const total = ref(0)
@@ -276,6 +285,8 @@ const refreshScanStatus = async (notifyCompletion = false) => {
       message: '暂无扫描任务'
     }
 
+    // 旧状态请求可能晚于新任务启动返回，不能覆盖新任务的轮询。
+    if (previous !== scanStatus.value) return
     applyScanStatus(nextStatus)
 
     if (
@@ -286,7 +297,8 @@ const refreshScanStatus = async (notifyCompletion = false) => {
       !nextStatus.running
     ) {
       if (nextStatus.status === 'succeeded') {
-        ElMessage.success(nextStatus.message || '缺集扫描完成')
+        if (nextStatus.seriesNotFound) ElMessage.warning(nextStatus.message || 'Emby 中未找到该剧')
+        else ElMessage.success(nextStatus.message || '缺集扫描完成')
         await fetchData()
       } else if (nextStatus.status === 'partial') {
         ElMessage.warning(nextStatus.message || '扫描部分完成')
@@ -691,33 +703,42 @@ const handlePageChange = () => {
   fetchData()
 }
 
-// 存量复核失败时仅重试原有工单，避免对完结剧发起新增缺集扫描。
-const handleScan = async (tmdbId?: string, stockOnly = false) => {
-  const retryMessage = stockOnly ? '重新复核这部剧集的存量工单，完成后刷新列表。' : '重新扫描这部剧集，完成后刷新列表。'
-  try {
-    await ElMessageBox.confirm(
-      tmdbId ? retryMessage : '将按当前后端规则触发一次全库缺集扫描。任务会在后台执行，完成后自动刷新当前列表。',
-      '启动扫描',
-      {
-        confirmButtonText: '开始扫描',
-        cancelButtonText: '取消',
-        type: 'warning',
-        customClass: 'media-gap-scan-confirm',
-        confirmButtonClass: 'btn-ember media-gap-scan-confirm__confirm',
-        cancelButtonClass: 'media-gap-scan-confirm__cancel'
-      }
-    )
-  } catch (error) {
-    if (!isMessageBoxCancel(error)) {
-      throw error
+// TMDB ID 按字符串校验，避免数字转换损失精度或接受指数和小数。
+function normalizeTmdbId(raw?: string) {
+  const id = (raw ?? '').trim().replace(/^0+/, '')
+  if (!/^[1-9][0-9]{0,18}$/.test(id) || (id.length === 19 && id > '9223372036854775807')) return ''
+  return id
+}
+
+// 弹窗只持有本次操作目标，列表刷新或切换选中集不改变扫描范围。
+function openScanDialog(target: ScanDialog) {
+  if (scanBusy.value) return
+  scanInput.value = ''
+  scanDialog.value = target
+}
+
+// 只有显式全库操作允许空请求体，单剧 ID 无效时绝不降级。
+async function submitScan() {
+  const target = scanDialog.value
+  if (!target || scanBusy.value) return
+  let request: MediaGapScanRequest | undefined
+  if (target.mode === 'all') {
+    if (!authStore.isAdmin) return
+  } else {
+    if (!authStore.can('mediaGap.scanSeries')) return
+    const tmdbId = normalizeTmdbId(target.mode === 'input' ? scanInput.value : target.tmdbId)
+    if (!tmdbId) return
+    request = { tmdbId, force: true }
+    if (target.mode === 'rescan' && target.stockOnly) {
+      if (!authStore.isAdmin) return
+      request.stockOnly = true
     }
-    return
   }
 
-  // 请求在途期间锁定按钮（防重复提交），scanStatus.running 在响应后才置位；finally 复位保证抛错不卡死。
   scanSubmitting.value = true
   try {
-    const res = await scanMediaGaps(tmdbId ? { tmdbId, force: true, ...(stockOnly && { stockOnly }) } : undefined)
+    const res = await scanMediaGaps(request)
+    scanDialog.value = null
     applyScanStatus({
       scanId: res.data?.scanId,
       scope: res.data?.scope,
@@ -728,8 +749,11 @@ const handleScan = async (tmdbId?: string, stockOnly = false) => {
     })
     ElMessage.success(res.data?.message || '缺集扫描已启动，后台处理中')
     scheduleScanStatusPoll()
-  } catch {
-    // handled by interceptor
+  } catch (error) {
+    if (isAxiosError(error) && error.response?.status === 409) {
+      scanDialog.value = null
+      await refreshScanStatus()
+    }
   } finally {
     scanSubmitting.value = false
   }
@@ -1047,23 +1071,38 @@ watch(sortMode, () => {
           />
 
           <button
+            v-if="authStore.can('mediaGap.scanSeries')"
+            data-test="scan-series"
+            :disabled="scanBusy"
+            class="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700 transition-colors hover:bg-gray-100 disabled:cursor-not-allowed disabled:opacity-60"
+            @click="openScanDialog({ mode: 'input' })"
+          >
+            <el-icon><Search /></el-icon>
+            {{ scanStatus.running && !authStore.isAdmin ? '扫描中...' : '指定剧集扫描' }}
+          </button>
+          <button
             v-if="authStore.isAdmin"
-            @click="handleScan()"
-            :disabled="scanStatus.running || scanSubmitting"
+            @click="openScanDialog({ mode: 'all' })"
+            :disabled="scanBusy"
             class="btn-ember inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
           >
             <el-icon><Upload /></el-icon>
-            {{ scanStatus.running ? '扫描中...' : (scanSubmitting ? '提交中...' : '触发全库扫描') }}
+            {{ scanStatus.running ? '扫描中...' : '触发全库扫描' }}
           </button>
         </div>
       </template>
 
-      <div v-if="scanStatus.status === 'partial' || scanStatus.status === 'failed'" class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+      <div v-if="scanStatus.seriesNotFound || scanStatus.status === 'partial' || scanStatus.status === 'failed'" class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
         <p>{{ scanStatus.message }}</p>
         <ul v-if="scanStatus.failures?.length" class="mt-2 space-y-2">
           <li v-for="failure in scanStatus.failures" :key="`${failure.tmdbId}-${failure.season ?? 0}`" class="flex items-center justify-between gap-3">
             <span>{{ failure.seriesName }}{{ failure.season ? ` S${failure.season}` : '' }}：{{ failure.reason }}</span>
-            <button v-if="authStore.isAdmin && failure.tmdbId" class="shrink-0 cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-gray-700 disabled:opacity-50" :disabled="scanStatus.running || scanSubmitting" @click="handleScan(failure.tmdbId, failure.stockOnly)">重试该剧</button>
+            <button
+              v-if="authStore.isAdmin && failure.tmdbId"
+              class="shrink-0 cursor-pointer rounded-lg border border-gray-200 bg-white px-3 py-1 text-gray-700 disabled:opacity-50"
+              :disabled="scanBusy || !normalizeTmdbId(failure.tmdbId)"
+              @click="openScanDialog({ mode: 'rescan', tmdbId: failure.tmdbId, seriesName: failure.seriesName, stockOnly: failure.stockOnly })"
+            >重试该剧</button>
           </li>
         </ul>
       </div>
@@ -1309,10 +1348,10 @@ watch(sortMode, () => {
           </div>
 
           <div
-            v-if="resolveActiveGap(series)"
+            v-if="resolveActiveGap(series) || authStore.can('mediaGap.scanSeries')"
             class="series-card-footer"
           >
-            <div class="min-w-0 space-y-1">
+            <div v-if="resolveActiveGap(series)" class="min-w-0 space-y-1">
               <div class="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">当前选中</div>
               <div class="flex flex-wrap items-center gap-2">
                 <span class="text-sm font-semibold text-gray-900">{{ formatEpisodeCode(resolveActiveGap(series)!) }}</span>
@@ -1342,7 +1381,18 @@ watch(sortMode, () => {
 
             <div class="flex flex-wrap items-center justify-end gap-2">
               <button
-                v-if="authStore.can('mediaGap.dispatch')"
+                v-if="authStore.can('mediaGap.scanSeries')"
+                data-test="rescan-series"
+                :disabled="scanBusy || !normalizeTmdbId(series.tmdbId)"
+                :title="normalizeTmdbId(series.tmdbId) ? '重新扫描所有已收录季' : '缺少有效的 TMDB ID'"
+                class="series-action-btn series-action-btn-muted"
+                @click="openScanDialog({ mode: 'rescan', tmdbId: series.tmdbId, seriesName: series.seriesName })"
+              >
+                <el-icon><RefreshRight /></el-icon>
+                重新扫描
+              </button>
+              <button
+                v-if="resolveActiveGap(series) && authStore.can('mediaGap.dispatch')"
                 @click="openGroupedSearch(series)"
                 :disabled="isTerminalStatus(resolveActiveGap(series)!.status)"
                 class="series-action-btn"
@@ -1352,7 +1402,7 @@ watch(sortMode, () => {
                 搜索当前集
               </button>
               <button
-                v-if="authStore.can('mediaGap.review')"
+                v-if="resolveActiveGap(series) && authStore.can('mediaGap.review')"
                 @click="ignoreGroupedGap(series)"
                 :disabled="resolveActiveGap(series)!.status === 'INGESTED' || resolveActiveGap(series)!.status === 'IGNORED'"
                 class="series-action-btn series-action-btn-muted"
@@ -1516,6 +1566,58 @@ watch(sortMode, () => {
         />
       </template>
     </EmberTableCard>
+
+    <EmberFormDialog
+      v-if="scanDialog"
+      :model-value="true"
+      :title="scanTitles[scanDialog.mode]"
+      width="400px"
+      :show-close="!scanSubmitting"
+      :close-on-click-modal="!scanSubmitting"
+      :close-on-press-escape="!scanSubmitting"
+      @update:model-value="visible => { if (!visible) scanDialog = null }"
+    >
+      <div v-if="scanDialog.mode === 'input'" class="space-y-2">
+        <label for="scan-tmdb-id" class="block text-sm font-medium text-gray-700">TMDB ID</label>
+        <el-input
+          id="scan-tmdb-id"
+          v-model="scanInput"
+          inputmode="numeric"
+          placeholder="请输入剧集 TMDB ID"
+          class="input-ember"
+          :disabled="scanSubmitting"
+          @keyup.enter="submitScan"
+        />
+        <p v-if="scanInput && !normalizeTmdbId(scanInput)" role="alert" class="text-xs text-red-600">
+          请输入单个有效的正整数 ID
+        </p>
+      </div>
+      <p v-else-if="scanDialog.mode === 'all'" class="text-sm leading-6 text-gray-700">
+        确定启动全库缺集扫描吗？任务完成后将自动刷新列表。
+      </p>
+      <p v-else class="break-words text-sm leading-6 text-gray-700">
+        确定{{ scanDialog.stockOnly ? '仅复核' : '重新扫描' }}《{{ scanDialog.seriesName || '未命名剧集' }}》（TMDB {{ scanDialog.tmdbId }}）的{{ scanDialog.stockOnly ? '存量工单' : '所有已收录季' }}吗？
+      </p>
+      <template #footer>
+        <div class="flex items-center justify-end gap-2">
+          <button
+            type="button"
+            :disabled="scanSubmitting"
+            class="cursor-pointer rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm text-gray-700 transition-colors hover:bg-gray-100 disabled:opacity-60"
+            @click="scanDialog = null"
+          >取消</button>
+          <button
+            type="button"
+            :disabled="scanBusy || (scanDialog.mode === 'input' && !normalizeTmdbId(scanInput))"
+            class="btn-ember inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2.5 text-sm font-semibold shadow-sm transition-colors hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+            @click="submitScan"
+          >
+            <el-icon v-if="scanSubmitting" class="is-loading"><Loading /></el-icon>
+            {{ scanSubmitting ? '提交中...' : scanDialog.mode === 'rescan' ? '确认扫描' : '开始扫描' }}
+          </button>
+        </div>
+      </template>
+    </EmberFormDialog>
 
     <EmberFormDialog
       v-model="dialogVisible"
@@ -1931,6 +2033,7 @@ watch(sortMode, () => {
   color: #5f544f;
 }
 
+.series-action-btn:disabled,
 .series-action-btn-disabled {
   cursor: not-allowed;
   opacity: 0.45;
@@ -2006,44 +2109,5 @@ watch(sortMode, () => {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   line-height: 1.5;
-}
-
-:deep(.media-gap-scan-confirm) {
-  border-radius: 1.5rem;
-  padding: 0.5rem;
-}
-
-:deep(.media-gap-scan-confirm .el-message-box__btns) {
-  padding-top: 0.5rem;
-}
-
-:deep(.media-gap-scan-confirm__confirm),
-:deep(.media-gap-scan-confirm__cancel) {
-  min-height: 42px !important;
-  border-radius: 0.75rem !important;
-  padding: 0 1rem !important;
-  font-size: 0.875rem !important;
-  font-weight: 600 !important;
-  box-shadow: none !important;
-}
-
-:deep(.media-gap-scan-confirm__confirm.el-button) {
-  border: none !important;
-}
-
-:deep(.media-gap-scan-confirm__cancel.el-button) {
-  border: 1px solid #e8e0db !important;
-  background: #ffffff !important;
-  color: #4a403c !important;
-}
-
-:deep(.media-gap-scan-confirm__cancel.el-button:hover) {
-  border-color: #d6cbc5 !important;
-  background: #faf7f5 !important;
-  color: #1f1a1a !important;
-}
-
-:deep(.media-gap-scan-confirm .el-message-box__btns .el-button) {
-  border-radius: 0.75rem !important;
 }
 </style>

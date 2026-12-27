@@ -141,6 +141,7 @@ func (s *Service) scanLibrary(ctx context.Context, req ScanRequest, at, today ti
 		result.Failures[j].StockOnly = !discover[result.Failures[j].TmdbID]
 	}
 	result.ScannedAt = at
+	result.SeriesNotFound = target != "" && len(items) == 0 && result.SkippedSeries == 0
 	return result, nil
 }
 

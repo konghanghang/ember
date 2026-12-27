@@ -128,7 +128,7 @@
 - 用户查询按相同规则脱敏，搜索仅匹配用户名。账号管理只允许操作普通用户，不能操作本人或其他管理人员。设备下线和群管按关联目标核验，策略同步仅允许重试已有失败任务。
 - 付费方案和套餐分组只读。运营不得查询管理端实时会话、用户画像或播放历史，指定用户也返回 `403`。运营可查看明文兑换码、单张和批量发码、分页查询全部兑换历史，不能修改或删除码、查看管理端支付记录或处理订单。发码审计字段及权限见[角色权限与操作审计](role-permissions-and-audit.md)。
 - 可查看全部订阅，不能自审或通过重试、手动下发、标记入库改变本人订阅状态。手动下发只采用服务端按候选 ID 核验的资源，订阅重新搜索，缺集读取工单快照。
-- 媒体质量报告仅允许读取有效缓存。缺集允许查询、搜索、下发、忽略及单条恢复，禁止扫描、批量操作和删除。Telegram 群管开放关键词维护、验证与封禁列表、解封，接入和入群配置仍限超级管理员管理。
+- 媒体质量报告仅允许读取有效缓存。缺集允许查询、单剧扫描、搜索、下发、忽略及单条恢复，禁止全库扫描、存量专用重试、批量操作和删除。Telegram 群管开放关键词维护、验证与封禁列表、解封，接入和入群配置仍限超级管理员管理。
 
 ### 管理接口清单
 
@@ -253,8 +253,8 @@
 | POST | `/api/v1/admin/system/test-emby` | 测试 Emby 连接 |
 | GET | `/api/v1/admin/media-gaps` | 工单明细；`status=OPEN` 为未收口，`ALL` 或省略为全部，支持指定工单状态 |
 | GET | `/api/v1/admin/media-gaps/grouped` | 聚合列表省略状态默认 `OPEN`。通过 `ALL` 或指定终态查询历史。按筛选后的剧集分页，超界页码回退 |
-| GET | `/api/v1/admin/media-gaps/scan-status` | 当前进程最近任务状态：`idle/running/succeeded/partial/failed`；`failures` 含 `tmdbId/seriesName/season?/reason/stockOnly?`，原因脱敏 |
-| POST | `/api/v1/admin/media-gaps/scan` | 异步发现缺集并复核存量，传 `tmdbId` 可定向扫描，支持 `force`。存量失败重试按失败项透传 `stockOnly=true`，此时必须指定 `tmdbId`，只复核库存 |
+| GET | `/api/v1/admin/media-gaps/scan-status` | 当前进程最近任务状态：`idle/running/succeeded/partial/failed`；`failures` 含 `tmdbId/seriesName/season?/reason/stockOnly?`，原因脱敏。定向查询完整但无匹配时返回 `succeeded`、`seriesNotFound=true` 与未找到提示 |
+| POST | `/api/v1/admin/media-gaps/scan` | 受理返回 202，扫描锁冲突返回 409。省略 `tmdbId` 触发全库扫描。指定单剧时传正整数十进制字符串（最大 int64），去除首尾空白和前导零，显式空值或格式非法返回 400。Web 单剧扫描传 `force=true`。运营须有 `mediaGap.scanSeries`，服务端强制刷新，禁止全库及 `stockOnly=true`（403）。管理员重试存量失败时按原条目传 `tmdbId` 和 `stockOnly=true`，只复核库存 |
 | POST | `/api/v1/admin/media-gaps/:id/review` | 按工单定位同剧同季同类的未收口记录，确认疑似分类或恢复待补 |
 | POST | `/api/v1/admin/media-gaps/:id/search` | 搜索缺集候选资源；回写遇到并发状态变化返回 409，前端清候选并刷新 |
 | POST | `/api/v1/admin/media-gaps/:id/dispatch` | 工单级跨副本互斥下发；REQUESTED 重发需 `retry=true` 与当前 `expectedUpdatedAt`（RFC3339）；争锁/版本/状态冲突返回 409，不表示撤回远端请求。结果未知保持 REQUESTED，明确业务拒绝为 DISPATCH_FAILED |

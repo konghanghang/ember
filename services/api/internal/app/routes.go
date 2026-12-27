@@ -139,7 +139,7 @@ func registerAdminRoutes(api *gin.RouterGroup, h *appHandlers) {
 	shared.GET("/media-gaps/scan-status", middleware.RequirePermission("mediaGap.read"), h.mediaGap.GetMediaGapScanStatus)
 	admin.DELETE("/media-gaps/:id", h.mediaGap.DeleteMediaGap)
 	admin.POST("/media-gaps/batch-delete", h.mediaGap.BatchDeleteMediaGaps)
-	admin.POST("/media-gaps/scan", h.mediaGap.ScanMediaGaps)
+	shared.POST("/media-gaps/scan", middleware.RequirePermission("mediaGap.scanSeries"), h.mediaGap.ScanMediaGaps)
 	shared.POST("/media-gaps/:id/search", middleware.RequirePermission("mediaGap.dispatch"), h.mediaGap.SearchMediaGap)
 	shared.POST("/media-gaps/:id/dispatch", middleware.RequirePermission("mediaGap.dispatch"), h.mediaGap.DispatchMediaGap)
 	shared.POST("/media-gaps/:id/ignore", middleware.RequirePermission("mediaGap.review"), h.mediaGap.IgnoreMediaGap)

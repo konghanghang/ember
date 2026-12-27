@@ -2,16 +2,19 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/konghang/ember/backend/internal/common/httpx"
 	"github.com/konghang/ember/backend/internal/middleware"
+	"github.com/konghang/ember/backend/internal/services/audit"
 	mediagappkg "github.com/konghang/ember/backend/internal/services/mediagap"
 	"github.com/konghang/ember/backend/internal/services/permission"
 )
@@ -69,14 +72,30 @@ type mediaGapListQuery struct {
 }
 
 type mediaGapScanRequest struct {
-	TmdbID    string `json:"tmdbId"`
-	Force     bool   `json:"force"`
-	StockOnly bool   `json:"stockOnly"`
+	TmdbID    json.RawMessage `json:"tmdbId"`
+	Force     bool            `json:"force"`
+	StockOnly bool            `json:"stockOnly"`
 }
 
-// scanRequest 把重试范围与缓存刷新选项一起传入异步任务。
-func (r mediaGapScanRequest) scanRequest() mediagappkg.ScanRequest {
-	return mediagappkg.ScanRequest{TMDBID: strings.TrimSpace(r.TmdbID), Force: r.Force, StockOnly: r.StockOnly}
+// 只有省略 tmdbId 才表示全库，显式空值或无效输入不能扩大扫描范围。
+func (r mediaGapScanRequest) scanRequest() (mediagappkg.ScanRequest, error) {
+	req := mediagappkg.ScanRequest{Force: r.Force, StockOnly: r.StockOnly}
+	if r.TmdbID == nil {
+		if r.StockOnly {
+			return req, errors.New("存量复核必须指定 tmdbId")
+		}
+		return req, nil
+	}
+	var raw string
+	if err := json.Unmarshal(r.TmdbID, &raw); err != nil {
+		return req, errors.New("tmdbId 必须是单个正整数字符串")
+	}
+	id, err := strconv.ParseUint(strings.TrimSpace(raw), 10, 63)
+	if err != nil || id == 0 {
+		return req, errors.New("tmdbId 必须是单个正整数字符串")
+	}
+	req.TMDBID = strconv.FormatUint(id, 10)
+	return req, nil
 }
 
 type mediaGapDispatchRequest struct {
@@ -202,10 +221,24 @@ func (h *MediaGapHandler) ScanMediaGaps(c *gin.Context) {
 		return
 	}
 
-	scanReq := req.scanRequest()
-	if scanReq.StockOnly && scanReq.TMDBID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "存量复核必须指定 tmdbId"})
+	scanReq, err := req.scanRequest()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
+	}
+	ctx := c.Request.Context()
+	if scanReq.TMDBID == "" {
+		audit.Target(ctx, "media-gaps", "all", "全库缺集扫描")
+	} else {
+		audit.Target(ctx, "tmdb-series", scanReq.TMDBID, "单剧缺集扫描")
+	}
+	// 全库扫描和存量专用重试仍由管理员执行。
+	if middleware.IsOperator(c) {
+		if scanReq.TMDBID == "" || scanReq.StockOnly {
+			c.JSON(http.StatusForbidden, gin.H{"error": "运营仅可指定单个 TMDB ID 扫描", "code": "permission_denied"})
+			return
+		}
+		scanReq.Force = true
 	}
 
 	if !h.service.IsConfigured() {
@@ -223,7 +256,7 @@ func (h *MediaGapHandler) ScanMediaGaps(c *gin.Context) {
 		}
 	}
 
-	c.JSON(httpStatus, gin.H{"data": gin.H{
+	response := gin.H{"data": gin.H{
 		"accepted": started,
 		"async":    true,
 		"mode":     "async",
@@ -233,13 +266,22 @@ func (h *MediaGapHandler) ScanMediaGaps(c *gin.Context) {
 		"status":   status.Status,
 		"running":  status.Running,
 		"message":  status.Message,
-	}})
+	}}
+	if !started {
+		response["error"] = status.Message
+	}
+	c.JSON(httpStatus, response)
 }
 
 // GetMediaGapScanStatus 获取当前缺集扫描状态。
 // GET /api/v1/admin/media-gaps/scan-status
 func (h *MediaGapHandler) GetMediaGapScanStatus(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"data": h.scanManager.Status()})
+	status := h.scanManager.Status()
+	// 上游错误可能包含内部地址或响应正文，运营仅查看任务摘要及脱敏失败项。
+	if middleware.IsOperator(c) && status.Error != "" {
+		status.Error = status.Message
+	}
+	c.JSON(http.StatusOK, gin.H{"data": status})
 }
 
 // SearchMediaGapCandidates 搜索缺集候选。

@@ -2,6 +2,8 @@ package mediagap
 
 import (
 	"context"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +15,6 @@ import (
 
 type inventoryClient func(map[string]string) string
 
-func (inventoryClient) IsConfigured() bool { return true }
 func (c inventoryClient) GetWithAPIKey(_ string, q map[string]string) ([]byte, error) {
 	return []byte(c(q)), nil
 }
@@ -78,7 +79,7 @@ func TestReconcileEndedWhenContinuingEmpty(t *testing.T) {
 		return `{"Items":[],"TotalRecordCount":0}`
 	})}
 	result, err := svc.scanLibrary(context.Background(), ScanRequest{}, time.Now(), time.Now())
-	if err != nil || result.Ingested != 1 || result.Created != 0 {
+	if err != nil || result.SeriesNotFound || result.Ingested != 1 || result.Created != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 }
@@ -102,8 +103,61 @@ func TestTargetedMissingOnlyMarksMatchingOpenGaps(t *testing.T) {
 		return `{"Items":[],"TotalRecordCount":0}`
 	})}
 	result, err := svc.scanLibrary(context.Background(), ScanRequest{TMDBID: "12"}, time.Now(), time.Now())
-	if err != nil || result.Updated != 2 || result.Created != 0 {
+	if err != nil || !result.SeriesNotFound || result.Updated != 2 || result.Created != 0 {
 		t.Fatalf("result=%+v err=%v", result, err)
+	}
+}
+
+func TestSeriesNotFoundRequiresCompleteTargetedLookup(t *testing.T) {
+	mock := newGapSQLMock(t)
+	page := `{"Items":[],"TotalRecordCount":1}`
+	svc := Service{embyService: inventoryClient(func(map[string]string) string { return page })}
+	at := time.Now()
+	request := ScanRequest{TMDBID: "12", Force: true}
+	if result, err := svc.scanLibrary(t.Context(), request, at, at); err == nil || result != nil {
+		t.Fatalf("incomplete lookup result=%+v err=%v", result, err)
+	}
+	page = `{"Items":[],"TotalRecordCount":0}`
+	mock.ExpectExec(`UPDATE "media_gaps" SET .* WHERE tmdb_id = .* AND status IN`).WillReturnResult(sqlmock.NewResult(0, 0))
+	if result, err := svc.scanLibrary(t.Context(), request, at, at); err != nil || !result.SeriesNotFound || result.SkippedSeries != 0 || result.Updated != 0 {
+		t.Fatalf("no existing gaps result=%+v err=%v", result, err)
+	}
+	mock.ExpectQuery(`SELECT DISTINCT .*FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"tmdb_id"}))
+	if result, err := svc.scanLibrary(t.Context(), ScanRequest{}, at, at); err != nil || result.SeriesNotFound {
+		t.Fatalf("empty library result=%+v err=%v", result, err)
+	}
+}
+
+// 已完结剧定向发现仍只扫描激活季。已入库的人工忽略集不核销，其他已播缺集正常建单。
+func TestTargetedScanRefreshesEndedSeries(t *testing.T) {
+	mock := newGapSQLMock(t)
+	mock.ExpectExec(`INSERT INTO "tmdb_cache"`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT .* FROM "media_gaps"`).WillReturnRows(sqlmock.NewRows([]string{"id", "tmdb_id", "season", "episode", "status"}).AddRow("g", "7", 1, 1, "IGNORED"))
+	mock.ExpectExec(`INSERT INTO "tmdb_cache"`).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO "media_gaps"`).WillReturnResult(sqlmock.NewResult(0, 1))
+	svc := Service{tmdbCache: tmdbcache.NewStore(), embyService: inventoryClient(func(q map[string]string) string {
+		if q["AnyProviderIdEquals"] == "Tmdb.7" {
+			return `{"Items":[{"Id":"a","Status":"Ended","ProviderIds":{"Tmdb":"7"}}],"TotalRecordCount":1}`
+		}
+		if q["ParentId"] != "a" {
+			t.Fatalf("unexpected scope: %v", q)
+		}
+		return `{"Items":[{"Id":"ep1","ParentIndexNumber":1,"IndexNumber":1,"Path":"fixture"}],"TotalRecordCount":1}`
+	})}
+	svc.httpClient = &http.Client{Transport: gapRoundTripper(func(r *http.Request) (*http.Response, error) {
+		body := `{"seasons":[{"season_number":1},{"season_number":2}]}`
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/tv/7/season/1"):
+			body = `{"episodes":[{"episode_number":1,"air_date":"2010-01-01"},{"episode_number":2,"air_date":"2010-02-01"}]}`
+		case !strings.HasSuffix(r.URL.Path, "/tv/7"):
+			t.Fatalf("unexpected TMDB path: %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})}
+	at := time.Now()
+	result, err := svc.scanLibrary(t.Context(), ScanRequest{TMDBID: "7", Force: true}, at, at)
+	if err != nil || result.SeriesNotFound || result.ScannedSeries != 1 || result.ExaminedEpisodes != 2 || result.Created != 1 || result.Ingested != 0 {
+		t.Fatalf("targeted scan result=%+v err=%v", result, err)
 	}
 }
 
@@ -217,7 +271,7 @@ func TestStockRetryNeverDiscoversEpisodes(t *testing.T) {
 	mock.ExpectQuery(`SELECT .* FROM "media_gaps" WHERE tmdb_id = .* AND status IN`).WillReturnRows(sqlmock.NewRows([]string{"id", "tmdb_id", "season", "episode", "status"}).AddRow("g", "7", 1, 3, "REQUESTED"))
 	mock.ExpectExec(`UPDATE "media_gaps" SET .* WHERE id = .* AND status IN`).WillReturnResult(sqlmock.NewResult(0, 0))
 	r, err = svc.scanLibrary(ctx, ScanRequest{TMDBID: "7", StockOnly: true, Force: true}, at, at)
-	if err != nil || r.ScannedSeries != 1 || r.Created != 0 || r.Ingested != 0 {
+	if err != nil || r.SeriesNotFound || r.ScannedSeries != 1 || r.Created != 0 || r.Ingested != 0 {
 		t.Fatalf("stock retry %+v %v", r, err)
 	}
 }

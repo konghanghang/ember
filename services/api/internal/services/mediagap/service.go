@@ -126,7 +126,6 @@ var loadGapByIDFunc = func(ctx context.Context, id string) (models.MediaGap, err
 
 // gapEmbyClient 为扫描提供库存读取边界，测试通过内存 fixture 隔离外部服务。
 type gapEmbyClient interface {
-	IsConfigured() bool
 	GetWithAPIKey(string, map[string]string) ([]byte, error)
 }
 
@@ -144,30 +143,31 @@ type Service struct {
 type MediaGapService = Service
 
 func NewService() *Service {
-	svc := &Service{
-		embyService: embyint.GetSharedService(),
+	return &Service{
+		// Emby 查询会刷新客户端配置，按服务隔离扫描和其他请求的读写。
+		embyService: embyint.NewEmbyService(),
 		moviepilot:  newMediaGapMoviePilotClient(),
 		httpClient: &http.Client{
 			Timeout: 15 * time.Second,
 		},
 		tmdbCache: tmdbcache.NewStore(),
 	}
-	svc.refreshConfig()
-	return svc
 }
 
 func NewMediaGapService() *Service {
 	return NewService()
 }
 
-func (s *Service) refreshConfig() {
-	configService := configpkg.NewConfigService()
-	s.tmdbAPIKey = strings.TrimSpace(configService.GetString("TMDB_API_KEY"))
+// scanConfig 只读检查当前配置，避免并发预检修改正在扫描的客户端。
+func scanConfig() (string, bool) {
+	cfg := configpkg.NewConfigService()
+	key := strings.TrimSpace(cfg.GetString("TMDB_API_KEY"))
+	return key, key != "" && strings.TrimRight(cfg.GetString("EMBY_URL"), "/") != "" && strings.TrimSpace(cfg.GetString("EMBY_API_KEY")) != ""
 }
 
 func (s *Service) IsConfigured() bool {
-	s.refreshConfig()
-	return s.tmdbAPIKey != "" && s.embyService.IsConfigured()
+	_, ready := scanConfig()
+	return ready
 }
 
 // buildListBaseQuery 统一状态及日期筛选；OPEN/ALL 是查询范围，不是持久化工单状态。
@@ -364,12 +364,13 @@ func (s *Service) ListGroupedMediaGaps(ctx context.Context, query GroupedListQue
 	return s.ListGrouped(ctx, req)
 }
 
-// Scan 扫描目标剧集并返回完整性结果；单剧失败保留安全定位信息供后台重试。
-func (s *Service) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error) {
-	s.refreshConfig()
-	if !s.IsConfigured() {
+// Scan 在本次调用的副本中保存 TMDB 密钥，缓存与 HTTP 连接池仍共享。
+func (s Service) Scan(ctx context.Context, req ScanRequest) (*ScanResult, error) {
+	key, ready := scanConfig()
+	if !ready {
 		return nil, ErrMediaGapNotConfigured
 	}
+	s.tmdbAPIKey = key
 
 	scannedAt := time.Now().UTC()
 	today := currentCalendarDateInLocation(scannedAt, configpkg.LoadConfiguredTimezone())

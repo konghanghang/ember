@@ -39,6 +39,7 @@
 | 订阅管理 | `subscription.ingest` | `PUT /subscriptions/:id/ingest` | 标记他人订阅已入库 |
 | 媒体质量 | `mediaQuality.read` | `GET /media-quality/libraries`、`GET /media-quality/libraries/:libraryId`、`GET /media-quality/libraries/:libraryId/groups/:groupId/details`、`GET /media-quality/posters/:itemId` | 读取已有报告、明细和海报，不触发扫描 |
 | 缺集管理 | `mediaGap.read` | `GET /media-gaps`、`GET /media-gaps/grouped`、`GET /media-gaps/scan-status` | 查工单、分组及扫描状态 |
+| 缺集管理 | `mediaGap.scanSeries` | `POST /media-gaps/scan` | 指定单个正整数 TMDB ID 扫描或重扫已收录季，包括完结剧。运营不能触发全库或 `stockOnly` 扫描 |
 | 缺集管理 | `mediaGap.dispatch` | `POST /media-gaps/:id/search`、`POST /media-gaps/:id/dispatch` | 搜索和下发，按工单快照核验候选 ID |
 | 缺集管理 | `mediaGap.review` | `POST /media-gaps/:id/ignore`、`POST /media-gaps/:id/review` | 忽略或恢复单条工单 |
 | 设备管理 | `device.read` | `GET /devices`、`GET /devices/stats`、`GET /devices/actions`、`GET /devices/blacklist` | 查看 IP 脱敏的列表、统计、操作记录和黑名单，隐藏 Bot 操作者身份信息 |
@@ -53,7 +54,7 @@
 
 - **账号与权益**。禁止管理自己、其他运营和超级管理员。用户列表与详情对各类账号统一隐藏完整邮箱及 Telegram ID。设备、车位、群管和同步重试按实际关联目标检查。不可新建、编辑、删除账号，重置密码，延期，手工调整权益，任免运营，套用当前策略或处理批量同步。
 - **计费**。支付记录、订单处理、方案和分组写入、媒体库授权与策略模板管理均不开放。即使知道用户或订单 ID，也不能查管理端支付记录。禁止编辑或删除兑换码。明文码可用于兑换，不得写入日志、排障截图、审计摘要和文档示例。
-- **订阅与媒体**。禁止自审、通过手动下发或重试绕过自审限制、给本人订阅标记入库、后台删除订阅。禁止查看后台用户画像、发起媒体质量或缺集扫描、整季复核、批量处置或删除缺集工单。
+- **订阅与媒体**。禁止自审、通过手动下发或重试绕过自审限制、给本人订阅标记入库、后台删除订阅。禁止查看后台用户画像、发起媒体质量扫描、缺集全库扫描或存量专用重试、整季复核、批量处置或删除缺集工单。
 - **播放中心**。运营无权访问实时会话、用户画像总览与详情、播放历史。`GET /sessions`、`GET /playback-profiles`、`GET /users/:id/profile` 和 `GET /playback-history` 均要求 `AdminOnly`。个人播放记录、我的画像和独立设备管理权限不变。
 - **系统管理**。禁止维护设备黑名单、批量注销、整队关闭共享、管理 115 账号或播放转存任务。无操作审计、系统设置、Telegram 接入和入群配置、全局媒体库设置、日历强制同步、排行榜管理及手动定时任务权限。
 
@@ -77,6 +78,8 @@
 - Bot 的系统状态、会话、用户延期、密码重置、快捷发码及设备注销等管理操作由 [Internal Admin](../../services/api/internal/handlers/internal_admin.go) 核验 `TELEGRAM_ADMIN_CHAT_ID`。仅有 Web 运营发码权限不能通过 Bot 发码。
 
 ## 审计与排查
+
+缺集扫描以 `ScanMediaGaps` 记录启动请求，已受理为 `accepted`。`MediaGapScanResult` 记录后台终态，部分或全部失败均记 `failed`，完整查询未找到该剧仍为 `success`。按操作者、目标和 `traceId` 关联两条记录。目标为 TMDB ID 或全库标识 `all`。
 
 超级管理员本人从「操作审计」进入 `GET /api/v1/admin/operation-logs`，按操作人、动作、目标、结果和业务日期筛选。业务日期使用 `CRON_TIMEZONE`。记录保存在 `admin_operation_logs`，无手动删除和自动清理入口。
 

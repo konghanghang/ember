@@ -32,6 +32,7 @@ const actions: Record<string, string> = {
   ResetPassword: '重置密码', DeleteUser: '删除用户', AdjustUserEntitlement: '调整权益', ExtendExpiry: '延长有效期',
   ApproveSubscription: '通过求片', RejectSubscription: '拒绝求片', CompletePendingReject: '拒绝求片',
   MarkSubscriptionIngested: '标记入库', RedispatchSubscription: '重新下发', ManualDispatchSubscription: '手动下发',
+  ScanMediaGaps: '启动缺集扫描', MediaGapScanResult: '缺集扫描结果',
   DispatchMediaGap: '补集下发', ReviewMediaGap: '缺集复核', IgnoreMediaGap: '忽略缺集', LogoutDevice: '设备下线',
   ResolvePayment: '处理订单', CreateRedemptionCode: '生成兑换码', CreateRedemptionCodesBatch: '批量生成兑换码',
   UpdateRedemptionCode: '修改兑换码', DeleteRedemptionCode: '删除兑换码', UpdateConfig: '修改系统配置',
