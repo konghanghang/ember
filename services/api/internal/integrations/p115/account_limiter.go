@@ -406,8 +406,7 @@ func (limiter *accountRateLimiter) leaveQueue(accountKey string, waiter *dataPla
 	limiter.armTimerLocked(accountKey, bucket)
 }
 
-// resolveWait finishes a canceled or MaxWait-expired waiter. A concurrent
-// grant keeps the token; otherwise the waiter leaves and the token stays.
+// 已发放的令牌归等待者。主动取消先出队，截止回调则按 FIFO 核对当时可用的令牌。
 func (limiter *accountRateLimiter) resolveWait(accountKey string, waiter *dataPlaneWaiter, err error) error {
 	if limiter == nil || waiter == nil {
 		return err
@@ -426,11 +425,20 @@ func (limiter *accountRateLimiter) resolveWait(accountKey string, waiter *dataPl
 		waiter.elem = nil
 		return err
 	}
-	bucket.waiters.Remove(waiter.elem)
-	waiter.elem = nil
+	if err != ErrDataPlaneQueueLimited {
+		bucket.waiters.Remove(waiter.elem)
+		waiter.elem = nil
+	}
 	limiter.refillLocked(bucket, limiter.currentTime())
 	limiter.grantReadyLocked(bucket)
+	if waiter.elem != nil {
+		bucket.waiters.Remove(waiter.elem)
+		waiter.elem = nil
+	}
 	limiter.armTimerLocked(accountKey, bucket)
+	if waiter.granted {
+		return nil
+	}
 	return err
 }
 

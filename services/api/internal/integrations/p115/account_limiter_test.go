@@ -336,6 +336,55 @@ func TestAccountRateLimiterStaggersQueueAndEnforcesMaxWait(t *testing.T) {
 	}
 }
 
+// 固定回调顺序，分别验证截止时发牌、真正超时和取消时的令牌归属。
+func TestAccountRateLimiterDeadlineBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		tokenFirst bool
+		late       time.Duration
+		wantErr    error
+	}{
+		{name: "deadline first"},
+		{name: "token first", tokenFirst: true},
+		{name: "past deadline", late: time.Nanosecond, wantErr: ErrDataPlaneQueueLimited},
+		{name: "cancel at deadline", wantErr: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Unix(1_700_000_000, 0).UTC()
+			sched := newTrackedScheduler()
+			limiter := newAccountRateLimiter(DataPlaneLimitConfig{RPS: 1, Burst: 1, MaxWait: time.Second})
+			limiter.now = func() time.Time { return now }
+			limiter.afterFunc = sched.AfterFunc
+			if err := limiter.Wait(context.Background(), "uid"); err != nil {
+				t.Fatal(err)
+			}
+			token := sched.createdCount()
+			waiter, err := limiter.enqueue("uid")
+			if err != nil || waiter == nil {
+				t.Fatalf("enqueue: %v", err)
+			}
+			now = now.Add(time.Second + tc.late)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			switch {
+			case tc.wantErr == context.Canceled:
+				cancel()
+			case tc.tokenFirst:
+				sched.fireAt(token)
+			default:
+				sched.fireAt(token + 1)
+			}
+			if err := limiter.awaitWaiter(ctx, "uid", waiter); !errors.Is(err, tc.wantErr) {
+				t.Fatalf("wait = %v, want %v", err, tc.wantErr)
+			}
+			sched.fireAt(token)
+			if limiter.queuedWaiters("uid") != 0 || limiter.tryTake("uid") != (tc.wantErr != nil) {
+				t.Fatal("unexpected queue or remaining token")
+			}
+		})
+	}
+}
+
 func TestAccountRateLimiterRandomCancelKeepsGrantSpacing(t *testing.T) {
 	const rps = 20.0
 	limiter := newAccountRateLimiter(DataPlaneLimitConfig{RPS: rps, Burst: 1, MaxWait: time.Second})
