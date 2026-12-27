@@ -400,18 +400,20 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
         f"👋 欢迎 {mention} 加入本群！\n\n"
         f"请在 <b>{timeout_seconds} 秒</b> 内完成人机验证，验证通过后自动解除发言限制。"
     )
-    buttons: list[InlineKeyboardButton] = []
+    rows: list[list[InlineKeyboardButton]] = []
     if verify_deep_link:
-        buttons.append(InlineKeyboardButton("🛡️ 人机验证", url=verify_deep_link))
-    buttons.append(InlineKeyboardButton("✅ 放行", callback_data=f"{GROUP_VERIFY_APPROVE_PREFIX}{verification_id}"))
-    buttons.append(InlineKeyboardButton("🚫 封禁", callback_data=f"{GROUP_VERIFY_BAN_PREFIX}{verification_id}"))
+        rows.append([InlineKeyboardButton("🛡️ 人机验证", url=verify_deep_link)])
+    rows.append([
+        InlineKeyboardButton("✅ 放行", callback_data=f"{GROUP_VERIFY_APPROVE_PREFIX}{verification_id}"),
+        InlineKeyboardButton("🚫 封禁", callback_data=f"{GROUP_VERIFY_BAN_PREFIX}{verification_id}"),
+    ])
 
     try:
         sent = await context.bot.send_message(
             chat_id=chat_id,
             text=text,
             parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup([buttons]),
+            reply_markup=InlineKeyboardMarkup(rows),
         )
     except Exception as err:
         logger.warning("发送入群验证提示失败 chatId=%s userId=%s err=%s", chat_id, target.id, err)

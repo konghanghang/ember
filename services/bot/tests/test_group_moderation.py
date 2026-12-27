@@ -267,18 +267,21 @@ def _run_new_member_join_with_failure(monkeypatch, *, created, send_message, att
     return asyncio.run(run())
 
 
-def test_group_join_verification_buttons_share_one_row(monkeypatch):
+def test_group_join_verification_uses_separate_row_above_moderation(monkeypatch):
     for username in ("ember_test_bot", ""):
         monkeypatch.setattr(mod, "_resolve_bot_username", AsyncMock(return_value=username))
         send = AsyncMock(return_value=SimpleNamespace(message_id=10))
         _run_new_member_join_with_failure(
             monkeypatch, created={"data": {"id": "v", "token": "tok"}}, send_message=send,
         )
-        row, = send.await_args.kwargs["reply_markup"].inline_keyboard
-        assert [button.text for button in row] == (["🛡️ 人机验证"] if username else []) + ["✅ 放行", "🚫 封禁"]
-        assert [button.callback_data for button in row[-2:]] == ["gv:approve:v", "gv:ban:v"]
+        rows = send.await_args.kwargs["reply_markup"].inline_keyboard
+        assert len(rows) == (2 if username else 1)
+        assert [button.text for button in rows[-1]] == ["✅ 放行", "🚫 封禁"]
+        assert [button.callback_data for button in rows[-1]] == ["gv:approve:v", "gv:ban:v"]
         if username:
-            assert row[0].url.endswith("?start=verify_tok")
+            verify, = rows[0]
+            assert verify.text == "🛡️ 人机验证"
+            assert verify.url.endswith("?start=verify_tok")
 
 
 @pytest.mark.parametrize("results", [
