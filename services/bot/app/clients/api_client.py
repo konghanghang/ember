@@ -1195,6 +1195,7 @@ async def _call_internal_moderation(
     path: str,
     default_error: str,
     payload: Optional[dict] = None,
+    timeout: float = _DEFAULT_TIMEOUT,
 ) -> Optional[dict]:
     """统一调用 Go API 群管 Internal 端点。"""
     url = f"{API_URL}{path}"
@@ -1202,7 +1203,7 @@ async def _call_internal_moderation(
         endpoint,
         method,
         url,
-        timeout=_DEFAULT_TIMEOUT,
+        timeout=timeout,
         headers=_INTERNAL_HEADERS,
         json=payload,
     )
@@ -1264,6 +1265,7 @@ async def resolve_group_verification(
     status: str,
     verification_id: str = "",
     chat_id: int = 0,
+    prompt_message_id: int = 0,
     telegram_user_id: int = 0,
     resolved_by_telegram_id: Optional[int] = None,
     operator_only: bool = False,
@@ -1272,6 +1274,8 @@ async def resolve_group_verification(
     payload: dict = {"status": status}
     if verification_id:
         payload["id"] = verification_id
+    if prompt_message_id:
+        payload["promptMessageId"] = prompt_message_id
     if chat_id:
         payload["chatId"] = chat_id
     if telegram_user_id:
@@ -1286,6 +1290,21 @@ async def resolve_group_verification(
         "/api/v1/internal/telegram/group-verify/resolve",
         "更新验证状态失败",
         payload=payload,
+    )
+
+
+async def ban_group_verification(
+    *, verification_id: str, chat_id: int, prompt_message_id: int,
+    admin_telegram_id: int, operator_only: bool, operator_name: str,
+) -> Optional[dict]:
+    """由 API 按原提示消息核验验证单，等待其单次封禁回调和事务完成。"""
+    return await _call_internal_moderation(
+        "ban_group_verification", "POST", "/api/v1/internal/telegram/group-verify/ban",
+        "入群封禁失败", timeout=16.0,
+        payload={
+            "verificationId": verification_id, "chatId": chat_id, "promptMessageId": prompt_message_id,
+            "adminTelegramId": admin_telegram_id, "operatorOnly": operator_only, "operatorName": operator_name,
+        },
     )
 
 

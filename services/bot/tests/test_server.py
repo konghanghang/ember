@@ -348,6 +348,29 @@ class TelegramApplicationSetupTestCase(unittest.TestCase):
         self.assertEqual(server.tg_app.error_handlers, [server.handle_application_error])
 
 
+class GroupVerifyBanEndpointTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_expiry_distinguishes_existing_ban_from_fresh_action(self) -> None:
+        request = types.SimpleNamespace(headers={"X-Internal-Secret": server.INTERNAL_API_SECRET}, json=AsyncMock())
+        with patch.object(server, "apply_group_verify_expire", AsyncMock(side_effect=[True, False])):
+            self.assertEqual(await server.internal_group_verify_expire(request), {"ok": True, "alreadyBanned": True})
+            self.assertEqual(await server.internal_group_verify_expire(request), {"ok": True})
+
+    async def test_secret_required_and_errors_redacted(self) -> None:
+        request = types.SimpleNamespace(headers={}, json=AsyncMock(return_value={"chatId": -7, "telegramUserId": 11}))
+        with patch.object(server, "apply_group_verify_ban", AsyncMock(return_value=True)) as apply:
+            self.assertEqual((await server.internal_group_verify_ban(request)).status_code, 401)
+            request.json.assert_not_awaited()
+            request.headers = {"X-Internal-Secret": server.INTERNAL_API_SECRET}
+            self.assertEqual(await server.internal_group_verify_ban(request), {"ok": True})
+            apply.return_value = False
+            self.assertEqual((await server.internal_group_verify_ban(request)).status_code, 403)
+            apply.side_effect = RuntimeError("sensitive payload")
+            with self.assertLogs(server.logger, level="WARNING") as logs:
+                response = await server.internal_group_verify_ban(request)
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn("sensitive payload", str(logs.output))
+
+
 class EmbyCompensationAlertEndpointTestCase(unittest.IsolatedAsyncioTestCase):
     @staticmethod
     def _request(payload, secret: str | None = None):

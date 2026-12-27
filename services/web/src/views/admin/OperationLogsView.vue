@@ -38,6 +38,7 @@ const actions: Record<string, string> = {
   CreateAdminKeywordRule: '新增关键词', UpdateAdminKeywordRule: '修改关键词', DeleteAdminKeywordRule: '删除关键词',
   AdminUnbanGroupMember: '解除群封禁', DispatchMoviePilot: 'MoviePilot 下发结果', ApplyEmbyPolicy: 'Emby 策略同步结果',
   InternalRecordGroupBan: '群封禁', InternalMarkGroupUnbanned: '解除群封禁', InternalResolveGroupVerification: '处理入群验证',
+  InternalBanGroupVerification: '入群永久封禁', 'telegram.verification.ban': '入群永久封禁', 'telegram.verification.approve': '入群放行',
   ban: '群封禁', unban: '解除群封禁', verify: '入群放行'
 }
 const sources: Record<string, string> = { web: 'Web', bot: 'Bot', api_key: 'API Key' }

@@ -70,6 +70,30 @@ describe('GroupVerifyView', () => {
     expect(wrapper.text()).toContain('验证已通过')
   })
 
+  it('管理员在网页验证期间封禁后，按冲突响应重查终态并关闭提交入口', async () => {
+    const info = { expiresAt: new Date(Date.now() + 60_000).toISOString(), turnstileSiteKey: 'test' }
+    getPublicGroupVerificationMock
+      .mockResolvedValueOnce({ data: { ...info, status: 'pending' } })
+      .mockResolvedValueOnce({ data: { ...info, status: 'manual_banned' } })
+    submitPublicGroupVerificationMock.mockRejectedValueOnce({ response: { status: 409 } })
+    const wrapper = mount(GroupVerifyView, {
+      global: {
+        stubs: {
+          BrandMark: true,
+          TurnstileWidget: { template: '<div />', mounted() { this.$emit('resolved', 'test') }, methods: { reset() {} } },
+          'el-tag': { template: '<span><slot /></span>' }
+        }
+      }
+    })
+    await flushPromises()
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('管理员已封禁')
+    expect(wrapper.text()).not.toContain('请重新加入')
+    expect(wrapper.find('button').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows expired notice when status is not pending', async () => {
     getPublicGroupVerificationMock.mockResolvedValue({
       data: {

@@ -21,6 +21,7 @@ import (
 	authpkg "github.com/konghang/ember/backend/internal/services/auth"
 	"github.com/konghang/ember/backend/internal/services/permission"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -41,6 +42,7 @@ var (
 	ErrGroupVerificationSyncFailed   = errors.New("群解禁失败，请稍后重试；仍失败请联系群管理员放行")
 	ErrKeywordRuleNotFound           = errors.New("关键词规则不存在")
 	ErrKeywordRuleInvalid            = errors.New("关键词规则参数无效")
+	ErrGroupVerificationBanFailed    = errors.New("未确认封禁成功，请核对群成员状态")
 	ErrGroupBanNotFound              = errors.New("封禁记录不存在")
 	ErrGroupBanNotActive             = errors.New("该封禁记录当前不是生效状态")
 )
@@ -62,7 +64,8 @@ type GroupModerationTurnstileVerifier interface {
 // GroupModerationNotifier 定义群管服务回调 Bot 的边界。
 type GroupModerationNotifier interface {
 	NotifyGroupVerifyPass(ctx context.Context, data notifier.GroupVerifyPassRequest) error
-	NotifyGroupVerifyExpire(ctx context.Context, data notifier.GroupVerifyExpireRequest) error
+	NotifyGroupVerifyExpire(ctx context.Context, data notifier.GroupVerifyExpireRequest) (alreadyBanned bool, err error)
+	NotifyGroupVerifyBan(ctx context.Context, chatID, userID int64) error
 	NotifyGroupBanUnban(ctx context.Context, data notifier.GroupBanUnbanRequest) error
 	NotifyKeywordRulesRefresh(ctx context.Context)
 }
@@ -410,6 +413,7 @@ type ResolveGroupVerificationRequest struct {
 	TelegramUserID       int64  `json:"telegramUserId"`
 	Status               string `json:"status" binding:"required"`
 	ResolvedByTelegramID *int64 `json:"resolvedByTelegramId"`
+	PromptMessageID      int64  `json:"promptMessageId"`
 }
 
 // ResolveGroupVerificationResult 返回被更新记录的元数据（含群内验证消息 ID 便于清理）。
@@ -456,18 +460,26 @@ func (s *GroupModerationService) ResolveGroupVerification(ctx context.Context, r
 		return nil, err
 	}
 	now := s.nowFn().UTC()
-	updateRes := s.getDB().Model(&models.TelegramGroupVerification{}).
-		Where("id = ? AND status = ?", record.ID, models.TelegramGroupVerifyStatusPending).
-		Updates(map[string]any{
-			"status":                  req.Status,
-			"resolved_by_telegram_id": req.ResolvedByTelegramID,
-			"resolved_at":             now,
-			"updated_at":              now,
-		})
+	pending := s.getDB().Model(&models.TelegramGroupVerification{}).
+		Where("id = ? AND status = ?", record.ID, models.TelegramGroupVerifyStatusPending)
+	// 按钮必须仍对应本群的有效提示，自动清理和退群事件不携带按钮上下文。
+	button := req.Status == models.TelegramGroupVerifyStatusManualPassed && req.PromptMessageID != 0
+	if button {
+		pending = pending.Where("chat_id = ? AND prompt_message_id = ? AND expires_at > ?", req.ChatID, req.PromptMessageID, now)
+	}
+	updateRes := pending.Updates(map[string]any{
+		"status":                  req.Status,
+		"resolved_by_telegram_id": req.ResolvedByTelegramID,
+		"resolved_at":             now,
+		"updated_at":              now,
+	})
 	if updateRes.Error != nil {
 		return nil, updateRes.Error
 	}
 
+	if button && updateRes.RowsAffected == 0 {
+		return nil, ErrGroupVerificationCompleted
+	}
 	finalStatus := record.Status
 	if updateRes.RowsAffected > 0 {
 		finalStatus = req.Status
@@ -481,6 +493,67 @@ func (s *GroupModerationService) ResolveGroupVerification(ctx context.Context, r
 		Status:          finalStatus,
 		Updated:         updateRes.RowsAffected > 0,
 	}, nil
+}
+
+// BanGroupVerificationRequest 仅携带按钮上下文，封禁目标以验证单为准。
+type BanGroupVerificationRequest struct {
+	VerificationID  string `json:"verificationId" binding:"required,max=32"`
+	ChatID          int64  `json:"chatId" binding:"lt=0"`
+	PromptMessageID int64  `json:"promptMessageId" binding:"gt=0"`
+	OperatorName    string `json:"operatorName"`
+}
+
+// BanGroupVerification 先与网页验证、放行和超时任务竞争同一条待验证记录。
+// 仅在名单写入成功后调用 Bot，回调失败时一并回滚，避免误记永久封禁。
+func (s *GroupModerationService) BanGroupVerification(ctx context.Context, req BanGroupVerificationRequest, actor int64) error {
+	if actor <= 0 {
+		return permission.ErrProtectedTarget
+	}
+	if s.notifier == nil {
+		return ErrGroupVerificationBanFailed
+	}
+	now := s.nowFn().UTC()
+	var applied bool
+	err := s.getDB().Transaction(func(tx *gorm.DB) error {
+		var v models.TelegramGroupVerification
+		claim := tx.Model(&v).Clauses(clause.Returning{}).
+			Where("id = ? AND chat_id = ? AND prompt_message_id = ?", req.VerificationID, req.ChatID, req.PromptMessageID).
+			Where("status = ? AND expires_at > ?", models.TelegramGroupVerifyStatusPending, now).
+			Updates(map[string]any{
+				"status":      models.TelegramGroupVerifyStatusManualBanned,
+				"resolved_at": now, "resolved_by_telegram_id": actor, "updated_at": now,
+			})
+		if claim.Error != nil {
+			return claim.Error
+		}
+		if claim.RowsAffected != 1 {
+			return ErrGroupVerificationCompleted
+		}
+		if v.TelegramUserID == actor {
+			return permission.ErrProtectedTarget
+		}
+		writer := *s
+		writer.db = tx
+		_, err := writer.RecordGroupBan(ctx, RecordGroupBanRequest{
+			ChatID: v.ChatID, TelegramUserID: v.TelegramUserID,
+			TelegramUsername: v.TelegramUsername, TelegramDisplayName: v.TelegramDisplayName,
+			Source: models.TelegramGroupBanSourceVerifyManual, Reason: "入群验证时管理员永久封禁",
+			OperatorTelegramID: &actor, OperatorName: req.OperatorName,
+		})
+		if err != nil {
+			return err
+		}
+		if err := s.notifier.NotifyGroupVerifyBan(ctx, v.ChatID, v.TelegramUserID); err != nil {
+			logging.InfoCtx(ctx, "[GroupVerify] 手动封禁回调未成功 verificationId=%s errorType=%T", v.ID, err)
+			return ErrGroupVerificationBanFailed
+		}
+		applied = true
+		return nil
+	})
+	if applied && err != nil {
+		logging.InfoCtx(ctx, "[GroupVerify] Telegram 已封禁但数据库提交失败 verificationId=%s errorType=%T", req.VerificationID, err)
+	}
+	return err
 }
 
 // ProcessExpiredGroupVerifications 扫描并处置已超时的 pending 入群验证记录。
@@ -527,17 +600,23 @@ func (s *GroupModerationService) ProcessExpiredGroupVerifications(ctx context.Co
 		}
 
 		if s.notifier != nil {
-			if err := s.notifier.NotifyGroupVerifyExpire(context.WithoutCancel(ctx), notifier.GroupVerifyExpireRequest{
+			alreadyBanned, err := s.notifier.NotifyGroupVerifyExpire(context.WithoutCancel(ctx), notifier.GroupVerifyExpireRequest{
 				VerificationID:  item.ID,
 				ChatID:          item.ChatID,
 				TelegramUserID:  item.TelegramUserID,
 				PromptMessageID: item.PromptMessageID,
 				Action:          action,
 				BanSeconds:      banSeconds,
-			}); err != nil {
+			})
+			if err != nil {
 				willRetry := s.requeueExpiredVerification(ctx, item, targetStatus, now)
 				logging.InfoCtx(ctx, "[GroupVerify] 回调 Bot 超时清理失败 verificationId=%s chatId=%d userId=%d action=%s willRetry=%t err=%v",
 					item.ID, item.ChatID, item.TelegramUserID, action, willRetry, err)
+				continue
+			}
+			// 已有封禁不归本次超时任务所有，不能覆盖操作者和到期时间。
+			if alreadyBanned {
+				processed++
 				continue
 			}
 		}
@@ -864,7 +943,7 @@ func (s *GroupModerationService) RecordGroupBan(ctx context.Context, req RecordG
 	now := s.nowFn().UTC()
 	source := strings.TrimSpace(req.Source)
 	switch source {
-	case models.TelegramGroupBanSourceCommand, models.TelegramGroupBanSourceVerifyTimeout, models.TelegramGroupBanSourceTelegramNative:
+	case models.TelegramGroupBanSourceCommand, models.TelegramGroupBanSourceVerifyTimeout, models.TelegramGroupBanSourceTelegramNative, models.TelegramGroupBanSourceVerifyManual:
 	default:
 		source = models.TelegramGroupBanSourceCommand
 	}
@@ -879,7 +958,7 @@ func (s *GroupModerationService) RecordGroupBan(ctx context.Context, req RecordG
 			// 同用户重复封禁（或原生事件与命令并发）时更新现有活跃记录，避免列表重复。
 			existing.TelegramUsername = pickNonEmpty(strings.TrimSpace(req.TelegramUsername), existing.TelegramUsername)
 			existing.TelegramDisplayName = pickNonEmpty(strings.TrimSpace(req.TelegramDisplayName), existing.TelegramDisplayName)
-			if existing.Source == models.TelegramGroupBanSourceTelegramNative && source != models.TelegramGroupBanSourceTelegramNative {
+			if source == models.TelegramGroupBanSourceVerifyManual || (existing.Source == models.TelegramGroupBanSourceTelegramNative && source != models.TelegramGroupBanSourceTelegramNative) {
 				existing.Source = source
 			}
 			if reason := strings.TrimSpace(req.Reason); reason != "" {
@@ -891,7 +970,7 @@ func (s *GroupModerationService) RecordGroupBan(ctx context.Context, req RecordG
 			if opName := strings.TrimSpace(req.OperatorName); opName != "" {
 				existing.OperatorName = opName
 			}
-			if req.ExpiresAt != nil {
+			if req.ExpiresAt != nil || source == models.TelegramGroupBanSourceVerifyManual {
 				existing.ExpiresAt = req.ExpiresAt
 			}
 			existing.UpdatedAt = now

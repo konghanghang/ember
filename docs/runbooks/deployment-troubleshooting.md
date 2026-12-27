@@ -220,6 +220,8 @@ curl http://localhost:8080/health
 
 检查：
 
+- 入群按钮依赖验证消息 ID 回填。遇到 409 先核对是否已验证、已放行、已超时或回填失败。封禁需要同一操作者在同一 Bot 进程中二次确认。
+- 手动封禁未确认成功时，核对 `BOT_NOTIFY_URL`、内部密钥、Bot 的封禁权限及 `[GroupVerify]` 日志。Telegram 操作与数据库提交无法跨系统原子完成。回执丢失或提交异常时，先核对群黑名单、验证记录与操作审计，避免盲目重试。
 - `TELEGRAM_WEBHOOK_SECRET` 是否与 Telegram 侧一致
 - `WEBHOOK_URL` 是否是公网可访问地址
 - `INTERNAL_API_SECRET` 是否与 API 侧完全一致

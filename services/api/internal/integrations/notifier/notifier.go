@@ -597,19 +597,41 @@ func (n *BotNotifier) NotifyGroupVerifyPass(ctx context.Context, data GroupVerif
 	return nil
 }
 
-// NotifyGroupVerifyExpire 通知 Bot 对超时未验证成员执行移出或封禁并清理验证提示。
-func (n *BotNotifier) NotifyGroupVerifyExpire(ctx context.Context, data GroupVerifyExpireRequest) error {
+// NotifyGroupVerifyBan 在管理员确认后单次请求 Bot 核验成员并永久封禁。
+func (n *BotNotifier) NotifyGroupVerifyBan(ctx context.Context, chatID, userID int64) error {
 	if !n.IsConfigured() {
 		return fmt.Errorf("bot_not_configured")
 	}
+	client := *n.client
+	client.Timeout = 12 * time.Second
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	var resp botActionResult
-	if err := n.postAndDecode(ctx, "/internal/group-verify/expire", data, &resp); err != nil {
+	data := map[string]int64{"chatId": chatID, "telegramUserId": userID}
+	if err := n.postAndDecodeWithClient(ctx, &client, "/internal/group-verify/ban", data, &resp); err != nil {
 		return err
 	}
 	if !resp.OK {
-		return fmt.Errorf("bot group-verify expire failed: %s", resp.Error)
+		return fmt.Errorf("bot group-verify ban failed")
 	}
 	return nil
+}
+
+// NotifyGroupVerifyExpire 通知 Bot 对超时未验证成员执行移出或封禁并清理验证提示，返回是否已存在封禁。
+func (n *BotNotifier) NotifyGroupVerifyExpire(ctx context.Context, data GroupVerifyExpireRequest) (alreadyBanned bool, err error) {
+	if !n.IsConfigured() {
+		return false, fmt.Errorf("bot_not_configured")
+	}
+	var resp struct {
+		botActionResult
+		AlreadyBanned bool `json:"alreadyBanned"`
+	}
+	if err := n.postAndDecode(ctx, "/internal/group-verify/expire", data, &resp); err != nil {
+		return false, err
+	}
+	if !resp.OK {
+		return false, fmt.Errorf("bot group-verify expire failed: %s", resp.Error)
+	}
+	return resp.AlreadyBanned, nil
 }
 
 // NotifyGroupBanUnban 通知 Bot 对指定群成员执行 unban_chat_member。

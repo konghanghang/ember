@@ -51,6 +51,7 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 | `POST /notify/device-risk` | 接收设备异常告警并向管理员推送带短 token 一键注销按钮卡片 |
 | `POST /notify/p115-account-alert` | 接收 Gateway 发出的 115 账号状态告警：`recipient=admin` 发管理员 Chat，`recipient=owner` 只私聊 `ownerTelegramId`；未知 `event`/`recipient` 或 owner 缺少合法 ID 返回 400，发送失败返回 200 并带 `errorCode` |
 | `POST /notify/emby-compensation-alert` | 接收 API 发出的 Emby 补偿任务重试超限告警并发到管理员 Chat；消息含动作、Emby 账号 ID、用户名、已重试次数与入队时间，不含外部错误原文；管理员 Chat 未配置时跳过，发送失败只记日志 |
+| `POST /internal/group-verify/ban` | 内部密钥认证，按 `chatId` 和 `telegramUserId` 核验当前群与成员身份，单次永久封禁，成功返回 `ok=true` |
 | `POST /internal/group-verify/pass` / `expire` | 执行入群验证通过解禁或超时处置 |
 | `POST /internal/group-bans/unban` | 后台解除指定成员群封禁 |
 | `POST /internal/keyword-rules/refresh` | 刷新群聊关键词自动回复内存缓存 |
@@ -76,6 +77,9 @@ Bot 的每条日志行末带 `traceId=<id>`，没有链路时为 `traceId=-`（�
 - **CallbackQuery**：订阅审批按钮（approve/reject → 调用 Internal API）；reject 上下文持久化在 API，Bot 先按 `chatId + adminUserId` peek 最近点击记录，再以固定记录 ID complete；两步间不删除记录，失败可重试，终态只回放不重复触发通知。普通文本只对应最近一次点击，处理其他订阅需重新点击；完成记录保留到现有五分钟 TTL，不能过滤终态后误消费旧请求。私聊主菜单按钮统一使用 `menu:` 前缀，用户自助交互使用 `mysub:`（分页/取消/重提）、`latest:`（电影/剧集切换）、`stats:`（7d/30d 切换）、`rank:`（日榜/周榜切换）、`buy:`（生成 Stripe 支付链接），管理员移动端运维使用 `adm_user:`（用户候选与二次确认写操作）、`adm_gc:`（快捷发码）、`adm_dev:`（设备风控短 token 一键注销），编辑失败时降级为发送新消息
 - **NewChatMembers**：群组欢迎消息（读取 `notify_group_link` 与 `telegram_welcome_message_template` 配置）
 - **入群验证**：`chat_member` 监听目标群新成员；入群验证开启时，群管理员 / Bot 管理员直接跳过，开启 `telegram_group_verify_skip_premium` 后 Premium 用户直接放行并发送欢迎语（仅记 Bot 日志，不建验证记录），其余成员禁言并下发网页验证引导。建单失败或验证提示发送失败时 Bot 恢复该成员发言权限并记告警日志，后者同时把验证单结束为无操作人的 `manual_passed`。网页提交仅在 Mini App 可用（开关开启、HTTPS 地址有效且已配置 Bot Token）时强制要求 initData，与 Bot 下发 `web_app` 按钮的条件一致。网页验证通过后回调 Bot 解禁失败时，记录从 `passed` 退回 `pending`（截止时间不变），用户可在到期前重新提交。超时处置由 API 每 30 秒扫描：回调 Bot 失败时记录退回 `pending`，在到期后 10 分钟内随扫描重试，超过窗口保留超时终态并记日志；动作为 `ban` 时封禁名单在 Bot 处置成功后才写入。目标群每次 `chat_member` 变更记录一条 `群成员状态变更` 日志（新旧状态与 `is_member`）
+- **入群提示**。同排显示「人机验证」「放行」「封禁」。无法取得 Bot 深链时省略验证按钮。放行单击生效。首次点击封禁只向操作者提示，Bot 进程内按操作者、群、消息和验证单记录 10 秒确认窗口。相同回调重投不算确认，超时或重启需重新确认。每次点击重新鉴权。
+- **永久封禁**。API 在事务中按验证单、群、提示消息、待处理状态与有效期竞争更新，只有成功者能调用 Bot。目标由验证单确定，运营身份与目标在 API 复核。Bot 只对仍在群内的普通或受限成员执行永久封禁，无法确认身份时拒绝。回调成功后提交 `manual_banned` 与 `verify_manual` 名单，Bot 清理入群提示。失败回滚，响应丢失时先核对 Telegram 实际状态。网页验证、放行、超时处置共用待处理条件，旧按钮不能重复处理。
+- **已有封禁保护**。超时处置前先查群成员。若已被封禁，Bot 返回 `alreadyBanned=true`，跳过重复操作和名单改写。超时移出使用短暂封禁后立即解封，解封请求失败时临时限制约一分钟后失效。
 - **匿名群管命令**。仅在配置的目标群内，`/ban` 和 `/unban` 同时核对 `from_user.id` 为 Telegram 的 `ChatID.ANONYMOUS_ADMIN` 且 `sender_chat.id` 等于当前群 ID。其他群或频道代发、缺少发送群的匿名身份均拒绝，不回退到个人权限。普通个人消息按群管理员、Bot 管理员或运营目标权限判断。封禁仍保护群主、管理员和 Bot 自身。
 - **封禁回执快捷解封**：按钮只携带封禁记录 ID。Bot 先调用 `POST /api/v1/internal/telegram/group-bans/lookup`（请求体 `banId`，只读，不改变记录状态）取得目标成员，再调用 Telegram 解封，成功后才通过 `group-bans/unban` 回写为已解封；Telegram 解封失败时记录保持生效中，可再次点击或从后台一键解封。
 - **群关键词回复**：仅目标群普通文本消息按优先级匹配，只回复首条命中规则；`cooldownSeconds` 按「群 × 用户 × 规则」计时，冷却中的用户本条消息不回复、也不再尝试低优先级规则，其他用户不受影响；`deleteAfterSeconds` 大于 0 时，到期同时删除用户触发消息与 Bot 回复（需 Bot 在群内具备删除消息权限，删除失败静默忽略）

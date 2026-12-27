@@ -9,6 +9,7 @@ import (
 const (
 	TelegramGroupBanSourceCommand        = "command"
 	TelegramGroupBanSourceVerifyTimeout  = "verify_timeout"
+	TelegramGroupBanSourceVerifyManual   = "verify_manual"
 	TelegramGroupBanSourceTelegramNative = "telegram_native"
 
 	TelegramGroupBanStatusActive   = "active"

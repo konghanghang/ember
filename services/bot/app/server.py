@@ -66,6 +66,7 @@ from app.handlers.admin_ops_handler import (
 )
 from app.handlers.group_moderation_handler import (
     apply_group_ban_unban,
+    apply_group_verify_ban,
     apply_group_verify_expire,
     apply_group_verify_pass,
     handle_ban_command,
@@ -73,6 +74,7 @@ from app.handlers.group_moderation_handler import (
     handle_group_chat_member,
     handle_group_keyword_message,
     handle_group_verify_approve_callback,
+    handle_group_verify_ban_callback,
     handle_unban_command,
     keyword_rules_cache,
 )
@@ -243,6 +245,7 @@ tg_app.add_handler(CallbackQueryHandler(handle_admin_user_callback, pattern=r"^a
 tg_app.add_handler(CallbackQueryHandler(handle_admin_gencode_callback, pattern=r"^adm_gc:"))
 tg_app.add_handler(CallbackQueryHandler(handle_admin_device_callback, pattern=r"^adm_dev:"))
 tg_app.add_handler(CallbackQueryHandler(handle_group_verify_approve_callback, pattern=r"^gv:approve:"))
+tg_app.add_handler(CallbackQueryHandler(handle_group_verify_ban_callback, pattern=r"^gv:ban:"))
 tg_app.add_handler(CallbackQueryHandler(handle_group_ban_unban_callback, pattern=r"^gb:unban:"))
 tg_app.add_handler(ChatMemberHandler(handle_group_chat_member, ChatMemberHandler.CHAT_MEMBER))
 tg_app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
@@ -852,6 +855,24 @@ async def internal_group_verify_pass(request: Request):
         return JSONResponse(status_code=500, content={"ok": False, "error": str(err)})
 
 
+@app.post("/internal/group-verify/ban")
+async def internal_group_verify_ban(request: Request):
+    """在 API 封禁事务超时前完成目标检查和单次 Telegram 操作。"""
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+    try:
+        data = await request.json()
+        async with asyncio.timeout(10):
+            if not await apply_group_verify_ban(tg_app.bot, data):
+                logger.warning("入群封禁拒绝，目标或群状态不符合条件")
+                return JSONResponse(status_code=403, content={"ok": False})
+        return {"ok": True}
+    except Exception as err:
+        logger.warning("入群封禁回调失败 errorType=%s", type(err).__name__)
+        return JSONResponse(status_code=502, content={"ok": False})
+
+
 @app.post("/internal/group-verify/expire")
 async def internal_group_verify_expire(request: Request):
     unauthorized = _verify_internal_secret(request)
@@ -860,7 +881,8 @@ async def internal_group_verify_expire(request: Request):
 
     data = await request.json()
     try:
-        await apply_group_verify_expire(tg_app.bot, data)
+        if await apply_group_verify_expire(tg_app.bot, data):
+            return {"ok": True, "alreadyBanned": True}
         return {"ok": True}
     except Exception as err:
         logger.warning("执行入群验证超时清理失败 err=%s", err)

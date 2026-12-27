@@ -1,5 +1,6 @@
 import asyncio
 import sys
+import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -240,14 +241,14 @@ def test_group_join_still_verifies_when_skip_disabled_or_not_premium(monkeypatch
         welcome.assert_not_awaited()
 
 
-def _run_new_member_join_with_failure(monkeypatch, *, created, send_message):
+def _run_new_member_join_with_failure(monkeypatch, *, created, send_message, attach_results=None):
     async def run():
         monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
         monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
         monkeypatch.setattr(mod.api_client, "create_group_verification", AsyncMock(return_value=created))
         resolve = AsyncMock(return_value={"data": {"id": "ver_1", "updated": True}})
         monkeypatch.setattr(mod.api_client, "resolve_group_verification", resolve)
-        attach = AsyncMock()
+        attach = AsyncMock(return_value={"data": {"ok": True}}, side_effect=attach_results)
         monkeypatch.setattr(mod.api_client, "attach_group_verification_message", attach)
 
         user = SimpleNamespace(id=78, is_bot=False, is_premium=False, full_name="B", username="")
@@ -264,6 +265,38 @@ def _run_new_member_join_with_failure(monkeypatch, *, created, send_message):
         return bot.restrict_chat_member, resolve, attach
 
     return asyncio.run(run())
+
+
+def test_group_join_verification_buttons_share_one_row(monkeypatch):
+    for username in ("ember_test_bot", ""):
+        monkeypatch.setattr(mod, "_resolve_bot_username", AsyncMock(return_value=username))
+        send = AsyncMock(return_value=SimpleNamespace(message_id=10))
+        _run_new_member_join_with_failure(
+            monkeypatch, created={"data": {"id": "v", "token": "tok"}}, send_message=send,
+        )
+        row, = send.await_args.kwargs["reply_markup"].inline_keyboard
+        assert [button.text for button in row] == (["🛡️ 人机验证"] if username else []) + ["✅ 放行", "🚫 封禁"]
+        assert [button.callback_data for button in row[-2:]] == ["gv:approve:v", "gv:ban:v"]
+        if username:
+            assert row[0].url.endswith("?start=verify_tok")
+
+
+@pytest.mark.parametrize("results", [
+    [None, {"data": {"ok": True}}],
+    [{"error": "failed"}, None],
+    [RuntimeError("private"), RuntimeError("private")],
+])
+def test_group_join_retries_prompt_binding_once_without_releasing_member(monkeypatch, caplog, results):
+    send = AsyncMock(return_value=SimpleNamespace(message_id=10))
+    restrict, resolve, attach = _run_new_member_join_with_failure(
+        monkeypatch, created={"data": {"id": "v", "token": "tok"}}, send_message=send, attach_results=results,
+    )
+    assert [call.args for call in attach.await_args_list] == [("v", 10), ("v", 10)]
+    assert ("回填入群验证提示消息失败" in caplog.text) == (results[-1] != {"data": {"ok": True}})
+    assert "private" not in caplog.text
+    send.assert_awaited_once()
+    restrict.assert_awaited_once()
+    resolve.assert_not_awaited()
 
 
 def test_group_join_restores_permissions_when_verification_create_fails(monkeypatch):
@@ -425,21 +458,133 @@ def test_operator_verification_rechecks_actor_and_reports_telegram_failure(monke
         monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
         monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
         monkeypatch.setattr(mod.api_client, "operator_permissions", AsyncMock(return_value={"telegram.ban.manage"}))
-        resolve = AsyncMock(return_value={"data": {"telegramUserId": target}})
+        resolve = AsyncMock(return_value={"data": {"telegramUserId": target, "updated": True}})
         report = AsyncMock()
         monkeypatch.setattr(mod.api_client, "resolve_group_verification", resolve)
         monkeypatch.setattr(mod.api_client, "report_group_action_failure", report)
         query = SimpleNamespace(
             data=f"{mod.GROUP_VERIFY_APPROVE_PREFIX}v",
-            message=SimpleNamespace(chat_id=-100123456, delete=AsyncMock()),
+            message=SimpleNamespace(chat_id=-100123456, message_id=9, delete=AsyncMock()),
             from_user=SimpleNamespace(id=actor), answer=AsyncMock(),
         )
         bot = SimpleNamespace(restrict_chat_member=AsyncMock(side_effect=RuntimeError("permission denied")))
         await mod.handle_group_verify_approve_callback(SimpleNamespace(callback_query=query), SimpleNamespace(bot=bot))
         resolve.assert_awaited_once_with(
             status="manual_passed", verification_id="v", resolved_by_telegram_id=actor, operator_only=True,
+            chat_id=-100123456, prompt_message_id=9,
         )
         report.assert_awaited_once_with(actor, target, "verify")
+        resolve.return_value["data"]["updated"] = False
+        await mod.handle_group_verify_approve_callback(SimpleNamespace(callback_query=query), SimpleNamespace(bot=bot))
+        bot.restrict_chat_member.assert_awaited_once()
+        query.message.delete.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_verify_ban_rechecks_actor_message_and_timeout(monkeypatch):
+    async def run():
+        group = _make_settings().group_chat_id
+        monkeypatch.setattr(mod, "_ban_confirmations", {})
+        monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
+        monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
+        permissions = AsyncMock(return_value={"telegram.ban.manage"})
+        monkeypatch.setattr(mod.api_client, "operator_permissions", permissions)
+        monkeypatch.setattr(mod.api_client, "report_action_denied", AsyncMock())
+        ban = AsyncMock(return_value={"data": {"updated": True}})
+        monkeypatch.setattr(mod.api_client, "ban_group_verification", ban)
+        now = 1
+        monkeypatch.setattr(mod, "time", SimpleNamespace(monotonic=lambda: now))
+        message = SimpleNamespace(chat_id=group, message_id=9, delete=AsyncMock())
+
+        async def click(query_id, actor=11):
+            query = SimpleNamespace(
+                id=query_id, data="gv:ban:v", message=message, answer=AsyncMock(),
+                from_user=SimpleNamespace(id=actor, full_name="Op"),
+            )
+            await mod.handle_group_verify_ban_callback(SimpleNamespace(callback_query=query), SimpleNamespace(bot=None))
+            return query.answer.await_args.args[0]
+
+        assert "10 秒" in await click("a")
+        await click("a")
+        await click("b", 12)
+        message.message_id = 10
+        await click("c")
+        message.message_id = 9
+        now += 11
+        assert "10 秒" in await click("d")
+        permissions.return_value = set()
+        await click("e")
+        mod.api_client.report_action_denied.assert_awaited_once_with(11, "telegram.verification.ban")
+        permissions.return_value = {"telegram.ban.manage"}
+        assert "10 秒" in await click("f")
+        ban.assert_not_awaited()
+        await click("g")
+        ban.assert_awaited_once_with(verification_id="v", chat_id=group, prompt_message_id=9,
+                                     admin_telegram_id=11, operator_only=True, operator_name="Op")
+        message.delete.assert_awaited_once()
+        for status in (409, 403, 502):
+            ban.return_value = {"status": status}
+            await click(f"first-{status}")
+            assert "已永久封禁" not in await click(f"second-{status}")
+        message.delete.assert_awaited_once()
+        message.chat_id = -7
+        await click("x")
+        await click("y")
+        assert ban.await_count == 4
+
+    asyncio.run(run())
+
+
+def test_verify_ban_callback_protects_admins_and_absent_members(monkeypatch):
+    async def run():
+        group = _make_settings().group_chat_id
+        monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
+        bot = SimpleNamespace(id=7, get_chat_member=AsyncMock(), ban_chat_member=AsyncMock(return_value=True))
+        payload = {"chatId": group, "telegramUserId": 11}
+        for invalid in ({"chatId": -9}, {"telegramUserId": 7}):
+            assert not await mod.apply_group_verify_ban(bot, payload | invalid)
+        bot.get_chat_member.assert_not_awaited()
+        for status in ("administrator", "creator", "left", "kicked", "restricted"):
+            bot.get_chat_member.return_value = SimpleNamespace(status=status, is_member=False)
+            assert not await mod.apply_group_verify_ban(bot, payload)
+        bot.get_chat_member.side_effect = RuntimeError()
+        with pytest.raises(RuntimeError):
+            await mod.apply_group_verify_ban(bot, payload)
+        bot.ban_chat_member.assert_not_awaited()
+        bot.get_chat_member.side_effect = None
+        bot.get_chat_member.return_value = SimpleNamespace(status="restricted", is_member=True)
+        assert await mod.apply_group_verify_ban(bot, payload)
+        bot.ban_chat_member.assert_awaited_once_with(chat_id=group, user_id=11)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("action", "seconds"), [("kick", 0), ("ban", 300), ("ban", 0)])
+def test_expired_verification_preserves_existing_ban_and_retries_lookup_failure(action, seconds):
+    async def run():
+        bot = SimpleNamespace(get_chat_member=AsyncMock(), ban_chat_member=AsyncMock(),
+                              unban_chat_member=AsyncMock(), delete_message=AsyncMock())
+        data = {"chatId": -7, "telegramUserId": 11, "action": action, "banSeconds": seconds, "promptMessageId": 8}
+        bot.get_chat_member.side_effect = RuntimeError()
+        with pytest.raises(RuntimeError):
+            await mod.apply_group_verify_expire(bot, data)
+        bot.delete_message.assert_not_awaited()
+        bot.get_chat_member.side_effect = None
+        bot.get_chat_member.return_value = SimpleNamespace(status=mod.ChatMember.BANNED)
+        assert await mod.apply_group_verify_expire(bot, data) is True
+        bot.ban_chat_member.assert_not_awaited()
+        bot.unban_chat_member.assert_not_awaited()
+        bot.delete_message.assert_awaited_once_with(chat_id=-7, message_id=8)
+        bot.get_chat_member.return_value = SimpleNamespace(status=mod.ChatMember.RESTRICTED)
+        assert await mod.apply_group_verify_expire(bot, data) is False
+        bot.ban_chat_member.assert_awaited_once()
+        assert bot.unban_chat_member.await_count == int(action == "kick")
+        until = bot.ban_chat_member.await_args.kwargs["until_date"]
+        if action == "kick" or seconds:
+            assert abs(until.timestamp() - mod.time.time() - (seconds or 60)) < 2
+        else:
+            assert until is None
 
     asyncio.run(run())
 

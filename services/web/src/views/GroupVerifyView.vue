@@ -26,6 +26,10 @@
         <p>群内发言限制已解除，现在可以关闭页面返回 Telegram 群聊。</p>
       </div>
 
+      <div v-else-if="info?.status === 'manual_banned'" class="rounded-xl bg-red-50 border border-red-100 p-4 text-sm text-red-700">
+        管理员已封禁该成员，本次验证已结束。
+      </div>
+
       <div v-else-if="info?.status !== 'pending' || expiredByCountdown" class="rounded-xl bg-amber-50 border border-amber-100 p-4 text-sm text-amber-800">
         该验证已超时或已结束，请重新加入群组获取新的验证链接。
       </div>
@@ -199,6 +203,12 @@ const handleSubmit = async () => {
     stopCountdown()
     ElMessage.success('验证通过，已解除群内禁言')
   } catch (err: any) {
+    // 管理员可能在网页打开后处理了验证单，按最新状态决定是否还能提交。
+    if (err?.response?.status === 409) {
+      turnstileToken.value = ''
+      await fetchInfo()
+      return
+    }
     const msg = err?.response?.data?.error || err?.message || '验证失败，请重试'
     ElMessage.error(msg)
     turnstileToken.value = ''

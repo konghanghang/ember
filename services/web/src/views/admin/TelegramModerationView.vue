@@ -101,6 +101,7 @@ const verifyStatusLabel = (status: string) =>
     pending: '待验证',
     passed: '已通过',
     manual_passed: '管理员放行',
+    manual_banned: '管理员封禁',
     expired_kicked: '超时移出',
     expired_banned: '超时封禁',
     left: '已退群'
@@ -109,12 +110,12 @@ const verifyStatusLabel = (status: string) =>
 const verifyStatusTagType = (status: string) => {
   if (status === 'passed' || status === 'manual_passed') return 'success'
   if (status === 'pending') return 'warning'
-  if (status === 'expired_banned') return 'danger'
+  if (status === 'expired_banned' || status === 'manual_banned') return 'danger'
   return 'info'
 }
 
 const banSourceLabel = (source: string) =>
-  ({ command: '命令 /ban', verify_timeout: '验证超时', telegram_native: '客户端封禁' }[source] || source)
+  ({ command: '命令 /ban', verify_manual: '入群封禁', verify_timeout: '验证超时', telegram_native: '客户端封禁' }[source] || source)
 const banStatusLabel = (status: string) => ({ active: '封禁中', unbanned: '已解封', expired: '已到期' }[status] || status)
 const banStatusTagType = (status: string) => (status === 'active' ? 'danger' : status === 'unbanned' ? 'success' : 'info')
 
@@ -493,6 +494,7 @@ onMounted(() => {
             <el-option label="待验证" value="pending" />
             <el-option label="已通过" value="passed" />
             <el-option label="管理员放行" value="manual_passed" />
+            <el-option label="管理员封禁" value="manual_banned" />
             <el-option label="超时移出" value="expired_kicked" />
             <el-option label="超时封禁" value="expired_banned" />
             <el-option label="已退群" value="left" />

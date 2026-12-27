@@ -187,6 +187,31 @@ describe('TelegramModerationView', () => {
     expect(getTelegramGroupBansMock).toHaveBeenCalledTimes(1)
   })
 
+  it('区分入群手动封禁的验证状态和封禁来源', async () => {
+    routeState.query = { tab: 'verifications' }
+    getTelegramGroupVerificationsMock.mockResolvedValue({ data: [{ status: 'manual_banned' }], total: 1 })
+    getTelegramGroupBansMock.mockResolvedValue({ data: [{ source: 'verify_manual' }], total: 1 })
+    activeWrapper = mount(TelegramModerationView, {
+      global: {
+        stubs: {
+          ...globalStubs,
+          EmberTableCard: { props: ['data'], template: '<div v-if="data.length"><slot /></div>' },
+          'el-table-column': {
+            props: ['label'],
+            template: '<div v-if="label === \'状态\' || label === \'来源\'"><slot :row="$parent.data[0]" /></div>'
+          },
+          'el-tag': { template: '<span><slot /></span>' }
+        }
+      }
+    })
+    await flushPromises()
+    expect(activeWrapper.text()).toContain('管理员封禁')
+    expect(activeWrapper.find('[value="manual_banned"]').exists()).toBe(true)
+    await activeWrapper.get('button[data-tab="bans"]').trigger('click')
+    await flushPromises()
+    expect(activeWrapper.text()).toContain('入群封禁')
+  })
+
   it('renders dialog footer buttons inside EmberFormDialog', async () => {
     routeState.query = { tab: 'keywords' }
     const wrapper = mount(TelegramModerationView, {

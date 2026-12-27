@@ -311,6 +311,41 @@ func (actor GroupActor) authorize(c *gin.Context) bool {
 	return true
 }
 
+// InternalBanGroupVerification 接收 Bot 已二次确认的群管请求，运营仍按当前绑定与目标授权。
+func (h *TelegramModerationHandler) InternalBanGroupVerification(c *gin.Context) {
+	var req struct {
+		GroupActor
+		telegrampkg.BanGroupVerificationRequest
+	}
+	if err := c.ShouldBindJSON(&req); err != nil || req.AdminTelegramID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "参数无效"})
+		return
+	}
+	ctx := c.Request.Context()
+	audit.Target(ctx, "group-verifications", req.VerificationID, "")
+	audit.Reason(ctx, "入群验证时管理员永久封禁")
+	if !req.authorize(c) {
+		return
+	}
+	if req.OperatorOnly && !permission.Allows("user", true, "telegram.ban.manage") {
+		protectedTarget(c)
+		return
+	}
+	err := h.service.BanGroupVerification(c.Request.Context(), req.BanGroupVerificationRequest, req.AdminTelegramID)
+	switch {
+	case errors.Is(err, permission.ErrProtectedTarget):
+		protectedTarget(c)
+	case errors.Is(err, telegrampkg.ErrGroupVerificationCompleted):
+		c.JSON(http.StatusConflict, gin.H{"error": "验证已处理、已过期或消息不匹配"})
+	case errors.Is(err, telegrampkg.ErrGroupVerificationBanFailed):
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error()})
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "入群封禁失败"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"updated": true}})
+	}
+}
+
 // InternalResolveGroupVerification 供 Bot 回写管理员放行或退群终态。
 func (h *TelegramModerationHandler) InternalResolveGroupVerification(c *gin.Context) {
 	var req struct {
@@ -329,6 +364,10 @@ func (h *TelegramModerationHandler) InternalResolveGroupVerification(c *gin.Cont
 	res, err := h.service.ResolveGroupVerification(c.Request.Context(), req.ResolveGroupVerificationRequest)
 	if errors.Is(err, permission.ErrProtectedTarget) {
 		protectedTarget(c)
+		return
+	}
+	if errors.Is(err, telegrampkg.ErrGroupVerificationCompleted) {
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 		return
 	}
 	if err != nil {

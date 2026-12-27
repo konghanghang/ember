@@ -35,16 +35,36 @@ class _StubClient:
 
 
 class ApiClientRetryTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_verify_ban_binds_message_and_does_not_retry(self) -> None:
+        client = _StubClient([httpx.Response(409, json={"error": "expired"})])
+        with patch.object(api_client, "_client", client):
+            result = await api_client.ban_group_verification(
+                verification_id="v", chat_id=-7, prompt_message_id=10, admin_telegram_id=11,
+                operator_only=True, operator_name="Op",
+            )
+        self.assertEqual(result["status"], 409)
+        client.request.assert_awaited_once()
+        call = client.request.await_args
+        self.assertEqual(call.args[0], "POST")
+        self.assertTrue(call.args[1].endswith("/internal/telegram/group-verify/ban"))
+        self.assertEqual(call.kwargs["json"], {
+            "verificationId": "v", "chatId": -7, "promptMessageId": 10, "adminTelegramId": 11,
+            "operatorOnly": True, "operatorName": "Op",
+        })
+        self.assertGreater(call.kwargs["timeout"], 12)
+
     async def test_group_audit_identifies_operator_but_never_forwards_raw_error(self) -> None:
         client = _StubClient([httpx.Response(200, json={"message": "ok"}) for _ in range(4)])
         with patch.object(api_client, "_client", client):
             await api_client.mark_group_unbanned(ban_id="ban", admin_telegram_id=11, operator_only=True)
             await api_client.resolve_group_verification(
                 status="manual_passed", verification_id="v", resolved_by_telegram_id=11, operator_only=True,
+                chat_id=-7, prompt_message_id=10,
             )
             await api_client.report_group_action_failure(11, 12, "unban")
             await api_client.report_action_denied(11, "user.extend", "u")
         unban, verify, failed, denied = client.request.await_args_list
+        self.assertEqual(verify.kwargs["json"]["promptMessageId"], 10)
         for request in (unban, verify):
             self.assertEqual(request.kwargs["json"]["adminTelegramId"], 11)
             self.assertIs(request.kwargs["json"]["operatorOnly"], True)

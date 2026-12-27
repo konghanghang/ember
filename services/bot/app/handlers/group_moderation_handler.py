@@ -23,6 +23,9 @@ from app.runtime_settings import runtime_settings_service
 logger = logging.getLogger(__name__)
 
 GROUP_VERIFY_APPROVE_PREFIX = "gv:approve:"
+GROUP_VERIFY_BAN_PREFIX = "gv:ban:"
+_BAN_CONFIRM_SECONDS = 10
+_ban_confirmations: dict[tuple[int, int, int, str], tuple[float, str]] = {}
 GROUP_BAN_UNBAN_PREFIX = "gb:unban:"
 # Telegram ChatID.ANONYMOUS_ADMIN 仅标识匿名发言，授权还需核对发送群。
 ANONYMOUS_ADMIN_ID = 1087968824
@@ -395,19 +398,20 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
     mention = f'<a href="tg://user?id={target.id}">{escape(_display_name(target))}</a>'
     text = (
         f"👋 欢迎 {mention} 加入本群！\n\n"
-        f"请在 <b>{timeout_seconds} 秒</b> 内完成网页人机验证，验证通过后自动解除发言限制。"
+        f"请在 <b>{timeout_seconds} 秒</b> 内完成人机验证，验证通过后自动解除发言限制。"
     )
-    buttons: list[list[InlineKeyboardButton]] = []
+    buttons: list[InlineKeyboardButton] = []
     if verify_deep_link:
-        buttons.append([InlineKeyboardButton("🛡️ 前往人机验证", url=verify_deep_link)])
-    buttons.append([InlineKeyboardButton("✅ 管理员放行", callback_data=f"{GROUP_VERIFY_APPROVE_PREFIX}{verification_id}")])
+        buttons.append(InlineKeyboardButton("🛡️ 人机验证", url=verify_deep_link))
+    buttons.append(InlineKeyboardButton("✅ 放行", callback_data=f"{GROUP_VERIFY_APPROVE_PREFIX}{verification_id}"))
+    buttons.append(InlineKeyboardButton("🚫 封禁", callback_data=f"{GROUP_VERIFY_BAN_PREFIX}{verification_id}"))
 
     try:
         sent = await context.bot.send_message(
             chat_id=chat_id,
             text=text,
             parse_mode="HTML",
-            reply_markup=InlineKeyboardMarkup(buttons),
+            reply_markup=InlineKeyboardMarkup([buttons]),
         )
     except Exception as err:
         logger.warning("发送入群验证提示失败 chatId=%s userId=%s err=%s", chat_id, target.id, err)
@@ -418,10 +422,17 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
             logger.warning("结束入群验证记录失败 chatId=%s userId=%s verificationId=%s", chat_id, target.id, verification_id)
         return
 
-    try:
-        await api_client.attach_group_verification_message(verification_id, sent.message_id)
-    except Exception as err:
-        logger.warning("回填入群验证提示消息失败 chatId=%s userId=%s err=%s", chat_id, target.id, err)
+    # 重复绑定同一提示消息是幂等的，失败时保留成员的网页验证入口。
+    for _ in range(2):
+        try:
+            result = await api_client.attach_group_verification_message(verification_id, sent.message_id)
+            response = result.get("data") if isinstance(result, dict) else None
+            if isinstance(response, dict) and response.get("ok") is True:
+                return
+            failure = result.get("status", "invalid_response") if isinstance(result, dict) else "no_response"
+        except Exception as err:
+            failure = type(err).__name__
+    logger.warning("回填入群验证提示消息失败 verificationId=%s attempts=2 failure=%s", verification_id, failure)
 
 
 async def handle_start_group_verify(update: Update, context: ContextTypes.DEFAULT_TYPE, token: str) -> None:
@@ -464,17 +475,87 @@ async def handle_start_group_verify(update: Update, context: ContextTypes.DEFAUL
     )
 
 
-async def handle_group_verify_approve_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """处理群内验证提示消息上的「管理员放行」按钮。"""
+async def _verification_operator_only(bot: Any, query: Any, action: str) -> bool | None:
+    """每次点击复核群范围和操作者，拒绝返回 None，运营目标限制交给 API 复核。"""
+    chat_id = query.message.chat_id
+    actor = query.from_user.id
+    if chat_id == (await runtime_settings_service.get()).group_chat_id:
+        if await _is_group_or_bot_admin(bot, chat_id, actor):
+            return False
+        if await _operator_can_moderate(chat_id, actor):
+            return True
+    await api_client.report_action_denied(actor, action)
+    await query.answer("仅群管理员或获授权的运营可执行此操作", show_alert=True)
+    return None
+
+
+async def _confirm_verification_ban(key: tuple[int, int, int, str], query: Any) -> bool:
+    """提示送达后才允许新点击确认，同一回调重投不能确认或续期。"""
+    now = time.monotonic()
+    pending = _ban_confirmations.get(key)
+    if pending and pending[0] > now and pending[1] != query.id:
+        del _ban_confirmations[key]
+        return True
+
+    await query.answer(f"请在 {_BAN_CONFIRM_SECONDS} 秒内再次点击确认永久封禁", show_alert=True)
+    now = time.monotonic()
+    while _ban_confirmations:
+        oldest = next(iter(_ban_confirmations))
+        if _ban_confirmations[oldest][0] > now:
+            break
+        del _ban_confirmations[oldest]
+    if key not in _ban_confirmations:
+        if len(_ban_confirmations) >= 1024:
+            del _ban_confirmations[next(iter(_ban_confirmations))]
+        _ban_confirmations[key] = (now + _BAN_CONFIRM_SECONDS, query.id)
+    return False
+
+
+async def handle_group_verify_ban_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """同一人须在同一条验证提示上二次确认，按钮布局对其他成员保持不变。"""
     query = update.callback_query
     if query is None or query.from_user is None or query.message is None:
         return
-
     chat_id = query.message.chat_id
-    operator_only = not await _is_group_or_bot_admin(context.bot, chat_id, query.from_user.id)
-    if operator_only and not await _operator_can_moderate(chat_id, query.from_user.id):
-        await api_client.report_action_denied(query.from_user.id, "telegram.verification.approve")
-        await query.answer("仅群管理员可执行此操作", show_alert=True)
+    verification_id = (query.data or "")[len(GROUP_VERIFY_BAN_PREFIX):].strip()
+    if not verification_id or not query.id:
+        await query.answer("无效的验证单", show_alert=True)
+        return
+    key = (query.from_user.id, chat_id, query.message.message_id, verification_id)
+    operator_only = await _verification_operator_only(context.bot, query, "telegram.verification.ban")
+    if operator_only is None:
+        _ban_confirmations.pop(key, None)
+        return
+
+    if not await _confirm_verification_ban(key, query):
+        return
+
+    res = await api_client.ban_group_verification(
+        verification_id=verification_id, chat_id=chat_id, prompt_message_id=query.message.message_id,
+        admin_telegram_id=query.from_user.id, operator_only=operator_only, operator_name=_display_name(query.from_user),
+    )
+    data = (res or {}).get("data")
+    if not isinstance(data, dict) or data.get("updated") is not True:
+        status = (res or {}).get("status")
+        logger.warning("入群封禁未确认成功 status=%s", status)
+        error = {409: "验证单已失效或已处理", 403: "无权封禁该成员"}.get(status, "未确认封禁成功，请核对群成员状态")
+        await query.answer(error, show_alert=True)
+        return
+    try:
+        await query.message.delete()
+    except Exception as err:
+        logger.warning("封禁后清理入群提示失败 errorType=%s", type(err).__name__)
+    await query.answer("已永久封禁该成员")
+
+
+async def handle_group_verify_approve_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """处理群内验证提示消息上的「放行」按钮。"""
+    query = update.callback_query
+    if query is None or query.from_user is None or query.message is None:
+        return
+    chat_id = query.message.chat_id
+    operator_only = await _verification_operator_only(context.bot, query, "telegram.verification.approve")
+    if operator_only is None:
         return
 
     verification_id = (query.data or "")[len(GROUP_VERIFY_APPROVE_PREFIX):].strip()
@@ -485,10 +566,15 @@ async def handle_group_verify_approve_callback(update: Update, context: ContextT
     res = await api_client.resolve_group_verification(
         status="manual_passed",
         verification_id=verification_id,
+        chat_id=chat_id,
+        prompt_message_id=query.message.message_id,
         resolved_by_telegram_id=query.from_user.id,
         operator_only=operator_only,
     )
     data = (res or {}).get("data") if isinstance(res, dict) else None
+    if (isinstance(res, dict) and res.get("status") == 409) or (isinstance(data, dict) and data.get("updated") is not True):
+        await query.answer("验证单已失效或已处理", show_alert=True)
+        return
     if not isinstance(data, dict):
         await query.answer("放行失败，请稍后重试", show_alert=True)
         return
@@ -511,8 +597,7 @@ async def handle_group_verify_approve_callback(update: Update, context: ContextT
         pass
     await query.answer("已放行该成员")
 
-    if data.get("updated"):
-        await _send_welcome_after_verify(context.bot, chat_id, str(data.get("displayName") or "新成员"))
+    await _send_welcome_after_verify(context.bot, chat_id, str(data.get("displayName") or "新成员"))
 
 
 async def handle_group_keyword_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -826,30 +911,45 @@ async def apply_group_verify_pass(bot: Any, data: dict[str, Any]) -> None:
     await _send_welcome_after_verify(bot, chat_id, display_name)
 
 
-async def apply_group_verify_expire(bot: Any, data: dict[str, Any]) -> None:
-    """由 Go API 定时任务回调触发：处置超时未验证的新成员并清理验证消息。"""
+async def apply_group_verify_ban(bot: Any, data: dict[str, Any]) -> bool:
+    """只封禁目标群中仍在群的普通或受限成员，查不到身份时终止操作。"""
+    chat_id = data.get("chatId")
+    target = data.get("telegramUserId")
+    if type(chat_id) is not int or chat_id != (await runtime_settings_service.get()).group_chat_id:
+        return False
+    if type(target) is not int or target <= 0 or target == bot.id:
+        return False
+    member = await bot.get_chat_member(chat_id=chat_id, user_id=target)
+    if member.status != ChatMember.MEMBER and not (member.status == ChatMember.RESTRICTED and member.is_member):
+        return False
+    return await bot.ban_chat_member(chat_id=chat_id, user_id=target)
+
+
+async def apply_group_verify_expire(bot: Any, data: dict[str, Any]) -> bool:
+    """清理超时验证单，返回是否已有封禁，避免 API 将原封禁登记为超时处置。"""
     chat_id = int(data["chatId"])
     user_id = int(data["telegramUserId"])
     action = str(data.get("action") or "kick").lower()
     ban_seconds = int(data.get("banSeconds") or 0)
     prompt_message_id = data.get("promptMessageId")
 
-    if action == "ban":
-        until_date = (
-            datetime.now(timezone.utc) + timedelta(seconds=ban_seconds)
-            if ban_seconds > 0
-            else None
-        )
+    # 管理员可能已成功封禁但回执丢失，查询异常交给超时任务重试。
+    member = await bot.get_chat_member(chat_id=chat_id, user_id=user_id)
+    already_banned = member.status == ChatMember.BANNED
+    if not already_banned:
+        # 移出后立即解封，解封失败也只会短时限制重新加入。
+        duration = ban_seconds if action == "ban" else 60
+        until_date = datetime.now(timezone.utc) + timedelta(seconds=duration) if duration > 0 else None
         await bot.ban_chat_member(chat_id=chat_id, user_id=user_id, until_date=until_date)
-    else:
-        await bot.ban_chat_member(chat_id=chat_id, user_id=user_id)
-        await bot.unban_chat_member(chat_id=chat_id, user_id=user_id, only_if_banned=True)
+        if action != "ban":
+            await bot.unban_chat_member(chat_id=chat_id, user_id=user_id, only_if_banned=True)
 
     if prompt_message_id:
         try:
             await bot.delete_message(chat_id=chat_id, message_id=int(prompt_message_id))
         except Exception:
             pass
+    return already_banned
 
 
 async def apply_group_ban_unban(bot: Any, data: dict[str, Any]) -> None:

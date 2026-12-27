@@ -250,6 +250,7 @@ func registerInternalRoutes(api *gin.RouterGroup, h *appHandlers) {
 	internal.POST("/telegram/group-verify/attach-message", h.telegramModeration.InternalAttachVerificationMessage)
 	internal.POST("/telegram/group-verify/lookup", h.telegramModeration.InternalLookupGroupVerification)
 	internal.POST("/telegram/group-verify/resolve", h.telegramModeration.InternalResolveGroupVerification)
+	internal.POST("/telegram/group-verify/ban", h.telegramModeration.InternalBanGroupVerification)
 	internal.GET("/telegram/keyword-rules", h.telegramModeration.InternalListKeywordRules)
 	internal.POST("/telegram/group-bans/record", h.telegramModeration.InternalRecordGroupBan)
 	internal.POST("/telegram/group-bans/lookup", h.telegramModeration.InternalLookupGroupBan)

@@ -75,9 +75,13 @@ func (n *stubModerationNotifier) NotifyGroupVerifyPass(_ context.Context, data n
 	return n.passErr
 }
 
-func (n *stubModerationNotifier) NotifyGroupVerifyExpire(_ context.Context, data notifier.GroupVerifyExpireRequest) error {
+func (n *stubModerationNotifier) NotifyGroupVerifyBan(context.Context, int64, int64) error {
+	return errors.New("unexpected manual ban")
+}
+
+func (n *stubModerationNotifier) NotifyGroupVerifyExpire(_ context.Context, data notifier.GroupVerifyExpireRequest) (bool, error) {
 	n.expireCalls = append(n.expireCalls, data)
-	return n.expireErr
+	return false, n.expireErr
 }
 
 func (n *stubModerationNotifier) NotifyGroupBanUnban(_ context.Context, data notifier.GroupBanUnbanRequest) error {

@@ -327,6 +327,8 @@
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
+| POST | `/api/v1/internal/telegram/group-verify/resolve` | 按钮放行携带 `id`、`chatId`、`promptMessageId`、`status=manual_passed` 与操作者身份。仅更新匹配且未到期的待验证单，失效返回 409。自动清理与退群沿用原合同 |
+| POST | `/api/v1/internal/telegram/group-verify/ban` | 二次确认后提交 `verificationId`、`chatId`、`promptMessageId`、`adminTelegramId`、`operatorOnly`、`operatorName`。目标取自验证单。成功返回 `data.updated=true`，无权 403，验证单失效或不匹配 409，未确认 Bot 封禁成功 502 |
 | GET | `/api/v1/internal/telegram/points` | 按 `telegramId` 当前绑定查询本人余额与分页流水 |
 | GET | `/api/v1/internal/telegram/resource-submissions` | `telegramId` 按当前绑定查会员投稿、额度及 `userId`，支持 `page`、`pageSize` |
 | POST | `/api/v1/internal/telegram/resource-submissions` | 携带实际发送者 `telegramId` 与草稿绑定的 `userId`，按同一投稿服务确认分享与基础分。标题可由分享补齐，类型默认 `other` |

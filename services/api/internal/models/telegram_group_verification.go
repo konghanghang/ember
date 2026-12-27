@@ -10,6 +10,7 @@ const (
 	TelegramGroupVerifyStatusPending       = "pending"
 	TelegramGroupVerifyStatusPassed        = "passed"
 	TelegramGroupVerifyStatusManualPassed  = "manual_passed"
+	TelegramGroupVerifyStatusManualBanned  = "manual_banned"
 	TelegramGroupVerifyStatusExpiredKicked = "expired_kicked"
 	TelegramGroupVerifyStatusExpiredBanned = "expired_banned"
 	TelegramGroupVerifyStatusLeft          = "left"
