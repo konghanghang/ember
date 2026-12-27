@@ -55,6 +55,14 @@ async def main():
                 results["webhook_accepted"] = accepted.status_code
                 internal = await client.post("/internal/keyword-rules/refresh")
                 results["internal_unauthorized"] = internal.status_code
+                with patch.object(server, "apply_join_request", AsyncMock(return_value=True)) as decide:
+                    path = "/internal/group-verify/join-request"
+                    payload = {"chatId": -1001, "telegramUserId": 201, "verificationId": "v", "action": "approve"}
+                    assert (await client.post(path, json=payload)).status_code == 401
+                    decide.assert_not_awaited()
+                    reply = await client.post(path, json=payload, headers={"X-Internal-Secret": server.INTERNAL_API_SECRET})
+                    assert reply.status_code == 200 and reply.json() == {"ok": True}
+                    decide.assert_awaited_once_with(server.tg_app.bot, payload)
                 missing = await client.get("/no-such-route")
                 results["missing"] = missing.status_code
     results["processed_update_ids"] = [call.args[0].update_id for call in process_update.await_args_list]

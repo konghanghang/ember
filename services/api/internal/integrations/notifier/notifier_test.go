@@ -3,6 +3,7 @@ package notifier
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -66,6 +67,55 @@ func newCapturingNotifier(handle func(*http.Request) (*http.Response, error)) *B
 
 func okResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Header: make(http.Header)}
+}
+
+func TestGroupJoinRequestCallback(t *testing.T) {
+	for _, action := range []string{"approve", "decline"} {
+		n := newCapturingNotifier(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != "/internal/group-verify/join-request" || r.Method != "POST" ||
+				r.Header.Get("X-Internal-Secret") != "test-secret" || r.Header.Get("X-Request-Id") != "test-trace" {
+				t.Fatal("入群审批回调地址或请求头错误")
+			}
+			var payload map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || len(payload) != 4 ||
+				payload["chatId"] != float64(-100) || payload["telegramUserId"] != float64(42) ||
+				payload["verificationId"] != "request-one" || payload["action"] != action {
+				t.Fatal("入群审批请求未绑定实际群、申请人、验证单与动作")
+			}
+			return okResponse(`{"ok":true}`), nil
+		})
+		if err := n.NotifyGroupJoinRequest(logpkg.WithTraceID(t.Context(), "test-trace"), -100, 42, "request-one", action); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestGroupJoinRequestFailsClosed(t *testing.T) {
+	unused := newCapturingNotifier(func(*http.Request) (*http.Response, error) {
+		t.Fatal("无效审批参数不得触发外部请求")
+		return nil, nil
+	})
+	if err := unused.NotifyGroupJoinRequest(t.Context(), -100, 42, "request-one", "ban"); err == nil {
+		t.Fatal("审批动作不能扩展为封禁")
+	}
+	unused.secret = ""
+	if err := unused.NotifyGroupJoinRequest(t.Context(), -100, 42, "request-one", "decline"); err == nil {
+		t.Fatal("未配置内部密钥时不应发送审批事件")
+	}
+	for _, status := range []int{200, 307, 502} {
+		calls := 0
+		n := newCapturingNotifier(func(r *http.Request) (*http.Response, error) {
+			calls++
+			res := okResponse(`{"ok":false,"error":"private-detail"}`)
+			res.StatusCode = status
+			res.Header.Set("Location", "/other")
+			return res, nil
+		})
+		err := n.NotifyGroupJoinRequest(t.Context(), -100, 42, "request-one", "approve")
+		if err == nil || strings.Contains(err.Error(), "private-detail") || calls != 1 {
+			t.Fatalf("回调失败不得重试、跟随重定向或泄露响应，status=%d calls=%d", status, calls)
+		}
+	}
 }
 
 func TestBotNotifierSendsContextTraceIDAndSecretHeader(t *testing.T) {

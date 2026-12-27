@@ -1,7 +1,7 @@
 import asyncio
 import logging
 import time
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 from urllib.parse import quote
 
 import httpx
@@ -1217,11 +1217,27 @@ async def _call_internal_moderation(
     return {"error": body.get("error", default_error), "status": response.status_code}
 
 
+async def join_request(
+    action: Literal["create", "delivery", "confirm", "member", "check"], payload: dict[str, Any],
+) -> dict[str, Any] | None:
+    """提交申请事件，给审批回调留出时间；结果不明时不重发写请求。"""
+    result = await _call_internal_moderation(
+        f"join_request_{action}", "POST", f"/api/v1/internal/telegram/join-request/{action}",
+        "入群申请处理失败", payload=payload, timeout=2.0 if action == "check" else 16.0,
+    )
+    if result is not None and isinstance(result.get("data"), dict):
+        return result["data"]
+    logger.warning("入群申请处理未完成 action=%s status=%s", action, (result or {}).get("status", "unknown"))
+    return None
+
+
 async def create_group_verification(
     chat_id: int,
     telegram_user_id: int,
     username: str,
     display_name: str,
+    event_at: int,
+    update_id: int,
 ) -> Optional[dict]:
     """为新入群成员创建待验证记录。"""
     return await _call_internal_moderation(
@@ -1231,6 +1247,8 @@ async def create_group_verification(
         "创建入群验证失败",
         payload={
             "chatId": chat_id,
+            "eventAt": event_at,
+            "updateId": update_id,
             "telegramUserId": telegram_user_id,
             "telegramUsername": username,
             "telegramDisplayName": display_name,

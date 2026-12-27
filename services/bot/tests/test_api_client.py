@@ -35,6 +35,27 @@ class _StubClient:
 
 
 class ApiClientRetryTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_join_request_auth_payload_and_ambiguous_timeout(self):
+        client = _StubClient([
+            httpx.Response(200, json={"data": {"id": "v"}}),
+            httpx.ReadTimeout("reply lost"),
+            httpx.ReadTimeout("cannot check"),
+        ])
+        payload = {"id": "v", "telegramUserId": 23, "privateMessageId": 4}
+        with patch.object(api_client, "_client", client):
+            self.assertEqual(await api_client.join_request("create", {"chatId": -1}), {"id": "v"})
+            self.assertIsNone(await api_client.join_request("confirm", payload))
+            self.assertIsNone(await api_client.join_request("check", {"verificationId": "v"}))
+        self.assertEqual(client.request.await_count, 3)
+        _, call, check = client.request.await_args_list
+        self.assertTrue(check.args[1].endswith("/internal/telegram/join-request/check"))
+        self.assertEqual(check.kwargs["timeout"], 2.0)
+        self.assertEqual(call.args[0], "POST")
+        self.assertTrue(call.args[1].endswith("/internal/telegram/join-request/confirm"))
+        self.assertEqual(call.kwargs["headers"]["X-Internal-Secret"], api_client.INTERNAL_API_SECRET)
+        self.assertEqual(call.kwargs["json"], payload)
+        self.assertEqual(call.kwargs["timeout"], 16.0)
+
     async def test_verify_ban_binds_message_and_does_not_retry(self) -> None:
         client = _StubClient([httpx.Response(409, json={"error": "expired"})])
         with patch.object(api_client, "_client", client):

@@ -17,6 +17,8 @@
 | POST | `/api/v1/forgot-password/reset` | 通过验证码重置密码（验证码错误过多返回 429 + `Retry-After`） |
 | GET | `/api/v1/register/mode` | 获取注册模式（响应字段：`mode`、`defaultTrialDays`、`emailVerification`、`allowedEmailDomains: string[]`；空数组表示不限制注册邮箱域名）|
 | GET | `/api/v1/register/code/:code/validate` | 验证注册场景兑换码（会校验绑定的 `registrationPlanGroup` 仍存在）；响应只含 `validityType`、`defaultDays`、`registrationPlanGroupName` |
+| GET | `/api/v1/telegram/group-verify/:token` | 按一次性链接查询 `data.source`（`direct` 或 `join_request`）、`status`、`displayName`、`expiresAt`、`turnstileSiteKey`、`requireInitData`。无效链接返回 404 |
+| POST | `/api/v1/telegram/group-verify/:token/submit` | 提交 `turnstileToken` 和按需提供的 `initData`。`data.status` 返回实际结果，直接入群成功为 `passed`，申请验证转入审批或 `join_confirm`。状态冲突 409，过期 410，审批回执不明 502 |
 | POST | `/api/v1/webhooks/stripe` | Stripe Webhook 回调 |
 | POST | `/api/v1/webhooks/emby?token=` | Emby 入库 Webhook（追剧日历） |
 
@@ -206,7 +208,7 @@
 | DELETE | `/api/v1/admin/subscriptions/:id` | 删除订阅 |
 | GET / POST | `/api/v1/admin/telegram/keyword-rules` | 查询或新增关键词规则 |
 | PUT / DELETE | `/api/v1/admin/telegram/keyword-rules/:id` | 修改或删除关键词规则 |
-| GET | `/api/v1/admin/telegram/verifications` | 查询入群验证记录 |
+| GET | `/api/v1/admin/telegram/verifications` | 查询入群验证记录，按 `source` 区分直接入群和申请，运营视图脱敏。申请审批在 Telegram 原生列表操作 |
 | GET | `/api/v1/admin/telegram/group-bans` | 查询群封禁名单 |
 | POST | `/api/v1/admin/telegram/group-bans/:id/unban` | 按封禁记录解封群成员 |
 | GET | `/api/v1/admin/sessions` | 活跃会话（与用户端正在播放共用 5 秒 Emby 会话缓存） |
@@ -327,6 +329,12 @@
 
 | 方法 | 路径 | 用途 |
 |------|------|------|
+| POST | `/api/v1/internal/telegram/join-request/create` | Bot 提交 `chatId`、`telegramUserId`、`telegramUsername`、`telegramDisplayName`、`updateId`、`requestedAt`（Unix 秒）、`isPremium`。仅新的待投递申请返回一次性 `token`、`timeoutSeconds` 与 `requireInitData`，重复事件不重发 |
+| POST | `/api/v1/internal/telegram/join-request/delivery` | 传 `id`、`telegramUserId`、`delivered`，成功时传 `privateMessageId`。仅成功投递后开始验证倒计时，失败留待人工核对 |
+| POST | `/api/v1/internal/telegram/join-request/confirm` | 普通网页验证后凭 `id`、实际点击者 `telegramUserId` 和原私聊 `privateMessageId` 确认申请，返回 `data.status` |
+| POST | `/api/v1/internal/telegram/join-request/member` | 传 `chatId`、`telegramUserId`、`updateId`、`eventAt`（Unix 秒）、`joined`、`viaJoinRequest`、`actorTelegramId`、`actorIsBot`。按 `data.skipVerification` 和 `data.welcome` 决定是否跳过群内验证及发送欢迎 |
+| POST | `/api/v1/internal/telegram/join-request/check` | Bot 执行审批前回查 `verificationId`、`chatId`、`telegramUserId`、`action`（`approve` 或 `decline`）。仅 `data.allowed=true` 才能操作 Telegram，见[申请流程](./bot-architecture-reference.md#入群申请与直接入群) |
+| POST | `/api/v1/internal/telegram/group-verify/create` | 创建直接入群验证单。Bot 同步 `eventAt`（Unix 秒）和 `updateId`，区分同秒内乱序到达的旧申请与新成员事件，兼容旧客户端省略两项 |
 | POST | `/api/v1/internal/telegram/group-verify/resolve` | 按钮放行携带 `id`、`chatId`、`promptMessageId`、`status=manual_passed` 与操作者身份。仅更新匹配且未到期的待验证单，失效返回 409。自动清理与退群沿用原合同 |
 | POST | `/api/v1/internal/telegram/group-verify/ban` | 二次确认后提交 `verificationId`、`chatId`、`promptMessageId`、`adminTelegramId`、`operatorOnly`、`operatorName`。目标取自验证单。成功返回 `data.updated=true`，无权 403，验证单失效或不匹配 409，未确认 Bot 封禁成功 502 |
 | GET | `/api/v1/internal/telegram/points` | 按 `telegramId` 当前绑定查询本人余额与分页流水 |

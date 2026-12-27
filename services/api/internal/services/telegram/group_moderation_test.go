@@ -70,6 +70,10 @@ type stubModerationNotifier struct {
 	unbanErr     error
 }
 
+func (n *stubModerationNotifier) NotifyGroupJoinRequest(context.Context, int64, int64, string, string) error {
+	return errors.New("unexpected join request")
+}
+
 func (n *stubModerationNotifier) NotifyGroupVerifyPass(_ context.Context, data notifier.GroupVerifyPassRequest) error {
 	n.passCalls = append(n.passCalls, data)
 	return n.passErr
@@ -195,7 +199,7 @@ func TestSubmitPublicVerificationPassesAndNotifiesBot(t *testing.T) {
 	}
 
 	svc := NewGroupModerationServiceWithDeps(gormDB, cfg, turnstile, botNotifier, func() time.Time { return now })
-	err := svc.SubmitPublicVerification(context.Background(), token, SubmitGroupVerificationRequest{
+	_, err := svc.SubmitPublicVerification(context.Background(), token, SubmitGroupVerificationRequest{
 		TurnstileToken: "cf_token_ok",
 		ClientIP:       "1.2.3.4",
 	})
@@ -249,7 +253,7 @@ func TestSubmitPublicVerificationRevertsToPendingWhenBotCallbackFails(t *testing
 	botNotifier := &stubModerationNotifier{passErr: errors.New("bot unavailable")}
 	svc := NewGroupModerationServiceWithDeps(gormDB, &stubModerationConfig{}, &stubModerationTurnstile{}, botNotifier, func() time.Time { return now })
 
-	err := svc.SubmitPublicVerification(context.Background(), token, SubmitGroupVerificationRequest{TurnstileToken: "tok"})
+	_, err := svc.SubmitPublicVerification(context.Background(), token, SubmitGroupVerificationRequest{TurnstileToken: "tok"})
 	if !errors.Is(err, ErrGroupVerificationSyncFailed) {
 		t.Fatalf("expected ErrGroupVerificationSyncFailed, got %v", err)
 	}
@@ -280,7 +284,7 @@ func TestSubmitPublicVerificationRejectsExpiredAndTurnstileError(t *testing.T) {
 		WillReturnRows(expiredRows)
 
 	svc := NewGroupModerationServiceWithDeps(gormDB, &stubModerationConfig{}, &stubModerationTurnstile{}, &stubModerationNotifier{}, func() time.Time { return now })
-	if err := svc.SubmitPublicVerification(context.Background(), token, SubmitGroupVerificationRequest{TurnstileToken: "tok"}); !errors.Is(err, ErrGroupVerificationExpired) {
+	if _, err := svc.SubmitPublicVerification(context.Background(), token, SubmitGroupVerificationRequest{TurnstileToken: "tok"}); !errors.Is(err, ErrGroupVerificationExpired) {
 		t.Fatalf("expected ErrGroupVerificationExpired, got %v", err)
 	}
 
@@ -297,7 +301,7 @@ func TestSubmitPublicVerificationRejectsExpiredAndTurnstileError(t *testing.T) {
 		WillReturnRows(validRows)
 
 	svc2 := NewGroupModerationServiceWithDeps(gormDB, &stubModerationConfig{}, &stubModerationTurnstile{err: errors.New("rejected")}, &stubModerationNotifier{}, func() time.Time { return now })
-	if err := svc2.SubmitPublicVerification(context.Background(), token2, SubmitGroupVerificationRequest{TurnstileToken: "tok"}); !errors.Is(err, ErrGroupVerificationTurnstile) {
+	if _, err := svc2.SubmitPublicVerification(context.Background(), token2, SubmitGroupVerificationRequest{TurnstileToken: "tok"}); !errors.Is(err, ErrGroupVerificationTurnstile) {
 		t.Fatalf("expected ErrGroupVerificationTurnstile, got %v", err)
 	}
 }

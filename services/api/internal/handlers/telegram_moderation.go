@@ -45,7 +45,7 @@ func (h *TelegramModerationHandler) GetPublicGroupVerification(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": info})
 }
 
-// SubmitPublicGroupVerification 提交网页 Turnstile 校验结果并触发群成员解禁。
+// SubmitPublicGroupVerification 返回本次验证的实际进度，申请人可能仍需私聊确认。
 func (h *TelegramModerationHandler) SubmitPublicGroupVerification(c *gin.Context) {
 	token := strings.TrimSpace(c.Param("token"))
 	var req telegrampkg.SubmitGroupVerificationRequest
@@ -55,8 +55,11 @@ func (h *TelegramModerationHandler) SubmitPublicGroupVerification(c *gin.Context
 	}
 	req.ClientIP = c.ClientIP()
 
-	if err := h.service.SubmitPublicVerification(c.Request.Context(), token, req); err != nil {
+	status, err := h.service.SubmitPublicVerification(c.Request.Context(), token, req)
+	if err != nil {
 		switch {
+		case errors.Is(err, telegrampkg.ErrJoinRequestDisabled), errors.Is(err, telegrampkg.ErrJoinRequestUnknown):
+			writeJoinRequestError(c, err)
 		case errors.Is(err, telegrampkg.ErrGroupVerificationNotFound):
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 		case errors.Is(err, telegrampkg.ErrGroupVerificationExpired):
@@ -74,7 +77,7 @@ func (h *TelegramModerationHandler) SubmitPublicGroupVerification(c *gin.Context
 		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"status": "passed"}})
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"status": status}})
 }
 
 // ListAdminKeywordRules 返回管理后台可见的全部关键词规则。

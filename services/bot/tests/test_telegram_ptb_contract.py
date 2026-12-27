@@ -133,7 +133,31 @@ async def main() -> None:
     assert any(h.callback is resource_submission.handle_submission_callback
                for h in server.tg_app.handlers[0])
 
-    print("CONTRACT_RESULT=" + json.dumps({"ptb": telegram.__version__, "checked": 9}))
+    # 入群申请在 PTB 22.8 中通过 api_kwargs 暴露专用审批字段，不能当成普通申请。
+    from app.handlers import group_moderation_handler as group
+    from time import time
+    event = {"chat": {"id": -1001, "type": "supergroup"}, "from": user,
+             "user_chat_id": 2**40, "date": int(time())}
+    settings = SimpleNamespace(group_chat_id=-1001, group_verify_enabled=True,
+                               mini_app_enabled=True, mini_app_url="https://example.org")
+    with patch.object(group.api_client, "join_request", AsyncMock(return_value=None)) as submit, \
+         patch.object(group.runtime_settings_service, "get", AsyncMock(return_value=settings)):
+        for request in (dict(event, query_id="fixture"), event):
+            update = telegram.Update.de_json({"update_id": 11, "chat_join_request": request}, server.tg_app.bot)
+            handler = next(h for h in server.tg_app.handlers[0] if h.check_update(update))
+            assert handler.callback is group.handle_join_request
+            await handler.callback(update, SimpleNamespace(bot=bot))
+        submit.assert_awaited_once()
+        assert submit.await_args.args[1]["telegramUserId"] == 201
+        assert any(h.callback is group.handle_join_request_confirm for h in server.tg_app.handlers[0])
+        submit.return_value = {"allowed": True}
+        for action in ("approve", "decline"):
+            await group.apply_join_request(bot, {"chatId": -1001, "telegramUserId": 201,
+                                                "verificationId": "v", "action": action})
+        bot.approve_chat_join_request.assert_awaited_once_with(chat_id=-1001, user_id=201)
+        bot.decline_chat_join_request.assert_awaited_once_with(chat_id=-1001, user_id=201)
+
+    print("CONTRACT_RESULT=" + json.dumps({"ptb": telegram.__version__, "checked": 10}))
 
 
 asyncio.run(main())
@@ -173,7 +197,7 @@ class RealTelegramSignatureContractTest(unittest.TestCase):
         )
         self.assertIsNotNone(line, completed.stdout[-2000:])
         result = json.loads(line.removeprefix("CONTRACT_RESULT="))
-        self.assertEqual(result["checked"], 9)
+        self.assertEqual(result["checked"], 10)
 
 
 if __name__ == "__main__":

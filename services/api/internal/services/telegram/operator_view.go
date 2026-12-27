@@ -27,6 +27,7 @@ type OperatorMember struct {
 }
 
 type OperatorVerification struct {
+	Source string `json:"source"`
 	OperatorMember
 	ExpiresAt  time.Time  `json:"expiresAt"`
 	ResolvedAt *time.Time `json:"resolvedAt"`
@@ -36,6 +37,7 @@ func OperatorVerificationViews(rows []models.TelegramGroupVerification) []Operat
 	out := make([]OperatorVerification, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, OperatorVerification{
+			Source: r.Source,
 			OperatorMember: OperatorMember{
 				ID:                   r.ID,
 				TelegramUserIDMasked: permission.MaskTelegramID(r.TelegramUserID),

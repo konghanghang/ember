@@ -262,11 +262,14 @@ class _ChatMemberHandler(_Handler):
 
 telegram_ext_stub.ContextTypes = getattr(telegram_ext_stub, "ContextTypes", _ContextTypes)
 telegram_ext_stub.ChatMemberHandler = getattr(telegram_ext_stub, "ChatMemberHandler", _ChatMemberHandler)
+telegram_ext_stub.ChatJoinRequestHandler = getattr(telegram_ext_stub, "ChatJoinRequestHandler", _Handler)
 telegram_ext_stub.MessageHandler = getattr(telegram_ext_stub, "MessageHandler", _Handler)
 telegram_ext_stub.TypeHandler = getattr(telegram_ext_stub, "TypeHandler", _Handler)
 telegram_ext_stub.filters = getattr(telegram_ext_stub, "filters", _Filters)
 
-from app import server, trace
+# 其他模块可能先加载真实 PTB，生命周期测试必须始终使用离线 Application。
+with patch.object(telegram_ext_stub, "Application", Application):
+    from app import server, trace
 
 server.TELEGRAM_UPDATE_MODE = server.TELEGRAM_UPDATE_MODE_WEBHOOK
 server.TELEGRAM_WEBHOOK_SECRET = "test-webhook-secret"
@@ -346,6 +349,37 @@ class TelegramApplicationSetupTestCase(unittest.TestCase):
 
     def test_application_registers_global_error_handler(self) -> None:
         self.assertEqual(server.tg_app.error_handlers, [server.handle_application_error])
+
+
+class JoinRequestEndpointTestCase(unittest.IsolatedAsyncioTestCase):
+    async def test_join_updates_enabled_for_both_modes(self):
+        app = _FakeApplication()
+        app.updater = types.SimpleNamespace(start_polling=AsyncMock())
+        stop = asyncio.Event()
+        stop.set()
+        with patch.object(server, "tg_app", app), patch.object(server.api_client, "acquire_polling_lock", AsyncMock(return_value=True)):
+            _, task = await server.start_polling_updates(stop)
+            await task
+            stop.clear()
+            await server.register_webhook_with_retry(stop)
+        for call in (app.bot.set_webhook, app.updater.start_polling):
+            self.assertEqual(set(call.await_args.kwargs["allowed_updates"]),
+                             {"message", "callback_query", "chat_member", "chat_join_request"})
+
+    async def test_join_request_auth_and_error_sanitization(self):
+        request = types.SimpleNamespace(headers={}, json=AsyncMock(return_value={}))
+        with patch.object(server, "apply_join_request", AsyncMock(return_value=True)) as action:
+            self.assertEqual((await server.internal_join_request(request)).status_code, 401)
+            request.json.assert_not_awaited()
+            request.headers = {"X-Internal-Secret": server.INTERNAL_API_SECRET}
+            self.assertEqual(await server.internal_join_request(request), {"ok": True})
+            action.return_value = False
+            self.assertEqual((await server.internal_join_request(request)).status_code, 403)
+            action.side_effect = RuntimeError("sensitive payload")
+            with self.assertLogs(server.logger, level="WARNING") as logs:
+                response = await server.internal_join_request(request)
+            self.assertEqual(response.status_code, 502)
+            self.assertNotIn("sensitive payload", str(logs.output))
 
 
 class GroupVerifyBanEndpointTestCase(unittest.IsolatedAsyncioTestCase):

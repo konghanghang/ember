@@ -597,6 +597,29 @@ func (n *BotNotifier) NotifyGroupVerifyPass(ctx context.Context, data GroupVerif
 	return nil
 }
 
+// NotifyGroupJoinRequest 只提交一次审批，回执不明确时交给成员事件或管理员核对。
+func (n *BotNotifier) NotifyGroupJoinRequest(ctx context.Context, chatID, userID int64, verificationID, action string) error {
+	if !n.IsConfigured() || strings.TrimSpace(n.secret) == "" {
+		return fmt.Errorf("bot_not_configured")
+	}
+	if chatID >= 0 || userID <= 0 || verificationID == "" || (action != "approve" && action != "decline") {
+		return fmt.Errorf("invalid group join request")
+	}
+	data := map[string]any{
+		"chatId": chatID, "telegramUserId": userID,
+		"verificationId": verificationID, "action": action,
+	}
+	client := *n.client
+	client.Timeout = 12 * time.Second
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	var resp botActionResult
+	if err := n.postAndDecodeWithClient(ctx, &client, "/internal/group-verify/join-request", data, &resp); err != nil || !resp.OK {
+		logpkg.InfoCtx(ctx, "[GroupVerify] 入群申请回调未确认 verificationId=%s action=%s", verificationID, action)
+		return fmt.Errorf("bot join request result unknown")
+	}
+	return nil
+}
+
 // NotifyGroupVerifyBan 在管理员确认后单次请求 Bot 核验成员并永久封禁。
 func (n *BotNotifier) NotifyGroupVerifyBan(ctx context.Context, chatID, userID int64) error {
 	if !n.IsConfigured() {

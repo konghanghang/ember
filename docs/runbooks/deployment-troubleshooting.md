@@ -340,6 +340,14 @@ docker compose logs ember-api ember-bot | grep -F 'traceId=<id>'
 - [ ] **失败重试**　对照同一批次的失败集合与重试明细，确认仅处理失败用户，并以重试时的默认顺序回读配置。
 - [ ] **Bot 调序**　关联 `/libraries` 保存、Internal API 写请求和 `[ViewOrder]` 成功记录，回读用户配置后刷新客户端核对显示顺序。仅有查询请求时保持未勾选。
 
+### Telegram 公开群入群前验证
+
+- [ ] **升级顺序**　按[分步升级](./deployment.md#polling-bot-随应用升级)停止旧 Bot，升级 API 并确认 `20261227_01_telegram_join_requests.sql` 迁移成功，再升级 Web、Bot。首次只在已授权测试群开启审批。使用普通管理员 Bot，检查 `can_invite_users`、原群管权限、`BOT_NOTIFY_URL`、双向内部密钥、目标群、验证开关、HTTPS 验证地址和 Turnstile。专用 `query_id` 模式不支持。
+- [ ] **入口**　按[公开群设置](../plan/bot-telegram/public-group-join-request-verification.md#公开群设置与协议边界)开启「批准新成员」。分别使用原公开地址、审批链接和直入链接。确认申请阶段只发私聊，直入成员沿用群内验证，已批准的成员只欢迎一次。分别验证 webhook 和 polling，两者不要同时运行。
+- [ ] **本人验证**　核对 Mini App 校验本人、普通网页通过后返回原私聊点击确认、转发链接不能代批、Premium 开关、手机显示和实际入群。未出现私聊时检查申请时间、是否已有管理员联系、是否仍待处理。临时私聊窗口最长 5 分钟，与投递后的验证时长分开。
+- [ ] **异常**　验证超时只拒绝当前申请，失败或回执丢失查 `[GroupVerify]`、验证记录及 Telegram 原生申请列表，勿重放旧审批。核对人工抢先批准、撤回重申、退群再入、关停或换群、进程重启。`join_review`、`join_paused` 留给群管理员核对。人工拒绝或撤回若没有后续事件，本地状态可能滞后。排障不得导出 token、私聊 URL 或用户标识。
+- [ ] **回退**　先关闭 Telegram 群级审批并核对额外审批链接和未决申请，再回退应用。关闭 Ember 验证不会替代 Telegram 的人工审批。
+
 ### Telegram 配置归位
 
 - [x] **页面归属与只读刷新**　2026-12-26 通过真实浏览器确认设置中心「Telegram 接入」已移除入群验证与欢迎语。全局搜索这两个词均无匹配，搜索 Bot 用户名可以命中。群管「入群设置」包含两组配置，刷新后 `GET /api/v1/admin/configs` 返回成功，控件值与刷新前一致。

@@ -460,6 +460,14 @@ func initCronJobs() func() {
 		log.Printf("定时任务注册失败（telegram-group-verify-expire）：%v", err)
 	}
 
+	if _, err := addCronFunc(c, "@every 30s", func(ctx context.Context) {
+		if _, err := groupModerationService.ProcessExpiredJoinRequests(ctx); err != nil {
+			logpkg.InfoCtx(ctx, "[Cron] telegram-join-request-expire 失败 errorType=%T", err)
+		}
+	}); err != nil {
+		log.Printf("定时任务注册失败（telegram-join-request-expire）：%v", err)
+	}
+
 	c.Start()
 	if rankingCronEnabled {
 		log.Printf(

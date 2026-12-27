@@ -21,6 +21,12 @@ type TelegramGroupVerification struct {
 	ID                   string     `gorm:"column:id;type:varchar(32);primaryKey" json:"id"`
 	ChatID               int64      `gorm:"column:chat_id;not null" json:"chatId"`
 	TelegramUserID       int64      `gorm:"column:telegram_user_id;not null" json:"telegramUserId"`
+	Source               string     `gorm:"column:source;type:varchar(16);not null;default:direct" json:"source"`
+	RequestUpdateID      *int64     `gorm:"column:request_update_id" json:"-"`
+	RequestedAt          *time.Time `gorm:"column:requested_at" json:"-"`
+	PrivateMessageID     *int64     `gorm:"column:private_message_id" json:"-"`
+	MemberUpdateID       *int64     `gorm:"column:member_update_id" json:"-"`
+	MemberEventAt        *time.Time `gorm:"column:member_event_at" json:"-"`
 	TelegramUsername     string     `gorm:"column:telegram_username;type:varchar(64);not null;default:''" json:"telegramUsername"`
 	TelegramDisplayName  string     `gorm:"column:telegram_display_name;type:varchar(128);not null;default:''" json:"telegramDisplayName"`
 	TokenHash            string     `gorm:"column:token_hash;type:varchar(64);uniqueIndex;not null" json:"-"`

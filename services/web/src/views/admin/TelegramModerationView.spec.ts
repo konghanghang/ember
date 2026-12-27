@@ -85,6 +85,16 @@ const globalStubs = {
   TelegramGroupSettingsPanel: { template: '<div data-testid="group-settings-panel" />' }
 }
 
+const recordStubs = {
+  ...globalStubs,
+  EmberTableCard: { props: ['data'], template: '<div v-if="data.length"><slot /></div>' },
+  'el-table-column': {
+    props: ['label'],
+    template: '<div v-if="label === \'状态\' || label === \'来源\'"><slot :row="$parent.data[0]" /></div>'
+  },
+  'el-tag': { template: '<span><slot /></span>' }
+}
+
 describe('TelegramModerationView', () => {
   let activeWrapper: VueWrapper | null = null
 
@@ -115,6 +125,7 @@ describe('TelegramModerationView', () => {
   })
 
   afterEach(() => {
+    viewer.isAdmin = true
     activeWrapper?.unmount()
     activeWrapper = null
   })
@@ -187,24 +198,25 @@ describe('TelegramModerationView', () => {
     expect(getTelegramGroupBansMock).toHaveBeenCalledTimes(1)
   })
 
+  it.each([true, false])('申请验证记录展示来源和待核对状态，不新增审批入口，isAdmin=%s', async (isAdmin) => {
+    viewer.isAdmin = isAdmin
+    routeState.query = { tab: 'verifications' }
+    getTelegramGroupVerificationsMock.mockResolvedValue({ data: [{ source: 'join_request', status: 'join_review' }], total: 1 })
+    activeWrapper = mount(TelegramModerationView, { global: { stubs: recordStubs } })
+    await flushPromises()
+    expect(activeWrapper.text()).toContain('入群申请')
+    expect(activeWrapper.text()).toContain('待核对')
+    expect(activeWrapper.find('[value="join_review"]').exists()).toBe(true)
+    expect(activeWrapper.findAll('button').some(button => /批准|拒绝/.test(button.text()))).toBe(false)
+  })
+
   it('区分入群手动封禁的验证状态和封禁来源', async () => {
     routeState.query = { tab: 'verifications' }
     getTelegramGroupVerificationsMock.mockResolvedValue({ data: [{ status: 'manual_banned' }], total: 1 })
     getTelegramGroupBansMock.mockResolvedValue({ data: [{ source: 'verify_manual' }], total: 1 })
-    activeWrapper = mount(TelegramModerationView, {
-      global: {
-        stubs: {
-          ...globalStubs,
-          EmberTableCard: { props: ['data'], template: '<div v-if="data.length"><slot /></div>' },
-          'el-table-column': {
-            props: ['label'],
-            template: '<div v-if="label === \'状态\' || label === \'来源\'"><slot :row="$parent.data[0]" /></div>'
-          },
-          'el-tag': { template: '<span><slot /></span>' }
-        }
-      }
-    })
+    activeWrapper = mount(TelegramModerationView, { global: { stubs: recordStubs } })
     await flushPromises()
+    expect(activeWrapper.text()).toContain('直接入群')
     expect(activeWrapper.text()).toContain('管理员封禁')
     expect(activeWrapper.find('[value="manual_banned"]').exists()).toBe(true)
     await activeWrapper.get('button[data-tab="bans"]').trigger('click')

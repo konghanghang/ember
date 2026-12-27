@@ -28,6 +28,7 @@ from telegram import (
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
+    ChatJoinRequestHandler,
     ChatMemberHandler,
     CommandHandler,
     ContextTypes,
@@ -69,12 +70,15 @@ from app.handlers.group_moderation_handler import (
     apply_group_verify_ban,
     apply_group_verify_expire,
     apply_group_verify_pass,
+    apply_join_request,
     handle_ban_command,
     handle_group_ban_unban_callback,
     handle_group_chat_member,
     handle_group_keyword_message,
     handle_group_verify_approve_callback,
     handle_group_verify_ban_callback,
+    handle_join_request,
+    handle_join_request_confirm,
     handle_unban_command,
     keyword_rules_cache,
 )
@@ -207,6 +211,7 @@ _webhook_registration_state = {
 
 # polling 模式下同时处理的更新数上限，避免单个慢请求让其他用户的更新排队。
 TELEGRAM_CONCURRENT_UPDATES = 8
+TELEGRAM_ALLOWED_UPDATES = ["message", "callback_query", "chat_member", "chat_join_request"]
 
 tg_app = (
     Application.builder()
@@ -246,7 +251,9 @@ tg_app.add_handler(CallbackQueryHandler(handle_admin_gencode_callback, pattern=r
 tg_app.add_handler(CallbackQueryHandler(handle_admin_device_callback, pattern=r"^adm_dev:"))
 tg_app.add_handler(CallbackQueryHandler(handle_group_verify_approve_callback, pattern=r"^gv:approve:"))
 tg_app.add_handler(CallbackQueryHandler(handle_group_verify_ban_callback, pattern=r"^gv:ban:"))
+tg_app.add_handler(CallbackQueryHandler(handle_join_request_confirm, pattern=r"^gv:confirm:"))
 tg_app.add_handler(CallbackQueryHandler(handle_group_ban_unban_callback, pattern=r"^gb:unban:"))
+tg_app.add_handler(ChatJoinRequestHandler(handle_join_request))
 tg_app.add_handler(ChatMemberHandler(handle_group_chat_member, ChatMemberHandler.CHAT_MEMBER))
 tg_app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
 tg_app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_pending_reject_reason))
@@ -292,7 +299,7 @@ async def register_webhook_with_retry(stop_event: asyncio.Event) -> bool:
             await tg_app.bot.set_webhook(
                 url=webhook_url,
                 secret_token=TELEGRAM_WEBHOOK_SECRET,
-                allowed_updates=["message", "callback_query", "chat_member"],
+                allowed_updates=TELEGRAM_ALLOWED_UPDATES,
             )
             _webhook_registration_state["registered"] = True
             _webhook_registration_state["lastError"] = ""
@@ -379,7 +386,7 @@ async def start_polling_updates(stop_event: asyncio.Event) -> tuple[str, asyncio
     await tg_app.bot.delete_webhook(drop_pending_updates=False)
     await tg_app.updater.start_polling(
         drop_pending_updates=False,
-        allowed_updates=["message", "callback_query", "chat_member"],
+        allowed_updates=TELEGRAM_ALLOWED_UPDATES,
     )
     renew_task = asyncio.create_task(renew_polling_lock_loop(owner_id, stop_event))
     logger.info("Telegram polling 已启动 ownerId=%s", owner_id)
@@ -838,6 +845,24 @@ async def notify_emby_compensation_alert(request: Request):
 
     data = await request.json()
     return await send_emby_compensation_alert_notification(tg_app.bot, data)
+
+
+@app.post("/internal/group-verify/join-request")
+async def internal_join_request(request: Request):
+    """只接受 API 已取得处置权的请求，超时或异常交回 API 核对。"""
+    unauthorized = _verify_internal_secret(request)
+    if unauthorized is not None:
+        return unauthorized
+    try:
+        data = await request.json()
+        async with asyncio.timeout(10):
+            if not await apply_join_request(tg_app.bot, data):
+                logger.warning("入群申请回调拒绝，群或操作不符合条件")
+                return JSONResponse(status_code=403, content={"ok": False})
+        return {"ok": True}
+    except Exception as err:
+        logger.warning("入群申请回调未确认 errorType=%s", type(err).__name__)
+        return JSONResponse(status_code=502, content={"ok": False})
 
 
 @app.post("/internal/group-verify/pass")

@@ -47,7 +47,7 @@
 | 115 车位 | `p115Seat.read` | `GET /p115-seats` | 本人登录查询车位 |
 | 115 车位 | `p115Seat.end` | `POST /p115-seats/:id/end` | 本人登录，填写原因，限本人未参与车队中的普通乘客 |
 | Telegram 群管 | `telegram.keyword.manage` | `GET /telegram/keyword-rules`、`POST /telegram/keyword-rules`、`PUT /telegram/keyword-rules/:id`、`DELETE /telegram/keyword-rules/:id` | 维护关键词回复 |
-| Telegram 群管 | `telegram.verification.read` | `GET /telegram/verifications` | 查看验证记录 |
+| Telegram 群管 | `telegram.verification.read` | `GET /telegram/verifications` | 查看直接入群和入群申请的脱敏记录、来源和状态，不授予申请审批权 |
 | Telegram 群管 | `telegram.ban.manage` | `GET /telegram/group-bans`、`POST /telegram/group-bans/:id/unban` | 查看封禁名单，核验目标后解封 |
 
 ## 运营不能执行的管理动作
@@ -70,7 +70,8 @@
 
 **Telegram** 通过 [Internal API](./bot-architecture-reference.md#运营授权与审计) 按实际发送者校验。服务认证、Telegram 群管理员、Bot 全局管理员、独立审批人和 Ember 运营分别判定。
 
-- 入群提示的放行和封禁按钮按实际点击者校验，仅配置群的群主、群管理员、Bot 配置管理员或具备 `telegram.ban.manage` 的有效运营可操作。运营不能处理本人、其他运营或超级管理员。封禁需同一人在同一消息上 10 秒内二次确认。API 以验证单为审计目标，成功后验证记录为 `manual_banned`，封禁名单来源为 `verify_manual`，可从名单手动解封。
+- **入群申请**。申请人只能通过本人 Mini App 验证，或通过普通网页验证后在本人原私聊消息上确认。申请阶段不在群内展示放行、封禁按钮，也不提供 Ember 审批接口给登录用户或 Admin API Key。人工批准或拒绝使用 Telegram 原生权限。运营身份、超级管理员身份和订阅审批资格均不授予 Telegram 审批权。Bot 的申请事件及审批前回查只接受内部服务认证。排查自动审批时按验证单状态、事件时间和脱敏日志核对，不把自动动作记为人工管理操作。
+- 直接入群提示的放行和封禁按钮按实际点击者校验，仅配置群的群主、群管理员、Bot 配置管理员或具备 `telegram.ban.manage` 的有效运营可操作。运营不能处理本人、其他运营或超级管理员。封禁需同一人在同一消息上 10 秒内二次确认。API 以验证单为审计目标，成功后验证记录为 `manual_banned`，封禁名单来源为 `verify_manual`，可从名单手动解封。
 - 配置群内的匿名管理员可以群身份执行 `/ban` 和 `/unban`。封禁、解封记录和操作审计显示「群匿名管理员」。审计保留 `telegram` 角色和脱敏占位 ID，无法区分具体管理员。此授权不延伸至回调按钮或其他管理命令。
 - 私聊投稿及积分查询按发送人当前绑定处理，与 Web 共用本人投稿额度、余额与积分流水。运营的投稿审核权限仅适用于 Web 管理接口。
 - 已绑定且账号启用、无需强制改密的运营可在 Bot 查询脱敏用户信息、填写原因后调整 Emby 访问、审批订阅及执行授权群管动作。关键词在 Web 维护。旧按钮和多步回复在执行时重验，群管检查关联目标。
@@ -112,5 +113,6 @@
 | 隐藏库 | 会员可兑换与续期。Bot 只打开个人 Mini App。配置、授权查询和提前撤销限超级管理员本人 |
 | 隐藏资料库兑换包 | 新建、修改成员与查看持有人限超级管理员本人。运营的投稿审核权限不包含兑换包管理 |
 | 115 账号绑定 | [扫码与目录创建](./api-endpoint-catalog.md#115-账号绑定)沿用本人及系统账号权限，运营的车位管理权限不授予代绑能力 |
+| Telegram 入群申请 | 沿用 `telegram.verification.read` 查看脱敏申请状态，不新增运营权限。`telegram.ban.manage` 不允许代申请人确认或处理申请 |
 
 后续变更同步维护上表及涉及的菜单、接口、目标、字段、凭证类型与审计规则。验收覆盖普通会员直调、运营允许与拒绝、撤权后旧会话和旧按钮、超级管理员与 API Key 的差异。架构背景见[运营管理员与操作审计](../system-architecture.md#运营管理员与操作审计)。

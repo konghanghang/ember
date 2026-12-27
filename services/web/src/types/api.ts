@@ -2067,7 +2067,10 @@ export interface DeviceStats {
   activeSessionCount: number
 }
 
+type TelegramVerificationSource = 'direct' | 'join_request'
+
 export interface PublicGroupVerificationInfo {
+  source?: TelegramVerificationSource
   status: string
   displayName: string
   expiresAt: string
@@ -2111,6 +2114,7 @@ export interface UpsertTelegramKeywordRulePayload {
 
 export interface TelegramGroupVerification {
   id: string
+  source?: TelegramVerificationSource
   chatId: number
   telegramUserId: number | null
   telegramUserIdMasked?: string

@@ -33,7 +33,8 @@ Ember 是一个 Emby 媒体服务器的用户管理系统，提供：
 - 求片订阅（TMDB 搜索 → 管理员审批 → MoviePilot 自动下载）
 - 播放排行榜（日榜 / 周榜，从 Emby PlaybackActivity 生成）
 - Telegram Bot（订阅审批、新用户通知、排行榜推送、欢迎消息、账号绑定/查询/续期、媒体库统计、媒体库显示偏好、群管网页 Turnstile 入群验证、关键词回复与 `/ban` / `/unban` 封禁管理）
-  - 入群提示将人机验证单独放在第一行，放行和封禁并排放在第二行。管理员二次确认后，API 按验证单、群和消息核验待处理状态，回调 Bot 永久封禁。后台区分管理员封禁与验证超时，详见[群管权限与审计](reference/role-permissions-and-audit.md)。
+  - [公开群入群申请](reference/bot-architecture-reference.md#入群申请与直接入群)使用原群地址和 Telegram 的「批准新成员」设置。Bot 按事件类型分流。申请人私聊验证，Mini App 核验本人，普通网页还需回原私聊确认。明确审批入群后只欢迎一次，来源不明沿用群内验证。人工审批由 Telegram 原生申请列表处理。
+  - 直接入群提示将人机验证单独放在第一行，放行和封禁并排放在第二行。管理员二次确认后，API 按验证单、群和消息核验待处理状态，回调 Bot 永久封禁。后台区分管理员封禁与验证超时，详见[群管权限与审计](reference/role-permissions-and-audit.md)。
   - [群管命令](reference/bot-architecture-reference.md)在配置群内校验匿名管理员占位身份和发送群。API 以「群匿名管理员」记录此类操作，不关联个人账号。
 - 定时任务（过期检查、验证码清理、排行榜生成、Emby Policy 同步）
 
@@ -350,7 +351,7 @@ Web 共享组件层、状态管理、路由守卫、关键页面职责与兼容�
 ### 4.1 核心模型分组
 
 - 账号与认证：`users`、`email_verifications`、`telegram_bind_codes`、`p115_accounts`、`emby_access_tokens`
-- Telegram 群管：`telegram_group_verifications`、`telegram_keyword_rules`、`telegram_group_bans`
+- Telegram 群管：`telegram_group_verifications`、`telegram_keyword_rules`、`telegram_group_bans`。验证单按 `source=direct/join_request` 隔离，申请和成员事件分别按时间与更新 ID 识别批次。申请使用独立的 `join_*` 状态，超时仅拒绝已送达的申请，不对申请人执行群内解禁、踢出或封禁。
 - 兑换与支付：`redemption_codes`、`redemptions`、`plans`、`plan_groups`、`payments`、`stripe_webhook_events`
 - 内容与行为：`user_point_balances`、`point_ledger`、`resource_submissions`、`resource_transfer_attempts`、`subscriptions`、`subscription_admin_notifications`、`playback_ranking_batches`、`playback_rankings`、`client_blacklists`、`device_actions`
 - 追剧与媒体：`tv_calendar_sources`、`tv_calendar_items`、`tv_calendar_subscriptions`、`tmdb_cache`、`media_gaps`
@@ -633,6 +634,7 @@ Emby 媒体服务器 HTTP 客户端，10 秒超时。
 | `NotifyUserDisabled` | `POST /notify/user-disabled` | 观看保号失效或权益到期导致 Emby 状态从启用变为禁用 |
 | `NotifyPaymentSuccess` | `POST /notify/payment` | Stripe 支付履约成功 |
 | `NotifyRanking` | `POST /notify/ranking` | 排行榜整期提交后异步发送；核对本次发送 / 跳过反馈并记录日志 |
+| `NotifyGroupJoinRequest` | `POST /internal/group-verify/join-request` | 单次批准或拒绝申请。Bot 在调用 Telegram 前向 API 回查当前批次和处置权，结果不明交人工核对 |
 | `NotifyGroupVerifyPass` / `NotifyGroupVerifyExpire` | `POST /internal/group-verify/pass` / `expire` | 入群人机验证通过解除禁言或超时踢出/封禁 |
 | `NotifyEmbyCompensationExhausted` | `POST /notify/emby-compensation-alert` | Emby 补偿任务（当前仅注册 / 后台建号残留账号清理）越过重试上限的那一次通知管理员；此后仍每日重试但不再通知 |
 | `NotifyGroupUnban` / `NotifyKeywordRulesRefresh` | `POST /internal/group-bans/unban` / `keyword-rules/refresh` | 后台解封群成员或触发 Bot 刷新关键词回复缓存 |

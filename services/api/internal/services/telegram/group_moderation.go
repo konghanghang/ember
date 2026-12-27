@@ -63,6 +63,7 @@ type GroupModerationTurnstileVerifier interface {
 
 // GroupModerationNotifier 定义群管服务回调 Bot 的边界。
 type GroupModerationNotifier interface {
+	NotifyGroupJoinRequest(ctx context.Context, chatID, userID int64, verificationID, action string) error
 	NotifyGroupVerifyPass(ctx context.Context, data notifier.GroupVerifyPassRequest) error
 	NotifyGroupVerifyExpire(ctx context.Context, data notifier.GroupVerifyExpireRequest) (alreadyBanned bool, err error)
 	NotifyGroupVerifyBan(ctx context.Context, chatID, userID int64) error
@@ -132,6 +133,8 @@ func generateVerifyToken() (string, error) {
 
 // CreateGroupVerificationRequest 是 Bot 创建待验证记录的请求参数。
 type CreateGroupVerificationRequest struct {
+	EventAt             int64  `json:"eventAt"`
+	UpdateID            int64  `json:"updateId"`
 	ChatID              int64  `json:"chatId" binding:"required"`
 	TelegramUserID      int64  `json:"telegramUserId" binding:"required"`
 	TelegramUsername    string `json:"telegramUsername"`
@@ -197,6 +200,10 @@ func (s *GroupModerationService) CreateGroupVerification(req CreateGroupVerifica
 			Status:              models.TelegramGroupVerifyStatusPending,
 			ExpiresAt:           now.Add(time.Duration(timeoutSeconds) * time.Second),
 		}
+		if req.EventAt > 0 && req.UpdateID > 0 {
+			at := time.Unix(req.EventAt, 0).UTC()
+			record.MemberEventAt, record.MemberUpdateID = &at, &req.UpdateID
+		}
 		return tx.Create(&record).Error
 	})
 	if err != nil {
@@ -218,7 +225,7 @@ func (s *GroupModerationService) CreateGroupVerification(req CreateGroupVerifica
 // AttachVerificationMessage 回填群内验证提示消息 ID，供验证通过或超时时清理。
 func (s *GroupModerationService) AttachVerificationMessage(id string, promptMessageID int64) error {
 	result := s.getDB().Model(&models.TelegramGroupVerification{}).
-		Where("id = ?", strings.TrimSpace(id)).
+		Where("id = ? AND source = ?", strings.TrimSpace(id), "direct").
 		Updates(map[string]any{
 			"prompt_message_id": promptMessageID,
 			"updated_at":        s.nowFn().UTC(),
@@ -247,7 +254,7 @@ func (s *GroupModerationService) LookupVerificationByToken(token string) (*Looku
 		return nil, ErrGroupVerificationNotFound
 	}
 	var record models.TelegramGroupVerification
-	if err := s.getDB().Where("token_hash = ?", hashVerifyToken(token)).First(&record).Error; err != nil {
+	if err := s.getDB().Where("token_hash = ? AND source = ?", hashVerifyToken(token), "direct").First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrGroupVerificationNotFound
 		}
@@ -264,6 +271,7 @@ func (s *GroupModerationService) LookupVerificationByToken(token string) (*Looku
 
 // PublicGroupVerificationInfo 是公开验证页 GET 返回的非敏感摘要。
 type PublicGroupVerificationInfo struct {
+	Source           string    `json:"source"`
 	Status           string    `json:"status"`
 	DisplayName      string    `json:"displayName"`
 	ExpiresAt        time.Time `json:"expiresAt"`
@@ -285,7 +293,9 @@ func (s *GroupModerationService) GetPublicVerification(token string) (*PublicGro
 	}
 
 	status := record.Status
-	if status == models.TelegramGroupVerifyStatusPending && !record.ExpiresAt.After(s.nowFn().UTC()) {
+	if record.Source == joinSource && (status == joinPending || status == joinConfirm) && !s.joinEnabled(record.ChatID) {
+		status = joinPaused
+	} else if (status == models.TelegramGroupVerifyStatusPending || status == joinPending || status == joinConfirm) && !record.ExpiresAt.After(s.nowFn().UTC()) {
 		status = "expired"
 	}
 
@@ -297,6 +307,7 @@ func (s *GroupModerationService) GetPublicVerification(token string) (*PublicGro
 	}
 
 	return &PublicGroupVerificationInfo{
+		Source:           record.Source,
 		Status:           status,
 		DisplayName:      record.TelegramDisplayName,
 		ExpiresAt:        record.ExpiresAt,
@@ -313,27 +324,34 @@ type SubmitGroupVerificationRequest struct {
 }
 
 // SubmitPublicVerification 校验网页 Turnstile 与身份，通过后原子更新状态并回调 Bot 解禁。
-func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, token string, req SubmitGroupVerificationRequest) error {
+func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, token string, req SubmitGroupVerificationRequest) (string, error) {
 	if strings.TrimSpace(token) == "" {
-		return ErrGroupVerificationNotFound
+		return "", ErrGroupVerificationNotFound
 	}
 	var record models.TelegramGroupVerification
 	if err := s.getDB().Where("token_hash = ?", hashVerifyToken(token)).First(&record).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrGroupVerificationNotFound
+			return "", ErrGroupVerificationNotFound
 		}
-		return err
+		return "", err
 	}
 
 	now := s.nowFn().UTC()
-	if record.Status != models.TelegramGroupVerifyStatusPending {
-		if record.Status == models.TelegramGroupVerifyStatusExpiredKicked || record.Status == models.TelegramGroupVerifyStatusExpiredBanned {
-			return ErrGroupVerificationExpired
+	if record.Source == joinSource {
+		if record.Status != joinPending {
+			return "", ErrGroupVerificationCompleted
 		}
-		return ErrGroupVerificationCompleted
+		if !s.joinEnabled(record.ChatID) {
+			return "", ErrJoinRequestDisabled
+		}
+	} else if record.Status != models.TelegramGroupVerifyStatusPending {
+		if record.Status == models.TelegramGroupVerifyStatusExpiredKicked || record.Status == models.TelegramGroupVerifyStatusExpiredBanned {
+			return "", ErrGroupVerificationExpired
+		}
+		return "", ErrGroupVerificationCompleted
 	}
 	if !record.ExpiresAt.After(now) {
-		return ErrGroupVerificationExpired
+		return "", ErrGroupVerificationExpired
 	}
 
 	// Mini App 可用时或前端传入了 initData 时，校验 Telegram 签名并确认是待验证本人。
@@ -341,7 +359,7 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 	requireInitData := s.config != nil && s.config.IsTelegramMiniAppReady()
 	if requireInitData || initData != "" {
 		if initData == "" {
-			return ErrGroupVerificationInitData
+			return "", ErrGroupVerificationInitData
 		}
 		botToken := ""
 		if s.config != nil {
@@ -350,11 +368,11 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 		tgUser, err := authpkg.VerifyTelegramWebAppInitData(initData, botToken, now)
 		if err != nil {
 			logging.InfoCtx(ctx, "[GroupVerify] initData 验签失败 verificationId=%s userId=%d err=%v", record.ID, record.TelegramUserID, err)
-			return ErrGroupVerificationInitData
+			return "", ErrGroupVerificationInitData
 		}
 		if tgUser.ID != record.TelegramUserID {
 			logging.InfoCtx(ctx, "[GroupVerify] initData 用户不匹配 verificationId=%s expected=%d actual=%d", record.ID, record.TelegramUserID, tgUser.ID)
-			return ErrGroupVerificationUserMismatch
+			return "", ErrGroupVerificationUserMismatch
 		}
 	}
 
@@ -363,7 +381,7 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 		expectedHostname = strings.TrimSpace(s.config.GetString("turnstile_expected_hostname"))
 	}
 	if s.turnstile == nil {
-		return ErrGroupVerificationTurnstile
+		return "", ErrGroupVerificationTurnstile
 	}
 	if err := s.turnstile.VerifyLogin(ctx, authpkg.TurnstileVerifyPayload{
 		Token:            strings.TrimSpace(req.TurnstileToken),
@@ -372,7 +390,22 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 		ExpectedHostname: expectedHostname,
 	}); err != nil {
 		logging.InfoCtx(ctx, "[GroupVerify] Turnstile 校验失败 verificationId=%s userId=%d err=%v", record.ID, record.TelegramUserID, err)
-		return ErrGroupVerificationTurnstile
+		return "", ErrGroupVerificationTurnstile
+	}
+
+	if record.Source == joinSource {
+		var result *JoinRequestResult
+		var err error
+		// 普通网页即使附带有效的 Telegram 数据，也必须由原私聊消息确认。
+		if requireInitData {
+			result, err = s.decideJoin(ctx, record, true)
+		} else {
+			result, err = s.advanceJoin(ctx, record, map[string]any{"status": joinConfirm})
+		}
+		if err != nil {
+			return "", err
+		}
+		return result.Status, nil
 	}
 
 	// 原子条件更新，防止与超时清理或管理员放行并发竞争。
@@ -384,10 +417,10 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 			"updated_at":  now,
 		})
 	if updateRes.Error != nil {
-		return updateRes.Error
+		return "", updateRes.Error
 	}
 	if updateRes.RowsAffected == 0 {
-		return ErrGroupVerificationCompleted
+		return "", ErrGroupVerificationCompleted
 	}
 
 	if s.notifier != nil {
@@ -400,10 +433,10 @@ func (s *GroupModerationService) SubmitPublicVerification(ctx context.Context, t
 		}); err != nil {
 			reverted := s.revertVerificationToPending(ctx, record.ID, models.TelegramGroupVerifyStatusPassed, now)
 			logging.InfoCtx(ctx, "[GroupVerify] 回调 Bot 解禁失败 verificationId=%s chatId=%d userId=%d reverted=%t err=%v", record.ID, record.ChatID, record.TelegramUserID, reverted, err)
-			return ErrGroupVerificationSyncFailed
+			return "", ErrGroupVerificationSyncFailed
 		}
 	}
-	return nil
+	return models.TelegramGroupVerifyStatusPassed, nil
 }
 
 // ResolveGroupVerificationRequest 是 Bot 侧手动放行或用户退群回写终态的请求。
@@ -439,7 +472,7 @@ func (s *GroupModerationService) ResolveGroupVerification(ctx context.Context, r
 	}
 
 	var record models.TelegramGroupVerification
-	query := s.getDB().Model(&models.TelegramGroupVerification{})
+	query := s.getDB().Model(&models.TelegramGroupVerification{}).Where("source = ?", "direct")
 	if strings.TrimSpace(req.ID) != "" {
 		query = query.Where("id = ?", strings.TrimSpace(req.ID))
 	} else if req.ChatID != 0 && req.TelegramUserID != 0 {
@@ -517,7 +550,7 @@ func (s *GroupModerationService) BanGroupVerification(ctx context.Context, req B
 	err := s.getDB().Transaction(func(tx *gorm.DB) error {
 		var v models.TelegramGroupVerification
 		claim := tx.Model(&v).Clauses(clause.Returning{}).
-			Where("id = ? AND chat_id = ? AND prompt_message_id = ?", req.VerificationID, req.ChatID, req.PromptMessageID).
+			Where("id = ? AND chat_id = ? AND prompt_message_id = ? AND source = ?", req.VerificationID, req.ChatID, req.PromptMessageID, "direct").
 			Where("status = ? AND expires_at > ?", models.TelegramGroupVerifyStatusPending, now).
 			Updates(map[string]any{
 				"status":      models.TelegramGroupVerifyStatusManualBanned,

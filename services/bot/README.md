@@ -92,6 +92,7 @@ cp .env.example .env.local
 - `POST /notify/hidden-library-expiry`（私聊提醒绑定会员兑换包即将到期。沿用 `libraryName` 字段传递包名，按包授权分别提醒，同一授权的同一到期时间仅尝试一次）
 - `POST /notify/p115-account-alert`（由 Gateway 调用，推送 115 账号状态告警）
 - `POST /notify/p115-seat`（仅内部鉴权，按 `telegramId` 私聊车主或乘客。固定模板覆盖上车、退出、移除、解散、暂停和恢复，无管理按钮）
+- `POST /internal/group-verify/join-request`（批准或拒绝前通过 `POST /api/v1/internal/telegram/join-request/check` 核验当前批次，未获明确许可不执行。Telegram 操作只调用一次，回调本身不发送欢迎语）
 
 以上入口都要求 `X-Internal-Secret`。
 
@@ -133,6 +134,8 @@ Bot 启动期配置来自环境变量；运行期设置优先从 Go API Internal
 - 在「我的积分」或临期提醒中点击「兑换包 · 兑换与续期」，通过 Mini App 打开 `/console/resource-submissions?tab=libraries`，由 Web 页面和 API 验证身份并确认交易。Mini App 未启用或地址不可用时提示前往 Web，聊天中不扣分。单库包与多库包均按包续期，`/libraries` 仍逐库开关显示，同一资料库只显示一次。
 - 投稿只在点击确认时提交。Web 与 Bot 共用每日额度，后台按当前绑定和基础分复核。提交超时后先查询「我的投稿」。待输入求片驳回原因、重提备注或访问限制原因时，请先完成原操作或等待过期，避免误消费分享。群聊不接收投稿。
 - 群聊默认不展示命令菜单；配置的目标群仅对群管理员展示 `/ban`、`/unban`
+- 开启入群验证后，polling 和 webhook 均监听目标群的普通入群申请。Telegram 公开群开启「批准新成员」后可继续使用原公开群地址。Bot 须具备 `can_invite_users`。本功能不支持携带 `query_id` 的专用审批模式。
+- 收到申请后，API 判定 Premium 免验证或签发私聊验证。Bot 在 Telegram 允许的 5 分钟窗口内向临时私聊发送验证入口，送达后才开始验证倒计时。普通网页验证后需返回原私聊点击「确认入群」，Mini App 由 API 核验身份。超时拒绝申请，无法私聊或审批结果不明时请在 Telegram 核对。收到正式入群事件后，API 决定是否跳过重复验证和发送一次欢迎语。
 - 入群验证消息第一行单独显示「人机验证」，第二行并排显示「放行」和「封禁」。同一管理员或获授权的运营须在 10 秒内再次点击同一消息的「封禁」才可永久封禁。确认保存在 Bot 进程内，重启后需重新确认。API 核验验证单和目标权限后通过 `/internal/group-verify/ban` 回调 Bot，成功后清理提示消息。
 - 提示消息回填失败仅重试一次，仍失败时保留网页验证。超时处置会先核对成员状态，已有封禁仅清理提示，不重复封禁或解封。超时移出采用临时封禁后立即解封，即使解封失败，临时限制也会在约一分钟后自行失效。
 - `/refresh_menu` 用于管理员强制刷新当前群菜单状态

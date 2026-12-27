@@ -29,6 +29,7 @@
 - [20261226_07_hidden_libraries.sql](./20261226_07_hidden_libraries.sql) 增加隐藏库定价、会员授权、到期索引与积分兑换回执。可重复执行，无需回填
 - [20261226_08_hidden_library_packages.sql](./20261226_08_hidden_library_packages.sql) 增加兑换包配置版本、成员、个人库历史与有效访问视图。仅首次升级回填旧单库成员及所有旧授权的个人库来源，保留原授权和流水。重复执行不会恢复已移除的成员，过期或撤销后新增的库不会计入该用户历史
 - [20261226_09_p115_enable_requested.sql](./20261226_09_p115_enable_requested.sql) 新增启用意愿，首次仅回填仍启用的账号。停用时允许保留尚未核实的目录路径，重复执行不覆盖意愿。
+- [20261227_01_telegram_join_requests.sql](./20261227_01_telegram_join_requests.sql) 扩展 `telegram_group_verifications`。历史记录通过 `source` 默认值归入 `direct`，新申请使用 `join_request`。申请和成员变更分别存储更新时间与更新 ID，私聊的 `private_message_id` 与群内的 `prompt_message_id` 分离。按群、申请人和非空申请更新 ID 去重，另有按来源和申请时间查找最新批次的索引。可重复执行，无需手工回填。
 - `archive/`：仅供追溯，不参与任何运行时链路
 
 当前升级支持窗口：

@@ -1,5 +1,7 @@
 import asyncio
 import sys
+import time
+from datetime import datetime, timezone
 import pytest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -46,6 +48,159 @@ def _make_settings(**overrides):
     )
     defaults.update(overrides)
     return RuntimeSettings(**defaults)
+
+
+@pytest.mark.parametrize("mini", [True, False])
+def test_join_request_only_sends_private_verification(monkeypatch, mini):
+    settings = _make_settings(mini_app_enabled=mini)
+    monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=settings))
+    request = SimpleNamespace(
+        chat=SimpleNamespace(id=settings.group_chat_id), user_chat_id=2**40,
+        from_user=SimpleNamespace(id=77, is_bot=False, is_premium=False, full_name="Test"),
+        date=datetime.now(timezone.utc), api_kwargs={},
+    )
+    create = {"id": "v", "token": "fixture", "status": "join_delivering",
+              "requireInitData": mini, "timeoutSeconds": 120}
+    api = AsyncMock(side_effect=[create, {"status": "join_pending"}])
+    monkeypatch.setattr(mod.api_client, "join_request", api)
+    bot = SimpleNamespace(send_message=AsyncMock(return_value=SimpleNamespace(message_id=3)))
+    asyncio.run(mod.handle_join_request(SimpleNamespace(chat_join_request=request, update_id=11), SimpleNamespace(bot=bot)))
+    call = bot.send_message.await_args.kwargs
+    assert call["chat_id"] == 2**40
+    rows = call["reply_markup"].inline_keyboard
+    if mini:
+        assert len(rows) == 1 and rows[0][0].web_app.url.endswith("/verify-group?token=fixture")
+    else:
+        assert rows[0][0].url.endswith("/verify-group?token=fixture") and rows[1][0].callback_data == "gv:confirm:v"
+    event, delivery = api.await_args_list
+    assert event.args == ("create", {"chatId": settings.group_chat_id, "telegramUserId": 77, "updateId": 11,
+                                    "requestedAt": int(request.date.timestamp()), "telegramUsername": "",
+                                    "telegramDisplayName": "Test", "isPremium": False})
+    assert delivery.args == ("delivery", {"id": "v", "telegramUserId": 77, "delivered": True, "privateMessageId": 3})
+
+
+def test_join_request_isolation_duplicates_and_failed_delivery(monkeypatch, caplog):
+    async def run():
+        settings = _make_settings()
+        monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=settings))
+        api = AsyncMock()
+        monkeypatch.setattr(mod.api_client, "join_request", api)
+        bot = SimpleNamespace(send_message=AsyncMock(side_effect=RuntimeError("private-payload")))
+        request = SimpleNamespace(chat=SimpleNamespace(id=-11), user_chat_id=78,
+                                  from_user=SimpleNamespace(id=77, is_bot=False, is_premium=True),
+                                  date=datetime.now(timezone.utc), api_kwargs={})
+        update = SimpleNamespace(chat_join_request=request, update_id=13)
+        context = SimpleNamespace(bot=bot)
+        await mod.handle_join_request(update, context)
+        request.chat.id = settings.group_chat_id
+        request.api_kwargs["query_id"] = "private-payload"
+        await mod.handle_join_request(update, context)
+        api.assert_not_awaited()
+        request.api_kwargs.clear()
+        create = {"id": "v", "token": "fixture", "status": "join_delivering",
+                  "requireInitData": True, "timeoutSeconds": 120}
+        api.side_effect = [None, {"status": "join_approved"}, dict(create, duplicate=True),
+                           create, {"status": "join_review"}, create, None]
+        for _ in range(3):
+            await mod.handle_join_request(update, context)
+        bot.send_message.assert_not_awaited()
+        assert api.await_args.args[1]["isPremium"] is True
+        await mod.handle_join_request(update, context)
+        request.date = datetime.fromtimestamp(time.time() - 301, timezone.utc)
+        await mod.handle_join_request(update, context)
+        bot.send_message.assert_awaited_once()
+        assert [c.args[1] for c in api.await_args_list if c.args[0] == "delivery"] == [
+            {"id": "v", "telegramUserId": 77, "delivered": False}
+        ] * 2
+        assert "private-payload" not in caplog.text
+
+    asyncio.run(run())
+
+
+def test_join_request_approval_checks_scope_and_action(monkeypatch):
+    async def run():
+        settings = _make_settings()
+        get = AsyncMock(return_value=settings)
+        monkeypatch.setattr(mod.runtime_settings_service, "get", get)
+        check = AsyncMock(side_effect=[None, {}, {"allowed": False}, {"allowed": True}, {"allowed": True}])
+        monkeypatch.setattr(mod.api_client, "join_request", check)
+        bot = SimpleNamespace(approve_chat_join_request=AsyncMock(return_value=True),
+                              decline_chat_join_request=AsyncMock(return_value=True))
+        data = {"verificationId": "v", "chatId": settings.group_chat_id, "telegramUserId": 77, "action": "approve"}
+        for override in ({"chatId": -11}, {"action": "ban"}, {"telegramUserId": True}, {"verificationId": ""}):
+            assert not await mod.apply_join_request(bot, dict(data, **override))
+        check.assert_not_awaited()
+        for _ in range(3):
+            assert not await mod.apply_join_request(bot, data)
+        check.assert_awaited_with("check", data)
+        assert await mod.apply_join_request(bot, data)
+        assert await mod.apply_join_request(bot, dict(data, action="decline"))
+        get.return_value = _make_settings(group_verify_enabled=False)
+        assert not await mod.apply_join_request(bot, data)
+        for call in (bot.approve_chat_join_request, bot.decline_chat_join_request):
+            call.assert_awaited_once_with(chat_id=settings.group_chat_id, user_id=77)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("via_link,actor", [(True, 11), (False, 12)])
+def test_join_request_member_welcome_once_then_leave(monkeypatch, via_link, actor):
+    async def run():
+        settings = _make_settings()
+        monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=settings))
+        api = AsyncMock(side_effect=[{"skipVerification": True, "welcome": True},
+                                     {"skipVerification": True, "welcome": False}, {}])
+        monkeypatch.setattr(mod.api_client, "join_request", api)
+        monkeypatch.setattr(mod.api_client, "resolve_group_verification", AsyncMock(return_value=None))
+        welcome = AsyncMock()
+        monkeypatch.setattr(mod, "_send_welcome_after_verify", welcome)
+        bot = SimpleNamespace(id=12, restrict_chat_member=AsyncMock())
+        target = SimpleNamespace(id=77, is_bot=False, full_name="Test")
+        member = SimpleNamespace(
+            chat=SimpleNamespace(id=settings.group_chat_id), date=datetime.now(timezone.utc),
+            from_user=SimpleNamespace(id=actor), invite_link=SimpleNamespace(creates_join_request=via_link),
+            old_chat_member=SimpleNamespace(status=mod.ChatMember.LEFT, user=target),
+            new_chat_member=SimpleNamespace(status=mod.ChatMember.MEMBER, user=target),
+        )
+        update = SimpleNamespace(update_id=80, chat_member=member)
+        for _ in range(2):
+            await mod.handle_group_chat_member(update, SimpleNamespace(bot=bot))
+        assert api.await_args.args == ("member", {
+            "updateId": 80, "eventAt": int(member.date.timestamp()), "chatId": settings.group_chat_id,
+            "telegramUserId": 77, "actorTelegramId": actor, "actorIsBot": actor == bot.id,
+            "viaJoinRequest": via_link, "joined": True,
+        })
+        welcome.assert_awaited_once_with(bot, settings.group_chat_id, "Test")
+        bot.restrict_chat_member.assert_not_awaited()
+        member.old_chat_member, member.new_chat_member = member.new_chat_member, member.old_chat_member
+        await mod.handle_group_chat_member(update, SimpleNamespace(bot=bot))
+        assert api.await_args.args[1]["joined"] is False
+        mod.api_client.resolve_group_verification.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_join_request_private_confirmation_uses_clicker_and_original_message(monkeypatch):
+    async def run():
+        api = AsyncMock(side_effect=[{"status": "join_pending"}, {"status": "join_approved"}, None])
+        monkeypatch.setattr(mod.api_client, "join_request", api)
+        query = SimpleNamespace(data="gv:confirm:v", from_user=SimpleNamespace(id=77), answer=AsyncMock(),
+                                message=SimpleNamespace(chat=SimpleNamespace(type="supergroup"), message_id=91))
+        update = SimpleNamespace(callback_query=query)
+        await mod.handle_join_request_confirm(update, None)
+        api.assert_not_awaited()
+        query.message.chat.type = "private"
+        await mod.handle_join_request_confirm(update, None)
+        assert "先完成" in query.answer.await_args.args[0]
+        await mod.handle_join_request_confirm(update, None)
+        assert "已批准" in query.answer.await_args.args[0]
+        api.assert_awaited_with("confirm", {"id": "v", "telegramUserId": 77, "privateMessageId": 91})
+        query.from_user.id = 88
+        await mod.handle_join_request_confirm(update, None)
+        api.assert_awaited_with("confirm", {"id": "v", "telegramUserId": 88, "privateMessageId": 91})
+        assert "已批准" not in query.answer.await_args.args[0]
+
+    asyncio.run(run())
 
 
 def test_parse_ban_duration_seconds():
@@ -188,8 +343,9 @@ def test_handle_group_keyword_message_auto_deletes_trigger_and_reply(monkeypatch
     asyncio.run(run())
 
 
-def _run_new_member_join(monkeypatch, *, skip_premium, user):
+def _run_new_member_join(monkeypatch, *, skip_premium, user, status="member"):
     async def run():
+        monkeypatch.setattr(mod.api_client, "join_request", AsyncMock(return_value=None))
         monkeypatch.setattr(
             mod.runtime_settings_service,
             "get",
@@ -203,11 +359,13 @@ def _run_new_member_join(monkeypatch, *, skip_premium, user):
 
         bot = SimpleNamespace(restrict_chat_member=AsyncMock())
         update = SimpleNamespace(
+            update_id=50,
             chat_member=SimpleNamespace(
+                date=datetime.now(timezone.utc),
                 chat=SimpleNamespace(id=-100123456),
                 from_user=user,
                 old_chat_member=SimpleNamespace(status=mod.ChatMember.LEFT),
-                new_chat_member=SimpleNamespace(status=mod.ChatMember.MEMBER, user=user),
+                new_chat_member=SimpleNamespace(status=status, user=user, is_member=True),
             )
         )
         await mod.handle_group_chat_member(update, SimpleNamespace(bot=bot))
@@ -227,6 +385,15 @@ def test_group_join_skips_verification_for_premium_when_enabled(monkeypatch):
     assert welcome.await_args.args[1:] == (-100123456, "Premium 用户")
 
 
+def test_restricted_join_without_approval_evidence_still_verifies(monkeypatch):
+    user = SimpleNamespace(id=77, is_bot=False, is_premium=False, full_name="Test", username="user")
+    restrict, create, _ = _run_new_member_join(
+        monkeypatch, skip_premium=False, user=user, status=mod.ChatMember.RESTRICTED,
+    )
+    assert restrict.await_args_list[0].kwargs["permissions"] is mod._muted_permissions
+    create.assert_awaited_once()
+
+
 def test_group_join_still_verifies_when_skip_disabled_or_not_premium(monkeypatch):
     cases = [
         (False, SimpleNamespace(id=77, is_bot=False, is_premium=True, full_name="A", username="")),
@@ -238,11 +405,14 @@ def test_group_join_still_verifies_when_skip_disabled_or_not_premium(monkeypatch
 
         assert restrict.await_args_list[0].kwargs["permissions"] is mod._muted_permissions
         create.assert_awaited_once()
+        assert create.await_args.kwargs['update_id'] == 50
+        assert create.await_args.kwargs['event_at'] > 0
         welcome.assert_not_awaited()
 
 
 def _run_new_member_join_with_failure(monkeypatch, *, created, send_message, attach_results=None):
     async def run():
+        monkeypatch.setattr(mod.api_client, "join_request", AsyncMock(return_value={"skipVerification": False}))
         monkeypatch.setattr(mod.runtime_settings_service, "get", AsyncMock(return_value=_make_settings()))
         monkeypatch.setattr(mod, "_is_group_or_bot_admin", AsyncMock(return_value=False))
         monkeypatch.setattr(mod.api_client, "create_group_verification", AsyncMock(return_value=created))
@@ -254,7 +424,9 @@ def _run_new_member_join_with_failure(monkeypatch, *, created, send_message, att
         user = SimpleNamespace(id=78, is_bot=False, is_premium=False, full_name="B", username="")
         bot = SimpleNamespace(restrict_chat_member=AsyncMock(), send_message=send_message)
         update = SimpleNamespace(
+            update_id=51,
             chat_member=SimpleNamespace(
+                date=datetime.now(timezone.utc),
                 chat=SimpleNamespace(id=-100123456),
                 from_user=user,
                 old_chat_member=SimpleNamespace(status=mod.ChatMember.LEFT),
@@ -357,6 +529,11 @@ def test_handle_start_group_verify_rejects_other_user_and_sends_webapp_for_owner
         button = markup.inline_keyboard[0][0]
         assert button.web_app is not None
         assert button.web_app.url == "https://ember.example.com/verify-group?token=tok123"
+        mod.api_client.lookup_group_verification.return_value = {
+            "data": {"telegramUserId": 777, "status": "join_pending", "source": "join_request"}
+        }
+        await mod.handle_start_group_verify(owner_update, SimpleNamespace(), "tok123")
+        assert "reply_markup" not in owner_reply.await_args.kwargs
 
     asyncio.run(run())
 

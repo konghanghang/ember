@@ -9,7 +9,7 @@
       <div class="space-y-1">
         <h1 class="text-2xl font-bold text-gray-900">入群人机验证</h1>
         <p v-if="info?.displayName" class="text-sm text-gray-600">
-          成员：{{ info.displayName }}
+          {{ isApplication ? '申请人' : '成员' }}：{{ info.displayName }}
         </p>
       </div>
 
@@ -21,7 +21,28 @@
         {{ loadError }}
       </div>
 
-      <div v-else-if="submitted || info?.status === 'passed' || info?.status === 'manual_passed'" class="rounded-xl bg-emerald-50 border border-emerald-100 p-4 text-sm text-emerald-700 space-y-1">
+      <div
+        v-else-if="isApplication && !pending"
+        class="rounded-xl border p-4 text-sm"
+        :class="{
+          'bg-emerald-50 border-emerald-100 text-emerald-700': statusTag?.type === 'success',
+          'bg-red-50 border-red-100 text-red-700': statusTag?.type === 'danger',
+          'bg-amber-50 border-amber-100 text-amber-800': statusTag?.type === 'warning',
+          'bg-gray-50 border-gray-100 text-gray-700': statusTag?.type === 'info'
+        }"
+        role="status"
+      >
+        {{ applicationStatus?.message || '本次验证已结束，请返回 Telegram 查看申请状态。' }}
+        <button
+          v-if="info?.status === 'join_delivering'"
+          type="button"
+          class="btn-ember mt-3 block h-[42px] w-full cursor-pointer rounded-xl font-semibold"
+          @click="fetchInfo"
+        >刷新状态</button>
+        <p v-if="awaitingConfirmation && remainingSeconds" class="mt-2 text-xs">剩余确认时间：{{ remainingSeconds }} 秒</p>
+      </div>
+
+      <div v-else-if="info?.status === 'passed' || info?.status === 'manual_passed'" class="rounded-xl bg-emerald-50 border border-emerald-100 p-4 text-sm text-emerald-700 space-y-1">
         <p class="font-semibold">验证已通过</p>
         <p>群内发言限制已解除，现在可以关闭页面返回 Telegram 群聊。</p>
       </div>
@@ -30,11 +51,12 @@
         管理员已封禁该成员，本次验证已结束。
       </div>
 
-      <div v-else-if="info?.status !== 'pending' || expiredByCountdown" class="rounded-xl bg-amber-50 border border-amber-100 p-4 text-sm text-amber-800">
+      <div v-else-if="!info || !pending" class="rounded-xl bg-amber-50 border border-amber-100 p-4 text-sm text-amber-800">
         该验证已超时或已结束，请重新加入群组获取新的验证链接。
       </div>
 
       <div v-else class="space-y-5">
+        <p v-if="isApplication" class="text-sm text-gray-600">{{ applicationStatus?.message }}</p>
         <div v-if="remainingSeconds > 0" class="text-xs text-gray-500">
           剩余有效时间：<span class="font-medium text-gray-900">{{ remainingSeconds }} 秒</span>
         </div>
@@ -83,12 +105,12 @@ import TurnstileWidget from '@/components/TurnstileWidget.vue'
 import { getPublicGroupVerification, submitPublicGroupVerification } from '@/api/admin'
 import type { PublicGroupVerificationInfo } from '@/types/api'
 import { getTelegramWebAppInitData } from '@/utils/telegram-webapp'
+import { joinRequestStatuses } from '@/utils/telegram-join-status'
 
 const route = useRoute()
 const loading = ref(true)
 const loadError = ref('')
 const info = ref<PublicGroupVerificationInfo | null>(null)
-const submitted = ref(false)
 const submitting = ref(false)
 
 const turnstileToken = ref('')
@@ -109,12 +131,24 @@ const stopCountdown = () => {
 }
 
 const token = computed(() => String(route.query.token ?? '').trim())
+const isApplication = computed(() => info.value?.source === 'join_request')
+const pending = computed(() => !expiredByCountdown.value && info.value?.status === (isApplication.value ? 'join_pending' : 'pending'))
+// 普通网页的私聊确认仍受原验证单截止时间约束。
+const awaitingConfirmation = computed(() => isApplication.value && info.value?.status === 'join_confirm' && !expiredByCountdown.value)
+const applicationStatus = computed(() => {
+  if (!isApplication.value || !info.value) return null
+  if (info.value.status === 'expired' || (expiredByCountdown.value && ['join_pending', 'join_confirm'].includes(info.value.status))) {
+    return { type: 'warning' as const, label: '已超时', message: '本次验证已超时，请返回 Telegram 查看申请状态。' }
+  }
+  return joinRequestStatuses[info.value.status]
+})
 
 const statusTag = computed(() => {
-  if (submitted.value || info.value?.status === 'passed' || info.value?.status === 'manual_passed') {
+  if (isApplication.value) return applicationStatus.value ?? { type: 'info' as const, label: '已失效' }
+  if (info.value?.status === 'passed' || info.value?.status === 'manual_passed') {
     return { type: 'success' as const, label: '已通过' }
   }
-  if (info.value?.status === 'pending' && !expiredByCountdown.value) {
+  if (pending.value) {
     return { type: 'warning' as const, label: '待验证' }
   }
   if (info.value) {
@@ -124,7 +158,7 @@ const statusTag = computed(() => {
 })
 
 const canSubmit = computed(() => {
-  if (!info.value || info.value.status !== 'pending' || expiredByCountdown.value || !info.value.turnstileSiteKey) {
+  if (!pending.value || !info.value?.turnstileSiteKey) {
     return false
   }
   if (info.value.requireInitData && !initData.value) {
@@ -134,7 +168,7 @@ const canSubmit = computed(() => {
 })
 
 const updateCountdown = () => {
-  if (!info.value?.expiresAt || info.value.status !== 'pending' || submitted.value) {
+  if (!info.value?.expiresAt || (!pending.value && !awaitingConfirmation.value)) {
     remainingSeconds.value = 0
     stopCountdown()
     return
@@ -167,7 +201,7 @@ const handleTurnstileError = (message: string) => {
 
 const fetchInfo = async () => {
   if (!token.value) {
-    loadError.value = '缺少验证参数，请从群聊验证按钮重新进入。'
+    loadError.value = '缺少验证参数，请从 Telegram 验证按钮重新进入。'
     loading.value = false
     return
   }
@@ -179,7 +213,7 @@ const fetchInfo = async () => {
     expiredByCountdown.value = false
     stopCountdown()
     updateCountdown()
-    if (info.value?.status === 'pending' && !expiredByCountdown.value) {
+    if (pending.value || awaitingConfirmation.value) {
       countdownTimer = setInterval(updateCountdown, 1000)
     }
   } catch (err: any) {
@@ -190,22 +224,28 @@ const fetchInfo = async () => {
 }
 
 const handleSubmit = async () => {
-  if (!canSubmit.value || submitting.value) {
+  if (!info.value || !canSubmit.value || submitting.value) {
     return
   }
   submitting.value = true
   try {
-    await submitPublicGroupVerification(token.value, {
+    const res = await submitPublicGroupVerification(token.value, {
       turnstileToken: turnstileToken.value,
       ...(initData.value ? { initData: initData.value } : {})
     })
-    submitted.value = true
-    stopCountdown()
-    ElMessage.success('验证通过，已解除群内禁言')
+    // 申请通过人机验证后可能仍需确认身份或等待审批，以服务端返回状态为准。
+    info.value.status = res.data.status
+    if (!awaitingConfirmation.value) stopCountdown()
+    if (!isApplication.value && res.data.status === 'passed') {
+      ElMessage.success('验证通过，已解除群内禁言')
+    }
   } catch (err: any) {
-    // 管理员可能在网页打开后处理了验证单，按最新状态决定是否还能提交。
-    if (err?.response?.status === 409) {
+    // 入群审批可能已暂停、超时或转人工，重取状态后再决定是否允许重新验证。
+    const status = err?.response?.status
+    if (status === 409 || (isApplication.value && [403, 410, 502].includes(status))) {
       turnstileToken.value = ''
+      turnstileReady.value = false
+      turnstileError.value = ''
       await fetchInfo()
       return
     }

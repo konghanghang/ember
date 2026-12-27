@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 GROUP_VERIFY_APPROVE_PREFIX = "gv:approve:"
 GROUP_VERIFY_BAN_PREFIX = "gv:ban:"
+JOIN_CONFIRM_PREFIX = "gv:confirm:"
 _BAN_CONFIRM_SECONDS = 10
 _ban_confirmations: dict[tuple[int, int, int, str], tuple[float, str]] = {}
 GROUP_BAN_UNBAN_PREFIX = "gb:unban:"
@@ -275,6 +276,120 @@ async def _resolve_bot_username(bot: Any) -> str:
         return ""
 
 
+async def _send_join_verification(bot: Any, request: Any, data: dict[str, Any]) -> int:
+    """按 API 的身份验证要求投递私聊按钮，临时私聊 ID 只用于发送消息。"""
+    base_url, mini_ready = await _resolve_verify_base_url()
+    if not base_url.startswith("https://") or not data.get("token"):
+        raise ValueError("MissingVerificationURL")
+    if request.user_chat_id <= 0 or time.time() >= request.date.timestamp() + 300:
+        raise ValueError("PrivateDeliveryUnavailable")
+    url = f"{base_url}/verify-group?token={data['token']}"
+    timeout = int(data["timeoutSeconds"])
+    text = f"请在 {timeout} 秒内完成人机验证，验证通过后自动审批入群申请。"
+    if data["requireInitData"]:
+        if not mini_ready:
+            raise ValueError("MiniAppUnavailable")
+        rows = [[InlineKeyboardButton("🛡️ 人机验证", web_app=WebAppInfo(url=url))]]
+    else:
+        text = f"请在 {timeout} 秒内完成人机验证，验证通过后返回这里点击「确认入群」。"
+        rows = [
+            [InlineKeyboardButton("🛡️ 人机验证", url=url)],
+            [InlineKeyboardButton("确认入群", callback_data=f"{JOIN_CONFIRM_PREFIX}{data['id']}")],
+        ]
+    sent = await bot.send_message(chat_id=request.user_chat_id, text=text, reply_markup=InlineKeyboardMarkup(rows))
+    return sent.message_id
+
+
+async def handle_join_request(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """为目标群普通入群申请建单，API 判定免验证、重投和投递资格。"""
+    request = update.chat_join_request
+    if request is None or request.from_user.is_bot:
+        return
+    # PTB 22.8 把专用审批模式的扩展字段留在 api_kwargs。
+    if getattr(request, "query_id", None) or "query_id" in (request.api_kwargs or {}):
+        logger.warning("不支持专用入群审批模式 updateId=%s", update.update_id)
+        return
+    settings = await runtime_settings_service.get()
+    if not settings.group_verify_enabled or request.chat.id != settings.group_chat_id:
+        return
+    applicant = request.from_user
+    data = await api_client.join_request("create", {
+        "chatId": request.chat.id, "telegramUserId": applicant.id,
+        "telegramUsername": _username(applicant), "telegramDisplayName": _display_name(applicant),
+        "isPremium": applicant.is_premium is True,
+        "updateId": update.update_id, "requestedAt": int(request.date.timestamp()),
+    })
+    if not data or data.get("duplicate") or data.get("status") != "join_delivering":
+        return
+    if not data.get("id"):
+        logger.warning("入群申请缺少验证单 ID updateId=%s", update.update_id)
+        return
+
+    delivery = {"id": data["id"], "telegramUserId": applicant.id, "delivered": False}
+    try:
+        message_id = await _send_join_verification(context.bot, request, data)
+        delivery.update(delivered=True, privateMessageId=message_id)
+    except Exception as err:
+        logger.warning("入群申请私聊未送达 verificationId=%s errorType=%s", data["id"], type(err).__name__)
+    await api_client.join_request("delivery", delivery)
+
+
+async def handle_join_request_confirm(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """普通网页验证后，由 API 同时核验实际点击人、申请批次和私聊消息。"""
+    query = update.callback_query
+    if query is None or query.from_user is None:
+        return
+    verification_id = (query.data or "")[len(JOIN_CONFIRM_PREFIX):]
+    if query.message is None or query.message.chat.type != "private" or not verification_id:
+        await query.answer("请在原私聊中确认入群。", show_alert=True)
+        return
+    result = await api_client.join_request("confirm", {
+        "id": verification_id, "telegramUserId": query.from_user.id,
+        "privateMessageId": query.message.message_id,
+    })
+    text = {
+        "join_pending": "请先完成人机验证。",
+        "join_approving": "正在审批，请稍候。",
+        "join_approved": "入群申请已批准。",
+        "join_joined": "已加入群组。",
+        "join_review": "申请待群管理员核对。",
+    }.get((result or {}).get("status"), "未确认入群结果，请核对原申请或联系群管理员。")
+    await query.answer(text, show_alert=True)
+
+
+async def apply_join_request(bot: Any, data: dict[str, Any]) -> bool:
+    """核对当前群和验证开关后执行一次审批，欢迎语只由正式入群事件触发。"""
+    chat_id = data.get("chatId")
+    user_id = data.get("telegramUserId")
+    action = data.get("action")
+    if type(chat_id) is not int or chat_id >= 0 or type(user_id) is not int or user_id <= 0:
+        return False
+    if action not in ("approve", "decline") or not data.get("verificationId"):
+        return False
+    settings = await runtime_settings_service.get()
+    if not settings.group_verify_enabled or chat_id != settings.group_chat_id:
+        return False
+    # Telegram 只按群和用户审批，调用前须再次核对操作仍属于当前申请。
+    check = await api_client.join_request("check", data)
+    if not check or check.get("allowed") is not True:
+        return False
+    decide = bot.approve_chat_join_request if action == "approve" else bot.decline_chat_join_request
+    return await decide(chat_id=chat_id, user_id=user_id)
+
+
+async def _report_join_member(update: Update, bot_id: int | None, joined: bool) -> dict[str, Any] | None:
+    """以真实成员事件消费申请或结束本次入群，附上公开地址与审批链接两种证据。"""
+    change = update.chat_member
+    return await api_client.join_request("member", {
+        "chatId": change.chat.id, "telegramUserId": change.new_chat_member.user.id,
+        "updateId": update.update_id, "eventAt": int(change.date.timestamp()), "joined": joined,
+        "viaJoinRequest": getattr(change, "via_join_request", None) is True
+        or getattr(getattr(change, "invite_link", None), "creates_join_request", None) is True,
+        "actorTelegramId": change.from_user.id if change.from_user else 0,
+        "actorIsBot": change.from_user is not None and change.from_user.id == bot_id,
+    })
+
+
 async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """监听目标群 chat_member 变更：处理新成员入群验证、待验证退群、原生封禁/解封同步。"""
     chat_member = update.chat_member
@@ -301,10 +416,19 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
         getattr(chat_member.new_chat_member, "is_member", None),
     )
 
+    was_outside = old_status in (ChatMember.LEFT, ChatMember.BANNED) or (
+        old_status == ChatMember.RESTRICTED and not getattr(chat_member.old_chat_member, "is_member", True)
+    )
+    is_outside = new_status in (ChatMember.LEFT, ChatMember.BANNED) or (
+        new_status == ChatMember.RESTRICTED and not getattr(chat_member.new_chat_member, "is_member", True)
+    )
+    bot_id = getattr(context.bot, "id", None)
+    if is_outside and (not was_outside or new_status == ChatMember.BANNED):
+        await _report_join_member(update, bot_id, joined=False)
+
     # 1) 捕获 Telegram 原生封禁 / 解封同步到封禁名单表。
     if old_status != ChatMember.BANNED and new_status == ChatMember.BANNED:
         actor = chat_member.from_user
-        bot_id = getattr(context.bot, "id", None)
         if actor is None or actor.id != bot_id:
             await api_client.record_group_ban(
                 chat_id=chat_id,
@@ -320,7 +444,6 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
 
     if old_status == ChatMember.BANNED and new_status != ChatMember.BANNED:
         actor = chat_member.from_user
-        bot_id = getattr(context.bot, "id", None)
         if actor is None or actor.id != bot_id:
             await api_client.mark_group_unbanned(
                 chat_id=chat_id,
@@ -328,7 +451,8 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
                 admin_telegram_id=actor.id if actor else None,
                 unbanned_by=_display_name(actor) if actor else "群管理员",
             )
-        return
+        if is_outside:
+            return
 
     # 2) 待验证期间提前退群，清理群内验证提示消息并标记 left。
     if old_status in (ChatMember.MEMBER, ChatMember.RESTRICTED) and new_status == ChatMember.LEFT:
@@ -347,13 +471,16 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
         return
 
     # 3) 新成员加入目标群：开启入群验证时先禁言并下发网页验证引导。
-    was_outside = old_status in (ChatMember.LEFT, ChatMember.BANNED) or (
-        old_status == ChatMember.RESTRICTED and not getattr(chat_member.old_chat_member, "is_member", True)
-    )
-    is_now_member = new_status == ChatMember.MEMBER
-    if not (was_outside and is_now_member):
+    if not was_outside or is_outside:
         return
     if not settings.group_verify_enabled:
+        return
+    decision = await _report_join_member(update, bot_id, joined=True)
+    if decision and decision.get("skipVerification") is True:
+        if decision.get("welcome") is True:
+            await _send_welcome_after_verify(context.bot, chat_id, _display_name(target))
+        return
+    if new_status not in (ChatMember.MEMBER, ChatMember.RESTRICTED):
         return
     if await _is_group_or_bot_admin(context.bot, chat_id, target.id):
         return
@@ -374,6 +501,8 @@ async def handle_group_chat_member(update: Update, context: ContextTypes.DEFAULT
 
     created = await api_client.create_group_verification(
         chat_id=chat_id,
+        event_at=int(chat_member.date.timestamp()),
+        update_id=update.update_id,
         telegram_user_id=target.id,
         username=_username(target),
         display_name=_display_name(target),
@@ -456,7 +585,7 @@ async def handle_start_group_verify(update: Update, context: ContextTypes.DEFAUL
     if int(data.get("telegramUserId") or 0) != message.from_user.id:
         await message.reply_text("⚠️ 该验证链接仅限入群本人使用。")
         return
-    if data.get("status") != "pending":
+    if data.get("source") == "join_request" or data.get("status") != "pending":
         await message.reply_text("ℹ️ 该验证已处理或已过期。")
         return
 

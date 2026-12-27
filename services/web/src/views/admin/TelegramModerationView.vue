@@ -24,6 +24,7 @@ import EmberTableCard from '@/components/ember/data-display/EmberTableCard.vue'
 import EmberEmptyStateCard from '@/components/ember/feedback/EmberEmptyStateCard.vue'
 import EmberFormDialog from '@/components/ember/forms/EmberFormDialog.vue'
 import { formatDateTime } from '@/utils/date'
+import { joinRequestStatuses } from '@/utils/telegram-join-status'
 import TelegramGroupSettingsPanel from './TelegramGroupSettingsPanel.vue'
 import {
   createTelegramKeywordRule,
@@ -97,7 +98,7 @@ const ruleForm = reactive<UpsertTelegramKeywordRulePayload>({
 
 const matchTypeLabel = (type: string) => ({ exact: '精确', contains: '包含', regex: '正则' }[type] || type)
 const verifyStatusLabel = (status: string) =>
-  ({
+  joinRequestStatuses[status]?.label || ({
     pending: '待验证',
     passed: '已通过',
     manual_passed: '管理员放行',
@@ -108,6 +109,7 @@ const verifyStatusLabel = (status: string) =>
   }[status] || status)
 
 const verifyStatusTagType = (status: string) => {
+  if (joinRequestStatuses[status]) return joinRequestStatuses[status].type
   if (status === 'passed' || status === 'manual_passed') return 'success'
   if (status === 'pending') return 'warning'
   if (status === 'expired_banned' || status === 'manual_banned') return 'danger'
@@ -498,6 +500,12 @@ onMounted(() => {
             <el-option label="超时移出" value="expired_kicked" />
             <el-option label="超时封禁" value="expired_banned" />
             <el-option label="已退群" value="left" />
+            <el-option
+              v-for="(item, status) in joinRequestStatuses"
+              :key="status"
+              :label="item.label"
+              :value="status"
+            />
           </EmberSelectField>
 
           <template #actions>
@@ -538,6 +546,12 @@ onMounted(() => {
                 <code>{{ row.telegramUserIdMasked || row.telegramUserId }}</code>
               </div>
             </div>
+          </template>
+        </el-table-column>
+
+        <el-table-column label="来源" width="110" align="center">
+          <template #default="{ row }">
+            {{ row.source === 'join_request' ? '入群申请' : '直接入群' }}
           </template>
         </el-table-column>
 
