@@ -93,7 +93,8 @@ func TestFallbackPlaybackActivityRevalidates(t *testing.T) {
 			gateway.ServeHTTP(response, newVideoRequest("GET", target))
 			want := 302
 			wantInternal := 1
-			if kind == "stopped" || kind == "early_stop" {
+			// early_stop 已过去四分钟，只能重新补查；刚停止的会话仍在五秒保护内。
+			if kind == "stopped" {
 				want = 206
 				wantInternal = 0
 			}

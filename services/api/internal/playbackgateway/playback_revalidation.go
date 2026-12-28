@@ -54,8 +54,12 @@ func (gateway *Gateway) revalidatePlaybackProof(request *http.Request, principal
 	if device, present := singleBoundedQueryValue(request.URL.Query(), "DeviceId", maxProofDeviceIDBytes); present && device != principal.DeviceID {
 		return PlaybackProof{}, "", false
 	}
-	call, waiter, owner := gateway.proofs.beginPlaybackRevalidation(request.Context(), principal, token, info)
+	call, waiter, owner, suppression := gateway.proofs.beginPlaybackRevalidation(request.Context(), principal, token, info)
 	if call == nil {
+		if suppression != "" {
+			gateway.debugf("[PlaybackGateway] level=debug code=playback_info_revalidation_suppressed requestId=%s itemRef=%s sessionRef=%s reasonCode=%s",
+				diagnosticRequestID(request.Context()), diagnosticItemRef(principal, info.ItemID), diagnosticSessionRef(principal, info.PlaySessionID), suppression)
+		}
 		return PlaybackProof{}, "", false
 	}
 	defer gateway.proofs.leavePlaybackRevalidation(call, waiter)
@@ -116,23 +120,23 @@ func revalidationRequestEligible(request *http.Request, info videoRequestInfo) b
 // live binding (or cold fixed-session guard when not explicitly rejected or
 // stopped) before creating a bounded publication owner. Both total owners and
 // owners/waiters per mapping are bounded.
-func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, principal embytoken.Principal, token string, info videoRequestInfo) (*playbackRevalidationCall, *playbackRevalidationWaiter, bool) {
+func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, principal embytoken.Principal, token string, info videoRequestInfo) (*playbackRevalidationCall, *playbackRevalidationWaiter, bool, string) {
 	if cache == nil || cache.now == nil || ctx == nil || ctx.Err() != nil || cache.maxEntries <= 0 || cache.ttl <= 0 {
-		return nil, nil, false
+		return nil, nil, false, ""
 	}
 	if !validProofValue(principal.MappingID, maxProofMappingIDBytes, false) ||
 		!validProofValue(info.ItemID, maxProofItemIDBytes, false) ||
 		!validProofValue(info.MediaSourceID, maxProofMediaSourceIDBytes, false) ||
 		!validProofValue(info.PlaySessionID, maxProofPlaySessionIDBytes, false) {
-		return nil, nil, false
+		return nil, nil, false, ""
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	now := cache.now().UTC()
 	cache.pruneExpiredLocked(now)
 	key := playbackProofKey{principal.MappingID, info.ItemID, info.MediaSourceID, info.PlaySessionID}
-	if cache.isRevalidationSuppressedLocked(key, now) {
-		return nil, nil, false
+	if reason := cache.revalidationSuppressionLocked(key, now); reason != "" {
+		return nil, nil, false, reason
 	}
 	binding, exists := cache.sessions[key]
 	var snapshot *playbackRevalidationSnapshot
@@ -141,13 +145,13 @@ func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, 
 	if exists {
 		if now.Before(binding.created) || !binding.until.After(now) || !playbackProofMatchesPrincipal(binding.source, principal) || binding.source.ClientName != principal.ClientName ||
 			!strings.EqualFold(binding.source.Container, info.Container) {
-			return nil, nil, false
+			return nil, nil, false, ""
 		}
 		if current, ok := cache.entries[key]; ok && playbackProofMatchesPrincipal(current, principal) &&
 			!now.Before(current.AuthorizedAt) && current.ExpiresAt.After(now) && matchingIntentMedia(binding.source, current) {
 			done := make(chan struct{})
 			close(done)
-			return &playbackRevalidationCall{done: done, result: current, finished: true}, nil, false
+			return &playbackRevalidationCall{done: done, result: current, finished: true}, nil, false, ""
 		}
 		snapshot = &playbackRevalidationSnapshot{key: key, sequence: binding.sequence, source: binding.source}
 		flightKey = fmt.Sprintf("live\x00%s\x00%s\x00%s\x00%s\x00%d\x00%x", key.mappingID, key.itemID, key.mediaSourceID, key.playSessionID, binding.sequence, tokenHash)
@@ -156,18 +160,19 @@ func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, 
 			!now.Before(current.AuthorizedAt) && current.ExpiresAt.After(now) {
 			done := make(chan struct{})
 			close(done)
-			return &playbackRevalidationCall{done: done, result: current, finished: true}, nil, false
+			return &playbackRevalidationCall{done: done, result: current, finished: true}, nil, false, ""
 		}
 		snapshot = &playbackRevalidationSnapshot{key: key, cold: true, principal: principal}
 		flightKey = fmt.Sprintf("cold\x00%s\x00%s\x00%s\x00%s\x00%s\x00%x", key.mappingID, key.itemID, key.mediaSourceID, key.playSessionID, principal.DeviceID, tokenHash)
 	}
 	waiter := &playbackRevalidationWaiter{ctx: ctx}
-	if call := cache.revalidations[flightKey]; call != nil {
+	// 停止保护可能先于旧补查结束。失效请求不能再接收新的等待者。
+	if call := cache.revalidations[flightKey]; call != nil && !call.guard.invalidated {
 		if len(call.waiters) >= maxPlaybackEntriesPerMapping {
-			return nil, nil, false
+			return nil, nil, false, ""
 		}
 		call.waiters[waiter] = struct{}{}
-		return call, waiter, false
+		return call, waiter, false, ""
 	}
 	mappingOwners := 0
 	for guard := range cache.publications {
@@ -176,7 +181,7 @@ func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, 
 		}
 	}
 	if len(cache.publications) >= cache.maxEntries || mappingOwners >= maxPlaybackEntriesPerMapping {
-		return nil, nil, false
+		return nil, nil, false, ""
 	}
 	shared, cancel := context.WithTimeout(context.WithoutCancel(ctx), onDemandPlaybackInfoTimeout)
 	guard := &playbackProofPublishGuard{mappingID: principal.MappingID, itemID: info.ItemID, deviceID: principal.DeviceID, revalidation: snapshot}
@@ -187,7 +192,7 @@ func (cache *playbackProofCache) beginPlaybackRevalidation(ctx context.Context, 
 	}
 	cache.revalidations[flightKey] = call
 	cache.publications[guard] = struct{}{}
-	return call, waiter, true
+	return call, waiter, true, ""
 }
 
 // leavePlaybackRevalidation cancels shared work only after its last waiter
@@ -283,7 +288,7 @@ func (cache *playbackProofCache) finishPlaybackRevalidation(call *playbackRevali
 		admitted := false
 		superseded := !registered || call.guard.invalidated || (replaced && current.ExpiresAt.After(now))
 		if snapshot.cold {
-			superseded = superseded || cache.isRevalidationSuppressedLocked(snapshot.key, now)
+			superseded = superseded || cache.revalidationSuppressionLocked(snapshot.key, now) != ""
 		} else {
 			binding, exists := cache.sessions[snapshot.key]
 			superseded = superseded || !exists || binding.sequence != snapshot.sequence ||

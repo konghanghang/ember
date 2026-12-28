@@ -607,6 +607,10 @@ func TestColdFixedSessionBlockedAfterClientPlaybackInfoRejection(t *testing.T) {
 			return transferIntentHTTPResponse(request, http.StatusPartialContent, "fallback"), nil
 		}), &logs)
 
+	clock := faketime.New(time.Now())
+	gateway.proofs.now = clock.Now
+	gateway.debugEnabled = func() bool { return true }
+
 	// Step 1: Client POST PlaybackInfo returns SupportsDirectPlay=false.
 	pbReq := httptest.NewRequest(http.MethodPost, "/emby/Items/item-1/PlaybackInfo?UserId=emby-user-1&IsPlayback=false", strings.NewReader(`{"DeviceProfile":{}}`))
 	pbReq.Header.Set(accessTokenHeader, fixtureAccessToken)
@@ -624,6 +628,16 @@ func TestColdFixedSessionBlockedAfterClientPlaybackInfoRejection(t *testing.T) {
 		t.Fatalf("status=%d coldCalls=%d fallbacks=%d direct=%d", videoRes.Code, coldCalls, fallbacks, len(direct.snapshot()))
 	}
 	assertSingleDecisionLog(t, logs.String(), "fallback", "proof", "playback_proof_missing")
+	// 相同会话的停止事件不能缩短客户端拒绝的保护，也不能把它记成停止拦截。
+	logs.Reset()
+	gateway.proofs.stopPlaybackBinding(fixturePrincipal(), "item-1", "source-1", "session-rejected")
+	clock.Advance(5*time.Minute - time.Millisecond)
+	again := httptest.NewRecorder()
+	gateway.ServeHTTP(again, newVideoRequest(http.MethodGet, "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-rejected&DeviceId=device-1"))
+	if again.Code != http.StatusPartialContent || coldCalls != 0 || fallbacks != 2 || !strings.Contains(logs.String(), "reasonCode=client_playback_rejected") {
+		t.Fatalf("client rejection lost after stop: status=%d calls=%d", again.Code, coldCalls)
+	}
+
 }
 
 // TestColdFixedSessionBlockedAfterStoppedEvent ensures an explicit Stopped
@@ -649,6 +663,9 @@ func TestColdFixedSessionBlockedAfterStoppedEvent(t *testing.T) {
 					}
 				}), &logs)
 
+			clock := faketime.New(time.Now())
+			gateway.proofs.now = clock.Now
+			gateway.debugEnabled = func() bool { return true }
 			stopBody := fmt.Sprintf(`{"ItemId":"item-1","MediaSourceId":%q,"PlaySessionId":"session-stopped"}`, stopSource)
 			stopReq := httptest.NewRequest(http.MethodPost, "/emby/Sessions/Playing/Stopped", strings.NewReader(stopBody))
 			stopReq.Header.Set(accessTokenHeader, fixtureAccessToken)
@@ -659,12 +676,28 @@ func TestColdFixedSessionBlockedAfterStoppedEvent(t *testing.T) {
 				t.Fatalf("stop status=%d", stopRes.Code)
 			}
 
+			clock.Advance(5*time.Second - time.Millisecond)
 			videoRes := httptest.NewRecorder()
 			gateway.ServeHTTP(videoRes, newVideoRequest(http.MethodGet, "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-stopped&DeviceId=device-1"))
 			if videoRes.Code != http.StatusPartialContent || coldCalls != 0 || fallbacks != 1 || len(direct.snapshot()) != 0 {
 				t.Fatalf("status=%d coldCalls=%d fallbacks=%d direct=%d", videoRes.Code, coldCalls, fallbacks, len(direct.snapshot()))
 			}
 			assertSingleDecisionLog(t, logs.String(), "fallback", "proof", "playback_proof_missing")
+			if !strings.Contains(logs.String(), "code=playback_info_revalidation_suppressed") || !strings.Contains(logs.String(), "reasonCode=stopped_window") {
+				t.Error("missing stopped suppression diagnostic")
+			}
+			assertSecretsAbsent(t, logs.String(), fixtureAccessToken, "session-stopped", fixtureRedirectURL)
+			// 到达五秒边界后，复用旧会话也必须重新核验，不继承旧的转存许可。
+			clock.Advance(time.Millisecond)
+			resumed := httptest.NewRecorder()
+			gateway.ServeHTTP(resumed, newVideoRequest(http.MethodGet, "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-stopped&DeviceId=device-1"))
+			if resumed.Code != http.StatusFound || coldCalls != 1 || fallbacks != 1 || len(direct.snapshot()) != 1 {
+				t.Fatalf("resume after 5s: status=%d coldCalls=%d fallbacks=%d", resumed.Code, coldCalls, fallbacks)
+			}
+			proof, ok := gateway.proofs.Lookup("mapping-1", "item-1", "source-1", "session-stopped")
+			if !ok || gateway.proofs.CanCreateTransfer(proof, fixturePrincipal()) {
+				t.Fatal("expected fresh proof without strict transfer intent")
+			}
 		})
 	}
 }
@@ -709,6 +742,35 @@ func TestColdFixedSessionCoalescesConcurrentRequests(t *testing.T) {
 		if code != http.StatusFound {
 			t.Fatalf("worker %d status=%d want=302", i, code)
 		}
+	}
+}
+
+// 停止前发出的慢补查仍在途时，恢复播放应独立核验，迟到的旧结果不得覆盖新证明。
+func TestColdFixedSessionResumeBeforeStoppedLookupFinishes(t *testing.T) {
+	clock := faketime.New(time.Now())
+	cache := newPlaybackProofCache(defaultPlaybackProofMaxEntries, defaultPlaybackProofTTL)
+	cache.now = clock.Now
+	principal := fixturePrincipal()
+	req := newVideoRequest(http.MethodGet, "/emby/Videos/item-1/original.mkv?MediaSourceId=source-1&PlaySessionId=session-cold")
+	info := inspectVideoRequest(req)
+	start := func() *playbackRevalidationCall {
+		t.Helper()
+		call, waiter, owner, reason := cache.beginPlaybackRevalidation(t.Context(), principal, fixtureAccessToken, info)
+		t.Cleanup(func() { cache.leavePlaybackRevalidation(call, waiter) })
+		if !owner {
+			t.Fatalf("expected independent lookup, suppression=%q", reason)
+		}
+		return call
+	}
+	old := start()
+	cache.stopPlaybackBinding(principal, info.ItemID, "", info.PlaySessionID)
+	clock.Advance(5 * time.Second)
+	fresh := start()
+	cache.finishPlaybackRevalidation(fresh, principal, revalidationProof("mkv", "new"), "")
+	cache.finishPlaybackRevalidation(old, principal, revalidationProof("mkv", "old"), "")
+	got, ok := cache.Lookup(principal.MappingID, info.ItemID, info.MediaSourceID, info.PlaySessionID)
+	if !ok || fresh.reason != "" || old.reason != "playback_info_superseded" || got.generation != fresh.result.generation {
+		t.Fatalf("lookup ok=%t fresh=%q old=%q", ok, fresh.reason, old.reason)
 	}
 }
 

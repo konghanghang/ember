@@ -465,7 +465,7 @@ MediaSource 观察日志的 proof 结果固定为 `proofAccepted=true + proofRej
 当前原文件资格允许的 `original.mp4/mkv`、显式 static 的 `stream` / `stream.*` 固定会话 GET/HEAD，在 proof 过期或缺失后，支持两条受限核验路径：
 
 - **活跃会话重验（`verified_live_session`）**：存在同完整身份、item/source/session 的 live binding 时补查；全部成功 302 都可建立该有界媒体关联，初始 30 秒，视频请求不延长活动期，只有成功找到既有租约的 Playing/Progress 才按 active/paused 续活。新响应必须同时匹配原关联与发布时的当前关联。
-- **冷会话按需补查（`cold_session_revalidated`）**：用于网关重启或客户端长间隔/跨天续播复用旧 `PlaySessionId` 且内存无 live binding 的场景（仅当 115 DirectPlay 或本地媒体源已启用，且本次请求尚未执行 4.5 无会话补查时触发）。为防止无 `DeviceProfile` 的内部 `GET PlaybackInfo` 绕过客户端原本的转码判定，同会话近期已被客户端 `PlaybackInfo` 明确拒绝（如 `direct_play_unsupported`，5 分钟有界抑制）或收到显式 `Stopped`（15 分钟有界抑制，支持缺 `MediaSourceId` 通配）时，禁止冷补查并直接回退 Emby；已有其他设备/身份持有的未过期活跃关联同样 fail-closed。
+- **冷会话按需补查（`cold_session_revalidated`）**：用于网关重启或客户端长间隔/跨天续播复用旧 `PlaySessionId` 且内存无 live binding 的场景（仅当 115 DirectPlay 或本地媒体源已启用，且本次请求尚未执行 4.5 无会话补查时触发）。为防止无 `DeviceProfile` 的内部 `GET PlaybackInfo` 绕过客户端原本的转码判定，同会话近期已被客户端 `PlaybackInfo` 明确拒绝（如 `direct_play_unsupported`，5 分钟有界抑制）或收到显式 `Stopped`（5 秒有界抑制，支持缺 `MediaSourceId` 通配）时，禁止冷补查并直接回退 Emby；已有其他设备/身份持有的未过期活跃关联同样 fail-closed。
 
 两类补查均使用当前用户 Token 请求同一 Emby，重新核对路径、容器、已知 Size（`original.mkv` 仍要求 `Size > 0`）、本地媒体及播放能力；不扩大文件名、转码/选流、歧义或未知参数的资格。发布时仅写入原客户端 `PlaySessionId` 的单条内部证明别名，明确清空严格起播许可（严格模式仅复用已有目标/缓存，兼容模式走 `compatible_request` 子限额，`HEAD` 仍禁转存禁建租约），不改客户端请求/响应，不清除其他会话证明；后续 `Playing`/`Progress`/`Stopped` 自然命中原会话的 Redis 租约并重建 live binding。
 
@@ -473,7 +473,11 @@ MediaSource 观察日志的 proof 结果固定为 `proofAccepted=true + proofRej
 
 [Issue #53](https://github.com/konghanghang/ember/issues/53) 的停止抑制仍待完整验收。已观察到成功转发 `Stopped` 后，同一进程内相同 `sessionRef`、条目和媒体源的短间隔请求没有触发冷补查。此时普通证明仍可能有效，已有目标仍可返回 `302`。这些样本不足以证明停止抑制分支生效。
 
-复验时须在同一 Gateway 进程内排除新客户端 PlaybackInfo，等普通证明过期且仍在停止抑制窗口内，再核对同一会话请求。按 `requestId` 对照 `video_context_resolved` 与最终决策，确认缺少有效证明时在 `stage=proof` 回退，且未出现 `playback_info_revalidation_started` 或 `cold_session_revalidated`。
+复验时先让普通证明过期，再成功转发 `Stopped`。在同一 Gateway 进程中复用同一设备、会话、条目及媒体源，排除新客户端 PlaybackInfo 和其他拒绝依据。用 `requestId` 对照以下 Debug 记录与最终决策。
+
+- 停止后不足 5 秒，合格的补查请求命中 `playback_info_revalidation_suppressed`、`reasonCode=stopped_window`，在 `stage=proof` 回退。命中保护本身不延长窗口。
+- 自停止起满 5 秒，允许按原条件重新核验，核对 `playback_info_revalidation_started` 及成功时的 `cold_session_revalidated`。最终能否直连仍取决于媒体、账号、租约与转存准入。
+- 同键的客户端明确拒绝仍保留到原截止时间，命中时为 `reasonCode=client_playback_rejected`。重复停止从最新停止事件起计 5 秒，两种保护重叠时保留较晚的截止时间。
 
 ## 5. 原始视频流合同
 

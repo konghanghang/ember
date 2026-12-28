@@ -11,6 +11,9 @@ import (
 
 const (
 	defaultPlaybackProofTTL        = 5 * time.Minute
+	stoppedRevalidationTTL         = 5 * time.Second
+	suppressStopped                = "stopped_window"
+	suppressRejected               = "client_playback_rejected"
 	playbackTransferIntentTTL      = 30 * time.Second
 	defaultPlaybackProofMaxEntries = 4096
 	maxPlaybackEntriesPerMapping   = 64
@@ -105,6 +108,7 @@ type playbackProofCache struct {
 // playbackRevalidationSuppression blocks cold-session PlaybackInfo revalidation
 // after an explicit client PlaybackInfo rejection or Stopped event.
 type playbackRevalidationSuppression struct {
+	reason   string
 	created  time.Time
 	until    time.Time
 	sequence uint64
@@ -295,7 +299,7 @@ func (cache *playbackProofCache) publishEvidence(guard *playbackProofPublishGuar
 	now := cache.now().UTC()
 	cache.pruneExpiredLocked(now)
 	if client && len(rejectedKeys) > 0 {
-		cache.recordRevalidationSuppressionsLocked(rejectedKeys, now, cache.ttl)
+		cache.recordRevalidationSuppressionsLocked(rejectedKeys, now, cache.ttl, suppressRejected)
 	}
 	retained := 0
 	for _, intent := range intents {
@@ -562,15 +566,20 @@ func (cache *playbackProofCache) pruneExpiredLocked(now time.Time) {
 
 // recordRevalidationSuppressionsLocked records bounded cold-revalidation
 // suppressions for explicitly rejected or stopped sessions. Caller holds cache.mu.
-func (cache *playbackProofCache) recordRevalidationSuppressionsLocked(keys []playbackProofKey, now time.Time, ttl time.Duration) {
+func (cache *playbackProofCache) recordRevalidationSuppressionsLocked(keys []playbackProofKey, now time.Time, ttl time.Duration, reason string) {
 	if cache.maxEntries <= 0 || ttl <= 0 {
 		return
 	}
 	if cache.suppressions == nil {
 		cache.suppressions = make(map[playbackProofKey]playbackRevalidationSuppression)
 	}
+	until := now.Add(ttl)
 	for _, key := range keys {
 		if key.mappingID == "" || key.itemID == "" || key.playSessionID == "" {
+			continue
+		}
+		// 同键的短期停止保护不能提前解除客户端的直播放行拒绝。
+		if prior, ok := cache.suppressions[key]; ok && !prior.until.Before(until) {
 			continue
 		}
 		makePlaybackCacheRoomLocked(cache.suppressions, key, cache.maxEntries, func(entry playbackRevalidationSuppression) (time.Time, uint64) {
@@ -578,24 +587,24 @@ func (cache *playbackProofCache) recordRevalidationSuppressionsLocked(keys []pla
 		})
 		cache.generation++
 		cache.suppressions[key] = playbackRevalidationSuppression{
+			reason:   reason,
 			created:  now,
-			until:    now.Add(ttl),
+			until:    until,
 			sequence: cache.generation,
 		}
 	}
 }
 
-// isRevalidationSuppressedLocked checks both exact source suppression and
-// source-less Stopped suppression for the same mapping/item/session.
-func (cache *playbackProofCache) isRevalidationSuppressedLocked(key playbackProofKey, now time.Time) bool {
+// 精确媒体源和缺少媒体源的停止事件都能阻止补查。调用方持有缓存锁。
+func (cache *playbackProofCache) revalidationSuppressionLocked(key playbackProofKey, now time.Time) string {
 	if entry, ok := cache.suppressions[key]; ok && !now.Before(entry.created) && entry.until.After(now) {
-		return true
+		return entry.reason
 	}
-	wildcard := playbackProofKey{mappingID: key.mappingID, itemID: key.itemID, playSessionID: key.playSessionID}
-	if entry, ok := cache.suppressions[wildcard]; ok && !now.Before(entry.created) && entry.until.After(now) {
-		return true
+	key.mediaSourceID = ""
+	if entry, ok := cache.suppressions[key]; ok && !now.Before(entry.created) && entry.until.After(now) {
+		return entry.reason
 	}
-	return false
+	return ""
 }
 
 // invalidateOnDemandItemLocked supersedes internal snapshots only for this

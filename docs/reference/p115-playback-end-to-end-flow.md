@@ -341,7 +341,7 @@ GET/HEAD 的 plain stream、`stream.{Container}` 和固定 `original.mp4/mkv` �
 
 ### 4.3 固定会话续播重新核验
 
-成功 302 为所有已准入视频建立有界 session binding，初始 30 秒，只有成功找到租约的播放事件续期，GET 不续期。固定原文件或 static stream 的 proof 过期后，可以从同身份、item/source/session 的活跃关联发起当前用户 Token 的重新查询；缺少有效关联时，符合条件的固定会话可以冷补查。成功转发 `Stopped` 后抑制冷补查，普通证明和媒体缓存仍可保留，详见 [播放代理合同 §4.7](./emby-playback-proxy-contract.md#47-固定会话的续播重新核验与冷会话补查)。
+成功 302 为所有已准入视频建立有界 session binding，初始 30 秒，只有成功找到租约的播放事件续期，GET 不续期。固定原文件或 static stream 的 proof 过期后，可以从同身份、item/source/session 的活跃关联发起当前用户 Token 的重新查询；缺少有效关联时，符合条件的固定会话可以冷补查。成功转发 `Stopped` 后抑制冷补查 5 秒，普通证明和媒体缓存仍可保留。满 5 秒后可重新核验，不恢复旧租约或严格转存许可，详见 [播放代理合同 §4.7](./emby-playback-proxy-contract.md#47-固定会话的续播重新核验与冷会话补查)。
 
 补查保持原客户端会话，重新验证路径、容器、已知 Size 和播放能力，只发布本会话的证明别名，不重授严格起播许可。固定 session 与 binding 代次参与请求合并，其他会话不共享；停止、新客户端观察、媒体变化和全部等待者取消阻止旧结果发布。失败保留原始视频请求，不能混用 4.2 的 plain stream 补参数及 fallback URL 改写。
 

@@ -121,16 +121,13 @@ func (cache *playbackProofCache) stopPlaybackBinding(principal embytoken.Princip
 	if cache.now != nil && principal.MappingID != "" && item != "" && session != "" {
 		now := cache.now().UTC()
 		cache.pruneExpiredLocked(now)
-		ttl := cache.ttl
-		if p115quota.PausedTTL > ttl {
-			ttl = p115quota.PausedTTL
-		}
+		// 短暂拦截停止后的残留请求，不随普通证明或暂停租约的有效期延长。
 		cache.recordRevalidationSuppressionsLocked([]playbackProofKey{{
 			mappingID:     principal.MappingID,
 			itemID:        item,
 			mediaSourceID: source,
 			playSessionID: session,
-		}}, now, ttl)
+		}}, now, stoppedRevalidationTTL, suppressStopped)
 	}
 	for guard := range cache.publications {
 		snapshot := guard.revalidation
